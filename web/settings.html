@@ -107,6 +107,12 @@ function render() {
     ${row('每天主动事件上限', '', num('proactive.dailyEventMax', p.dailyEventMax, '次'))}
   </section>
   <section>
+    <h2>小说</h2>
+    <div class="desc">在书库「⋯」菜单或阅读器「Aa」里把书设为小说后生效。Claude 像一起追书的朋友：聊人物和情节，不出题、不整理术语。</div>
+    ${row('读完一章时整理人物、伏笔、剧情摘要', '显示在阅读器的「人物」页，只显示到你读到的地方', sw('fiction.chapterNotes', settings.fiction?.chapterNotes !== false))}
+    ${row('小说也在「进入章节时」批注', 'Claude 要先读完这一章你还没读的部分，批注和说话时可能不小心透露后面的情节。关着时，小说一律读完一章后再批注', sw('fiction.allowEntry', !!settings.fiction?.allowEntry), { dim: p.timing !== 'entry' })}
+  </section>
+  <section>
     <h2>阅读</h2>
     ${row('防剧透', '', sw('spoilerGuard', settings.spoilerGuard))}
     ${row('自选荧光笔颜色', '', `<button class="btn" data-addcolor>＋ 添加</button>`)}

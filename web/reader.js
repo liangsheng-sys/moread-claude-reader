@@ -521,12 +521,6 @@ try {
 }
 
 if (!isPdf) {
-  const btn = $('#flow')
-  btn.hidden = false
-  let flow = 'paginated'
-  try { flow = localStorage.getItem('moread.epubFlow') || 'paginated' } catch {}
-  btn.textContent = flow === 'paginated' ? '翻页' : '滚动'
-  btn.onclick = () => { btn.textContent = viewer.toggleFlow() === 'paginated' ? '翻页' : '滚动' }
   for (const [cls, fn] of [['left', () => viewer.prev()], ['right', () => viewer.next()]]) {
     const b = document.createElement('button')
     b.className = `nav-zone ${cls}`
@@ -535,6 +529,30 @@ if (!isPdf) {
     $('main').append(b)
   }
 }
+// 「Aa」显示菜单：选项由 pdf-view / epub-view 各自提供
+const menu = $('#displayMenu')
+function renderDisplayMenu() {
+  menu.innerHTML = viewer.displayGroups().filter(g => !g.hidden).map(g => g.options.map(([v, label]) =>
+    `<button class="${g.value === v ? 'on' : ''}" data-key="${g.key}" data-value="${v}">${label}</button>`).join('')).join('<hr>')
+}
+$('#display').onclick = e => {
+  e.stopPropagation()
+  if (!menu.hidden) { menu.hidden = true; return }
+  renderDisplayMenu()
+  const r = $('#display').getBoundingClientRect()
+  menu.style.top = `${r.bottom + 4}px`
+  menu.style.left = `${Math.max(8, Math.min(r.left, innerWidth - 220))}px`
+  menu.hidden = false
+}
+menu.onclick = e => {
+  const b = e.target.closest('button')
+  if (!b) return
+  viewer.setDisplay(b.dataset.key, b.dataset.value)
+  renderDisplayMenu()
+}
+document.addEventListener('click', e => { if (!menu.hidden && !menu.contains(e.target)) menu.hidden = true })
+document.addEventListener('keydown', e => { if (e.key === 'Escape') menu.hidden = true })
+addEventListener('blur', () => { menu.hidden = true })
 $('#zoomIn').onclick = () => viewer.zoom(1)
 $('#zoomOut').onclick = () => viewer.zoom(-1)
 $('#zoomFit').onclick = () => viewer.zoom(0)

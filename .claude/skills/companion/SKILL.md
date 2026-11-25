@@ -9,7 +9,7 @@ description: 开始伴读模式：监听 CC伴读 阅读器，实时接收用户
    - command：`node scripts/watch.mjs`
    - description：`CC伴读阅读器消息`
    - timeout_ms：`3600000`（实际会被限制为 30 分钟）
-2. 看到 `[墨知] 已连接阅读器` 后，在终端只回一句「伴读已开始，在阅读器里问我就好」，不要多说。
+2. 看到 `[墨知] 已连接阅读器` 后，在终端只回一句「伴读已开始，在阅读器里问我就好」，不要多说。如果输出风格里有伴读角色的「开场白」一节，照那里说的用 `say` 发一次开场白。
 3. 之后每条通知是一段 `[墨知 kind=... book_id=... section=...]` 加正文：
    - `kind=ask`（选中原文后提问）/ `kind=message`（伴读面板留言）：用户在看书、不在看终端。先 `read_book_section` 看原文，再用 `say` 把回答发到阅读器侧栏。
    - `kind=reply`（回复某条批注，带 `annotation_id`）：用 `reply_annotation` 回在那条批注下。

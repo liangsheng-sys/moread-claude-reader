@@ -6,7 +6,7 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 import { createMcpServer } from './mcp.js'
 import { initStore, flushAll, events } from './store.js'
 import * as store from './store.js'
-import { initLibrary, scan, listBooks, getBook, summary, currentBookId, getLibraryDir, loadBook, checkFinished, setFinished, setTocOverride, setShelved } from './library.js'
+import { initLibrary, scan, listBooks, getBook, summary, currentBookId, getLibraryDir, loadBook, checkFinished, setFinished, setTocOverride, setShelved, readableFile } from './library.js'
 import * as shelf from './shelf.js'
 import { initEmbedding } from './embed.js'
 import { getSettings, initSettings, updateSettings } from './settings.js'
@@ -98,7 +98,7 @@ app.get('/api/books/:id/ocr', (req, res) => {
 
 app.get('/api/books/:id/file', (req, res) => {
   const book = bookOr404(req, res)
-  if (book) res.sendFile(book.file)
+  if (book) res.sendFile(readableFile(book))
 })
 
 app.post('/api/books/:id/progress', (req, res) => {
@@ -461,6 +461,6 @@ process.on('exit', flushAll)
 
 app.listen(config.port, '127.0.0.1', () => {
   console.log(`CC伴读已启动：http://127.0.0.1:${config.port}`)
-  console.log(`书库目录：${getLibraryDir()}（放入 PDF / EPUB 即可，30 秒自动扫描）`)
+  console.log(`书库目录：${getLibraryDir()}（放入 PDF / EPUB / TXT / MOBI 等即可，30 秒自动扫描）`)
   console.log(`MCP 接口：http://127.0.0.1:${config.port}/mcp`)
 })

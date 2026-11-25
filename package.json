@@ -28,6 +28,8 @@
     "@modelcontextprotocol/sdk": "^1.32.2",
     "express": "^4.22.3",
     "fflate": "^0.8.3",
+    "iconv-lite": "^0.7.3",
+    "linkedom": "^0.18.15",
     "marked": "^15.0.12",
     "node-html-parser": "^9.0.5",
     "pdfjs-dist": "^4.10.38",

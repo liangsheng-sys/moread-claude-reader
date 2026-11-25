@@ -1,7 +1,7 @@
 // 给 Claude Code 的 MCP 工具。命名与 MoRead 的 ReaderToolset 对齐。
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
-import { currentBookId, getBook, listBooks, loadBook, setTocOverride, summary } from './library.js'
+import { currentBookId, getBook, listBooks, loadBook, readableFile, setTocOverride, summary } from './library.js'
 import { grep } from './search.js'
 import { readEpubImage, normalizeChars } from './extract.js'
 import * as store from './store.js'
@@ -149,7 +149,7 @@ export function createMcpServer() {
     const selection = g.selection?.bookId === id ? g.selection : null
     const days = Object.keys(state.readingLog).sort()
     return text({
-      book_id: id, title: meta.title, author: meta.author, format: meta.format,
+      book_id: id, title: meta.title, author: meta.author, format: meta.sourceFormat ?? meta.format,
       file: getBook(id).file,
       total: `${meta.sectionCount}${meta.sectionUnit}`,
       current: p ? { section: p.section, where: sectionName(meta, p.section), label: p.label, chapter: p.tocLabel ?? tocItemFor(meta, p.section), percent: Math.round((p.fraction ?? 0) * 100), updated_at: p.updatedAt } : null,
@@ -299,7 +299,7 @@ export function createMcpServer() {
     const s = loadBook(r.id).sections[section]
     const p = s?.imagePaths?.[n - 1]
     if (!p) return fail(`第 ${section} 节没有第 ${n} 张图（共 ${s?.imagePaths?.length ?? 0} 张）。`)
-    const img = await readEpubImage(getBook(r.id).file, p)
+    const img = await readEpubImage(readableFile(getBook(r.id)), p)
     if (!img) return fail('图片读取失败。')
     if (img.mime === 'image/svg+xml') return text(Buffer.from(img.data, 'base64').toString('utf8').slice(0, 6000))
     return { content: [{ type: 'image', data: img.data, mimeType: img.mime }, { type: 'text', text: `${sectionName(r.meta, section)} 第 ${n}/${s.imagePaths.length} 张：${p}` }] }

@@ -3,6 +3,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { createHash } from 'node:crypto'
 import { extractBook } from './extract.js'
+import { convertToEpub, needsConvert, CONVERT_FORMATS } from './convert.js'
 import { chunkSections, BookIndex } from './search.js'
 import { embeddingEnabled, embedPassages } from './embed.js'
 import { bookDir, events, getState, load, save } from './store.js'
@@ -83,7 +84,7 @@ export function scan(retryVectors = false) {
     for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
       const full = path.join(dir, e.name)
       if (e.isDirectory()) walk(full)
-      else if (/\.(pdf|epub)$/i.test(e.name)) found.push(full)
+      else if (/\.(pdf|epub|txt|md|markdown|mobi|azw3|azw|fb2|fbz|cbz)$/i.test(e.name)) found.push(full)
     }
   }
   walk(libraryDir)
@@ -197,7 +198,7 @@ export function summary(book) {
     id: book.id,
     title: m?.title ?? path.basename(book.rel),
     author: m?.author ?? '',
-    format: m?.format ?? path.extname(book.rel).slice(1).toLowerCase(),
+    format: m?.sourceFormat ?? m?.format ?? (CONVERT_FORMATS[path.extname(book.rel).toLowerCase()] ?? path.extname(book.rel).slice(1).toLowerCase()),
     path: book.file,
     sectionCount: m?.sectionCount ?? null,
     sectionBase: m?.sectionBase ?? null,
@@ -217,6 +218,12 @@ export function summary(book) {
 }
 
 export const getBook = id => books.get(id) ?? null
+
+/** 阅读器和 get_image 实际要读的文件：PDF / EPUB 是原文件，其他格式是导入时转出来的 converted.epub。 */
+export const convertedPath = id => path.join(bookDir(id), 'converted.epub')
+export function readableFile(book) {
+  return needsConvert(book.file) ? convertedPath(book.id) : book.file
+}
 
 export function currentBookId() {
   const g = load(null, 'global', {})
@@ -256,7 +263,14 @@ async function processBook(book) {
   if (!meta) {
     setStatus(book, { stage: 'extracting' })
     const t0 = Date.now()
-    const data = await extractBook(book.file)
+    let source = book.file
+    if (needsConvert(book.file)) {
+      const { epub } = await convertToEpub(book.file)
+      fs.writeFileSync(convertedPath(book.id), epub)
+      source = convertedPath(book.id)
+    }
+    const data = await extractBook(source)
+    if (needsConvert(book.file)) data.sourceFormat = CONVERT_FORMATS[path.extname(book.file).toLowerCase()]
     // 重新解析时把之前本机识别的文字并回去
     const ocr = loadOcr(book.id)
     if (ocr) mergeOcr(data.sections, ocr)

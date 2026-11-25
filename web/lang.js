@@ -8,8 +8,8 @@ const CSS = `
 #dictcard .dc-ph { color: var(--ink-3); font-size: 12px; }
 #dictcard .dc-note { color: var(--ink-3); font-size: 12px; }
 #dictcard .dc-x { margin-left: auto; }
-#dictcard .dc-tabs { display: flex; gap: 4px; padding: 2px 12px 6px; flex-wrap: wrap; }
-#dictcard .dc-tabs .chip { max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#dictcard .dc-tabs { display: flex; gap: 4px; padding: 2px 12px 6px; overflow-x: auto; scrollbar-width: thin; }  /* 词典多时横向滚动，不占掉半张卡片 */
+#dictcard .dc-tabs .chip { flex: none; max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #dictcard .dc-body { flex: 1; min-height: 60px; overflow-y: auto; padding: 0 12px 8px; }
 #dictcard iframe { width: 100%; border: 1px solid var(--line); border-radius: 8px; background: #fff; display: block; }
 #dictcard .dc-ai { font-size: 13px; line-height: 1.7; }

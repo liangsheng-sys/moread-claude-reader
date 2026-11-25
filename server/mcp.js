@@ -13,6 +13,7 @@ import { renderPdfPage } from './render.js'
 import { formatInboxItem } from './inbox.js'
 import * as shelf from './shelf.js'
 import { READ_STATUS } from './library.js'
+import { startImport } from './web-import.js'
 
 const MAX_READ_CHARS = 8000
 
@@ -69,6 +70,19 @@ export function createMcpServer() {
       category: b.category || undefined, tags: b.tags.length ? b.tags : undefined,
       status: b.status.stage, vectors: !!b.status.vectors, scanned: b.scanned,
     })))
+  })
+
+  server.registerTool('import_web_pages', {
+    description: '把网页存进书库，变成可以阅读、检索、批注的 EPUB（存在书库的「网页」文件夹）。用户说「把这几篇文章存下来读」时用。一次最多 20 个网址；已经导入过的会跳过（force 可强制重新导入）。需要登录、靠 JavaScript 显示内容的页面会失败，结果里有原因。',
+    inputSchema: {
+      urls: z.array(z.string()).min(1).max(20).describe('网页地址（http / https）'),
+      force: z.boolean().optional().describe('已导入过的也重新导入'),
+    },
+  }, async ({ urls, force }) => {
+    const { total, promise } = startImport(urls, { force })
+    if (!total) return fail('没有找到有效的网址（只支持 http / https）')
+    const job = await promise
+    return text(job.items.map(({ url, status, title, file, reason }) => ({ url, status, title, file, reason })))
   })
 
   server.registerTool('set_book_tags', {

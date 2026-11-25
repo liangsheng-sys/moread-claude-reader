@@ -1,7 +1,8 @@
 // 主动陪读：观察阅读行为，在合适的时机给 Claude 派任务（经 channel 推送）。
 // 对应 MoRead 的 ProactiveAnnotationService（随读段评）与陪伴提醒，但触发在本地判断，
 // Claude 只在真正需要它的时候被叫醒。所有触发都受设置开关、每日上限和「Claude 是否在线」约束。
-import { listsWithBook } from './shelf.js'
+import { isFiction, listsWithBook } from './shelf.js'
+import { fictionChapterLines, fictionSessionLines, fictionStuckLine, fictionWelcomeLines, NO_SPOILER } from './fiction-tasks.js'
 import { getBook } from './library.js'
 import { getSettings } from './settings.js'
 import * as store from './store.js'
@@ -201,6 +202,12 @@ const once = (key, fn) => {
   if (fn() !== false) { p.done[key] = store.now(); commit(p) }
 }
 
+/** 这本书实际用的段评时机：小说默认不用「进入章节时」（要先读本章未读部分，容易剧透），设置里可以放开。 */
+export function timingOf(bookId) {
+  const all = getSettings()
+  return all.proactive.timing === 'entry' && (!isFiction(bookId) || all.fiction?.allowEntry) ? 'entry' : 'after'
+}
+
 const STYLE_GUIDE = 'style 按语义选：highlight＝金句 / 核心结论；underline＝知识点、术语、需要记住的事实；wavy＝与前文呼应、值得追问或容易误解的地方。不要整批用同一种。'
 const VOICE = '批注用你自己的口吻写，像朋友在书边随手写的话：可以点破、追问、类比、提醒易错点，一两句话；不要复述或概括原文。'
 const QUIET = '这是阅读器自动派来的陪读任务，用户在看书、不在看终端：做完后在终端只回一句话说明做了什么，不要长篇输出。'
@@ -217,12 +224,16 @@ function chapterTask(type, bookId, meta, ch, extra = '') {
   const lines = [type === 'chapter_complete'
     ? `[主动陪读·读完${what}] 用户刚读完《${meta.title}》「${ch.title}」（${range}${extra}）。`
     : `[主动陪读·进入新章] 用户刚开始读《${meta.title}》「${ch.title}」（${range}）。这一章已临时对你开放，可以先读完整章。`]
+  // 小说：批注聊人物和情节，读完一章整理人物 / 伏笔 / 剧情摘要，不整理术语、不写大纲（fiction-tasks.js）
+  if (isFiction(bookId)) lines.push(...fictionChapterLines({ type, bookId, meta, ch, n, want, what }))
+  else {
   if (n > 0) {
     lines.push(`请先 read_book_section 读这${what}（有图就看图），挑 ${Math.min(want.min, n)}–${n} 处真正值得的地方用 add_annotation 留批注${want.basis ? `（${want.basis}；值得写的多就往上限写，少就少写）` : ''}；不要凑数。${STYLE_GUIDE}${VOICE}`)
   }
   if (s.termsOnChapter) lines.push('如果这一章引入了新的重要术语 / 概念，用 save_term 记进术语表（先 list_terms 避免重复）。')
   if (s.outlineOnChapter && type === 'chapter_complete') lines.push('用 save_chapter_outline 写这一章的大纲（3~6 个要点，每点附一句逐字原文作为依据）。')
   if (type === 'chapter_complete') lines.push('最后可以用 say 说一句简短的话（可选，比如一个值得想想的问题）。')
+  }
   lines.push(QUIET)
   return { section: ch.start, content: lines.join('\n'), task: n > 0 ? { start: ch.start, end: ch.end, max: n, unit } : null }
 }
@@ -245,7 +256,7 @@ export function onProgress(bookId, prevSection, section) {
   const oldCh = unitAt(meta, prevSection)
   const newCh = unitAt(meta, section)
   if (oldCh && newCh && newCh.start > oldCh.start) maybeComplete(bookId, meta, oldCh)
-  if (s.chapterAnnotations && s.timing === 'entry' && newCh && newCh.start !== oldCh?.start && section > prevSection && !store.getState(bookId).finished) {
+  if (s.chapterAnnotations && timingOf(bookId) === 'entry' && newCh && newCh.start !== oldCh?.start && section > prevSection && !store.getState(bookId).finished) {
     once(`${bookId}:entry:${newCh.start}`, () => {
       const t = chapterTask('chapter_entry', bookId, meta, newCh)
       const ok = emit('chapter_entry', bookId, t)
@@ -302,13 +313,13 @@ function maybeComplete(bookId, meta, ch, { fromDwell = false } = {}) {
   if (furthest < ch.end) return
   const need = minActiveSeconds(bookId, meta, ch)
   if (active < need) {
-    if (!fromDwell && s.chapterAnnotations && s.timing === 'after' && !ledger().done[`${bookId}:complete:${ch.start}`] && !store.getState(bookId).finished)
+    if (!fromDwell && s.chapterAnnotations && timingOf(bookId) === 'after' && !ledger().done[`${bookId}:complete:${ch.start}`] && !store.getState(bookId).finished)
       noteMissed(bookId, ch, 'quick', { active, need })
     return
   }
   // 读完一章本身就是足迹，不管 Claude 在不在线都记下
   once(`${bookId}:chapterdone:${ch.start}`, () => store.logExchange({ role: 'system', kind: 'chapter_done', bookId, title: ch.title, section: ch.start }))
-  if (!s.chapterAnnotations || s.timing !== 'after') return
+  if (!s.chapterAnnotations || timingOf(bookId) !== 'after') return
   // 读完整本书之后的重翻不再派段评（重建目录后章节起点变了，也不会对旧章重复留言）
   const fin = store.getState(bookId).finished
   if (fin && Date.now() - Date.parse(fin.at) > 60000) return
@@ -347,8 +358,9 @@ export function onHeartbeat(bookId, seconds) {
       emit('welcome_back', bookId, {
         section,
         content: [`[主动陪读·回来了] 用户隔了约 ${hours >= 48 ? Math.round(hours / 24) + ' 天' : hours + ' 小时'}，回来继续读《${meta.title}》，现在在第 ${section} ${unit}。`,
+          ...(isFiction(bookId) ? [summary ? `上次的陪读摘要：${summary.content}` : null, ...fictionWelcomeLines(bookId, meta, section)].filter(Boolean) : [
           summary ? `上次的学习摘要：${summary.content}` : '可以用 recall_memory / list_notes 回忆一下上次读到哪、聊过什么。',
-          '用 say 简短打个招呼，一两句话帮用户接上上次的思路（比如上次停在哪个概念、留下的问题）。不要长。', QUIET].join('\n'),
+          '用 say 简短打个招呼，一两句话帮用户接上上次的思路（比如上次停在哪个概念、留下的问题）。不要长。']), QUIET].join('\n'),
       })
     }
   }
@@ -378,7 +390,7 @@ export function onHeartbeat(bookId, seconds) {
     once(`${bookId}:stuck:${section}`, () => emit('stuck', bookId, {
       section,
       content: [`[主动陪读·停留较久] 用户在《${meta.title}》第 ${section} ${unit}已经停留了约 ${Math.round(r.sectionActive / MIN)} 分钟（期间一直在操作）。可能卡住了，也可能在认真做练习。`,
-        '先 read_book_section 看这一页（有图就看图），然后用 say 轻轻问一句要不要帮忙，可以点出这页最可能卡人的地方。不要直接长篇讲解。', QUIET].join('\n'),
+        isFiction(bookId) ? fictionStuckLine : '先 read_book_section 看这一页（有图就看图），然后用 say 轻轻问一句要不要帮忙，可以点出这页最可能卡人的地方。不要直接长篇讲解。', QUIET].join('\n'),
     }))
   }
 
@@ -386,7 +398,7 @@ export function onHeartbeat(bookId, seconds) {
     r.session.breakDone = true
     emit('break', bookId, {
       section,
-      content: `[主动陪读·休息提醒] 用户已经连续读了约 ${Math.round(r.session.active / MIN)} 分钟。用 say 提醒休息一下，可以顺带一句这段读到的要点。${QUIET}`,
+      content: `[主动陪读·休息提醒] 用户已经连续读了约 ${Math.round(r.session.active / MIN)} 分钟。用 say 提醒休息一下，可以顺带${isFiction(bookId) ? `聊一句刚读到的情节。${NO_SPOILER}` : '一句这段读到的要点。'}${QUIET}`,
     })
   }
 }
@@ -430,15 +442,17 @@ function maybeSummarize(bookId, { force = false, justFinished = false } = {}) {
   const summary = store.load(bookId, 'summary', null)
   const finished = store.getState(bookId).finished
   const late = Date.now() - Date.parse(q.endedAt) > 30 * 60000
+  const fic = isFiction(bookId)
   const ok = emit('session_end', bookId, {
     section: q.to,
     ttl: SUMMARY_TTL_MS,
     content: [
       `[主动陪读·一段阅读结束] 用户${q.pieces > 1 ? `最近 ${q.pieces} 次` : '刚才'}一共读了约 ${Math.max(1, Math.round(q.active / MIN))} 分钟，《${meta.title}》第 ${q.from}–${q.to} ${unit}${late ? `（读完于 ${new Date(q.endedAt).toLocaleString('zh-CN')}，当时你不在线，现在补做）` : ''}${justFinished ? '。用户刚刚读完了整本书！' : `，已经离开。${finished ? '这本书用户之前已经读完了，这是重读。' : ''}`}`,
-      summary ? `上一版学习摘要（读到第 ${summary.upto ?? '?'} ${unit}时写的）：\n${summary.content}` : '这本书还没有学习摘要。',
+      summary ? `上一版${fic ? '陪读' : '学习'}摘要（读到第 ${summary.upto ?? '?'} ${unit}时写的）：\n${summary.content}` : `这本书还没有${fic ? '陪读' : '学习'}摘要。`,
+      ...(fic ? fictionSessionLines({ justFinished }) : [
       '请静默整理：用 save_book_summary 在上一版的基础上更新，不要只写这一段：保留仍然成立的旧内容（尤其是用户的兴趣、困惑和还没聊完的话头），把这段读到的、聊到的并进去，已经解决的疑问挪到「已掌握」。可以先 list_annotations（author: me）和伴读对话看看这段用户写了什么、问了什么。',
-      '如果这段时间里有值得长期记住的事（用户的困惑、兴趣、学习习惯、对某个概念的理解程度），用 save_memory 记一条。',
-      justFinished ? `这一版写成「读完时」的样子：全书学到了什么、还留着哪些疑问、接下来可以读什么。然后可以用 say 简短地祝贺一句，提一个回味全书的问题。${nextInLists(bookId)}终端里只回一句话。`
+      '如果这段时间里有值得长期记住的事（用户的困惑、兴趣、学习习惯、对某个概念的理解程度），用 save_memory 记一条。']),
+      justFinished ? `${fic ? '读完了，可以聊全书了。' : '这一版写成「读完时」的样子：全书学到了什么、还留着哪些疑问、接下来可以读什么。'}然后可以用 say 简短地祝贺一句，提一个回味全书的问题。${nextInLists(bookId)}终端里只回一句话。`
         : '不要用 say（用户已经离开），终端里也只回一句话。'].join('\n'),
   })
   if (ok) {
@@ -523,7 +537,7 @@ export function companionStatus(bookId) {
   const unitStarts = new Set(units.map(u => u.start))
   const keyed = [...new Set([...complete.keys(), ...chapterdone.keys()])]
   const matching = keyed.filter(k => unitStarts.has(k)).sort((a, b) => a - b)
-  const infer = s.chapterAnnotations && s.timing === 'after' && matching.length >= 2 && matching.length >= keyed.length * 0.6
+  const infer = s.chapterAnnotations && timingOf(bookId) === 'after' && matching.length >= 2 && matching.length >= keyed.length * 0.6
   const fin = state.finished ? Date.parse(state.finished.at) : null
   const lo = matching[0], hi = fin ? matching.at(-1) : furthest
   // 「读得快」还要看当时的划分是不是现在这样：认真阅读秒数按单元起点记，范围内大半单元都有记录才算对得上
@@ -550,7 +564,7 @@ export function companionStatus(bookId) {
     }
     return { ...base, state: count ? 'done' : 'read' }
   })
-  return { units: out, online: channelOnline(), enabled: s.chapterAnnotations && s.timing === 'after' }
+  return { units: out, online: channelOnline(), enabled: s.chapterAnnotations && timingOf(bookId) === 'after' }
 }
 
 /** 补发：现在派这一段的 chapter_complete。不管读得快不快，但仍受每日次数约束；Claude 不在线就记下，上线后自动补。 */

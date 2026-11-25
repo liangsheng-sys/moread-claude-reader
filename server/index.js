@@ -22,6 +22,7 @@ import { cancelOcr, initOcr, ocrLayer, startOcr } from './ocr.js'
 import { loadConfig, root } from './config.js'
 import { startImport, getJob, parseBookmarks, extractUrls } from './web-import.js'
 import { errorReport, initErrors, listErrors, makeRedactor, recordError } from './errors.js'
+import { fictionRouter } from './fiction-routes.js'
 
 const config = loadConfig()
 // 调试：MOREAD_DATA_DIR 指向一份数据副本、MOREAD_PORT 换个端口，不碰真实的阅读记录。
@@ -172,6 +173,9 @@ app.put('/api/books/:id/tags', (req, res) => {
   const book = bookOr404(req, res)
   if (book) res.json({ tags: shelf.setBookTags(book.id, Array.isArray(req.body.tags) ? req.body.tags : []) })
 })
+
+// 小说：书的类型、「我不怕剧透」、人物 / 伏笔 / 剧情摘要、导出角色卡（server/fiction-routes.js）
+app.use(fictionRouter)
 
 // 恢复书自带的目录（丢掉重建的目录）
 app.delete('/api/books/:id/toc', (req, res) => {
@@ -453,7 +457,9 @@ app.all('/api/context', (req, res) => {
       const where = `第${p.section}${unitOf(b)}/共${s.sectionCount}${unitOf(b)}`
       const minutesAgo = Math.round((Date.now() - Date.parse(p.updatedAt)) / 60000)
       const chapter = p.tocLabel ?? b.meta.toc.filter(t => t.section != null && t.section <= p.section).pop()?.title
-      lines.push(`[墨知伴读] 用户正在读《${s.title}》${where}（${Math.round((p.fraction ?? 0) * 100)}%）${chapter ? ` · ${chapter}` : ''} · ${minutesAgo <= 1 ? '刚刚还在读' : `${minutesAgo} 分钟前`} · book_id=${id}`)
+      // 小说要让终端里的 Claude 一眼看到：聊法不同、防剧透更严
+      const kind = s.kind === 'fiction' ? `小说${s.spoilerOk ? '（用户不怕剧透）' : '（别剧透：只聊读到的地方）'}` : ''
+      lines.push(`[墨知伴读] 用户正在读${kind}《${s.title}》${where}（${Math.round((p.fraction ?? 0) * 100)}%）${chapter ? ` · ${chapter}` : ''} · ${minutesAgo <= 1 ? '刚刚还在读' : `${minutesAgo} 分钟前`} · book_id=${id}`)
     }
     const sel = store.load(null, 'global', {}).selection
     if (sel?.bookId === id && Date.now() - Date.parse(sel.at) < 30 * 60000) lines.push(`[墨知伴读] 选中的文字（第${sel.section}${unitOf(b)}）：「${sel.text.slice(0, 300)}」`)

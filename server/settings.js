@@ -18,7 +18,12 @@ export const DEFAULTS = {
     minPerChapter: 1,
     maxPerChapter: 5,
     dailyMax: 10,             // 每日主动批注上限
-    chapterMinMinutes: 3,     // 一章至少认真读了这么久才算「读完」，快速翻过不触发
+    // 一段至少认真读了多久才算「读完」，快速翻过不触发。
+    // 'pages' 按篇幅：每 10 页至少 minMinutesPer10Pages 分钟（EPUB 每 6000 字算 10 页）
+    // 'fixed' 固定时长：不论长短都要 chapterMinMinutes 分钟（0.6.5 及以前的做法）
+    minReadBasis: 'pages',
+    minMinutesPer10Pages: 1,
+    chapterMinMinutes: 3,
     termsOnChapter: true,     // 读完一章时顺手整理新术语
     outlineOnChapter: false,  // 读完一章时自动写章节大纲
     // 其他主动行为
@@ -57,7 +62,7 @@ export function updateSettings(patch) {
   const p = next.proactive ?? {}
   // 与 MoRead ProactiveAnnotationLimits.normalized 同样的约束：下限不超过上限，数值落在合理范围
   const clamp = (v, lo, hi, d) => Number.isFinite(+v) ? Math.min(hi, Math.max(lo, Math.round(+v))) : d
-  for (const [k, lo, hi] of [['density', 1, 20], ['maxPerUnit', 1, 100], ['segmentPages', 3, 60], ['maxPerChapter', 1, 30], ['minPerChapter', 0, 30], ['dailyMax', 0, 500], ['chapterMinMinutes', 0, 120],
+  for (const [k, lo, hi] of [['density', 1, 20], ['maxPerUnit', 1, 100], ['segmentPages', 3, 60], ['maxPerChapter', 1, 30], ['minPerChapter', 0, 30], ['dailyMax', 0, 500], ['chapterMinMinutes', 0, 120], ['minMinutesPer10Pages', 0, 30],
     ['stuckMinutes', 2, 120], ['welcomeGapHours', 1, 168], ['sessionMinMinutes', 5, 240], ['breakMinutes', 10, 240], ['dailyEventMax', 0, 300]]) {
     if (k in p) p[k] = clamp(p[k], lo, hi, DEFAULTS.proactive[k])
   }
@@ -66,6 +71,7 @@ export function updateSettings(patch) {
     if ((p.minPerChapter ?? 0) > max) p.minPerChapter = max
   }
   if ('annotationMode' in p && !['chapter', 'pages'].includes(p.annotationMode)) p.annotationMode = DEFAULTS.proactive.annotationMode
+  if ('minReadBasis' in p && !['pages', 'fixed'].includes(p.minReadBasis)) p.minReadBasis = DEFAULTS.proactive.minReadBasis
   if ('highlightColors' in next) next.highlightColors = cleanColors(next.highlightColors)
   save(null, 'settings', next)
   return getSettings()

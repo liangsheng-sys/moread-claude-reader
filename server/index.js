@@ -6,7 +6,7 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 import { createMcpServer } from './mcp.js'
 import { initStore, flushAll, events } from './store.js'
 import * as store from './store.js'
-import { initLibrary, scan, listBooks, getBook, summary, currentBookId, getLibraryDir, loadBook, checkFinished, setFinished, setTocOverride, setShelved, readableFile } from './library.js'
+import { initLibrary, scan, listBooks, getBook, summary, currentBookId, getLibraryDir, loadBook, checkFinished, setFinished, setTocOverride, setShelved, readableFile, readiness } from './library.js'
 import * as shelf from './shelf.js'
 import { initEmbedding } from './embed.js'
 import { getSettings, initSettings, updateSettings } from './settings.js'
@@ -105,7 +105,10 @@ app.get('/api/books/:id/ocr', (req, res) => {
 
 app.get('/api/books/:id/file', (req, res) => {
   const book = bookOr404(req, res)
-  if (book) res.sendFile(readableFile(book))
+  if (!book) return
+  const r = readiness(book)
+  if (!r.ok) return res.status(r.status).json({ error: r.error })
+  res.sendFile(readableFile(book))
 })
 
 app.post('/api/books/:id/progress', (req, res) => {
@@ -524,7 +527,7 @@ app.use(express.static(path.join(root, 'web')))
 
 // 接口里没接住的错误：记下来，返回 500
 app.use((err, req, res, next) => {
-  if (err?.type === 'entity.parse.failed' || err?.status === 413) return res.status(err.status ?? 400).json({ error: err.message })
+  if (err?.type === 'entity.parse.failed' || err?.status === 413 || err?.status < 500) return res.status(err.status ?? 400).json({ error: err.message })
   recordError('http', err, { where: `${req.method} ${req.path}` })
   console.error(err)
   if (!res.headersSent) res.status(500).json({ error: err.message })

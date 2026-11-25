@@ -200,7 +200,7 @@ async function load() {
 const REASON = { quick: '读得快，跳过了', offline: '当时 Claude 不在线', quota: '当天次数用完了', unsent: '当时没派出去', unknown: '没派出去' }
 const SOURCE = { http: '接口', mcp: 'Claude 的工具', library: '解析书', embed: '建检索索引', ocr: '文字识别', proactive: '主动陪读', process: '服务', web: '页面' }
 const when = iso => { const d = new Date(iso); return `${d.getMonth() + 1}/${d.getDate()} ${hm(iso)}` }
-const range = (u, fmt) => fmt === 'epub' ? `「${esc(u.title)}」` : u.start === u.end ? `第 ${u.start} 页` : `第 ${u.start}–${u.end} 页`
+const range = (u, fmt) => fmt === 'pdf' ? (u.start === u.end ? `第 ${u.start} 页` : `第 ${u.start}–${u.end} 页`) : `「${esc(u.title)}」`
 async function loadIssues() {
   const d = await (await fetch('/api/issues')).json()
   const t = d.titles

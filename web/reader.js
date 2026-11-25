@@ -612,7 +612,9 @@ try {
     ? await (await import('./pdf-view.js')).createPdfViewer(common)
     : await (await import('./epub-view.js')).createEpubViewer(common)
 } catch (e) {
-  stage.innerHTML = `<div class="loading">打开失败：${esc(e.message)}</div>`
+  // 服务端给了原因（正在转换、转换失败等）就显示原因
+  const why = await fetch(common.url).then(r => r.ok ? (r.body?.cancel(), null) : r.json().then(j => j.error)).catch(() => null)
+  stage.innerHTML = `<div class="loading">${why ? esc(why) : `打开失败：${esc(e.message)}`}</div>`
   throw e
 }
 

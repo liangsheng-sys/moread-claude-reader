@@ -19,7 +19,7 @@ export function setChannelClient(delta) {
   channelClients = Math.max(0, channelClients + delta)
   store.events.emit('change', { type: 'status', channel: channelClients > 0 })
   // Claude 重新上线：补做离线期间攒下的学习摘要
-  if (!was && channelClients > 0) setTimeout(flushPendingSummaries, 3000)
+  if (!was && channelClients > 0) setTimeout(() => { flushPendingSummaries(); flushResends() }, 3000)
 }
 export const channelOnline = () => channelClients > 0
 
@@ -33,9 +33,10 @@ const CHAPTER_RE = /^\s*(第\s*[0-9０-９一二三四五六七八九十百零�
  *    （含其后的附录、后记）；章的结尾是下一个同层或更上层条目（如「第二部分」）。
  *    这样不管书把章挂在目录的第几层（有的 PDF 把全书都挂在「目录」书签下面）都能找对。
  * 2. 否则从最浅层往下找，直到最长的一「章」不超过全书的 35%。
- * 3. 没有可用的目录：PDF 每 10 页、EPUB 每节算一章。
+ * 3. 没有可用的目录：PDF 每「每段页数」（设置，默认 10）页、EPUB 每节算一章。
+ *    随读段评、大纲、阅读器的章节都用这同一个划分，改了每段页数也一起变。
  */
-export function chaptersOf(meta) {
+export function chaptersOf(meta, fallbackStep = getSettings().proactive.segmentPages) {
   const last = meta.sectionBase + meta.sectionCount - 1
   let entries = meta.toc.filter(t => t.section != null && t.section <= last).sort((a, b) => a.section - b.section)
   // 有的扫描版 PDF 每页一个书签，标题就是页码，不是真目录
@@ -64,7 +65,7 @@ export function chaptersOf(meta) {
       if (Math.max(...chapters.map(c => c.end - c.start + 1)) <= meta.sectionCount * 0.35) return chapters
     }
   }
-  const step = meta.format === 'pdf' ? 10 : 1
+  const step = meta.format === 'pdf' ? fallbackStep : 1
   const out = []
   for (let s = meta.sectionBase; s <= last; s += step) {
     out.push({ index: out.length, title: meta.format === 'pdf' ? `第${s}–${Math.min(s + step - 1, last)}页` : `第${s}节`, start: s, end: Math.min(s + step - 1, last) })
@@ -83,7 +84,9 @@ export const chapterAt = (meta, section) => chaptersOf(meta).filter(c => c.start
 export function unitsOf(meta) {
   const chapters = chaptersOf(meta)
   const s = getSettings().proactive
-  if (s.annotationMode !== 'pages' || chapters.fallback) return chapters
+  // 没有可用目录时一律按页数分段：chaptersOf 已经按「每段页数」切好了（0.7 起；以前固定每 10 页一段、条数按密度算）
+  if (chapters.fallback) return chapters
+  if (s.annotationMode !== 'pages') return chapters
   const n = meta.format === 'pdf' ? s.segmentPages : 1
   const out = []
   for (const c of chapters) {
@@ -102,7 +105,7 @@ const unitAt = (meta, section) => unitsOf(meta).filter(c => c.start <= section).
 /** 这一段该留几条：按章节模式按篇幅算（每 10 页 density 条；EPUB 每 6000 字算 10 页），按页数分段模式用固定条数。 */
 function annotationRange(bookId, meta, ch) {
   const s = getSettings().proactive
-  if (s.annotationMode === 'pages' && !chaptersOf(meta).fallback) return { min: s.minPerChapter, max: s.maxPerChapter, basis: '' }
+  if (s.annotationMode === 'pages' || chaptersOf(meta).fallback) return { min: s.minPerChapter, max: s.maxPerChapter, basis: '' }
   let tens
   if (meta.format === 'pdf') tens = (ch.end - ch.start + 1) / 10
   else {
@@ -276,6 +279,8 @@ function noteMissed(bookId, ch, reason, extra = {}) {
   const was = p.missed[key]?.reason
   p.missed[key] = { bookId, start: ch.start, end: ch.end, title: ch.title, reason, ...extra, at: store.now() }
   commit(p)
+  // 原因变了才通知（读得快的判断在心跳里会反复做）：阅读器弹一个轻提示，目录里那一段标出来
+  if (was !== reason) store.events.emit('change', { type: 'companion', bookId, missed: p.missed[key] })
   if (was !== reason) console.log(`[陪读] 未派段评（${{ quick: '读得快', offline: 'Claude 不在线', quota: '今日次数用完' }[reason] ?? reason}）《${getBook(bookId)?.meta?.title}》第${ch.start}–${ch.end}`)
 }
 function clearMissed(bookId, ch) {
@@ -283,16 +288,21 @@ function clearMissed(bookId, ch) {
   if (!p.missed?.[`${bookId}:${ch.start}`]) return
   delete p.missed[`${bookId}:${ch.start}`]
   commit(p)
+  store.events.emit('change', { type: 'companion', bookId })
 }
 
-function maybeComplete(bookId, meta, ch) {
+/**
+ * 这一段读完了吗、该不该派段评。
+ * fromDwell：在一段的最后一页停了 90 秒触发（人可能还在读这一页），这时时间不够只是还没读完，不记「读得快」。
+ */
+function maybeComplete(bookId, meta, ch, { fromDwell = false } = {}) {
   const s = getSettings().proactive
   const furthest = store.getState(bookId).furthest ?? -1
   const active = store.getState(bookId).chapterActive?.[ch.start] ?? 0
   if (furthest < ch.end) return
   const need = minActiveSeconds(bookId, meta, ch)
   if (active < need) {
-    if (s.chapterAnnotations && s.timing === 'after' && !ledger().done[`${bookId}:complete:${ch.start}`] && !store.getState(bookId).finished)
+    if (!fromDwell && s.chapterAnnotations && s.timing === 'after' && !ledger().done[`${bookId}:complete:${ch.start}`] && !store.getState(bookId).finished)
       noteMissed(bookId, ch, 'quick', { active, need })
     return
   }
@@ -303,6 +313,8 @@ function maybeComplete(bookId, meta, ch) {
   const fin = store.getState(bookId).finished
   if (fin && Date.now() - Date.parse(fin.at) > 60000) return
   once(`${bookId}:complete:${ch.start}`, () => {
+    // 改过分段方式（每段页数、按章节 / 按页数）后，新的段起点可能落在已经评过的页里：Claude 在这一段已有随读批注就不再派
+    if (store.listAnnotations(bookId).some(a => a.author === 'claude' && a.proactive && a.section >= ch.start && a.section <= ch.end)) { clearMissed(bookId, ch); return true }
     const offline = !channelOnline()
     const capped = ledger().events >= s.dailyEventMax
     const ok = emit('chapter_complete', bookId, chapterTask('chapter_complete', bookId, meta, ch, `，认真读了约 ${Math.max(1, Math.round(active / MIN))} 分钟`))
@@ -359,7 +371,7 @@ export function onHeartbeat(bookId, seconds) {
   // 读到一章最后一页并停留了 90 秒：不必等翻到下一章
   if (ch && section === ch.end) {
     r.endDwell += seconds
-    if (r.endDwell >= 90) maybeComplete(bookId, meta, ch)
+    if (r.endDwell >= 90) maybeComplete(bookId, meta, ch, { fromDwell: true })
   }
 
   if (s.stuck && r.sectionActive >= s.stuckMinutes * MIN) {
@@ -475,3 +487,156 @@ setInterval(() => {
   for (const [bookId, r] of rt) if (r.session && now - r.lastBeat > IDLE_MS) endSession(bookId, r)
 }, 60000).unref()
 setInterval(() => { if (channelOnline()) flushPendingSummaries() }, 30 * 60000).unref()
+
+// ---------- 陪读记录：每一段的状态、补发、跨书汇总 ----------
+
+const doneStarts = (p, bookId, kind) => {
+  const out = new Map()
+  const prefix = `${bookId}:${kind}:`
+  for (const [k, at] of Object.entries(p.done)) if (k.startsWith(prefix)) out.set(Number(k.slice(prefix.length)), at)
+  return out
+}
+
+/**
+ * 这本书每个单元（按当前的章节 / 分段划分）的陪读状态：
+ * done 已评（count 条）· unread 还没读完 · read 读过、没什么可说的 · missed 没派出去（reason）· queued 等 Claude 上线补发。
+ * 除了 0.6.6 起实时记下的 ledger.missed，还从旧记录推断（inferred）：
+ * - 有 chapterdone 无 complete：读完了但段评没送到（读完整本书之后的重翻不算）；
+ * - 读过了但没有 chapterdone、认真读的时间很少：读得快被跳过。
+ * 划分会随设置和重建目录变化，推断只在拿得准时做：旧记录的起点大半对不上当前划分就整本不推断；
+ * 只看第一段有记录的单元之后（跳过版权页、前言）；读完的书只看到最后一段有记录的单元为止；
+ * Claude 已经在这一段留过随读批注的不算（多半是换划分前按整章评过）。
+ */
+export function companionStatus(bookId) {
+  const book = getBook(bookId)
+  const meta = book?.meta
+  if (!meta) return null
+  const s = getSettings().proactive
+  const p = ledger()
+  const state = store.getState(bookId)
+  const furthest = state.furthest ?? -1
+  const units = unitsOf(meta)
+  const anns = store.listAnnotations(bookId).filter(a => a.author === 'claude' && a.proactive)
+  const complete = doneStarts(p, bookId, 'complete')
+  const entry = doneStarts(p, bookId, 'entry')
+  const chapterdone = doneStarts(p, bookId, 'chapterdone')
+  const unitStarts = new Set(units.map(u => u.start))
+  const keyed = [...new Set([...complete.keys(), ...chapterdone.keys()])]
+  const matching = keyed.filter(k => unitStarts.has(k)).sort((a, b) => a - b)
+  const infer = s.chapterAnnotations && s.timing === 'after' && matching.length >= 2 && matching.length >= keyed.length * 0.6
+  const fin = state.finished ? Date.parse(state.finished.at) : null
+  const lo = matching[0], hi = fin ? matching.at(-1) : furthest
+  // 「读得快」还要看当时的划分是不是现在这样：认真阅读秒数按单元起点记，范围内大半单元都有记录才算对得上
+  const span = units.filter(u => u.start >= lo && u.end <= hi)
+  const ca = state.chapterActive ?? {}
+  const sameSplit = span.length > 0 && span.filter(u => ca[u.start] != null).length >= span.length * 0.8
+  const out = units.map(u => {
+    const key = `${bookId}:${u.start}`
+    const count = anns.filter(a => a.section >= u.start && a.section <= u.end).length
+    const base = { start: u.start, end: u.end, title: u.title, count }
+    if (complete.has(u.start) || entry.has(u.start)) return { ...base, state: 'done' }
+    if (p.resend?.[key]) return { ...base, state: 'queued' }
+    if (furthest < u.end) return { ...base, state: count ? 'done' : 'unread' }
+    if (p.dismissed?.[key]) return { ...base, state: 'read' }
+    const m = p.missed?.[key]
+    if (m) return { ...base, state: 'missed', reason: m.reason, at: m.at, active: m.active, need: m.need }
+    if (infer) {
+      const cd = chapterdone.get(u.start)
+      if (cd && !count && !(fin && Date.parse(cd) > fin + 60000)) return { ...base, state: 'missed', reason: 'unsent', at: cd, inferred: true }
+      const active = state.chapterActive?.[u.start] ?? 0
+      // 门槛取「按篇幅」和「固定时长」里较大的一个：0.6.5 以前是固定 3 分钟
+      const need = Math.max(minActiveSeconds(bookId, meta, u), s.chapterMinMinutes * MIN)
+      if (!cd && !count && sameSplit && u.start > lo && u.end <= hi && active < need) return { ...base, state: 'missed', reason: 'quick', active, need, inferred: true }
+    }
+    return { ...base, state: count ? 'done' : 'read' }
+  })
+  return { units: out, online: channelOnline(), enabled: s.chapterAnnotations && s.timing === 'after' }
+}
+
+/** 补发：现在派这一段的 chapter_complete。不管读得快不快，但仍受每日次数约束；Claude 不在线就记下，上线后自动补。 */
+export function resendUnit(bookId, start) {
+  const meta = getBook(bookId)?.meta
+  if (!meta) return { ok: false, error: '书不存在' }
+  const ch = unitsOf(meta).find(u => u.start === start)
+  if (!ch) return { ok: false, error: '这一段已经不在目录里了（目录或分段方式变过）' }
+  const furthest = store.getState(bookId).furthest ?? -1
+  if (furthest < ch.end) return { ok: false, error: '这一段还没读完' }
+  const s = getSettings().proactive
+  const p = ledger()
+  const key = `${bookId}:${start}`
+  if (!channelOnline()) {
+    ;(p.resend ??= {})[key] = { bookId, start, at: store.now() }
+    commit(p)
+    store.events.emit('change', { type: 'companion', bookId })
+    return { ok: false, queued: true, reason: 'offline' }
+  }
+  if (p.events >= s.dailyEventMax || p.annotations >= s.dailyMax) {
+    if (p.resend) delete p.resend[key]
+    noteMissed(bookId, ch, 'quota')
+    return { ok: false, reason: 'quota' }
+  }
+  const t = chapterTask('chapter_complete', bookId, meta, ch, '，这一段之前没派出去，用户刚点了补发')
+  if (!emit('chapter_complete', bookId, t)) return { ok: false, reason: channelOnline() ? 'quota' : 'offline' }
+  const p2 = ledger()
+  p2.done[`${bookId}:complete:${start}`] = store.now()
+  if (p2.resend) delete p2.resend[key]
+  if (p2.dismissed) delete p2.dismissed[key]
+  if (p2.missed) delete p2.missed[key]
+  commit(p2)
+  store.events.emit('change', { type: 'companion', bookId })
+  return { ok: true }
+}
+
+/** 不用补了：从问题列表里拿掉（也取消排队的补发）。 */
+export function dismissUnit(bookId, start) {
+  const p = ledger()
+  const key = `${bookId}:${start}`
+  ;(p.dismissed ??= {})[key] = store.now()
+  if (p.resend) delete p.resend[key]
+  if (p.missed) delete p.missed[key]
+  commit(p)
+  store.events.emit('change', { type: 'companion', bookId })
+  return { ok: true }
+}
+
+function flushResends() {
+  for (const r of Object.values(ledger().resend ?? {})) {
+    if (!channelOnline()) return
+    const res = resendUnit(r.bookId, r.start)
+    // 补不了（目录变了）就不再排队
+    if (!res.ok && !res.queued) {
+      const p = ledger()
+      delete p.resend?.[`${r.bookId}:${r.start}`]
+      commit(p)
+    }
+  }
+}
+
+/** 足迹页：所有书里没派出去的段评、排队补发的、攒着的学习摘要。 */
+export function companionIssues(bookIds) {
+  const p = ledger()
+  const s = getSettings().proactive
+  const missed = [], queued = []
+  for (const id of bookIds) {
+    // 只看有过陪读记录的书，免得为了推断把每本书都过一遍
+    const has = k => k.startsWith(`${id}:`)
+    if (!Object.keys(p.done).some(has) && !Object.keys(p.missed ?? {}).some(has) && !Object.keys(p.resend ?? {}).some(has)) continue
+    const st = companionStatus(id)
+    if (!st) continue
+    for (const u of st.units) {
+      if (u.state === 'missed') missed.push({ bookId: id, ...u })
+      else if (u.state === 'queued') queued.push({ bookId: id, ...u })
+    }
+  }
+  const summaries = Object.entries(p.pendingSummary ?? {}).filter(([id]) => getBook(id)?.meta).map(([bookId, q]) => {
+    const old = Date.now() - Date.parse(q.since) > 48 * 3600000
+    const due = q.active >= s.sessionMinMinutes * MIN || (old && q.active >= 5 * MIN)
+    return {
+      bookId, from: q.from, to: q.to, minutes: Math.round(q.active / MIN), pieces: q.pieces, endedAt: q.endedAt, needMinutes: s.sessionMinMinutes,
+      // 该整理了却还没派出去：Claude 不在线 / 今天次数用完；否则是在攒时长，够了才整理
+      waiting: !due ? 'gathering' : !channelOnline() ? 'offline' : p.events >= s.dailyEventMax ? 'quota' : 'soon',
+    }
+  })
+  missed.sort((a, b) => String(b.at ?? '').localeCompare(String(a.at ?? '')))
+  return { missed, queued, summaries, online: channelOnline() }
+}

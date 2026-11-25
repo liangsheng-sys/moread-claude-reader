@@ -10,6 +10,7 @@ import readline from 'node:readline'
 import { spawn } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { applyOcrText, getBook } from './library.js'
+import { recordError } from './errors.js'
 import { joinLines, tidy } from './extract.js'
 import { bookDir, events, getState } from './store.js'
 
@@ -107,6 +108,7 @@ async function runQueue() {
     try { await runBook(id) }
     catch (e) {
       console.error(`[识别] 失败 ${id}:`, e.message)
+      recordError('ocr', e, { bookId: id })
       const data = loadOcr(id)
       if (data) { data.error = e.message; data.wanted = false; saveOcr(id, data) }
     }

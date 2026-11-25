@@ -1,6 +1,6 @@
 # CC伴读 · 和 Claude 一起读书
 
-> 本地桌面 PDF / EPUB 阅读器 + Claude Code 伴读。不只是"选中一段问 AI"——Claude 知道你读到哪、看得到书里的图，会在书页边上留批注、读完一章写笔记、你卡住时问一句，像一个陪你读完整本书的朋友。
+> 本地桌面阅读器（PDF、EPUB、TXT、MOBI 等）+ Claude Code 伴读。不只是"选中一段问 AI"——Claude 知道你读到哪、看得到书里的图，会在书页边上留批注、读完一章写笔记、你卡住时问一句，像一个陪你读完整本书的朋友。
 
 ![阅读页：书页上有 Claude 留的波浪线和高亮批注，右侧是伴读对话](docs/images/reader-chat.png)
 
@@ -59,7 +59,7 @@ npm install
 
 ## 使用
 
-1. 把 PDF / EPUB 放进仓库里的 `书库` 文件夹（可以有子文件夹，子文件夹就是分类）。里面自带一本示例书《Git 图解入门》（PDF 和 EPUB 各一份，内容是生成的示例文字），可以先拿它试试。想把书库放在别处，见[配置](#配置)。
+1. 把书（PDF、EPUB、TXT、Markdown、MOBI、AZW3、FB2、CBZ）放进仓库里的 `书库` 文件夹（可以有子文件夹，子文件夹就是分类）。里面自带一本示例书《Git 图解入门》（PDF 和 EPUB 各一份，内容是生成的示例文字），可以先拿它试试。想把书库放在别处，见[配置](#配置)。
 2. 双击 **`启动阅读器.bat`**，浏览器会打开书库。第一次会在后台解析书、建索引。
 3. 打开 Claude：
    - **伴读模式（推荐）**：双击 **`和Claude一起读.bat`**。它会以 `/companion` 启动 Claude Code，Claude 挂上监听后，阅读器里的提问和主动陪读任务都会实时到达，回答显示在阅读器侧栏。
@@ -74,8 +74,9 @@ npm install
 ### 阅读器
 
 - **划线与批注**：四色划线（可加自选颜色）/ 波浪线；点划线查看批注和讨论，回复会发给 Claude
-- **侧栏**：目录（标出已读，另有大纲 / 术语 / 书签）、批注（我的 / Claude 的）、笔记、伴读对话、查找（精确 + 按意思）
-- **PDF**：连续滚动、缩放；**EPUB**：翻页 / 滚动切换、字号调节
+- **侧栏**：目录（标出已读和 Claude 评过的段落，另有大纲 / 术语 / 书签）、批注（我的 / Claude 的）、笔记、伴读对话、查找（精确 + 按意思，找不到可以让 Claude 帮你找）
+- **格式**：PDF、EPUB，以及 TXT、Markdown、MOBI / AZW3、FB2、CBZ（漫画）。后几种放进书库时自动转成 EPUB，阅读、检索、批注、伴读都一样；TXT 自动识别编码、按「第X章」等标题分章
+- **显示**：PDF 单页 / 双页、适合宽度 / 整页 / 实际大小；EPUB 翻页 / 滚动、单栏 / 双栏、字号调节（顶栏「Aa」）
 - **阅读时长**：只在窗口有焦点、3 分钟内有操作时计时
 - **读完判定**：读到正文结尾（不用翻完参考文献、索引）自动标记读完，也可以手动标记
 - **目录坏了**（比如扫描版 PDF 每页一个页码书签）：一键请 Claude 根据书里印的目录页重建，原目录保留
@@ -87,10 +88,11 @@ npm install
 
 ### 书库与其他页面
 
-- **书库**：按阅读状态（在读 / 未读 / 读完 / 搁置）、分类、标签筛选
+- **书库**：按阅读状态（在读 / 未读 / 读完 / 搁置）、分类、标签、书单筛选，多种排序；选中书单时按书单顺序排，最上面是「下一本」
+- **导入网页**：粘贴网址（一次可以好几个），或打开浏览器导出的收藏夹文件挑选；每个网页存成书库里的一本书
 - **书单**：有顺序的读书计划，可以列还没下载的书；可以请 Claude 推荐、排序
 - **回顾**：跨书浏览所有划线和笔记，勾选几条发给 Claude 串讲或出题
-- **足迹**：认识 Claude 第几天、交流轮数、一起读的书、常聊时段，以及时长、连续天数、热力图等阅读统计
+- **足迹**：认识 Claude 第几天、交流轮数、一起读的书、常聊时段，以及时长、连续天数、热力图等阅读统计；有没派出去的段评或程序报错时，顶部会列出来，可以补发、复制报错信息去提 issue
 - **设置**：主动陪读的开关与额度、防剧透、主题、查看和删除 Claude 的长期记忆
 
 ### 主动陪读
@@ -107,7 +109,7 @@ npm install
 | 记录学习进度 | 开，读满 15 分钟 | 一段阅读结束后静默更新学习摘要与长期记忆 |
 | 休息提醒 | 关 | |
 
-「读完一章」= 翻到下一章，且这一章至少认真读了 3 分钟。所有主动行为每天合计最多 20 次。这些都占用你的 Claude 订阅用量；觉得打扰或用量紧张，在设置页关掉即可。
+「读完一章」= 翻到下一章，且这一章认真读的时间够了（默认每 10 页 1 分钟）。没派出去的段评会在目录里标出来，可以补发。所有主动行为每天合计最多 20 次。这些都占用你的 Claude 订阅用量；觉得打扰或用量紧张，在设置页关掉即可。
 
 ### Claude 的工具（`moread` MCP）
 
@@ -160,7 +162,8 @@ Claude 怎么用这些工具（什么时候看图、批注写什么、语气）�
 - **目前只支持 Windows**：启动脚本是 `.bat`，打开浏览器用的是 Windows 命令。macOS / Linux 理论上可以手动运行 `node scripts/launch.mjs` 和 `claude "/companion"`，但没有测试过，欢迎 PR。
 - 伴读模式下 Claude 每 30 分钟重启一次监听（Monitor 的时长上限），会占用极少量用量。
 - 扫描版 PDF 识别之前不能检索、划线，但 Claude 仍可以用 `view_page` 看页面图片。
-- 只支持无 DRM 的 PDF / EPUB。
+- 只支持无 DRM 的书。
+- 网页导入不执行网页里的脚本，要登录或靠脚本加载正文的网页抓不到；不导入本机和局域网地址。
 - `server/channel.js` 是基于 Claude Code channels（研究预览）的旧方案，目前不使用。
 
 ## 致谢与参考
@@ -179,6 +182,7 @@ Claude 怎么用这些工具（什么时候看图、批注写什么、语气）�
 | [multilingual-e5-small](https://huggingface.co/intfloat/multilingual-e5-small)（[Xenova 转换版](https://huggingface.co/Xenova/multilingual-e5-small)） | 语义检索 | MIT |
 | [RapidOCR](https://github.com/RapidAI/RapidOCR) · [ONNX Runtime](https://github.com/microsoft/onnxruntime) · [pypdfium2](https://github.com/pypdfium2-team/pypdfium2) | 扫描版 PDF 本机文字识别（可选） | Apache-2.0 / MIT / Apache-2.0 或 BSD-3 |
 | [MCP TypeScript SDK](https://github.com/modelcontextprotocol/typescript-sdk) | `moread` MCP 服务器 | MIT |
+| [Readability](https://github.com/mozilla/readability) · [linkedom](https://github.com/WebReflection/linkedom) · [iconv-lite](https://github.com/ashtuchkin/iconv-lite) | 网页导入：提取网页正文、解析 HTML、解码 GBK 等编码 | Apache-2.0 / ISC / MIT |
 | [Express](https://expressjs.com/) · [marked](https://github.com/markedjs/marked) · [fflate](https://github.com/101arrowz/fflate) · [node-html-parser](https://github.com/taoqf/node-html-parser) · [Zod](https://github.com/colinhacks/zod) | 本地服务、Markdown、解压、HTML 解析、参数校验 | MIT |
 
 各 npm 依赖的完整许可见 `node_modules/<包名>/LICENSE`。

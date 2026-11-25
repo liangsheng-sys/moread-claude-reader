@@ -33,7 +33,9 @@ export async function createEpubViewer({ stage, url, initial, onRelocate, onSele
   const r = view.renderer
   r.setAttribute('flow', flow)
   r.setAttribute('max-inline-size', '760px')
-  r.setAttribute('max-column-count', '2')
+  let cols = '2'  // 'auto'：窗口够宽时双栏；'1' 始终单栏
+  try { cols = localStorage.getItem('moread.epubCols') === '1' ? '1' : '2' } catch {}
+  r.setAttribute('max-column-count', cols)
   r.setAttribute('gap', '6%')
   r.setStyles?.(bookCSS({ fontSize }))
   addEventListener('moread-theme', () => r.setStyles?.(bookCSS({ fontSize })))
@@ -110,6 +112,21 @@ export async function createEpubViewer({ stage, url, initial, onRelocate, onSele
   await view.init({ lastLocation: initial?.cfi ?? null, showTextStart: !initial })
 
   return {
+    displayGroups: () => [
+      { key: 'flow', value: flow, options: [['paginated', '翻页'], ['scrolled', '滚动']] },
+      { key: 'cols', value: cols, options: [['1', '单栏'], ['2', '双栏（窗口够宽时）']], hidden: flow === 'scrolled' },
+    ],
+    setDisplay: (key, value) => {
+      if (key === 'flow') {
+        flow = value
+        try { localStorage.setItem('moread.epubFlow', flow) } catch {}
+        r.setAttribute('flow', flow)
+      } else if (key === 'cols') {
+        cols = value
+        try { localStorage.setItem('moread.epubCols', cols) } catch {}
+        r.setAttribute('max-column-count', cols)
+      }
+    },
     goTo: target => view.goTo(target),
     refreshAnnotations: () => { for (const c of r.getContents()) drawSection(c.index) },
     zoom: delta => {

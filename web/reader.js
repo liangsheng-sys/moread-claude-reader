@@ -22,6 +22,24 @@ const toast = text => {
   setTimeout(() => el.remove(), 3200)
 }
 
+// 带一个按钮的轻提示（陪读没派出去时用）：停留久一点，连续几条合成一条
+let actionToast = null
+function toastAction(text, label, fn) {
+  actionToast?.el.remove()
+  clearTimeout(actionToast?.timer)
+  const el = document.createElement('div')
+  el.className = 'toast'
+  el.textContent = text
+  if (label) {
+    const b = document.createElement('button')
+    b.textContent = label
+    b.onclick = () => { el.remove(); fn() }
+    el.append(b)
+  }
+  document.body.append(el)
+  actionToast = { el, timer: setTimeout(() => { el.remove(); actionToast = null }, 8000) }
+}
+
 const params = new URLSearchParams(location.search)
 const id = params.get('id')
 const base = `/api/books/${id}`
@@ -41,6 +59,7 @@ const S = {
   status: await api('/api/status'),
   colors: (await api('/api/settings')).settings.highlightColors ?? [],
   ocrLayer: book.ocr && book.ocr.stage !== 'none' ? await api(`${base}/ocr`) : {},
+  companion: await api(`${base}/companion`).catch(() => null),
   pos: book.progress,
   furthest: book.furthest,
   tab: 'toc',
@@ -198,8 +217,16 @@ function renderToc() {
     if (!book.toc.length) body += book.tocUsable ? '<div class="empty">这本书没有目录</div>' : ''
     else {
       const current = book.toc.filter(t => t.section != null && cur != null && t.section <= cur).pop()
-      body += book.toc.map(t => `<div class="toc-item${t === current ? ' current' : ''}${t.section != null && readTo(t.section) ? ' read' : ''}" data-section="${t.section ?? ''}" style="padding-left:${8 + t.depth * 14}px">${esc(t.title)}${isPdf && t.section ? `<span class="num">${t.section}</span>` : ''}</div>`).join('')
+      const { rows, loose } = companionByRow()
+      body += loose.map(missRow).join('')
+      body += book.toc.map((t, i) => {
+        const units = rows.get(i) ?? []
+        const n = units.reduce((n, u) => n + (u.state === 'done' ? u.count : 0), 0)
+        return `<div class="toc-item${t === current ? ' current' : ''}${t.section != null && readTo(t.section) ? ' read' : ''}" data-section="${t.section ?? ''}" style="padding-left:${8 + t.depth * 14}px">${esc(t.title)}${n ? `<i class="cm" title="Claude 随读留了 ${n} 条批注"></i>` : ''}${isPdf && t.section ? `<span class="num">${t.section}</span>` : ''}</div>` +
+          units.filter(u => u.state === 'missed' || u.state === 'queued').map(u => missRow(u, t.depth)).join('')
+      }).join('')
     }
+    if (!book.toc.length) body += companionByRow().loose.map(missRow).join('')
   } else if (S.tocView === 'outline') {
     const chapters = book.chapters.filter(c => readTo(c.start))
     body = chapters.length ? chapters.map(c => {
@@ -225,6 +252,62 @@ function renderToc() {
   if (S.tocView === 'toc') panel.querySelector('.current')?.scrollIntoView({ block: 'center' })
   const input = $('#termSearch')
   if (input) input.oninput = () => { S.termQuery = input.value; const pos = input.selectionStart; renderPanel(); const n = $('#termSearch'); n.focus(); n.setSelectionRange(pos, pos) }
+}
+
+// ---------- 陪读记录：每一段的随读段评状态 ----------
+
+const REASON = { quick: '读得快，跳过了', offline: '当时 Claude 不在线', quota: '当天次数用完了', unsent: '当时没派出去', unknown: '没派出去' }
+const unitLabel = u => isPdf ? (u.start === u.end ? `第 ${u.start} 页` : `第 ${u.start}–${u.end} 页`) : `「${u.title}」`
+// 精确到秒：四舍五入成分钟会出现「读了约 3 分钟，不到 3 分钟」
+const dur = s => { s = Math.round(s); const m = Math.floor(s / 60), r = s % 60; return m ? `${m} 分${r ? ` ${r} 秒` : '钟'}` : `${r} 秒` }
+
+/** 把每个单元挂到目录里它所在的那一条下面；目录前面的（或没有目录时）单独放。 */
+function companionByRow() {
+  const rows = new Map(), loose = []
+  for (const u of S.companion?.units ?? []) {
+    let best = -1
+    book.toc.forEach((t, i) => { if (t.section != null && t.section <= u.start && (best < 0 || t.section >= book.toc[best].section)) best = i })
+    if (best < 0) { if (u.state === 'missed' || u.state === 'queued') loose.push(u); continue }
+    if (!rows.has(best)) rows.set(best, [])
+    rows.get(best).push(u)
+  }
+  return { rows, loose }
+}
+
+function missRow(u, depth = 0) {
+  const pad = `style="margin-left:${8 + depth * 14}px"`
+  if (u.state === 'queued') return `<div class="toc-miss queued" ${pad}><span>${esc(unitLabel(u))} · 等 Claude 上线后补发</span><button class="x" data-dismiss="${u.start}" title="不用补了">×</button></div>`
+  const why = [
+    u.reason === 'quick' && u.active != null ? `认真读了 ${dur(u.active)}，${u.inferred ? '按当时的规则' : ''}要 ${dur(u.need)} 才算读完` : '',
+    u.at ? (u.inferred ? `读完于 ${fmtTime(u.at)}` : `${fmtTime(u.at)}`) : '',
+    u.inferred ? '从以前的记录推断' : '',
+  ].filter(Boolean).join(' · ')
+  return `<div class="toc-miss" ${pad} title="${esc(why)}"><span data-section="${u.start}" style="cursor:pointer">${esc(unitLabel(u))} · ${REASON[u.reason] ?? REASON.unknown}</span><button data-resend="${u.start}">补发</button><button class="x" data-dismiss="${u.start}" title="不用补了">×</button></div>`
+}
+
+let resendAt = 0
+async function resend(start) {
+  resendAt = Date.now()
+  const r = await api(`${base}/companion/resend`, { method: 'POST', body: { start } }).catch(() => ({ ok: false, error: '没发出去，稍后再试' }))
+  toast(r.ok ? '已请 Claude 补写这一段' : r.queued ? 'Claude 现在不在线，上线后会自动补上' : r.reason === 'quota' ? '今天的段评次数用完了，明天再补' : r.error ?? '没发出去，稍后再试')
+}
+
+async function refreshCompanion() {
+  S.companion = await api(`${base}/companion`).catch(() => S.companion)
+  if (S.tab === 'toc' && S.tocView === 'toc') renderPanel()
+}
+
+// 读的时候某段没派出去：轻提示一下，连着几段就合成一条
+let missedRecent = []
+function onMissed(m) {
+  if (Date.now() - resendAt < 3000) return   // 刚点了补发：结果由补发自己提示
+  if (Date.now() - (missedRecent.at(-1)?.t ?? 0) > 10000) missedRecent = []
+  missedRecent.push({ ...m, t: Date.now() })
+  if (missedRecent.length > 1) {
+    return toastAction(`有 ${missedRecent.length} 段没派段评`, '查看', () => { $('#side').hidden = false; S.tocView = 'toc'; setTab('toc') })
+  }
+  const what = m.reason === 'quick' ? `${unitLabel(m)}读得快，没请 Claude 写段评` : `${unitLabel(m)}没派段评：${{ offline: 'Claude 不在线', quota: '今天的次数用完了' }[m.reason] ?? '没发出去'}`
+  toastAction(what, '补发', () => resend(m.start))
 }
 
 function renderAnnotations() {
@@ -257,7 +340,8 @@ function renderSearch() {
     (loading ? '<div class="empty">查找中…</div>' : !result ? '<div class="empty">精确查找字词，同时按意思找相关段落。</div>' :
       `<div class="hint" style="margin-bottom:6px">精确匹配 ${result.total} 处${result.total > result.exact.length ? `（显示前 ${result.exact.length} 处）` : ''}</div>` +
       result.exact.map(h => `<div class="hit" data-locate="${h.section}" data-quote="${esc(h.match)}"><span class="num">${esc(where(h.section))}${readTo(h.section) ? '' : ' · 未读'}</span>…${mark(h.context, h.match)}…</div>`).join('') +
-      (result.related.length ? `<div class="hint" style="margin:14px 0 6px">意思相关</div>` + result.related.map(r => `<div class="hit" data-locate="${r.section}" data-quote="${esc(r.text.slice(0, 20))}"><span class="num">${esc(where(r.section))}${readTo(r.section) ? '' : ' · 未读'}</span>${esc(r.text)}…</div>`).join('') : ''))
+      (result.related.length ? `<div class="hint" style="margin:14px 0 6px">意思相关</div>` + result.related.map(r => `<div class="hit" data-locate="${r.section}" data-quote="${esc(r.text.slice(0, 20))}"><span class="num">${esc(where(r.section))}${readTo(r.section) ? '' : ' · 未读'}</span>${esc(r.text)}…</div>`).join('') : '') +
+      `<button class="btn" id="askFind" style="margin-top:14px">没找到？让 Claude 找</button>`)
   $('#searchForm').onsubmit = async e => {
     e.preventDefault()
     const q = $('#searchInput').value.trim()
@@ -268,6 +352,9 @@ function renderSearch() {
     S.search.loading = false
     renderPanel()
   }
+  // 记不清原话时：交给 Claude 按意思找（search_book / grep_book），找到后在伴读面板回复
+  const ask = $('#askFind')
+  if (ask) ask.onclick = () => request(`帮我在这本书里找：「${S.search.q}」。我记不清原话，可能是意思相近的说法。请用 search_book / grep_book 多换几种说法找，找到后用 say 告诉我在第几页 / 哪一节、附上原文；找不到就说没找到。`)
 }
 
 async function request(text) {
@@ -283,6 +370,10 @@ panel.addEventListener('click', async e => {
   if (tv) { S.tocView = tv.dataset.tocview; try { localStorage.setItem('moread.tocView', S.tocView) } catch {} return renderPanel() }
   if (t.id === 'newNote') return noteForm()
   if (t.closest('[data-restoretoc]')) return api(`${base}/toc`, { method: 'DELETE' })
+  const rs = t.closest('[data-resend]')
+  if (rs) return resend(Number(rs.dataset.resend))
+  const dm = t.closest('[data-dismiss]')
+  if (dm) return api(`${base}/companion/dismiss`, { method: 'POST', body: { start: Number(dm.dataset.dismiss) } })
   const req = t.closest('[data-request]')
   if (req) {
     return request({
@@ -429,6 +520,10 @@ new EventSource('/api/events').onmessage = async ev => {
     if (e.ocr !== undefined) onOcrStatus(e.ocr)
     return
   }
+  if (e.type === 'companion') {
+    if (e.missed) onMissed(e.missed)
+    return refreshCompanion()
+  }
   if (e.type === 'toc') {
     book = { ...book, ...(await api(base)), finished: book.finished }
     toast(book.tocSource === 'claude' ? 'Claude 重建了目录' : '已恢复书自带的目录')
@@ -438,6 +533,7 @@ new EventSource('/api/events').onmessage = async ev => {
   if (e.type === 'annotation' || e.type === 'annotation-deleted') {
     S.annotations = await api(`${base}/annotations`)
     S.status = await api('/api/status')
+    if (e.item?.proactive) S.companion = await api(`${base}/companion`).catch(() => S.companion)
     clearTimeout(refreshTimer)
     refreshTimer = setTimeout(() => viewer.refreshAnnotations(), 100)
     if (e.type === 'annotation' && popId === e.item.id) showPopover(popId, pop.getBoundingClientRect())
@@ -516,17 +612,13 @@ try {
     ? await (await import('./pdf-view.js')).createPdfViewer(common)
     : await (await import('./epub-view.js')).createEpubViewer(common)
 } catch (e) {
-  stage.innerHTML = `<div class="loading">打开失败：${esc(e.message)}</div>`
+  // 服务端给了原因（正在转换、转换失败等）就显示原因
+  const why = await fetch(common.url).then(r => r.ok ? (r.body?.cancel(), null) : r.json().then(j => j.error)).catch(() => null)
+  stage.innerHTML = `<div class="loading">${why ? esc(why) : `打开失败：${esc(e.message)}`}</div>`
   throw e
 }
 
 if (!isPdf) {
-  const btn = $('#flow')
-  btn.hidden = false
-  let flow = 'paginated'
-  try { flow = localStorage.getItem('moread.epubFlow') || 'paginated' } catch {}
-  btn.textContent = flow === 'paginated' ? '翻页' : '滚动'
-  btn.onclick = () => { btn.textContent = viewer.toggleFlow() === 'paginated' ? '翻页' : '滚动' }
   for (const [cls, fn] of [['left', () => viewer.prev()], ['right', () => viewer.next()]]) {
     const b = document.createElement('button')
     b.className = `nav-zone ${cls}`
@@ -535,6 +627,30 @@ if (!isPdf) {
     $('main').append(b)
   }
 }
+// 「Aa」显示菜单：选项由 pdf-view / epub-view 各自提供
+const menu = $('#displayMenu')
+function renderDisplayMenu() {
+  menu.innerHTML = viewer.displayGroups().filter(g => !g.hidden).map(g => g.options.map(([v, label]) =>
+    `<button class="${g.value === v ? 'on' : ''}" data-key="${g.key}" data-value="${v}">${label}</button>`).join('')).join('<hr>')
+}
+$('#display').onclick = e => {
+  e.stopPropagation()
+  if (!menu.hidden) { menu.hidden = true; return }
+  renderDisplayMenu()
+  const r = $('#display').getBoundingClientRect()
+  menu.style.top = `${r.bottom + 4}px`
+  menu.style.left = `${Math.max(8, Math.min(r.left, innerWidth - 220))}px`
+  menu.hidden = false
+}
+menu.onclick = e => {
+  const b = e.target.closest('button')
+  if (!b) return
+  viewer.setDisplay(b.dataset.key, b.dataset.value)
+  renderDisplayMenu()
+}
+document.addEventListener('click', e => { if (!menu.hidden && !menu.contains(e.target)) menu.hidden = true })
+document.addEventListener('keydown', e => { if (e.key === 'Escape') menu.hidden = true })
+addEventListener('blur', () => { menu.hidden = true })
 $('#zoomIn').onclick = () => viewer.zoom(1)
 $('#zoomOut').onclick = () => viewer.zoom(-1)
 $('#zoomFit').onclick = () => viewer.zoom(0)

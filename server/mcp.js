@@ -1,7 +1,7 @@
 // 给 Claude Code 的 MCP 工具。命名与 MoRead 的 ReaderToolset 对齐。
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
-import { currentBookId, getBook, listBooks, loadBook, setTocOverride, summary } from './library.js'
+import { currentBookId, getBook, listBooks, loadBook, readableFile, setTocOverride, summary } from './library.js'
 import { grep } from './search.js'
 import { readEpubImage, normalizeChars } from './extract.js'
 import * as store from './store.js'
@@ -13,6 +13,8 @@ import { renderPdfPage } from './render.js'
 import { formatInboxItem } from './inbox.js'
 import * as shelf from './shelf.js'
 import { READ_STATUS } from './library.js'
+import { startImport, getJob } from './web-import.js'
+import { recordError } from './errors.js'
 
 const MAX_READ_CHARS = 8000
 
@@ -49,6 +51,11 @@ export function createMcpServer() {
   const server = new McpServer({ name: 'moread-desk', version: '0.2.0' }, {
     instructions: 'CC伴读：读取用户在本地阅读器里的进度、正文、划线，并能在书页上留下批注、在侧栏说话。默认只读取用户已读范围。',
   })
+  // 工具执行出错（不是参数不对那种预料中的失败）记进报错记录，再照常交给 SDK 返回给 Claude
+  const register = server.registerTool.bind(server)
+  server.registerTool = (name, config, handler) => register(name, config, async (...args) => {
+    try { return await handler(...args) } catch (e) { recordError('mcp', e, { tool: name, bookId: args[0]?.book_id }); throw e }
+  })
 
   const bookArg = { book_id: z.string().optional().describe('书籍 ID，省略则为用户当前正在读的书') }
   const unreadArg = { include_unread: z.boolean().optional().describe('是否包含用户还没读到的部分。仅在用户明确同意时才设为 true') }
@@ -69,6 +76,25 @@ export function createMcpServer() {
       category: b.category || undefined, tags: b.tags.length ? b.tags : undefined,
       status: b.status.stage, vectors: !!b.status.vectors, scanned: b.scanned,
     })))
+  })
+
+  server.registerTool('import_web_pages', {
+    description: '把网页存进书库，变成可以阅读、检索、批注的 EPUB（存在书库的「网页」文件夹）。用户说「把这几篇文章存下来读」时用。一次最多 20 个网址；已经导入过的会跳过（force 可强制重新导入）。需要登录、靠 JavaScript 显示内容的页面会失败，结果里有原因。',
+    inputSchema: {
+      urls: z.array(z.string()).min(1).max(20).describe('网页地址（http / https）'),
+      force: z.boolean().optional().describe('已导入过的也重新导入'),
+    },
+  }, async ({ urls, force }) => {
+    const { jobId, total, promise } = startImport(urls, { force })
+    if (!total) return fail('没有找到有效的网址（只支持 http / https）')
+    // 最多等 90 秒：带图的网页很慢，等全部完成可能超过 MCP 客户端的超时。到点就返回已完成的，剩下的在后台继续
+    let timer
+    const finished = await Promise.race([promise.then(() => true), new Promise(r => { timer = setTimeout(() => r(false), 90000) })])
+    clearTimeout(timer)
+    const job = getJob(jobId)
+    const items = job.items.map(({ url, status, title, file, reason }) => ({ url, status: status === 'pending' ? 'importing' : status, title, file, reason }))
+    if (finished) return text(items)
+    return text({ jobId, note: `还有 ${job.total - job.done} 个网址没导完，会继续在后台导入，书库里会陆续出现，不用重新导入。`, items })
   })
 
   server.registerTool('set_book_tags', {
@@ -149,7 +175,7 @@ export function createMcpServer() {
     const selection = g.selection?.bookId === id ? g.selection : null
     const days = Object.keys(state.readingLog).sort()
     return text({
-      book_id: id, title: meta.title, author: meta.author, format: meta.format,
+      book_id: id, title: meta.title, author: meta.author, format: meta.sourceFormat ?? meta.format,
       file: getBook(id).file,
       total: `${meta.sectionCount}${meta.sectionUnit}`,
       current: p ? { section: p.section, where: sectionName(meta, p.section), label: p.label, chapter: p.tocLabel ?? tocItemFor(meta, p.section), percent: Math.round((p.fraction ?? 0) * 100), updated_at: p.updatedAt } : null,
@@ -299,7 +325,7 @@ export function createMcpServer() {
     const s = loadBook(r.id).sections[section]
     const p = s?.imagePaths?.[n - 1]
     if (!p) return fail(`第 ${section} 节没有第 ${n} 张图（共 ${s?.imagePaths?.length ?? 0} 张）。`)
-    const img = await readEpubImage(getBook(r.id).file, p)
+    const img = await readEpubImage(readableFile(getBook(r.id)), p)
     if (!img) return fail('图片读取失败。')
     if (img.mime === 'image/svg+xml') return text(Buffer.from(img.data, 'base64').toString('utf8').slice(0, 6000))
     return { content: [{ type: 'image', data: img.data, mimeType: img.mime }, { type: 'text', text: `${sectionName(r.meta, section)} 第 ${n}/${s.imagePaths.length} 张：${p}` }] }
@@ -327,6 +353,7 @@ export function createMcpServer() {
       const part = region ? `（区域 x=${region.x} y=${region.y} w=${region.w} h=${region.h}）` : ''
       return { content: [{ type: 'image', data: img.data, mimeType: img.mimeType }, { type: 'text', text: `${sectionName(r.meta, page)}${part} · ${img.width}×${img.height}` }] }
     } catch (e) {
+      recordError('mcp', e, { tool: 'view_page', bookId: r.id, where: `page ${page}` })
       return fail(`渲染失败：${e.message}`)
     }
   })

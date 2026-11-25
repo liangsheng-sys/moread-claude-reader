@@ -17,8 +17,16 @@
   section h2 + .row, section .desc + .row { border-top: 0; }
   .row .label { flex: 1; min-width: 0; }
   .row .label small { display: block; color: var(--ink-3); font-size: 12px; line-height: 1.5; }
-  .row.sub { padding-left: 18px; }
+  .row.sub { padding-left: 20px; }
+  .row.sub2 { padding-left: 44px; border-top: 0; padding-top: 6px; padding-bottom: 4px; }
+  .row.sub3 { padding-left: 68px; border-top: 0; padding-top: 5px; padding-bottom: 5px; }
   .row.off { opacity: .45; }
+  .row.dim { opacity: .5; }
+  .row.mode { padding-bottom: 4px; }
+  .row.mode label { display: flex; gap: 8px; align-items: center; cursor: pointer; }
+  .row.mode input { accent-color: var(--accent); margin: 0; }
+  .foot { font-size: 12px; color: var(--ink-3); padding: 2px 0 10px 44px; }
+  .foot.off { opacity: .45; }
   input[type=number] { width: 72px; font: inherit; color: inherit; background: var(--paper); border: 1px solid var(--line); border-radius: 6px; padding: 4px 6px; text-align: right; }
   select { font: inherit; color: inherit; background: var(--paper); border: 1px solid var(--line); border-radius: 6px; padding: 4px 6px; }
   .switch { position: relative; width: 36px; height: 20px; flex: none; }
@@ -61,49 +69,53 @@ let memories = await (await fetch('/api/memories')).json()
 
 const sw = (path, on) => `<label class="switch"><input type="checkbox" data-path="${path}"${on ? ' checked' : ''}><span></span></label>`
 const num = (path, v, unit) => `<span><input type="number" data-path="${path}" value="${v}"> ${unit}</span>`
-const row = (label, hint, control, { sub = false, off = false } = {}) =>
-  `<div class="row${sub ? ' sub' : ''}${off ? ' off' : ''}"><div class="label">${label}${hint ? `<small>${hint}</small>` : ''}</div>${control}</div>`
+const row = (label, hint, control, { sub = false, sub2 = false, sub3 = false, off = false, dim = false, cls = '' } = {}) =>
+  `<div class="row${sub ? ' sub' : ''}${sub2 ? ' sub2' : ''}${sub3 ? ' sub3' : ''}${off ? ' off' : ''}${dim ? ' dim' : ''}${cls ? ' ' + cls : ''}"><div class="label">${label}${hint ? `<small>${hint}</small>` : ''}</div>${control}</div>`
 
 function render() {
   const p = settings.proactive
+  const off = !p.chapterAnnotations
+  const byChapter = p.annotationMode !== 'pages'
   const theme = moreadTheme.get()
   $('#root').innerHTML = `
   <section>
     <h2>主动陪读</h2>
-    <div class="desc">只在用「和Claude一起读.bat」启动时生效。Claude 的主动行为会占用你的 Claude 订阅用量，不额外花钱。</div>
-    <div class="quota"><span><span class="status-dot${quota.online ? ' on' : ''}"></span>${quota.online ? 'Claude 在线（伴读模式已连接）' : 'Claude 不在线'}</span><span>今日主动批注 <b>${quota.annotations}</b> / ${quota.annotationMax}</span><span>今日主动事件 <b>${quota.events}</b> / ${quota.eventMax}</span></div>
-    ${row('随读段评', '读完一章后，Claude 读这一章并在书上留批注（MoRead 同名功能）', sw('proactive.chapterAnnotations', p.chapterAnnotations))}
-    ${row('时机', '进入章节时：Claude 会提前读这一章，翻到时批注已经在了', `<select data-path="proactive.timing"><option value="after"${p.timing === 'after' ? ' selected' : ''}>读完一章后</option><option value="entry"${p.timing === 'entry' ? ' selected' : ''}>进入章节时</option></select>`, { sub: true, off: !p.chapterAnnotations })}
-    ${row('怎么分段', '按章节：一章一次，条数随这一章的篇幅变。按页数：长章每读若干页就来一次，每次条数固定，段评更密、更贴近刚读的内容', `<select data-path="proactive.annotationMode"><option value="chapter"${p.annotationMode === 'chapter' ? ' selected' : ''}>按章节</option><option value="pages"${p.annotationMode === 'pages' ? ' selected' : ''}>按页数分段</option></select>`, { sub: true, off: !p.chapterAnnotations })}
-    ${p.annotationMode === 'pages'
-      ? row('每段页数', 'EPUB 没有页，按节分段', num('proactive.segmentPages', p.segmentPages, '页'), { sub: true, off: !p.chapterAnnotations })
-        + row('每段条数', '下限可以是 0：没什么值得说的就不留', `<span>${num('proactive.minPerChapter', p.minPerChapter, '~')}${num('proactive.maxPerChapter', p.maxPerChapter, '条')}</span>`, { sub: true, off: !p.chapterAnnotations })
-      : row('密度', '每 10 页最多留几条（EPUB 按每 6000 字算 10 页）。40 页的一章、密度 4 → 最多 16 条', num('proactive.density', p.density, '条 / 10 页'), { sub: true, off: !p.chapterAnnotations })
-        + row('每章最多', '再长的章也不超过这个数', num('proactive.maxPerUnit', p.maxPerUnit, '条'), { sub: true, off: !p.chapterAnnotations })}
-    ${row('每日上限', '', num('proactive.dailyMax', p.dailyMax, '条'), { sub: true, off: !p.chapterAnnotations })}
-    ${row('至少读多久才算读完', '快速翻过的不触发', `<span><select data-path="proactive.minReadBasis"><option value="pages"${p.minReadBasis !== 'fixed' ? ' selected' : ''}>按篇幅</option><option value="fixed"${p.minReadBasis === 'fixed' ? ' selected' : ''}>固定时长</option></select> ${p.minReadBasis === 'fixed' ? num('proactive.chapterMinMinutes', p.chapterMinMinutes, '分钟') : num('proactive.minMinutesPer10Pages', p.minMinutesPer10Pages, '分钟 / 10 页')}</span>`, { sub: true })}
-    ${row('读完一章时整理术语', '新概念写进术语表（目录 → 术语）', sw('proactive.termsOnChapter', p.termsOnChapter))}
-    ${row('读完一章时写大纲', '每章要点 + 原文依据（目录 → 大纲）', sw('proactive.outlineOnChapter', p.outlineOnChapter))}
-    ${row('卡住时问一句', '同一页停留过久时，问问要不要帮忙', sw('proactive.stuck', p.stuck))}
+    <div class="desc">仅伴读模式下生效，会占用 Claude 订阅用量。</div>
+    <div class="quota"><span><span class="status-dot${quota.online ? ' on' : ''}"></span>${quota.online ? 'Claude 在线' : 'Claude 不在线'}</span><span>今日主动批注 <b>${quota.annotations}</b> / ${quota.annotationMax}</span><span>今日主动事件 <b>${quota.events}</b> / ${quota.eventMax}</span></div>
+    ${row('随读段评', '读完一章后，Claude 在书上留批注', sw('proactive.chapterAnnotations', p.chapterAnnotations))}
+    ${row('时机', '', `<select data-path="proactive.timing"><option value="after"${p.timing === 'after' ? ' selected' : ''}>读完一章后</option><option value="entry"${p.timing === 'entry' ? ' selected' : ''}>进入章节时</option></select>`, { sub: true, off })}
+    ${row('怎么分段', '', '', { sub: true, off })}
+    ${row(`<label><input type="radio" name="mode" data-path="proactive.annotationMode" value="chapter"${byChapter ? ' checked' : ''}>按章节</label>`, '', '', { sub2: true, off, cls: 'mode' })}
+    ${row('密度', '', num('proactive.density', p.density, '条 / 10 页'), { sub3: true, off, dim: !byChapter })}
+    ${row('每章最多', '', num('proactive.maxPerUnit', p.maxPerUnit, '条'), { sub3: true, off, dim: !byChapter })}
+    ${row(`<label><input type="radio" name="mode" data-path="proactive.annotationMode" value="pages"${byChapter ? '' : ' checked'}>按页数分段</label>`, '', '', { sub2: true, off, cls: 'mode' })}
+    ${row('每段页数', '', num('proactive.segmentPages', p.segmentPages, '页'), { sub3: true, off, dim: byChapter })}
+    ${row('每段条数', '', `<span>${num('proactive.minPerChapter', p.minPerChapter, '~')}${num('proactive.maxPerChapter', p.maxPerChapter, '条')}</span>`, { sub3: true, off, dim: byChapter })}
+    <div class="foot${off ? ' off' : ''}">没有目录的书，一律按页数分段（EPUB 按节）。</div>
+    ${row('每天最多留', '', num('proactive.dailyMax', p.dailyMax, '条'), { sub: true, off })}
+    ${row('至少读多久才算读完', '', `<span><select data-path="proactive.minReadBasis"><option value="pages"${p.minReadBasis !== 'fixed' ? ' selected' : ''}>按篇幅</option><option value="fixed"${p.minReadBasis === 'fixed' ? ' selected' : ''}>固定时长</option></select> ${p.minReadBasis === 'fixed' ? num('proactive.chapterMinMinutes', p.chapterMinMinutes, '分钟') : num('proactive.minMinutesPer10Pages', p.minMinutesPer10Pages, '分钟 / 10 页')}</span>`, { sub: true })}
+    ${row('读完一章时整理术语', '', sw('proactive.termsOnChapter', p.termsOnChapter))}
+    ${row('读完一章时写大纲', '', sw('proactive.outlineOnChapter', p.outlineOnChapter))}
+    ${row('卡住时问一句', '', sw('proactive.stuck', p.stuck))}
     ${row('停留多久算卡住', '', num('proactive.stuckMinutes', p.stuckMinutes, '分钟'), { sub: true, off: !p.stuck })}
-    ${row('回来时打招呼', '隔一段时间再打开书，Claude 简短回顾上次读到哪', sw('proactive.welcomeBack', p.welcomeBack))}
-    ${row('隔多久算「回来」', '', num('proactive.welcomeGapHours', p.welcomeGapHours, '小时'), { sub: true, off: !p.welcomeBack })}
-    ${row('读完一段后记录进度', 'Claude 静默更新这本书的学习摘要和长期记忆，下次接着聊', sw('proactive.sessionMemory', p.sessionMemory))}
+    ${row('回来时打招呼', '', sw('proactive.welcomeBack', p.welcomeBack))}
+    ${row('离开多久算「回来」', '', num('proactive.welcomeGapHours', p.welcomeGapHours, '小时'), { sub: true, off: !p.welcomeBack })}
+    ${row('读完一段后记录进度', '', sw('proactive.sessionMemory', p.sessionMemory))}
     ${row('至少读多久才记录', '', num('proactive.sessionMinMinutes', p.sessionMinMinutes, '分钟'), { sub: true, off: !p.sessionMemory })}
     ${row('提醒休息', '', sw('proactive.breakReminder', p.breakReminder))}
     ${row('连续读多久提醒', '', num('proactive.breakMinutes', p.breakMinutes, '分钟'), { sub: true, off: !p.breakReminder })}
-    ${row('每日主动事件总上限', '所有主动行为加起来，防止意外刷屏、占满用量', num('proactive.dailyEventMax', p.dailyEventMax, '次'))}
+    ${row('每天主动事件上限', '', num('proactive.dailyEventMax', p.dailyEventMax, '次'))}
   </section>
   <section>
     <h2>阅读</h2>
-    ${row('防剧透', 'Claude 默认只能读你读过的最远位置', sw('spoilerGuard', settings.spoilerGuard))}
-    ${row('自选荧光笔颜色', '加在选区工具条四种颜色的后面，最多 8 个。改名字是为了自己记得这个颜色用来标什么', `<button class="btn" data-addcolor>＋ 添加</button>`)}
+    ${row('防剧透', '', sw('spoilerGuard', settings.spoilerGuard))}
+    ${row('自选荧光笔颜色', '', `<button class="btn" data-addcolor>＋ 添加</button>`)}
     ${(settings.highlightColors ?? []).map((c, i) => row(`<span style="display:inline-flex;gap:8px;align-items:center"><input type="color" data-color="${i}" value="${c.hex}"><input type="text" data-colorname="${i}" value="${esc(c.name)}" placeholder="用途（可选）" maxlength="12" style="width:140px"></span>`, '', `<button class="icon-btn" data-delcolor="${i}" title="删除">×</button>`, { sub: true })).join('')}
     ${row('主题', '', `<select id="theme"><option value="system"${theme === 'system' ? ' selected' : ''}>跟随系统</option><option value="light"${theme === 'light' ? ' selected' : ''}>浅色</option><option value="dark"${theme === 'dark' ? ' selected' : ''}>深色</option></select>`)}
   </section>
   <section>
     <h2>Claude 记住的事</h2>
-    <div class="desc">跨书的长期记忆：你的理解、困惑、兴趣和习惯。Claude 陪读时会参考；不对的可以删掉。</div>
+    
     ${memories.memories.length ? [...memories.memories].reverse().map(m => `<div class="mem"><span class="tag">${esc(memories.kinds[m.kind] ?? m.kind)}</span><div class="c">${esc(m.content)}<small>${m.bookTitle ? `《${esc(m.bookTitle)}》 · ` : ''}${new Date(m.createdAt).toLocaleDateString('zh-CN')}</small></div><button class="icon-btn" data-delmem="${m.id}" title="删除">×</button></div>`).join('') : '<div class="row"><div class="label muted">还没有。</div></div>'}
   </section>`
 }

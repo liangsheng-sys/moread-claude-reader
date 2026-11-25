@@ -36,31 +36,43 @@ export function updateLang(patch) {
 }
 export const targetName = (code = getLang().targetLang) => TARGETS[code] ?? TARGETS['zh-Hans']
 
-// ---------- 书的语言：按文字系统粗判（同 MoRead ScriptDetector），拉丁字母再用特征字母区分常见语种 ----------
+// ---------- 书的语言：先按 Unicode 文字区块数字符，拉丁字母的书再数各语言最常见的虚词 ----------
+
+const SCRIPTS = [ // [语言, 判断函数]；日文同时含汉字，先看假名
+  ['ja', c => (c >= 0x3040 && c <= 0x30ff) || (c >= 0x31f0 && c <= 0x31ff)],
+  ['ko', c => (c >= 0xac00 && c <= 0xd7a3) || (c >= 0x1100 && c <= 0x11ff) || (c >= 0x3130 && c <= 0x318f)],
+  ['zh', c => (c >= 0x4e00 && c <= 0x9fff) || (c >= 0x3400 && c <= 0x4dbf)],
+  ['ru', c => c >= 0x0400 && c <= 0x052f],
+  ['latin', c => /\p{Script=Latin}/u.test(String.fromCodePoint(c))],
+]
+// 每种语言十来个高频虚词：拉丁字母的书里数它们出现的次数，比看重音字母稳（英文书里夹几个法文人名也不会误判）
+const FUNCTION_WORDS = {
+  en: 'the and of to is was that with for his her it you not are but this have',
+  de: 'der die und das ist nicht ein eine sich mit auf dem den zu ich',
+  fr: 'le la les et est une des que dans pour pas qui sur du au il',
+  es: 'el los las que del por una para con como pero más se lo es',
+  pt: 'não uma com para os das dos ao mais como mas foi pelo pela é',
+  it: 'il che della non una per sono gli nel alla anche come più è di',
+}
+const FW = Object.fromEntries(Object.entries(FUNCTION_WORDS).map(([k, v]) => [k, new Set(v.split(' '))]))
 
 export function detectLanguage(text) {
   const sample = String(text).slice(0, 30000)
-  let han = 0, kana = 0, hangul = 0, cyr = 0, latin = 0
-  const latinChars = []
+  const counts = Object.fromEntries(SCRIPTS.map(([k]) => [k, 0]))
   for (const ch of sample) {
     const c = ch.codePointAt(0)
-    if (c >= 0x3040 && c <= 0x30ff) kana++
-    else if (c >= 0x4e00 && c <= 0x9fff) han++
-    else if ((c >= 0xac00 && c <= 0xd7af) || (c >= 0x1100 && c <= 0x11ff)) hangul++
-    else if (c >= 0x400 && c <= 0x4ff) cyr++
-    else if ((c >= 65 && c <= 90) || (c >= 97 && c <= 122) || (c >= 0xc0 && c <= 0x24f)) { latin++; latinChars.push(ch) }
+    if (c < 0x41) continue
+    const hit = SCRIPTS.find(([, test]) => test(c))
+    if (hit) counts[hit[0]]++
   }
-  const best = Math.max(han, kana, hangul, cyr, latin)
-  if (best < 40) return ''
-  if (kana > 20 && kana * 5 > han) return 'ja'
-  if (best === han) return 'zh'
-  if (best === hangul) return 'ko'
-  if (best === cyr) return 'ru'
-  const letters = latinChars.join('')
-  const count = chars => [...letters].filter(c => chars.includes(c)).length
-  const scores = { de: count('ßäöüÄÖÜ'), fr: count('çœèêëàâîïôûùÇÈÊÉ'), es: count('ñÑ') * 3 + count('áíóú'), pt: count('ãõÃÕ') * 3, it: count('ìò') * 2 }
-  const [lang, score] = Object.entries(scores).sort((a, b) => b[1] - a[1])[0]
-  return score >= 3 && score * 200 >= letters.length ? lang : 'en'
+  if (counts.ja >= 20 && counts.ja * 5 > counts.zh) return 'ja'
+  const [top, n] = Object.entries(counts).sort((a, b) => b[1] - a[1])[0]
+  if (n < 40) return ''
+  if (top !== 'latin') return top
+  const tally = Object.fromEntries(Object.keys(FW).map(k => [k, 0]))
+  for (const w of sample.toLowerCase().match(/\p{L}+/gu) ?? []) for (const k in FW) if (FW[k].has(w)) tally[k]++
+  const [lang, score] = Object.entries(tally).sort((a, b) => b[1] - a[1])[0]
+  return score >= 3 ? lang : 'en'
 }
 
 const baseOf = code => code.split('-')[0]

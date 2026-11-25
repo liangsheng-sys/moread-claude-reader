@@ -15,6 +15,9 @@ import * as shelf from './shelf.js'
 import { READ_STATUS } from './library.js'
 import { startImport, getJob } from './web-import.js'
 import { recordError } from './errors.js'
+import { fictionProgress, registerFictionTools, unreadGate } from './mcp-fiction.js'
+import { registerLangTools } from './lang-mcp.js'
+import { personaTag } from './persona-api.js'
 
 const MAX_READ_CHARS = 8000
 
@@ -39,9 +42,11 @@ function tocItemFor(meta, section) {
 }
 
 /** 阅读范围：默认只到读过的最远位置（防剧透 / 跟上用户节奏）。「进入章节时批注」会临时放开到本章末尾。 */
-function scopeOf(id, meta, includeUnread) {
+function scopeOf(id, meta, includeUnread, consent) {
   const furthest = store.getState(id).furthest
-  if (includeUnread || !getSettings().spoilerGuard || furthest == null) return { max: Infinity, furthest }
+  if (!getSettings().spoilerGuard || furthest == null) return { max: Infinity, furthest }
+  // 小说读未读部分要先问过用户（mcp-fiction.js unreadGate）；学习类照旧
+  if (includeUnread) { const error = unreadGate(id, consent); return error ? { error, max: furthest, furthest } : { max: Infinity, furthest } }
   return { max: Math.max(furthest, readPermit(id) ?? -1), furthest }
 }
 
@@ -58,10 +63,13 @@ export function createMcpServer() {
   })
 
   const bookArg = { book_id: z.string().optional().describe('书籍 ID，省略则为用户当前正在读的书') }
-  const unreadArg = { include_unread: z.boolean().optional().describe('是否包含用户还没读到的部分。仅在用户明确同意时才设为 true') }
+  const unreadArg = {
+    include_unread: z.boolean().optional().describe('是否包含用户还没读到的部分。仅在用户明确同意时才设为 true'),
+    user_consent: z.string().optional().describe('小说：用户同意被剧透的原话（照抄）。小说读未读部分必须先问用户，没有这一项会被拒绝'),
+  }
 
   server.registerTool('list_books', {
-    description: '列出书库里的书：阅读进度、阅读状态（未读 / 在读 / 读完 / 搁置）、分类（所在文件夹）和标签。可按状态或标签筛选。',
+    description: '列出书库里的书：阅读进度、阅读状态（未读 / 在读 / 读完 / 搁置）、类型（学习 / 小说）、分类（所在文件夹）和标签。可按状态或标签筛选。',
     inputSchema: {
       status: z.enum(['unread', 'reading', 'finished', 'shelved']).optional().describe('只看某种阅读状态'),
       tag: z.string().optional().describe('只看带这个标签或在这个分类（文件夹）里的书'),
@@ -73,6 +81,7 @@ export function createMcpServer() {
       id: b.id, title: b.title, author: b.author, format: b.format, path: b.path,
       pages: b.sectionCount, progress: b.progress ? `${b.progress.label ?? ''} (${Math.round((b.progress.fraction ?? 0) * 100)}%)` : '未开始',
       read_status: READ_STATUS[b.readStatus],
+      type: b.kind === 'fiction' ? '小说' : b.kindHint ? '学习（看起来像小说，没设过）' : '学习',
       category: b.category || undefined, tags: b.tags.length ? b.tags : undefined,
       status: b.status.stage, vectors: !!b.status.vectors, scanned: b.scanned,
     })))
@@ -190,6 +199,7 @@ export function createMcpServer() {
       pending_questions: store.pendingInbox({ questionsOnly: true }).length,
       proactive_quota_today: (({ annotations, annotationMax }) => `主动批注 ${annotations}/${annotationMax}`)(quotaStatus()),
       scanned_pdf: meta.scanned || undefined,
+      ...fictionProgress(id, meta, scopeOf(id, meta, false).max),
       tip: meta.format === 'pdf' ? '需要看页面上的图/公式/代码截图时，用 view_page 看整页，小图用 region 放大。' : undefined,
     })
   })
@@ -246,11 +256,12 @@ export function createMcpServer() {
       to: z.number().int().optional().describe('结束页 / 节（含），默认同 from'),
       offset: z.number().int().optional().describe('跳过前多少字，用于续读'),
     },
-  }, async ({ book_id, from, to, offset = 0, include_unread }) => {
+  }, async ({ book_id, from, to, offset = 0, include_unread, user_consent }) => {
     const r = resolve(book_id)
     if (r.error) return fail(r.error)
     const { sections } = loadBook(r.id)
-    const scope = scopeOf(r.id, r.meta, include_unread)
+    const scope = scopeOf(r.id, r.meta, include_unread, user_consent)
+    if (scope.error) return fail(scope.error)
     const end = Math.min(to ?? from, from + 30)
     if (from > scope.max) return fail(`${sectionName(r.meta, from)} 用户还没读到（最远读到 ${sectionName(r.meta, scope.furthest)}）。如用户同意剧透，可传 include_unread: true。`)
     const picked = sections.filter(s => s.index >= from && s.index <= Math.min(end, scope.max))
@@ -281,11 +292,12 @@ export function createMcpServer() {
       mode: z.enum(['hybrid', 'lexical', 'vector']).optional(),
       from: z.number().int().optional(), to: z.number().int().optional(),
     },
-  }, async ({ book_id, query, top_k = 6, mode = 'hybrid', from, to, include_unread }) => {
+  }, async ({ book_id, query, top_k = 6, mode = 'hybrid', from, to, include_unread, user_consent }) => {
     const r = resolve(book_id)
     if (r.error) return fail(r.error)
     const { index } = loadBook(r.id)
-    const scope = scopeOf(r.id, r.meta, include_unread)
+    const scope = scopeOf(r.id, r.meta, include_unread, user_consent)
+    if (scope.error) return fail(scope.error)
     const allow = c => c.section <= scope.max && (from == null || c.section >= from) && (to == null || c.section <= to)
     const { results, usedVector, semanticError } = await index.search(query, { allow, topK: top_k, mode })
     const note = []
@@ -302,11 +314,12 @@ export function createMcpServer() {
       pattern: z.string(), regex: z.boolean().optional(),
       max: z.number().int().min(1).max(100).optional(),
     },
-  }, async ({ book_id, pattern, regex = false, max = 30, include_unread }) => {
+  }, async ({ book_id, pattern, regex = false, max = 30, include_unread, user_consent }) => {
     const r = resolve(book_id)
     if (r.error) return fail(r.error)
     const { sections } = loadBook(r.id)
-    const scope = scopeOf(r.id, r.meta, include_unread)
+    const scope = scopeOf(r.id, r.meta, include_unread, user_consent)
+    if (scope.error) return fail(scope.error)
     let res
     try { res = grep(sections, pattern, { regex, allow: s => s.index <= scope.max, max }) }
     catch (e) { return fail(`正则无效：${e.message}`) }
@@ -342,11 +355,12 @@ export function createMcpServer() {
       }).optional().describe('只看页面的一部分：左上角 (x, y) 和宽高 (w, h)，都是相对整页的比例，如右下四分之一为 {x:0.5,y:0.5,w:0.5,h:0.5}'),
       detail: z.enum(['normal', 'high']).optional().describe('high 输出更大的图（更占上下文），默认 normal'),
     },
-  }, async ({ book_id, page, region, detail = 'normal', include_unread }) => {
+  }, async ({ book_id, page, region, detail = 'normal', include_unread, user_consent }) => {
     const r = resolve(book_id)
     if (r.error) return fail(r.error)
     if (r.meta.format !== 'pdf') return fail('EPUB 请用 get_image（read_book_section 会标出哪一节有图）。')
-    const scope = scopeOf(r.id, r.meta, include_unread)
+    const scope = scopeOf(r.id, r.meta, include_unread, user_consent)
+    if (scope.error) return fail(scope.error)
     if (page > scope.max) return fail(`${sectionName(r.meta, page)} 用户还没读到（最远读到 ${sectionName(r.meta, scope.furthest)}）。如用户同意剧透，可传 include_unread: true。`)
     try {
       const img = await renderPdfPage(getBook(r.id).file, page, { region, maxSide: detail === 'high' ? 2000 : 1400 })
@@ -449,7 +463,7 @@ export function createMcpServer() {
     const r = resolve(book_id)
     if (r.error) return fail(r.error)
     const p = store.getState(r.id).progress
-    store.addMessage(r.id, 'claude', message, { section: p?.section })
+    store.addMessage(r.id, 'claude', message, { section: p?.section, ...personaTag() })
     store.logExchange({ role: 'claude', kind: 'chat', source: 'reader', bookId: r.id, chars: chars(message) })
     return text('已发送到阅读器。')
   })
@@ -471,7 +485,8 @@ export function createMcpServer() {
   server.registerTool('save_book_summary', {
     description: '更新这本书的「学习进度摘要」，下次陪读（或用户隔天回来）时会先看到它。新版会替换旧版，所以要在旧版（get_reading_progress 的 learning_summary）基础上增补，而不是只写最近一段：'
       + '保留仍然成立的旧内容，尤其是用户的兴趣、困惑和没聊完的话头；新读到、新聊到的并进去；解决了的疑问挪到「已掌握」。'
-      + '建议分四块：【进度】【已掌握 / 讨论过】【疑问与兴趣】【下次可以接着聊】。300~900 字，越读越长是正常的。',
+      + '建议分四块：【进度】【已掌握 / 讨论过】【疑问与兴趣】【下次可以接着聊】。300~900 字，越读越长是正常的。'
+      + '小说不写知识点，分块按任务正文（读者对人物 / 剧情的看法、在追的悬念），剧情本身写进 save_plot_summary。',
     inputSchema: { ...bookArg, content: z.string() },
   }, async ({ book_id, content }) => {
     const r = resolve(book_id)
@@ -573,6 +588,9 @@ export function createMcpServer() {
     const all = Object.values(listOutlines(r.id))
     return text(all.length ? all.map(o => `## ${o.title}\n${o.points.map(p => `- ${p.text}`).join('\n')}`).join('\n\n') : '还没有章节大纲。')
   })
+
+  registerFictionTools(server, { resolve, scopeOf, sectionName, text, fail, bookArg, unreadArg })
+  registerLangTools(server, { text, fail, resolve })
 
   return server
 }

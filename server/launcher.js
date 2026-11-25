@@ -13,13 +13,29 @@ export async function alive() {
   try { return (await fetch(`${base}/api/books`, { signal: AbortSignal.timeout(1500) })).ok } catch { return false }
 }
 
-async function runningBuild() {
-  try { return (await (await fetch(`${base}/api/status`, { signal: AbortSignal.timeout(1500) })).json()).build ?? null } catch { return null }
+async function runningStatus() {
+  try { return await (await fetch(`${base}/api/status`, { signal: AbortSignal.timeout(1500) })).json() } catch { return null }
+}
+
+// 在跑的服务是不是从这个目录启动的。从 git worktree / 别的拷贝里启动伴读时，不能停掉用户正在用的那个服务。
+// 0.8.0 之前的服务不报 root，就比书库目录（worktree 没有 config.local.json，书库目录不同）。
+async function sameInstall(status) {
+  const norm = p => path.resolve(p).toLowerCase()
+  if (status?.root) return norm(status.root) === norm(root)
+  try {
+    const { libraryDir } = await (await fetch(`${base}/api/books`, { signal: AbortSignal.timeout(1500) })).json()
+    return norm(libraryDir) === norm(path.resolve(root, config.libraryDir ?? './书库'))
+  } catch { return false }
 }
 
 /** 在跑的服务是旧代码（更新过之后没重启）就请它退出，返回是否重启了。 */
 async function stopIfOutdated() {
-  if (await runningBuild() === buildId(root)) return false
+  const status = await runningStatus()
+  if (status?.build === buildId(root)) return false
+  if (!await sameInstall(status)) {
+    console.error(`[墨知] ${base} 上在跑的是另一个目录里的 CC伴读，不去重启它；要测试请换端口（MOREAD_PORT）`)
+    return false
+  }
   try { await fetch(`${base}/api/shutdown`, { method: 'POST', signal: AbortSignal.timeout(1500) }) } catch {}
   for (let i = 0; i < 20 && await alive(); i++) await new Promise(r => setTimeout(r, 300))
   return true

@@ -21,7 +21,11 @@ import { buildId } from './build.js'
 import { cancelOcr, initOcr, ocrLayer, startOcr } from './ocr.js'
 import { loadConfig, root } from './config.js'
 import { startImport, getJob, parseBookmarks, extractUrls } from './web-import.js'
+import { createLangRouter } from './lang-routes.js'
 import { errorReport, initErrors, listErrors, makeRedactor, recordError } from './errors.js'
+import { fictionRouter } from './fiction-routes.js'
+import { initPersonas } from './persona.js'
+import { mountPersonaRoutes, worldInfoFor, isCompanionSession } from './persona-api.js'
 
 const config = loadConfig()
 // 调试：MOREAD_DATA_DIR 指向一份数据副本、MOREAD_PORT 换个端口，不碰真实的阅读记录。
@@ -30,6 +34,7 @@ const dataDir = path.resolve(root, process.env.MOREAD_DATA_DIR || config.dataDir
 if (process.env.MOREAD_PORT) config.port = Number(process.env.MOREAD_PORT)
 initStore(dataDir)
 initErrors(dataDir)
+initPersonas(dataDir)
 // 没接住的错误：记下来再照旧退出（启动器 / 伴读监听会重新拉起服务）
 process.on('uncaughtException', e => { recordError('process', e, { where: 'uncaughtException' }); console.error(e); flushAll(); process.exit(1) })
 process.on('unhandledRejection', e => { recordError('process', e, { where: 'unhandledRejection' }); console.error(e); flushAll(); process.exit(1) })
@@ -69,6 +74,9 @@ app.post('/mcp', async (req, res) => {
   }
 })
 app.all('/mcp', (req, res) => res.status(405).set('Allow', 'POST').end())
+
+// ---------- 读外文书：词典、查词、生词本、词下注释、段落翻译 ----------
+app.use('/api', createLangRouter())
 
 // ---------- 书库与阅读 ----------
 
@@ -172,6 +180,9 @@ app.put('/api/books/:id/tags', (req, res) => {
   const book = bookOr404(req, res)
   if (book) res.json({ tags: shelf.setBookTags(book.id, Array.isArray(req.body.tags) ? req.body.tags : []) })
 })
+
+// 小说：书的类型、「我不怕剧透」、人物 / 伏笔 / 剧情摘要、导出角色卡（server/fiction-routes.js）
+app.use(fictionRouter)
 
 // 恢复书自带的目录（丢掉重建的目录）
 app.delete('/api/books/:id/toc', (req, res) => {
@@ -401,7 +412,8 @@ app.get('/api/import/jobs/:id', (req, res) => {
 
 app.get('/api/settings', (req, res) => res.json({ settings: getSettings(), quota: proactive.quotaStatus() }))
 app.post('/api/settings', (req, res) => res.json({ settings: updateSettings(req.body), quota: proactive.quotaStatus() }))
-app.get('/api/status', (req, res) => res.json({ ...proactive.quotaStatus(), build: BUILD }))
+mountPersonaRoutes(app)   // 伴读角色 / 阅读风格 / 世界书（server/persona-api.js）
+app.get('/api/status', (req, res) => res.json({ ...proactive.quotaStatus(), build: BUILD, root }))
 
 // ---------- 陪读问题与报错（足迹页） ----------
 
@@ -453,13 +465,22 @@ app.all('/api/context', (req, res) => {
       const where = `第${p.section}${unitOf(b)}/共${s.sectionCount}${unitOf(b)}`
       const minutesAgo = Math.round((Date.now() - Date.parse(p.updatedAt)) / 60000)
       const chapter = p.tocLabel ?? b.meta.toc.filter(t => t.section != null && t.section <= p.section).pop()?.title
-      lines.push(`[墨知伴读] 用户正在读《${s.title}》${where}（${Math.round((p.fraction ?? 0) * 100)}%）${chapter ? ` · ${chapter}` : ''} · ${minutesAgo <= 1 ? '刚刚还在读' : `${minutesAgo} 分钟前`} · book_id=${id}`)
+      // 小说要让终端里的 Claude 一眼看到：聊法不同、防剧透更严
+      const kind = s.kind === 'fiction' ? `小说${s.spoilerOk ? '（用户不怕剧透）' : '（别剧透：只聊读到的地方）'}` : ''
+      lines.push(`[墨知伴读] 用户正在读${kind}《${s.title}》${where}（${Math.round((p.fraction ?? 0) * 100)}%）${chapter ? ` · ${chapter}` : ''} · ${minutesAgo <= 1 ? '刚刚还在读' : `${minutesAgo} 分钟前`} · book_id=${id}`)
     }
     const sel = store.load(null, 'global', {}).selection
     if (sel?.bookId === id && Date.now() - Date.parse(sel.at) < 30 * 60000) lines.push(`[墨知伴读] 选中的文字（第${sel.section}${unitOf(b)}）：「${sel.text.slice(0, 300)}」`)
   }
   const pending = store.pendingInbox({ questionsOnly: true })
   if (pending.length) lines.push(`[墨知伴读] 阅读器里有 ${pending.length} 条发给你的消息，调用 get_questions 查看。`)
+  // 世界书：扫描这句话 + 选中的文字 + 最近几条对话（hook 从会话记录里取）
+  if (req.method === 'POST' && req.body?.prompt) {
+    const sel = store.load(null, 'global', {}).selection
+    const recent = Array.isArray(req.body.recent) ? req.body.recent.map(String) : []
+    const wi = worldInfoFor([String(req.body.prompt), sel?.bookId === id && Date.now() - Date.parse(sel.at) < 30 * 60000 ? sel.text : '', ...recent], { companion: isCompanionSession(req.body.session_id) })
+    if (wi) lines.push(wi)
+  }
   const promptChars = Number(req.body?.promptChars ?? 0)
   if (req.method === 'POST' && promptChars > 0 && reading) {
     lastTerminalPrompt = Date.now()
@@ -491,7 +512,11 @@ app.get('/api/inbox/pending', (req, res) => {
     }
     if (i.annotationId) meta.annotation_id = i.annotationId
     if (i.listId) meta.list_id = i.listId
-    return { id: i.id, content: formatInboxItem(i), meta }
+    if (i.requestId) meta.request_id = i.requestId
+    // 世界书：扫描这条消息、选中的原文和这本书最近几条对话
+    const recent = i.bookId ? store.listMessages(i.bookId).slice(-7).filter(m => m.text !== i.text).slice(-6).reverse().map(m => m.text) : []
+    const wi = ['list', 'dict', 'gloss', 'translate'].includes(i.kind) ? '' : worldInfoFor([i.text, i.quote, ...recent], { companion: true })
+    return { id: i.id, content: formatInboxItem(i) + (wi ? '\n\n' + wi : ''), meta }
   }))
 })
 app.post('/api/inbox/ack', (req, res) => {

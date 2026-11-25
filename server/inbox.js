@@ -3,7 +3,8 @@
 // 以及用户在这一页自己写下的想法 / 练习答案。
 import { getBook } from './library.js'
 import * as store from './store.js'
-import { getList, READ_STATUS_LABEL } from './shelf.js'
+import { getList, isFiction, READ_STATUS_LABEL, spoilerOk } from './shelf.js'
+import { formatLangItem } from './lang-ai.js'
 
 const who = a => a === 'claude' ? '你' : '用户'
 const indent = s => s.replace(/\n/g, '\n  ')
@@ -22,6 +23,7 @@ function formatListItem(i) {
 
 export function formatInboxItem(i) {
   if (i.kind === 'list') return formatListItem(i)
+  if (i.kind === 'dict' || i.kind === 'gloss' || i.kind === 'translate') return formatLangItem(i)
   const b = getBook(i.bookId)
   const unit = b?.meta?.format === 'pdf' ? '页' : '节'
   const where = b?.meta ? `《${b.meta.title}》${i.section != null ? `第${i.section}${unit}` : ''}` : '阅读器'
@@ -47,6 +49,8 @@ export function formatInboxItem(i) {
   }
 
   const mine = annotations.filter(a => a.author === 'me' && (a.note || a.replies.length))
+  // 小说：提醒别剧透（用户在阅读器里问的，多半就是正读到的这一段）
+  if (i.bookId && isFiction(i.bookId) && !spoilerOk(i.bookId)) lines.push('', '（这是小说：像一起追书的朋友那样聊人物和情节，只聊用户读到的地方，不暗示后文。）')
   if (mine.length) lines.push('', `（用户在这本书里共有 ${mine.length} 条写了想法的批注；对答案、复习、提到「我之前写过 / 说过」时，先用 list_annotations author=me 看看。）`)
   return lines.join('\n')
 }

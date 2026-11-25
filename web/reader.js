@@ -1,5 +1,7 @@
 import { marked } from '/vendor/marked/marked.esm.js'
 import { fillColor, lineColor, swatches } from './anchor.js'
+import { createFiction, kindGroup, setKind, suggestKind } from './fiction.js'
+import { initLang } from './lang.js'
 
 const $ = s => document.querySelector(s)
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c])
@@ -76,12 +78,19 @@ try {
 } catch {}
 
 const panel = $('#panel')
+// 小说：侧栏多一个「人物」页（web/fiction.js）
+const fic = book.kind === 'fiction'
+  ? createFiction({ base, book, api, esc, md, where, toastAction, request: t => request(t), rerender: () => S.tab === 'people' && renderPanel() })
+  : null
+if (fic) $('#tabs [data-tab=chat]').insertAdjacentHTML('beforebegin', '<button data-tab="people">人物</button>')
+else if (S.tab === 'people') S.tab = 'toc'
 const selbar = $('#selbar')
 const pop = $('#popover')
 let popId = null
 let selPost
 
 let viewer
+let lang // 读外文书：查词 / 词下注释 / 翻译（见 lang.js）
 
 // ---------- 进度与阅读时长 ----------
 
@@ -100,7 +109,8 @@ function relocate(p) {
       if (r.finished) { book.finished = { at: new Date().toISOString(), by: 'auto' }; renderFinished(); toast('读完了这本书 🎉 以后重翻不会改掉「已读完」') }
     }).catch(() => {})
     if (S.furthest == null || p.section > S.furthest) S.furthest = p.section
-    if (S.tab === 'toc') renderPanel()
+    if (S.tab === 'toc' || S.tab === 'lang') renderPanel()
+    if (fic && S.tab === 'people') fic.refresh().then(renderPanel)
   }, 1500)
 }
 
@@ -193,12 +203,16 @@ if (innerWidth < 860) $('#side').hidden = true
 const KIND = { insight: '理解', struggle: '困惑', interest: '兴趣', habit: '习惯', milestone: '进展' }
 const avatar = who => who === 'claude' ? '<span class="avatar claude">C</span>' : '<span class="avatar me">我</span>'
 const whoName = who => who === 'claude' ? 'Claude' : '我'
+// 伴读角色说的话（say 时伴读会话选了角色卡）：显示角色头像和名字；没有头像就显示名字的第一个字
+const msgAvatar = m => m.persona ? `<span class="avatar claude persona" title="${esc(m.persona.name)}">${esc([...m.persona.name][0] ?? 'C')}<img src="/api/personas/${encodeURIComponent(m.persona.id)}/avatar" alt="" onerror="this.remove()"></span>` : avatar(m.role)
 const readTo = s => S.furthest != null && s <= S.furthest
 
 function renderPanel() {
   const keepScroll = panel.scrollTop
   const render = {
     toc: renderToc, ann: renderAnnotations, notes: renderNotes, chat: renderChat, search: renderSearch,
+    people: fic ? () => fic.render(panel) : null,
+    lang: () => { lang.renderLangPanel(panel); lang.bindLangPanel(panel) },
   }[S.tab] ?? renderToc
   render()
   if (S.tab === 'chat') panel.scrollTop = panel.scrollHeight
@@ -329,7 +343,7 @@ function renderNotes() {
 
 function renderChat() {
   panel.innerHTML = S.messages.length
-    ? `<div class="chat">${S.messages.map(m => `<div class="msg ${m.role === 'claude' ? 'claude' : 'me'}">${avatar(m.role)}<div class="body">${m.quote ? `<div class="quote" data-locate="${m.section}" data-quote="${esc(m.quote)}" style="cursor:pointer">${esc(m.quote)}</div>` : ''}<div class="md">${md(m.text)}</div><time>${fmtTime(m.at)}${m.section != null ? ` · ${esc(where(m.section))}` : ''}</time></div></div>`).join('')}</div>`
+    ? `<div class="chat">${S.messages.map(m => `<div class="msg ${m.role === 'claude' ? 'claude' : 'me'}">${msgAvatar(m)}<div class="body">${m.persona ? `<div class="who">${esc(m.persona.name)}</div>` : ''}${m.quote ? `<div class="quote" data-locate="${m.section}" data-quote="${esc(m.quote)}" style="cursor:pointer">${esc(m.quote)}</div>` : ''}<div class="md">${md(m.text)}</div><time>${fmtTime(m.at)}${m.section != null ? ` · ${esc(where(m.section))}` : ''}</time></div></div>`).join('')}</div>`
     : '<div class="empty">这里是你和 Claude 的伴读对话。<br>选中文字点「问 Claude」，或在下面直接留言。</div>'
 }
 
@@ -364,6 +378,7 @@ async function request(text) {
 
 panel.addEventListener('click', async e => {
   const t = e.target
+  if (fic && S.tab === 'people' && await fic.onClick(e)) return
   const f = t.closest('[data-filter]')
   if (f) { S.annFilter = f.dataset.filter; return renderPanel() }
   const tv = t.closest('[data-tocview]')
@@ -437,7 +452,7 @@ function showSelbar(sel) {
   selPost = setTimeout(() => api(`${base}/selection`, { method: 'POST', body: sel ? { section: sel.section, text: sel.text } : {} }).catch(() => {}), 400)
   if (!sel) return hideSelbar()
   hidePopover()
-  selbar.innerHTML = `<div class="row">${swatches(S.colors).map(c => `<button class="sw" data-color="${c.id}" title="${esc(c.title)}" style="background:${fillColor(c.id).replace(/,\s*[\d.]+\)$/, ', .9)')}"></button>`).join('')}<span class="sep"></span><button class="icon-btn" data-act="wavy">波浪线</button><button class="icon-btn" data-act="ask">问 Claude</button><button class="icon-btn" data-act="copy">复制</button></div>`
+  selbar.innerHTML = `<div class="row">${swatches(S.colors).map(c => `<button class="sw" data-color="${c.id}" title="${esc(c.title)}" style="background:${fillColor(c.id).replace(/,\s*[\d.]+\)$/, ', .9)')}"></button>`).join('')}<span class="sep"></span><button class="icon-btn" data-act="wavy">波浪线</button>${lang?.buttons(sel) ?? ''}<button class="icon-btn" data-act="ask">问 Claude</button><button class="icon-btn" data-act="copy">复制</button></div>`
   place(selbar, sel.rect)
 }
 function hideSelbar() { selbar.hidden = true }
@@ -449,6 +464,8 @@ selbar.addEventListener('click', async e => {
   const act = e.target.closest('[data-act]')?.dataset.act
   if (color || act === 'wavy') {
     await api(`${base}/annotations`, { method: 'POST', body: { section: sel.section, quote: sel.text, cfi: sel.cfi, style: color ? 'highlight' : 'wavy', color: color ?? 'blue' } })
+    viewer.clearSelection(); hideSelbar()
+  } else if (lang?.act(act, sel)) {
     viewer.clearSelection(); hideSelbar()
   } else if (act === 'copy') {
     await navigator.clipboard.writeText(sel.text).catch(() => {})
@@ -546,8 +563,11 @@ new EventSource('/api/events').onmessage = async ev => {
     S.messages.push(e.item)
     if (e.item.role === 'claude' && (S.tab !== 'chat' || $('#side').hidden)) {
       S.unread = true
-      toast(`Claude：${e.item.text.slice(0, 40)}${e.item.text.length > 40 ? '…' : ''}`)
+      toast(`${e.item.persona?.name ?? 'Claude'}：${e.item.text.slice(0, 40)}${e.item.text.length > 40 ? '…' : ''}`)
     }
+  } else if (e.type === 'fiction') {
+    if (!fic) return
+    await fic.refresh()
   } else if (KNOWLEDGE.has(e.type)) {
     S.k = await api(`${base}/knowledge`)
     renderBookmarkButton()
@@ -596,6 +616,7 @@ ocrFetched = Object.keys(S.ocrLayer).length
 
 const stage = $('#stage')
 stage.innerHTML = ''
+lang = await initLang({ api, base, id, isPdf, S, toast, place, esc, md, getViewer: () => viewer, renderPanel: () => renderPanel() })
 const common = {
   stage,
   url: `${base}/file`,
@@ -604,6 +625,9 @@ const common = {
   getOcrPage: n => S.ocrLayer[n],
   onRelocate: relocate,
   onSelect: showSelbar,
+  onWordDblClick: s => { hideSelbar(); lang.onDblClick(s) },
+  onGlossClick: (w, rect, context) => { hideSelbar(); lang.onGlossClick(w, rect, context) },
+  getGlosses: () => lang.glossData(),
   onAnnotationClick: showPopover,
   saveCfi: (annId, cfi) => api(`${base}/annotations/${annId}`, { method: 'PATCH', body: { cfi } }).catch(() => {}),
 }
@@ -618,6 +642,7 @@ try {
   throw e
 }
 
+lang.applyGlosses()
 if (!isPdf) {
   for (const [cls, fn] of [['left', () => viewer.prev()], ['right', () => viewer.next()]]) {
     const b = document.createElement('button')
@@ -630,7 +655,7 @@ if (!isPdf) {
 // 「Aa」显示菜单：选项由 pdf-view / epub-view 各自提供
 const menu = $('#displayMenu')
 function renderDisplayMenu() {
-  menu.innerHTML = viewer.displayGroups().filter(g => !g.hidden).map(g => g.options.map(([v, label]) =>
+  menu.innerHTML = [...viewer.displayGroups(), kindGroup(book.kind)].filter(g => !g.hidden).map(g => g.options.map(([v, label]) =>
     `<button class="${g.value === v ? 'on' : ''}" data-key="${g.key}" data-value="${v}">${label}</button>`).join('')).join('<hr>')
 }
 $('#display').onclick = e => {
@@ -645,6 +670,7 @@ $('#display').onclick = e => {
 menu.onclick = e => {
   const b = e.target.closest('button')
   if (!b) return
+  if (b.dataset.key === 'bookKind') return b.dataset.value !== book.kind && setKind(api, base, b.dataset.value)
   viewer.setDisplay(b.dataset.key, b.dataset.value)
   renderDisplayMenu()
 }
@@ -661,6 +687,7 @@ renderOcr()
 renderTheme()
 renderBookmarkButton()
 setTab(S.tab)
+suggestKind({ book, api, base, toastAction })
 
 // 从回顾页 / 统计页跳过来：?section=12&quote=...
 if (params.has('section')) setTimeout(() => viewer.locate(Number(params.get('section')), params.get('quote') ?? ''), 600)

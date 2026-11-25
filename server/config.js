@@ -11,6 +11,7 @@ const defaults = {
   libraryDir: './书库',
   dataDir: './data',
   spoilerGuard: true,
+  dictionaryDir: './词典',   // 本地 MDX 词典目录（设置页也能改）
   embedding: { enabled: true, model: 'Xenova/multilingual-e5-small', dtype: 'q8' },
 }
 

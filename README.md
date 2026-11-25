@@ -82,6 +82,23 @@ npm install
 - **目录坏了**（比如扫描版 PDF 每页一个页码书签）：一键请 Claude 根据书里印的目录页重建，原目录保留
 - **导出**：单本书的摘要、大纲、术语、划线、笔记、对话导出为一个 Markdown 文件
 
+### 小说
+
+每本书可以设为「学习类」或「小说」（书库「⋯」或阅读器「Aa」；像小说的书会问你一句）。小说里 Claude 像一起追书的朋友：聊人物、伏笔、文笔，不出题、不整理术语；读完一章时整理**人物档案、伏笔、滚动剧情摘要**，显示在阅读器「人物」页。每条信息都记了出处，身份揭晓、两人原来是同一个人、伏笔回收，都要你读到那里才显示。防剧透更严：Claude 要读你没读到的部分必须先问你；每本书可以单独打开「我不怕剧透」。人物可以导出成 SillyTavern 角色卡，或直接设为伴读角色。
+
+### 读外文书
+
+- **查词**：双击或选中单词弹出词典卡片，优先查你自己的 MDX 词典（放进 `词典/` 文件夹，设置页可排序、启用），自动还原词形；查不到请 Claude 写一条，存下来下次直接用
+- **词下注释**：Claude 挑出这一节偏难的词，EPUB 里在词下方标小字释义，PDF 在侧栏列出
+- **段落翻译**、**生词本**（按语言分开，记出处原句，可跳回原文、标记掌握，Claude 能陪你复习）
+- 每本书一个学习语言（自动检测），全局一个译文语言（默认简体中文）。读母语书时这些都不出现
+
+### 伴读风格、角色卡与世界书
+
+- **阅读风格**：朋友 / 苏格拉底式追问 / 简洁 / 书友 / 外语老师，用 Claude Code 的 output style 实现，只在「和Claude一起读」启动伴读时生效，不影响开发会话；默认「不使用」，和以前一样
+- **伴读角色**：导入 SillyTavern 角色卡（PNG / JSON，V1~V3），Claude 用这个角色的口吻陪读，侧栏显示头像；陪读规则和防剧透照旧
+- **世界书**：角色卡自带的和单独导入的世界书，按关键词把设定附在消息后面，有字数上限
+
 ### 扫描版 PDF：本机文字识别
 
 用 [RapidOCR](https://github.com/RapidAI/RapidOCR) 在本机识别，**不联网、不上传**。从你读到的那页往后先识别，识别完的页马上能选中、划线、检索；在后台低优先级运行，可以暂停，下次接着识别。结果单独存放，不改原 PDF。
@@ -131,6 +148,11 @@ npm install
 | `save_book_summary` | 每本书的学习进度摘要 |
 | `save_toc` | 根据书里印的目录页重建目录 |
 | `save_memory` / `recall_memory` | 跨书的长期记忆 |
+| `set_book_type` | 设为学习类 / 小说 |
+| `list_characters` / `save_character` / `merge_characters` | 小说人物档案（每条记出处） |
+| `list_foreshadows` / `save_foreshadow` / `save_plot_summary` | 伏笔与滚动剧情摘要 |
+| `lookup_word` / `save_dict_entry` / `save_glosses` / `save_translation` | 查本地词典、写词条 / 词下注释 / 翻译 |
+| `list_vocabulary` / `save_vocabulary` | 生词本 |
 
 Claude 怎么用这些工具（什么时候看图、批注写什么、语气），写在 [`CLAUDE.md`](CLAUDE.md) 和 [`.claude/skills/companion`](.claude/skills/companion) 里。想加自己的要求又不想改动仓库文件，可以新建 `CLAUDE.local.md`（不会被提交），Claude Code 会和 CLAUDE.md 一起读。
 
@@ -171,6 +193,10 @@ Claude 怎么用这些工具（什么时候看图、批注写什么、语气）�
 ### 设计参考
 
 - **[MoRead · 墨知](https://github.com/ovo066/MoRead)**（Android，GPL-3.0）：本项目的前身与灵感来源，仓库名 `moread-claude-reader` 也来自它（已征得原作者同意）。陪伴类功能的设计都参考了它，包括主动陪读（随读段评、卡住时问一句、回来时打招呼）、三种批注样式、陪伴足迹与"有效交流轮数"的统计口径、长期记忆、章节大纲与术语、回顾页、阅读状态（`BookReadState`：读完由进度推出、可手动覆盖）、标签与分组（`ShelfEntities`，这里简化为文件夹分类 + 字符串标签）。本项目没有复制 MoRead 的代码，是参考设计后用 JavaScript 重新实现，并针对 PDF 和 Claude Code 做了调整。
+
+- **MoRead 的外语学习部分**（`core/dictionary`：本地 MDX 词典、AI 词条 `AiDictionaryEntry`、词下注释 `WordGlossExtraction`、段落翻译、`LearningLanguage`）：读外文书的设计参照它。MDX 解析没有用 npm 上的 js-mdict（AGPL-3.0，与本项目的 MIT 不兼容），按 writemdict 公开的文件格式说明（MIT）自己实现，没有参考其它实现的代码（`server/mdict.js`，含 RIPEMD-128）；词下注释改用 foliate 叠加层画在词的下方，不改书的 DOM。
+
+- **[SillyTavern](https://github.com/SillyTavern/SillyTavern) / [TauriTavern](https://github.com/Darkatse/TauriTavern)**（AGPL-3.0）：角色卡字段语义、世界书的关键词匹配规则（主次关键词逻辑、常驻、整词、扫描深度、order 与预算）参照它们，代码自己写，没有拷贝。角色卡解析的做法参考 MoRead 的 `SillyTavernCardParser`，补上了 iTXt / zTXt 块和 V3 的 nickname。
 
 ### 使用的开源代码与模型
 

@@ -63,6 +63,9 @@
   .avatar { width: 20px; height: 20px; border-radius: 50%; display: inline-grid; place-items: center; font-size: 11px; color: #fff; flex: none; }
   .avatar.claude { background: var(--accent); }
   .avatar.me { background: var(--me); }
+  .avatar.persona { position: relative; overflow: hidden; width: 28px; height: 28px; font-size: 13px; }
+  .avatar.persona img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: top; }
+  .msg .who { font-size: 11px; color: var(--ink-3); margin-bottom: 2px; }
   .chat { display: flex; flex-direction: column; gap: 12px; }
   .msg { display: flex; gap: 8px; }
   .msg .body { flex: 1; min-width: 0; }
@@ -156,6 +159,7 @@
     <button data-tab="notes">笔记</button>
     <button data-tab="chat">伴读</button>
     <button data-tab="search">查找</button>
+    <button data-tab="lang">外语</button>
   </div>
   <div class="panel" id="panel"></div>
   <div class="composer" id="composer" hidden>

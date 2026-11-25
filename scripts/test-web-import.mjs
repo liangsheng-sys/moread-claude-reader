@@ -9,6 +9,11 @@ import { initStore } from '../server/store.js'
 import { initLibrary, getLibraryDir } from '../server/library.js'
 import { startImport, parseBookmarks, extractUrls, normalizeUrl } from '../server/web-import.js'
 import { extractBook } from '../server/extract.js'
+import { fetchBytes, isBlockedIp } from '../server/web-fetch.js'
+import { toXhtml } from '../server/web-extract.js'
+
+// 本地假站在 127.0.0.1：测试默认放行回环地址（仅供测试，正式使用默认拒绝）；拒绝回环的用例里会临时去掉。
+process.env.MOREAD_WEBIMPORT_ALLOW_LOOPBACK = '1'
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'webimp-'))
 initStore(path.join(tmp, 'data'))
@@ -22,11 +27,20 @@ const png = Buffer.concat([png0, Buffer.alloc(200)])
 const para = n => `<p>${'这是一段用来测试的正文，包含足够多的文字。'.repeat(n)}</p>`
 const page = (title, body, head = '') => `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>${title}</title>${head}</head><body><nav>菜单 登录</nav><article><h1>${title}</h1>${body}</article><script>alert(1)</script></body></html>`
 
+const hits = []
+const bigPng = Buffer.concat([png0, Buffer.alloc(Math.round(4.9 * 1024 * 1024))])
 const server = http.createServer((req, res) => {
   const u = new URL(req.url, 'http://x')
+  hits.push(u.pathname)
   const send = (code, type, body) => { res.writeHead(code, { 'content-type': type }); res.end(body) }
   switch (u.pathname) {
     case '/article': return send(200, 'text/html; charset=utf-8', page('测试文章 & <标题>', `${para(8)}<img src="pic.png" alt="一张图"><img src="missing.png" alt="坏图"><img src="data:image/png;base64,${png.toString('base64')}" alt="内嵌"><p>相对链接 <a href="/other">另一页</a><br>换行<form><input></form></p>${para(5)}`, '<meta name="author" content="张三">'))
+    case '/to-lan': res.writeHead(302, { location: 'http://192.168.1.1/admin' }); return res.end()
+    case '/to-meta': res.writeHead(302, { location: 'http://169.254.169.254/latest/meta-data' }); return res.end()
+    case '/loop': res.writeHead(302, { location: '/loop' }); return res.end()
+    case '/secret': return send(200, 'text/plain', 'secret')
+    case '/a%zz.pdf': return send(200, 'application/pdf', Buffer.from('%PDF-1.4\n%fake\n'))
+    case '/bigimgs': return send(200, 'text/html; charset=utf-8', page('很多大图', para(10) + Array.from({ length: 8 }, (_, i) => `<img src="big${i}.png" alt="大图${i}">`).join('')))
     case '/pic.png': return send(200, 'image/png', png)
     case '/gbk': return send(200, 'text/html; charset=gbk', iconv.encode(page('国标编码文章', para(10)).replace('charset="utf-8"', 'charset="gbk"'), 'gbk'))
     case '/gbk-meta': return send(200, 'text/html', iconv.encode(page('只写在meta里的GBK', para(10)).replace('charset="utf-8"', 'charset="gb2312"'), 'gbk'))
@@ -38,7 +52,8 @@ const server = http.createServer((req, res) => {
     case '/json': return send(200, 'application/json', '{}')
     case '/empty': return send(200, 'text/html; charset=utf-8', '<html><body><div>hi</div></body></html>')
     case '/doc.pdf': return send(200, 'application/pdf', Buffer.from('%PDF-1.4\n%fake\n'))
-    default: return send(404, 'text/plain', 'x')
+    default: if (/^\/big\d\.png$/.test(u.pathname)) return send(200, 'image/png', bigPng)
+      return send(404, 'text/plain', 'x')
   }
 })
 await new Promise(r => server.listen(0, '127.0.0.1', r))
@@ -116,6 +131,32 @@ r = await run(['http://127.0.0.1:1/x']); check('连不上', r[0].status === 'fai
 const t0 = Date.now()
 // 超时：把 /slow 交给 20 秒超时（真实等待）
 r = await one('/slow'); check('超时', r.status === 'failed' && /等了/.test(r.reason) && Date.now() - t0 < 25000, `${Date.now() - t0}ms ${r.reason}`)
+
+// ---- 内网 / 本机地址限制 ----
+r = await one('/to-lan'); check('重定向到局域网地址被拒', r.status === 'failed' && /不导入本机或局域网地址/.test(r.reason), r.reason)
+r = await one('/to-meta'); check('重定向到 169.254 被拒', r.status === 'failed' && /不导入本机或局域网地址/.test(r.reason), r.reason)
+r = await one('/loop'); check('重定向死循环有上限', r.status === 'failed' && /跳转次数太多/.test(r.reason), r.reason)
+r = await run(['http://192.168.1.1/']); check('直接粘贴局域网网址被拒（人话原因）', r[0].status === 'failed' && r[0].reason === '不导入本机或局域网地址', r[0].reason)
+r = await run(['http://10.0.0.5/', 'http://[fd00::1]/', 'http://[::ffff:192.168.0.1]/', 'http://0.0.0.0/', 'http://100.64.1.1/'])
+check('其他内网写法也被拒', r.every(x => x.status === 'failed' && /不导入本机或局域网地址/.test(x.reason)), JSON.stringify(r.map(x => x.reason)))
+r = await one('/a%zz.pdf'); check('PDF 文件名里有坏的 % 编码不抛错', r.status === 'ok' && r.file.endsWith('.pdf'), JSON.stringify(r))
+check('isBlockedIp：公网放行', ['8.8.8.8', '172.32.0.1', '2606:4700::1111', '::ffff:8.8.8.8'].every(ip => !isBlockedIp(ip)))
+{ // 去掉放行开关：默认行为下回环地址一律拒绝，且假站收不到任何请求
+  delete process.env.MOREAD_WEBIMPORT_ALLOW_LOOPBACK
+  check('默认拒绝回环写法', ['127.0.0.1', '::1', '::ffff:127.0.0.1', '127.1.2.3', '::ffff:7f00:1'].every(isBlockedIp))
+  hits.length = 0
+  const port = server.address().port
+  for (const u of [`http://127.0.0.1:${port}/secret`, `http://localhost:${port}/secret`, `http://[::1]:${port}/secret`]) {
+    const e = await fetchBytes(u).then(() => null, err => err)
+    check(`默认拒绝 ${u.replace(/:\d+/, '')}`, e?.kind === 'blocked' && e.message === '不导入本机或局域网地址', e?.message)
+  }
+  const tx = await toXhtml(`<p>正文</p><img src="http://127.0.0.1:${port}/secret" alt="内网图"><img src="http://localhost:${port}/secret">`, 'http://example.com/')
+  check('正文图片指向 127.0.0.1 不会被请求，只留 alt', tx.images.length === 0 && tx.html.includes('内网图') && !tx.html.includes('<img'), tx.html)
+  check('假站没有收到任何内网请求', hits.length === 0, hits.join(','))
+  process.env.MOREAD_WEBIMPORT_ALLOW_LOOPBACK = '1'
+}
+r = await one('/bigimgs')
+check('单篇图片总量上限（30MB），超出的只留 alt', r.status === 'ok' && r.images >= 5 && r.images <= 6 && r.imagesFailed >= 2, JSON.stringify(r))
 
 const names = fs.readdirSync(path.join(lib, '网页'))
 check('没有残留 .part 文件', !names.some(n => n.endsWith('.part')), names.join(', '))

@@ -13,7 +13,7 @@ import { renderPdfPage } from './render.js'
 import { formatInboxItem } from './inbox.js'
 import * as shelf from './shelf.js'
 import { READ_STATUS } from './library.js'
-import { startImport } from './web-import.js'
+import { startImport, getJob } from './web-import.js'
 import { recordError } from './errors.js'
 
 const MAX_READ_CHARS = 8000
@@ -85,10 +85,16 @@ export function createMcpServer() {
       force: z.boolean().optional().describe('已导入过的也重新导入'),
     },
   }, async ({ urls, force }) => {
-    const { total, promise } = startImport(urls, { force })
+    const { jobId, total, promise } = startImport(urls, { force })
     if (!total) return fail('没有找到有效的网址（只支持 http / https）')
-    const job = await promise
-    return text(job.items.map(({ url, status, title, file, reason }) => ({ url, status, title, file, reason })))
+    // 最多等 90 秒：带图的网页很慢，等全部完成可能超过 MCP 客户端的超时。到点就返回已完成的，剩下的在后台继续
+    let timer
+    const finished = await Promise.race([promise.then(() => true), new Promise(r => { timer = setTimeout(() => r(false), 90000) })])
+    clearTimeout(timer)
+    const job = getJob(jobId)
+    const items = job.items.map(({ url, status, title, file, reason }) => ({ url, status: status === 'pending' ? 'importing' : status, title, file, reason }))
+    if (finished) return text(items)
+    return text({ jobId, note: `还有 ${job.total - job.done} 个网址没导完，会继续在后台导入，书库里会陆续出现，不用重新导入。`, items })
   })
 
   server.registerTool('set_book_tags', {

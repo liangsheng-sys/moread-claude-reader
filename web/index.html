@@ -74,6 +74,20 @@
   .continue .go { margin-top: 10px; }
   .empty { text-align: center; padding: 80px 20px; color: var(--ink-2); }
   .empty code { background: var(--surface); border: 1px solid var(--line); padding: 2px 8px; border-radius: 6px; }
+  .imp { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 16px 18px; margin: 16px 0 0; }
+  .imp textarea { width: 100%; box-sizing: border-box; min-height: 84px; font: inherit; font-size: 13px; color: inherit; background: var(--paper); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; resize: vertical; }
+  .imp .acts { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 10px; }
+  .imp .acts .sp { flex: 1; }
+  .imp details { margin: 6px 0; }
+  .imp summary { cursor: pointer; font-size: 13px; }
+  .imp summary .n, .imp .jobs .r { color: var(--ink-3); font-size: 12px; }
+  .imp .links { max-height: 260px; overflow: auto; padding-left: 22px; font-size: 13px; }
+  .imp .links label { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding: 1px 0; }
+  .imp .jobs { margin-top: 12px; font-size: 13px; max-height: 300px; overflow: auto; }
+  .imp .jobs div { display: flex; gap: 8px; padding: 3px 0; border-top: 1px solid var(--line); }
+  .imp .jobs .t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .imp .jobs .ok { color: var(--ok); }
+  .imp .jobs .failed { color: #b4533a; }
 </style>
 </head>
 <body>
@@ -83,8 +97,10 @@
     <span class="lib-path muted" id="libPath"></span>
     <span style="flex:1"></span>
     <nav class="topnav" id="topnav"></nav>
+    <button class="btn" id="importBtn">导入网页</button>
     <button class="btn" id="rescan">重新扫描</button>
   </header>
+  <div class="imp" id="imp" hidden></div>
   <div id="continue"></div>
   <div class="filters" id="filters"></div>
   <div class="grid" id="grid"></div>
@@ -311,6 +327,58 @@ let t
 new EventSource('/api/events').onmessage = e => {
   if (['book', 'shelf'].includes(JSON.parse(e.data).type) && !menuFor) { clearTimeout(t); t = setTimeout(render, 300) }
 }
+// ---------- 导入网页：粘贴网址，或从浏览器导出的收藏夹文件里挑 ----------
+let bm = null   // 解析出来的收藏夹 { folders }
+function renderImport(jobs) {
+  const folders = bm?.folders.filter(f => f.links.length) ?? []
+  $('#imp').innerHTML = `
+    <textarea id="impUrls" placeholder="粘贴网址，可以一次贴好几个"></textarea>
+    ${folders.length ? `<div style="margin-top:10px">${folders.map((f, i) => `<details${folders.length === 1 ? ' open' : ''}><summary><label><input type="checkbox" data-bmfolder="${i}"> ${esc(f.path.join(' / ') || '收藏夹')}</label> <span class="n">${f.links.length}</span></summary><div class="links">${f.links.map((l, j) => `<label title="${esc(l.url)}"><input type="checkbox" data-bmlink="${i}:${j}"> ${esc(l.title || l.url)}</label>`).join('')}</div></details>`).join('')}</div>` : ''}
+    <div class="acts">
+      <button class="btn primary" id="impGo">导入</button>
+      <label class="btn">打开收藏夹文件…<input type="file" id="impFile" accept=".html,.htm" hidden></label>
+      <span class="sp"></span>
+      <button class="btn" id="impClose">收起</button>
+    </div>
+    <div class="jobs" id="impJobs">${jobs ?? ''}</div>`
+}
+const STATUS_TEXT = { pending: '…', ok: '已存进书库', skipped: '导入过了', failed: '' }
+function jobRows(job) {
+  return job.items.map(it => `<div><span class="t" title="${esc(it.url)}">${esc(it.title || it.url)}</span><span class="r ${it.status}">${esc(it.status === 'failed' ? it.reason : STATUS_TEXT[it.status])}</span></div>`).join('')
+}
+async function runImport(urls) {
+  const r = await fetch('/api/import/urls', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ urls }) })
+  const j = await r.json().catch(() => ({}))
+  if (!r.ok) { $('#impJobs').innerHTML = `<div><span class="r failed">${esc(j.error ?? '没找到网址')}</span></div>`; return }
+  $('#impGo').disabled = true
+  for (;;) {
+    const job = await fetch(`/api/import/jobs/${j.jobId}`).then(r => r.json())
+    $('#impJobs').innerHTML = jobRows(job)
+    if (job.done >= job.total) break
+    await new Promise(res => setTimeout(res, 1000))
+  }
+  $('#impGo').disabled = false
+}
+$('#importBtn').onclick = () => { const p = $('#imp'); p.hidden = !p.hidden; if (!p.hidden) { if (!p.innerHTML) renderImport(); $('#impUrls').focus() } }
+$('#imp').addEventListener('click', e => {
+  if (e.target.id === 'impClose') $('#imp').hidden = true
+  if (e.target.id === 'impGo') {
+    const picked = [...document.querySelectorAll('[data-bmlink]:checked')].map(c => { const [i, j] = c.dataset.bmlink.split(':'); return bm.folders.filter(f => f.links.length)[i].links[j].url })
+    const text = [$('#impUrls').value, ...picked].join('\n').trim()
+    if (text) runImport(text)
+  }
+})
+$('#imp').addEventListener('change', async e => {
+  const t = e.target
+  if (t.id === 'impFile' && t.files[0]) {
+    const r = await fetch('/api/import/bookmarks', { method: 'POST', headers: { 'Content-Type': 'text/html' }, body: await t.files[0].text() })
+    bm = r.ok ? await r.json() : null
+    const keep = $('#impUrls').value
+    renderImport(bm?.folders.some(f => f.links.length) ? '' : '<div><span class="r failed">这个文件里没找到收藏的网页</span></div>')
+    $('#impUrls').value = keep
+  }
+  if (t.dataset.bmfolder != null) document.querySelectorAll(`[data-bmlink^="${t.dataset.bmfolder}:"]`).forEach(c => { c.checked = t.checked })
+})
 render()
 </script>
 </body>

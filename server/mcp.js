@@ -16,6 +16,7 @@ import { READ_STATUS } from './library.js'
 import { startImport, getJob } from './web-import.js'
 import { recordError } from './errors.js'
 import { fictionProgress, registerFictionTools, unreadGate } from './mcp-fiction.js'
+import { registerLangTools } from './lang-mcp.js'
 
 const MAX_READ_CHARS = 8000
 
@@ -588,6 +589,7 @@ export function createMcpServer() {
   })
 
   registerFictionTools(server, { resolve, scopeOf, sectionName, text, fail, bookArg, unreadArg })
+  registerLangTools(server, { text, fail, resolve })
 
   return server
 }

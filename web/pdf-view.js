@@ -3,7 +3,7 @@ import { findQuote, mergeRects, fillColor, lineColor } from './anchor.js'
 
 const wave = color => `url("data:image/svg+xml,${encodeURIComponent(`<svg xmlns='http://www.w3.org/2000/svg' width='8' height='4'><path d='M0 3 Q2 0 4 3 T8 3' fill='none' stroke='${color}' stroke-width='1.4'/></svg>`)}") repeat-x left bottom`
 
-export async function createPdfViewer({ stage, url, initial, onRelocate, onSelect, onAnnotationClick, getAnnotations, getOcrPage = () => null }) {
+export async function createPdfViewer({ stage, url, initial, onRelocate, onSelect, onAnnotationClick, getAnnotations, getOcrPage = () => null, onWordDblClick }) {
   const pdfjsLib = await import('/vendor/pdfjs/build/pdf.mjs')
   pdfjsLib.GlobalWorkerOptions.workerSrc = '/vendor/pdfjs/build/pdf.worker.mjs'
   globalThis.pdfjsLib = pdfjsLib
@@ -104,17 +104,23 @@ export async function createPdfViewer({ stage, url, initial, onRelocate, onSelec
   }
 
   // ---- 选区与点击 ----
-  container.addEventListener('mouseup', () => setTimeout(() => {
+  const readSel = () => {
     const sel = document.getSelection()
-    if (!sel || sel.isCollapsed || !container.contains(sel.anchorNode)) return onSelect(null)
+    if (!sel || sel.isCollapsed || !container.contains(sel.anchorNode)) return null
     const range = sel.getRangeAt(0)
     const page = range.startContainer.parentElement?.closest('.page')
     // 文字层按排版行断开：中文之间直接接上，西文之间补一个空格
     const text = sel.toString().trim().replace(/(.)\s*\n\s*(.)/gu, (_, a, b) =>
       /[\p{Script=Han}　-〿＀-￯]/u.test(a + b) || a === '-' ? a + b : `${a} ${b}`)
-    if (!page || !text) return onSelect(null)
-    onSelect({ section: Number(page.dataset.pageNumber), text, rect: range.getBoundingClientRect() })
-  }, 10))
+    if (!page || !text) return null
+    // 选区前后几行文字：查词时用来取出处原句
+    const spans = [...page.querySelectorAll('.textLayer span:not(.markedContent)')]
+    const at = spans.indexOf(range.startContainer.parentElement?.closest('span:not(.markedContent)'))
+    const context = at < 0 ? '' : spans.slice(Math.max(0, at - 6), at + 8).map(s => s.textContent).join(' ').replace(/\s+/g, ' ').trim()
+    return { section: Number(page.dataset.pageNumber), text, rect: range.getBoundingClientRect(), context }
+  }
+  container.addEventListener('mouseup', () => setTimeout(() => onSelect(readSel()), 10))
+  container.addEventListener('dblclick', () => setTimeout(() => { const s = readSel(); if (s) onWordDblClick?.(s) }, 20))
   container.addEventListener('click', e => {
     if (!document.getSelection()?.isCollapsed) return
     const page = e.target.closest?.('.page')

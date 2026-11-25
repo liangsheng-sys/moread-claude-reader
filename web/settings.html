@@ -58,7 +58,9 @@
     <nav class="topnav" id="topnav"></nav>
   </div>
   <div id="root"></div>
+  <div id="langRoot"></div>
 </div>
+<script type="module" src="/lang-settings.js"></script>
 <script type="module">
 const $ = s => document.querySelector(s)
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c])

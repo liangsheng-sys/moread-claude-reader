@@ -4,6 +4,7 @@
 import { getBook } from './library.js'
 import * as store from './store.js'
 import { getList, isFiction, READ_STATUS_LABEL, spoilerOk } from './shelf.js'
+import { formatLangItem } from './lang-ai.js'
 
 const who = a => a === 'claude' ? '你' : '用户'
 const indent = s => s.replace(/\n/g, '\n  ')
@@ -22,6 +23,7 @@ function formatListItem(i) {
 
 export function formatInboxItem(i) {
   if (i.kind === 'list') return formatListItem(i)
+  if (i.kind === 'dict' || i.kind === 'gloss' || i.kind === 'translate') return formatLangItem(i)
   const b = getBook(i.bookId)
   const unit = b?.meta?.format === 'pdf' ? '页' : '节'
   const where = b?.meta ? `《${b.meta.title}》${i.section != null ? `第${i.section}${unit}` : ''}` : '阅读器'

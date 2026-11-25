@@ -5,6 +5,7 @@ import * as store from './store.js'
 import * as shelf from './shelf.js'
 import * as fiction from './fiction.js'
 import { getSettings } from './settings.js'
+import { importPersonaCard } from './persona.js'
 
 /** 读者能看到的范围：读过的最远位置；这本书「不怕剧透」或关掉了全局防剧透时不限。 */
 export function visibleUpto(bookId) {
@@ -62,6 +63,15 @@ fictionRouter.get('/api/books/:id/characters/:cid/card.json', (req, res) => {
   res.set('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(`${out.name}.json`)}`)
   res.type('application/json').send(JSON.stringify(out.card, null, 2))
 })
+// 把书中人物（只含读到的部分）加进伴读角色，之后在角色页设为当前
+fictionRouter.post('/api/books/:id/characters/:cid/persona', (req, res) => {
+  if (!bookOr404(req, res)) return
+  const out = exportCharacterCard(req.params.id, req.params.cid)
+  if (!out) return res.status(404).json({ error: '找不到这个人物' })
+  const p = importPersonaCard(out.card, { source: `《${getBook(req.params.id).meta?.title ?? ''}》人物档案` })
+  res.json({ id: p.id, name: out.name, replaced: p.replaced })
+})
+
 fictionRouter.delete('/api/books/:id/characters/:cid', (req, res) => {
   const book = bookOr404(req, res)
   if (book) res.json({ ok: fiction.deleteCharacter(book.id, req.params.cid) })

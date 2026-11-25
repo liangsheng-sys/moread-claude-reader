@@ -80,7 +80,7 @@ try {
 const panel = $('#panel')
 // 小说：侧栏多一个「人物」页（web/fiction.js）
 const fic = book.kind === 'fiction'
-  ? createFiction({ base, book, api, esc, md, where, request: t => request(t), rerender: () => S.tab === 'people' && renderPanel() })
+  ? createFiction({ base, book, api, esc, md, where, toastAction, request: t => request(t), rerender: () => S.tab === 'people' && renderPanel() })
   : null
 if (fic) $('#tabs [data-tab=chat]').insertAdjacentHTML('beforebegin', '<button data-tab="people">人物</button>')
 else if (S.tab === 'people') S.tab = 'toc'

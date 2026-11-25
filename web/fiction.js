@@ -52,7 +52,7 @@ export function createFiction(ctx) {
       ${c.quotes.length ? `<div class="fx-h">台词</div>${c.quotes.map(q => `<div class="quote full" data-locate="${q.section}" data-quote="${esc(q.text)}" style="cursor:pointer">${esc(q.text)}</div>`).join('')}` : ''}
       ${c.arc ? `<div class="fx-h">变化</div><div class="fx-li">${esc(c.arc.text)} ${at(c.arc.section)}</div>` : ''}
       ${c.notes.length ? `<div class="fx-h">其他</div>${c.notes.map(n => `<div class="fx-li">${esc(n.text)} ${at(n.section)}</div>`).join('')}` : ''}
-      <div class="fx-actions"><a class="link-btn" href="${card}" download title="SillyTavern 角色卡（V2 JSON），只含你读到的部分">导出角色卡</a><span style="flex:1"></span><button class="link-btn fx-del" data-delchar="${c.id}" title="删掉这份档案">删除</button></div>
+      <div class="fx-actions"><a class="link-btn" href="${card}" download title="SillyTavern 角色卡（V2 JSON），只含你读到的部分">导出角色卡</a><button class="link-btn" data-persona="${c.id}" title="用这个人物的口吻陪你读（只含你读到的部分），在「伴读角色」页设为当前后，下次启动伴读生效">设为伴读角色</button><span style="flex:1"></span><button class="link-btn fx-del" data-delchar="${c.id}" title="删掉这份档案">删除</button></div>
     </div>`
   }
 
@@ -108,6 +108,12 @@ export function createFiction(ctx) {
     if (t.closest('a[download]')) return true
     const req = t.closest('[data-fxreq]')
     if (req) { ctx.request(REQ[req.dataset.fxreq]); return true }
+    const pc = t.closest('[data-persona]')
+    if (pc) {
+      const r = await api(`${base}/characters/${pc.dataset.persona}/persona`, { method: 'POST' })
+      if (r?.id) ctx.toastAction(`已把「${r.name}」加进伴读角色`, '去设为当前', () => { location.href = '/personas.html' })
+      return true
+    }
     const dc = t.closest('[data-delchar]')
     if (dc) { await api(`${base}/characters/${dc.dataset.delchar}`, { method: 'DELETE' }); return true }
     const df = t.closest('[data-delfs]')

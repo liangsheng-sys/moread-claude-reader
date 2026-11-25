@@ -5,8 +5,8 @@ import { load, save } from './store.js'
 export const DEFAULTS = {
   spoilerGuard: true,
   highlightColors: [],
-  // 伴读的阅读风格（.claude/output-styles/<id>.md；'none' = 不用，和 0.7 以前一样）。只在「和Claude一起读」启动伴读时生效
-  companionStyle: 'reading-friend',
+  // 伴读的阅读风格（.claude/output-styles/<id>.md；'none' = 不用，和 0.7 以前一样，升级后默认保持不变）。只在「和Claude一起读」启动伴读时生效
+  companionStyle: 'none',
   // 伴读角色（SillyTavern 角色卡，见 server/persona.js）：current 为角色 id；userName 替换卡里的 {{user}}；greeting 伴读开始时发开场白
   persona: { current: null, userName: '', greeting: true },
   // 世界书：按关键词把设定条目附在消息后面（终端走 hook，伴读走收件箱）

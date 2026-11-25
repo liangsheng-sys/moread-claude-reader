@@ -19,6 +19,7 @@
   .side .new { margin-top: 8px; }
   .head h2 { font: 600 22px var(--serif); margin: 0; display: inline; }
   .head .tools { float: right; display: flex; gap: 6px; }
+  .head .tools a.btn { text-decoration: none; color: inherit; }
   .desc { color: var(--ink-2); margin: 8px 0 0; white-space: pre-wrap; }
   .progress { margin: 10px 0 0; font-size: 13px; color: var(--ink-3); }
   .progress .bar { height: 4px; background: var(--line); border-radius: 2px; overflow: hidden; max-width: 320px; margin-top: 4px; }
@@ -100,7 +101,7 @@ function render() {
   const head = editing === 'head'
     ? `<div class="edit"><input type="text" id="eName" value="${esc(l.name)}" style="font-size:18px;font-weight:600"><textarea id="eDesc" placeholder="书单说明：为什么这么排、适合什么阶段" style="margin-top:8px">${esc(l.description)}</textarea>
        <div style="margin-top:8px;display:flex;gap:8px"><button class="btn primary" id="saveHead">保存</button><button class="btn" data-cancel>取消</button><span style="flex:1"></span><button class="btn" id="delList" style="color:#b33">删除书单</button></div></div>`
-    : `<div class="head"><div class="tools"><button class="btn" id="editHead">编辑</button></div><h2>${esc(l.name)}</h2>${l.description ? `<p class="desc">${esc(l.description)}</p>` : ''}
+    : `<div class="head"><div class="tools"><a class="btn" href="/?list=${l.id}" title="在书库里按这个书单的顺序看">在书库里看</a><button class="btn" id="editHead">编辑</button></div><h2>${esc(l.name)}</h2>${l.description ? `<p class="desc">${esc(l.description)}</p>` : ''}
        <div class="progress">读完 ${l.done} / ${l.items.length} 本<div class="bar"><i style="width:${pct}%"></i></div></div></div>`
   $('#main').innerHTML = head
     + (l.reply ? `<div class="reply"><div class="who">Claude · ${new Date(l.reply.at).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</div><div>${esc(l.reply.text)}</div></div>` : '')

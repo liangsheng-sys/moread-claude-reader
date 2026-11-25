@@ -110,7 +110,7 @@ export function scan(retryVectors = false) {
     const fresh = meta && meta.size === stat.size && meta.mtime === stat.mtimeMs && meta.version === EXTRACT_VERSION
     if (fresh && fixTitle(meta, file)) fs.writeFileSync(path.join(bookDir(id), 'meta.json'), JSON.stringify(meta))
     if (fresh) applyToc(id, meta)
-    const book = { id, file, rel, size: stat.size, mtime: stat.mtimeMs, meta: fresh ? meta : null, status: fresh ? meta.status : { stage: 'queued' } }
+    const book = { id, file, rel, size: stat.size, mtime: stat.mtimeMs, born: Math.min(stat.birthtimeMs || stat.mtimeMs, stat.mtimeMs), meta: fresh ? meta : null, status: fresh ? meta.status : { stage: 'queued' } }
     books.set(id, book)
     loaded.delete(id)
     if (!fresh) enqueue(id)
@@ -213,6 +213,8 @@ export function summary(book) {
     category: categoryOf(book.rel),
     tags: bookTags(book.id),
     lastOpened: state.lastOpened,
+    addedAt: book.born ? new Date(book.born).toISOString() : null,
+    readSeconds: Object.values(state.readingLog ?? {}).reduce((a, b) => a + b, 0),
   }
 }
 

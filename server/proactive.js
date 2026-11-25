@@ -122,7 +122,7 @@ export const setSectionsLoader = fn => { sectionsOf = id => { try { return fn(id
 // ---------- 计数与任务（持久化） ----------
 
 function ledger() {
-  const p = store.load(null, 'proactive', { date: '', events: 0, annotations: 0, tasks: {}, done: {} })
+  const p = store.load(null, 'proactive', { date: '', events: 0, annotations: 0, tasks: {}, done: {}, missed: {} })
   if (p.date !== store.today()) {
     Object.assign(p, { date: store.today(), events: 0, annotations: 0 })
     const cutoff = Date.now() - 2 * 86400000
@@ -252,20 +252,64 @@ export function onProgress(bookId, prevSection, section) {
   }
 }
 
+/** 一段至少要认真读多少秒才算「读完」：按篇幅（默认每 10 页 1 分钟）或固定时长（0.6.5 及以前）。 */
+function minActiveSeconds(bookId, meta, ch) {
+  const s = getSettings().proactive
+  if (s.minReadBasis === 'fixed') return s.chapterMinMinutes * MIN
+  let tens
+  if (meta.format === 'pdf') tens = (ch.end - ch.start + 1) / 10
+  else {
+    const sections = sectionsOf(bookId)
+    tens = sections ? sections.filter(x => x.index >= ch.start && x.index <= ch.end).reduce((n, x) => n + (x.text?.length ?? 0), 0) / 6000 : 1
+  }
+  return Math.round(tens * s.minMinutesPer10Pages * MIN)
+}
+
+/**
+ * 没派出去的段落记进 ledger.missed（「读得快跳过了」「当时 Claude 不在线」「今天的次数用完了」），
+ * 以前这些都是静默的，用户只能碰巧发现。之后补上了就删掉。
+ */
+function noteMissed(bookId, ch, reason, extra = {}) {
+  const p = ledger()
+  p.missed ??= {}
+  const key = `${bookId}:${ch.start}`
+  const was = p.missed[key]?.reason
+  p.missed[key] = { bookId, start: ch.start, end: ch.end, title: ch.title, reason, ...extra, at: store.now() }
+  commit(p)
+  if (was !== reason) console.log(`[陪读] 未派段评（${{ quick: '读得快', offline: 'Claude 不在线', quota: '今日次数用完' }[reason] ?? reason}）《${getBook(bookId)?.meta?.title}》第${ch.start}–${ch.end}`)
+}
+function clearMissed(bookId, ch) {
+  const p = ledger()
+  if (!p.missed?.[`${bookId}:${ch.start}`]) return
+  delete p.missed[`${bookId}:${ch.start}`]
+  commit(p)
+}
+
 function maybeComplete(bookId, meta, ch) {
   const s = getSettings().proactive
-  const r = runtime(bookId)
   const furthest = store.getState(bookId).furthest ?? -1
   const active = store.getState(bookId).chapterActive?.[ch.start] ?? 0
-  if (furthest < ch.end || active < s.chapterMinMinutes * MIN) return
+  if (furthest < ch.end) return
+  const need = minActiveSeconds(bookId, meta, ch)
+  if (active < need) {
+    if (s.chapterAnnotations && s.timing === 'after' && !ledger().done[`${bookId}:complete:${ch.start}`] && !store.getState(bookId).finished)
+      noteMissed(bookId, ch, 'quick', { active, need })
+    return
+  }
   // 读完一章本身就是足迹，不管 Claude 在不在线都记下
   once(`${bookId}:chapterdone:${ch.start}`, () => store.logExchange({ role: 'system', kind: 'chapter_done', bookId, title: ch.title, section: ch.start }))
   if (!s.chapterAnnotations || s.timing !== 'after') return
   // 读完整本书之后的重翻不再派段评（重建目录后章节起点变了，也不会对旧章重复留言）
   const fin = store.getState(bookId).finished
   if (fin && Date.now() - Date.parse(fin.at) > 60000) return
-  once(`${bookId}:complete:${ch.start}`, () =>
-    emit('chapter_complete', bookId, chapterTask('chapter_complete', bookId, meta, ch, `，认真读了约 ${Math.max(1, Math.round(active / MIN))} 分钟`)))
+  once(`${bookId}:complete:${ch.start}`, () => {
+    const offline = !channelOnline()
+    const capped = ledger().events >= s.dailyEventMax
+    const ok = emit('chapter_complete', bookId, chapterTask('chapter_complete', bookId, meta, ch, `，认真读了约 ${Math.max(1, Math.round(active / MIN))} 分钟`))
+    if (ok) clearMissed(bookId, ch)
+    else noteMissed(bookId, ch, offline ? 'offline' : capped ? 'quota' : 'unknown')
+    return ok
+  })
 }
 
 /** 阅读心跳：页面可见且最近有操作时每 30 秒一次。 */

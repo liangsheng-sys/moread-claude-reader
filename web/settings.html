@@ -81,7 +81,7 @@ function render() {
       : row('密度', '每 10 页最多留几条（EPUB 按每 6000 字算 10 页）。40 页的一章、密度 4 → 最多 16 条', num('proactive.density', p.density, '条 / 10 页'), { sub: true, off: !p.chapterAnnotations })
         + row('每章最多', '再长的章也不超过这个数', num('proactive.maxPerUnit', p.maxPerUnit, '条'), { sub: true, off: !p.chapterAnnotations })}
     ${row('每日上限', '', num('proactive.dailyMax', p.dailyMax, '条'), { sub: true, off: !p.chapterAnnotations })}
-    ${row('至少读多久才算读完', '快速翻过的章节不触发', num('proactive.chapterMinMinutes', p.chapterMinMinutes, '分钟'), { sub: true })}
+    ${row('至少读多久才算读完', '快速翻过的不触发', `<span><select data-path="proactive.minReadBasis"><option value="pages"${p.minReadBasis !== 'fixed' ? ' selected' : ''}>按篇幅</option><option value="fixed"${p.minReadBasis === 'fixed' ? ' selected' : ''}>固定时长</option></select> ${p.minReadBasis === 'fixed' ? num('proactive.chapterMinMinutes', p.chapterMinMinutes, '分钟') : num('proactive.minMinutesPer10Pages', p.minMinutesPer10Pages, '分钟 / 10 页')}</span>`, { sub: true })}
     ${row('读完一章时整理术语', '新概念写进术语表（目录 → 术语）', sw('proactive.termsOnChapter', p.termsOnChapter))}
     ${row('读完一章时写大纲', '每章要点 + 原文依据（目录 → 大纲）', sw('proactive.outlineOnChapter', p.outlineOnChapter))}
     ${row('卡住时问一句', '同一页停留过久时，问问要不要帮忙', sw('proactive.stuck', p.stuck))}

@@ -155,13 +155,15 @@ export function addItems(listId, items, { position, by = 'me' } = {}) {
       id: newId(),
       bookId: b?.id ?? null,
       title: String(b?.title ?? raw.title ?? '').trim().slice(0, 120),
-      author: String(raw.author ?? b?.author ?? '').trim().slice(0, 80),
+      // 作者栏留空时（前端会传空串）用书库里这本书的作者
+      author: String((String(raw.author ?? '').trim() || b?.author) ?? '').trim().slice(0, 80),
       note: String(raw.note ?? '').trim().slice(0, 1000),
       addedBy: by,
       addedAt: now(),
     }
     if (!item.title) continue
     if (!item.bookId) item.bookId = matchBook(item, books)?.id ?? null
+    if (!item.author && item.bookId) item.author = String(books.find(x => x.id === item.bookId)?.author ?? '').trim().slice(0, 80)
     const dup = [...l.items, ...added].find(x => (item.bookId && x.bookId === item.bookId) || norm(x.title) === norm(item.title))
     if (dup) { skipped.push(dup.title); continue }
     added.push(item)

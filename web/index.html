@@ -55,6 +55,23 @@
   .menu .act::before { content: '○ '; color: var(--ink-3); }
   .menu .act.on::before { content: '✓ '; color: var(--ok); }
   .menu .hint { font-size: 12px; color: var(--ink-3); }
+  .sortsel { margin-left: auto; font: inherit; font-size: 12px; color: var(--ink-2); background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 2px 8px; }
+  a.chip { text-decoration: none; }
+  .filters .chip.edit { border-style: dashed; }
+  .book.done { opacity: .55; transition: opacity .15s; }
+  .book.done:hover { opacity: 1; }
+  .book.missing { cursor: pointer; opacity: .5; }
+  .book.missing .cover { background: none !important; border: 1.5px dashed var(--ink-3); box-shadow: none; align-items: center; }
+  .book.missing .cover .t { color: var(--ink-3); }
+  .book.missing:hover .cover { transform: none; }
+  .book.missing.next { opacity: .8; }
+  .book.missing.next .cover { border-color: var(--accent); }
+  .book .no { position: absolute; top: 6px; left: 6px; z-index: 1; min-width: 20px; height: 20px; padding: 0 5px; border-radius: 10px; background: rgba(0,0,0,.45); color: #fff; font-size: 12px; line-height: 20px; text-align: center; }
+  .book.next .cover { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .book.next .no { background: var(--accent); }
+  .continue.missing .cover { background: none !important; border: 1.5px dashed var(--ink-3); box-shadow: none; align-items: center; }
+  .continue.missing .cover .t { color: var(--ink-3); }
+  .continue .go { margin-top: 10px; }
   .empty { text-align: center; padding: 80px 20px; color: var(--ink-2); }
   .empty code { background: var(--surface); border: 1px solid var(--line); padding: 2px 8px; border-radius: 6px; }
 </style>
@@ -112,20 +129,39 @@ const ocrButton = b => {
 // ---------- 筛选：阅读状态 + 分类 / 标签（记在本机，下次打开还在） ----------
 const STATUS = [['all', '全部'], ['reading', '在读'], ['unread', '未读'], ['finished', '读完'], ['shelved', '搁置']]
 const STATUS_LABEL = { unread: '未读', reading: '在读', finished: '读完', shelved: '搁置' }
-let filter = { status: 'all', tag: null }
+let filter = { status: 'all', tag: null, list: null }
+let sort = 'recent'
+try { sort = localStorage.getItem('moread.libSort') || 'recent' } catch {}
 try { filter = { ...filter, ...JSON.parse(localStorage.getItem('moread.libFilter') || '{}') } } catch {}
-const saveFilter = () => { try { localStorage.setItem('moread.libFilter', JSON.stringify(filter)) } catch {} }
+const saveFilter = () => { try { localStorage.setItem('moread.libFilter', JSON.stringify(filter)); localStorage.setItem('moread.libSort', sort) } catch {} }
+// 从书单页过来（?list=...）：直接按这个书单看
+{ const l = new URLSearchParams(location.search).get('list'); if (l) { filter.list = l; sort = 'list'; history.replaceState(null, '', '/') } }
 const tagKey = t => (t.cat ? 'cat:' : 'tag:') + t.name
 const match = b => (filter.status === 'all' || b.readStatus === filter.status)
   && (!filter.tag || (filter.tag.startsWith('cat:') ? b.category === filter.tag.slice(4) : b.tags.includes(filter.tag.slice(4))))
 const tagLine = b => (b.category || b.tags.length) ? `<div class="tags">${[b.category && '📁 ' + esc(b.category), ...b.tags.map(t => '#' + esc(t))].filter(Boolean).join(' ')}</div>` : ''
-function renderFilters(books) {
-  const count = st => st === 'all' ? books.length : books.filter(b => b.readStatus === st).length
+// ---------- 排序 ----------
+const SORTS = [['recent', '最近阅读'], ['added', '加入书库时间'], ['title', '书名'], ['author', '作者'], ['progress', '阅读进度'], ['time', '阅读时长'], ['list', '书单顺序']]
+const zh = (a, b) => String(a).localeCompare(String(b), 'zh-Hans-CN')
+const frac = b => b.finished ? 1 : (b.progress?.fraction ?? 0)
+const cmp = {
+  recent: (a, b) => (b.lastOpened ?? '').localeCompare(a.lastOpened ?? '') || zh(a.title, b.title),
+  added: (a, b) => (b.addedAt ?? '').localeCompare(a.addedAt ?? '') || zh(a.title, b.title),
+  title: (a, b) => zh(a.title, b.title),
+  author: (a, b) => (!a.author - !b.author) || zh(a.author, b.author) || zh(a.title, b.title),
+  progress: (a, b) => frac(b) - frac(a) || zh(a.title, b.title),
+  time: (a, b) => (b.readSeconds ?? 0) - (a.readSeconds ?? 0) || zh(a.title, b.title),
+}
+function renderFilters(books, lists, L) {
+  const scope = L ? books.filter(b => L.items.some(i => i.bookId === b.id)) : books
+  const count = st => st === 'all' ? scope.length : scope.filter(b => b.readStatus === st).length
   const cats = [...new Set(books.map(b => b.category).filter(Boolean))].map(name => ({ name, cat: true, n: books.filter(b => b.category === name).length }))
   const tags = [...new Set(books.flatMap(b => b.tags))].map(name => ({ name, n: books.filter(b => b.tags.includes(name)).length })).sort((a, b) => b.n - a.n)
   const all = [...cats, ...tags]
   if (filter.tag && !all.some(t => tagKey(t) === filter.tag)) filter.tag = null
-  $('#filters').innerHTML = !books.length ? '' : `<div class="row">${STATUS.map(([k, label]) => `<button class="chip${filter.status === k ? ' on' : ''}" data-status="${k}">${label}<span class="n">${count(k)}</span></button>`).join('')}</div>`
+  const sortOpts = SORTS.filter(([k]) => k !== 'list' || L).map(([k, label]) => `<option value="${k}"${sort === k ? ' selected' : ''}>${label}</option>`).join('')
+  $('#filters').innerHTML = !books.length ? '' : `<div class="row">${STATUS.map(([k, label]) => `<button class="chip${filter.status === k ? ' on' : ''}" data-status="${k}">${label}<span class="n">${count(k)}</span></button>`).join('')}<select class="sortsel" id="sort" title="排序" aria-label="排序">${sortOpts}</select></div>`
+    + (lists.length ? `<div class="row"><span class="label">书单</span>${lists.map(l => `<button class="chip${filter.list === l.id ? ' on' : ''}" data-list-filter="${l.id}" title="按这个书单的顺序读">${esc(l.name)}<span class="n">${l.done}/${l.items.length}</span></button>`).join('')}${L ? `<a class="chip edit" href="/lists.html?id=${L.id}">编辑书单</a>` : ''}</div>` : '')
     + (all.length ? `<div class="row"><span class="label">分类 / 标签</span>${all.map(t => `<button class="chip${filter.tag === tagKey(t) ? ' on' : ''}" data-tag="${esc(tagKey(t))}" title="${t.cat ? '书库里的文件夹' : '标签'}">${t.cat ? '📁 ' : '#'}${esc(t.name)}<span class="n">${t.n}</span></button>`).join('')}</div>` : '')
 }
 
@@ -198,16 +234,48 @@ $('#menu').addEventListener('keydown', async e => {
 addEventListener('keydown', e => e.key === 'Escape' && menuFor && closeMenu())
 addEventListener('scroll', () => menuFor && closeMenu(), { passive: true })
 
+const card = (b, n, extra = '') => `<div class="book${extra}" data-id="${b.id}"><button class="more" data-menu="${b.id}" title="标签、搁置、加入书单" aria-label="整理这本书">⋯</button>${n ? `<span class="no">${n}</span>` : ''}${cover(b)}<div class="meta"><div class="name">${esc(b.title)}</div>${b.author ? `<div class="muted" style="font-size:12px">${esc(b.author)}</div>` : ''}${tagLine(b)}${bar(b)}<div class="status">${esc(statusText(b))}</div>${ocrButton(b)}</div></div>`
+const ghost = (it, n, L, next) => `<div class="book missing${next ? ' next' : ''}" data-list-page="${L.id}" title="还不在书库里，放进书库文件夹会自动对上"><span class="no">${n}</span><div class="cover"><span class="t">${esc(it.title.slice(0, 24))}</span></div><div class="meta"><div class="name">${esc(it.title)}</div>${it.author ? `<div class="muted" style="font-size:12px">${esc(it.author)}</div>` : ''}<div class="status">不在书库</div></div></div>`
+
+// 书单选中时，顶上的大卡片是这个书单的「下一本」
+// 下一本：书单里第一本没读完的、且书库里有的书；都不在书库时才落到占位
+const nextOf = L => L.items.find(x => x.status !== 'finished' && x.inLibrary) ?? L.items.find(x => x.id === L.nextItemId)
+function nextCard(L, books) {
+  const it = nextOf(L)
+  if (!it) return L.items.length ? `<div class="continue" style="cursor:default"><div><div class="muted" style="font-size:12px">${esc(L.name)}</div><h2>这个书单读完了</h2></div></div>` : ''
+  const n = L.items.indexOf(it) + 1
+  const b = it.inLibrary ? books.find(x => x.id === it.bookId) : null
+  const skipped = L.items.slice(0, n - 1).filter(x => x.status === 'missing')
+  const tip = `<div class="muted" style="font-size:12px">${esc(L.name)} · 下一本（第 ${n} / ${L.items.length} 本）${skipped.length ? ` · 前面还有《${esc(skipped[0].title)}》${skipped.length > 1 ? '等' : ''}不在书库` : ''}</div>`
+  const note = it.note ? `<div style="margin-top:4px;color:var(--ink-2)">${esc(it.note)}</div>` : ''
+  if (!b) return `<div class="continue missing" data-list-page="${L.id}">${cover({ title: it.title, format: '' })}<div style="flex:1">${tip}<h2>${esc(it.title)}</h2><div class="muted">${esc(it.author)}</div>${note}<div class="status">还不在书库里，放进书库文件夹会自动对上</div></div></div>`
+  return `<div class="continue" data-id="${b.id}">${cover(b)}<div style="flex:1">${tip}<h2>${esc(b.title)}</h2><div class="muted">${esc(b.author)}</div>${note}${b.progress ? bar(b, ' style="max-width:320px"') : ''}<div class="status">${esc(readText(b))}</div><button class="btn primary go">${b.progress ? '继续读' : '开始读'}</button></div></div>`
+}
+
 async function render() {
-  const { books, libraryDir } = await (await fetch('/api/books')).json()
+  const [{ books, libraryDir }, lists] = await Promise.all([fetch('/api/books').then(r => r.json()), fetch('/api/lists').then(r => r.json())])
   $('#libPath').textContent = libraryDir
+  if (filter.list && !lists.some(l => l.id === filter.list)) filter.list = null
+  const L = lists.find(l => l.id === filter.list) ?? null
+  if (sort === 'list' && !L) sort = 'recent'
   const recent = books.find(b => b.progress)
-  $('#continue').innerHTML = recent ? `<div class="continue" data-id="${recent.id}">${cover(recent)}<div style="flex:1"><div class="muted" style="font-size:12px">继续阅读</div><h2>${esc(recent.title)}</h2><div class="muted">${esc([recent.progress.tocLabel, recent.progress.label].filter(Boolean).join(' · '))}</div>${bar(recent, ' style="max-width:320px"')}<div class="status">${esc(readText(recent))}</div></div></div>` : ''
-  const shown = books.filter(match)
-  renderFilters(books)
-  $('#grid').innerHTML = shown.length ? shown.map(b => `<div class="book" data-id="${b.id}"><button class="more" data-menu="${b.id}" title="标签、搁置、加入书单" aria-label="整理这本书">⋯</button>${cover(b)}<div class="meta"><div class="name">${esc(b.title)}</div>${b.author ? `<div class="muted" style="font-size:12px">${esc(b.author)}</div>` : ''}${tagLine(b)}${bar(b)}<div class="status">${esc(statusText(b))}</div>${ocrButton(b)}</div></div>`).join('')
-    : books.length ? `<div class="empty" style="grid-column:1/-1">没有符合筛选的书。 <button class="btn" id="clearFilter">清除筛选</button></div>`
-    : `<div class="empty" style="grid-column:1/-1">书库是空的。把 PDF / EPUB 放进 <code>${esc(libraryDir)}</code>，然后点「重新扫描」。</div>`
+  $('#continue').innerHTML = L ? nextCard(L, books) : recent ? `<div class="continue" data-id="${recent.id}">${cover(recent)}<div style="flex:1"><div class="muted" style="font-size:12px">继续阅读</div><h2>${esc(recent.title)}</h2><div class="muted">${esc([recent.progress.tocLabel, recent.progress.label].filter(Boolean).join(' · '))}</div>${bar(recent, ' style="max-width:320px"')}<div class="status">${esc(readText(recent))}</div></div></div>` : ''
+  renderFilters(books, lists, L)
+  let html
+  if (L) {
+    const nos = new Map(L.items.map((it, i) => [it.id, i + 1]))
+    let rows = L.items.map(it => ({ it, b: it.inLibrary ? books.find(x => x.id === it.bookId) : null })).filter(r => r.b ? match(r.b) : filter.status === 'all' && !filter.tag)
+    if (sort !== 'list') rows = [...rows.filter(r => r.b).sort((x, y) => cmp[sort](x.b, y.b)), ...rows.filter(r => !r.b)]
+    html = rows.map(({ it, b }) => b ? card(b, nos.get(it.id), (it.status === 'finished' ? ' done' : '') + (it.id === nextOf(L)?.id ? ' next' : '')) : ghost(it, nos.get(it.id), L, it.id === nextOf(L)?.id)).join('')
+    if (!html && L.items.length) html = `<div class="empty" style="grid-column:1/-1">这个书单里没有符合筛选的书。 <button class="btn" id="clearFilter">清除筛选</button></div>`
+    else if (!html) html = `<div class="empty" style="grid-column:1/-1">这个书单还是空的。 <a class="btn" href="/lists.html?id=${L.id}">去添加</a></div>`
+  } else {
+    const shown = books.filter(match).sort(cmp[sort] ?? cmp.recent)
+    html = shown.length ? shown.map(b => card(b)).join('')
+      : books.length ? `<div class="empty" style="grid-column:1/-1">没有符合筛选的书。 <button class="btn" id="clearFilter">清除筛选</button></div>`
+      : `<div class="empty" style="grid-column:1/-1">书库是空的。把 PDF / EPUB 放进 <code>${esc(libraryDir)}</code>，然后点「重新扫描」。</div>`
+  }
+  $('#grid').innerHTML = html
 }
 document.addEventListener('click', async e => {
   const more = e.target.closest('[data-menu]')
@@ -217,7 +285,16 @@ document.addEventListener('click', async e => {
   if (st) { filter.status = st.dataset.status; saveFilter(); return render() }
   const tg = e.target.closest('[data-tag]')
   if (tg) { filter.tag = filter.tag === tg.dataset.tag ? null : tg.dataset.tag; saveFilter(); return render() }
-  if (e.target.id === 'clearFilter') { filter = { status: 'all', tag: null }; saveFilter(); return render() }
+  const lf = e.target.closest('[data-list-filter]')
+  if (lf) {
+    const on = filter.list !== lf.dataset.listFilter
+    filter.list = on ? lf.dataset.listFilter : null
+    sort = on ? 'list' : sort === 'list' ? 'recent' : sort
+    saveFilter(); return render()
+  }
+  const lp = e.target.closest('[data-list-page]')
+  if (lp) return location.href = `/lists.html?id=${lp.dataset.listPage}`
+  if (e.target.id === 'clearFilter') { filter = { status: 'all', tag: null, list: filter.list }; saveFilter(); return render() }
   const ocr = e.target.closest('[data-ocr]')
   if (ocr) {
     e.stopPropagation()
@@ -228,6 +305,7 @@ document.addEventListener('click', async e => {
   const el = e.target.closest('[data-id]')
   if (el) location.href = `/reader.html?id=${el.dataset.id}`
 })
+$('#filters').addEventListener('change', e => { if (e.target.id === 'sort') { sort = e.target.value; saveFilter(); render() } })
 $('#rescan').onclick = async () => { await fetch('/api/rescan', { method: 'POST' }); render() }
 let t
 new EventSource('/api/events').onmessage = e => {

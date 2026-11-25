@@ -20,3 +20,29 @@
   addEventListener('storage', e => e.key === 'moread.theme' && apply())
   apply()
 })()
+
+// 页面脚本出错时告诉服务端记下来（足迹页能看到、能复制给开发者）。所有页面都在 <head> 里先加载这个文件，所以放在这里。
+// 每个页面最多报 5 条，同一条只报一次。
+;(() => {
+  let sent = 0
+  const seen = new Set()
+  const report = (message, where, stack) => {
+    const key = `${message}|${where}`
+    if (sent >= 5 || seen.has(key)) return
+    seen.add(key)
+    sent++
+    fetch('/api/errors', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, keepalive: true,
+      body: JSON.stringify({ message: String(message).slice(0, 500), where, stack: String(stack ?? '').slice(0, 1500), page: location.pathname }),
+    }).catch(() => {})
+  }
+  const short = url => String(url ?? '').replace(location.origin, '')
+  addEventListener('error', e => {
+    if (!e.message) return   // 图片、脚本加载失败之类的资源错误不报
+    report(e.message, `${short(e.filename)}:${e.lineno}:${e.colno}`, e.error?.stack)
+  })
+  addEventListener('unhandledrejection', e => {
+    const r = e.reason
+    report(r?.message ?? String(r), 'promise', r?.stack)
+  })
+})()

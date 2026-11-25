@@ -42,6 +42,15 @@
   .toc-item.current { background: var(--accent-soft); font-weight: 600; }
   .toc-item .num { margin-left: auto; font-size: 11px; color: var(--ink-3); }
   .toc-item.read::before { content: "✓"; color: var(--accent); font-size: 11px; }
+  /* 陪读记录：Claude 随读评过的段落只是标题后一个小点；没派出去的段落另起一行，可以补发 */
+  .toc-item .cm { width: 5px; height: 5px; border-radius: 50%; background: var(--accent); opacity: .55; flex: none; align-self: center; }
+  .toc-miss { display: flex; align-items: center; gap: 6px; margin: 1px 0 4px; padding: 3px 6px 3px 8px; border-radius: 6px; font-size: 12px; color: var(--me); background: color-mix(in srgb, var(--me) 10%, transparent); }
+  .toc-miss.queued { color: var(--ink-3); background: none; }
+  .toc-miss span { flex: 1; min-width: 0; }
+  .toc-miss button { border: 0; background: none; padding: 0 4px; font-size: 12px; color: var(--accent); }
+  .toc-miss button:hover { text-decoration: underline; }
+  .toc-miss button.x { color: var(--ink-3); }
+  .toast button { border: 0; background: none; color: var(--accent-soft); font-size: 13px; margin-left: 10px; padding: 0; text-decoration: underline; }
   .chips { display: flex; gap: 6px; margin-bottom: 10px; }
   .chip { border: 1px solid var(--line); background: none; border-radius: 14px; padding: 2px 10px; font-size: 12px; }
   .chip.on { background: var(--ink); color: var(--paper); border-color: var(--ink); }

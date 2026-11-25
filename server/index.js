@@ -21,6 +21,7 @@ import { buildId } from './build.js'
 import { cancelOcr, initOcr, ocrLayer, startOcr } from './ocr.js'
 import { loadConfig, root } from './config.js'
 import { startImport, getJob, parseBookmarks, extractUrls } from './web-import.js'
+import { errorReport, initErrors, listErrors, makeRedactor, recordError } from './errors.js'
 
 const config = loadConfig()
 // 调试：MOREAD_DATA_DIR 指向一份数据副本、MOREAD_PORT 换个端口，不碰真实的阅读记录。
@@ -28,6 +29,10 @@ const config = loadConfig()
 const dataDir = path.resolve(root, process.env.MOREAD_DATA_DIR || config.dataDir)
 if (process.env.MOREAD_PORT) config.port = Number(process.env.MOREAD_PORT)
 initStore(dataDir)
+initErrors(dataDir)
+// 没接住的错误：记下来再照旧退出（启动器 / 伴读监听会重新拉起服务）
+process.on('uncaughtException', e => { recordError('process', e, { where: 'uncaughtException' }); console.error(e); flushAll(); process.exit(1) })
+process.on('unhandledRejection', e => { recordError('process', e, { where: 'unhandledRejection' }); console.error(e); flushAll(); process.exit(1) })
 initSettings({ spoilerGuard: config.spoilerGuard })
 initEmbedding(config.embedding)
 initLibrary(path.resolve(root, config.libraryDir))
@@ -59,6 +64,7 @@ app.post('/mcp', async (req, res) => {
     await transport.handleRequest(req, res, req.body)
   } catch (e) {
     console.error('[MCP]', e)
+    recordError('mcp', e, { where: req.body?.params?.name ?? req.body?.method })
     if (!res.headersSent) res.status(500).json({ jsonrpc: '2.0', error: { code: -32603, message: e.message }, id: null })
   }
 })
@@ -114,20 +120,37 @@ app.post('/api/books/:id/progress', (req, res) => {
     store.updateProgress(book.id, { section, fraction, label, tocLabel, cfi })
     // 搁置的书又翻页了，就回到「在读」
     if (before.shelved && prev != null && section !== prev) setShelved(book.id, false)
-    proactive.onProgress(book.id, prev, section)
+    // 主动陪读出错不能连累进度保存
+    try { proactive.onProgress(book.id, prev, section) } catch (e) { recordError('proactive', e, { where: 'onProgress', bookId: book.id }) }
     if (checkFinished(book.id, prevFurthest)) {
       finished = true
       store.logExchange({ role: 'system', kind: 'book_done', bookId: book.id, title: book.meta?.title })
-      proactive.onFinished(book.id)
+      try { proactive.onFinished(book.id) } catch (e) { recordError('proactive', e, { where: 'onFinished', bookId: book.id }) }
     }
   }
   if (activeSeconds) {
     store.addReadingTime(book.id, activeSeconds)
-    proactive.onHeartbeat(book.id, Math.min(activeSeconds, 120))
+    try { proactive.onHeartbeat(book.id, Math.min(activeSeconds, 120)) } catch (e) { recordError('proactive', e, { where: 'onHeartbeat', bookId: book.id }) }
   }
   // 书开着但没在读（切到别的窗口、标签页在后台、长时间没操作）：单独记，不算阅读时长
   if (idleSeconds) store.addIdleTime(book.id, idleSeconds)
   res.json({ ok: true, finished })
+})
+
+// 陪读记录：每一段的随读段评状态；没派出去的可以补发，或者不用补了
+app.get('/api/books/:id/companion', (req, res) => {
+  const book = bookOr404(req, res)
+  if (book) res.json(proactive.companionStatus(book.id) ?? { units: [], online: proactive.channelOnline() })
+})
+app.post('/api/books/:id/companion/resend', (req, res) => {
+  const book = bookOr404(req, res)
+  if (!book) return
+  try { res.json(proactive.resendUnit(book.id, Number(req.body.start))) }
+  catch (e) { recordError('proactive', e, { where: 'resend', bookId: book.id }); res.status(500).json({ ok: false, error: e.message }) }
+})
+app.post('/api/books/:id/companion/dismiss', (req, res) => {
+  const book = bookOr404(req, res)
+  if (book) res.json(proactive.dismissUnit(book.id, Number(req.body.start)))
 })
 
 // 手动标记读完 / 取消
@@ -376,6 +399,33 @@ app.get('/api/import/jobs/:id', (req, res) => {
 app.get('/api/settings', (req, res) => res.json({ settings: getSettings(), quota: proactive.quotaStatus() }))
 app.post('/api/settings', (req, res) => res.json({ settings: updateSettings(req.body), quota: proactive.quotaStatus() }))
 app.get('/api/status', (req, res) => res.json({ ...proactive.quotaStatus(), build: BUILD }))
+
+// ---------- 陪读问题与报错（足迹页） ----------
+
+const VERSION = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')).version
+app.get('/api/issues', (req, res) => {
+  const books = listBooks()
+  const titles = Object.fromEntries(books.map(b => [b.id, b.title]))
+  const formats = Object.fromEntries(books.map(b => [b.id, b.format]))
+  res.json({ ...proactive.companionIssues(books.map(b => b.id)), titles, formats, errors: listErrors(20), version: VERSION })
+})
+// 复制给开发者：版本、系统、最近的报错；书名换成编号，路径和用户名隐去
+app.get('/api/issues/report', (req, res) => {
+  const books = listBooks().map(b => ({ id: b.id, title: b.title, rel: b.path, file: getBook(b.id)?.file }))
+  const redact = makeRedactor({ books, dirs: [[getLibraryDir(), '<书库>'], [dataDir, '<data>'], [root, '<app>']] })
+  res.type('text/plain').send(errorReport({ version: VERSION, build: BUILD, redact, extra: [`浏览器：${String(req.headers['user-agent'] ?? '').replace(/^Mozilla\/5\.0 /, '').slice(0, 160)}`] }))
+})
+// 阅读器页面里的脚本错误（每分钟最多记 20 条）
+let webErrors = { minute: 0, n: 0 }
+app.post('/api/errors', (req, res) => {
+  const m = Math.floor(Date.now() / 60000)
+  if (webErrors.minute !== m) webErrors = { minute: m, n: 0 }
+  if (++webErrors.n <= 20) {
+    const { message, where, stack, page } = req.body ?? {}
+    recordError('web', { message: String(message ?? '').slice(0, 500) }, { where: [page, where].filter(Boolean).join(' ').slice(0, 200), stack: String(stack ?? '').split('\n').slice(0, 6).join('\n') })
+  }
+  res.json({ ok: true })
+})
 // 启动器发现代码更新过时请旧服务退出（先把没写盘的数据写完）
 app.post('/api/shutdown', (req, res) => {
   res.json({ ok: true })
@@ -472,11 +522,19 @@ app.use('/vendor/pdfjs', express.static(path.join(root, 'node_modules/pdfjs-dist
 app.use('/vendor/marked', express.static(path.join(root, 'node_modules/marked/lib')))
 app.use(express.static(path.join(root, 'web')))
 
+// 接口里没接住的错误：记下来，返回 500
+app.use((err, req, res, next) => {
+  if (err?.type === 'entity.parse.failed' || err?.status === 413) return res.status(err.status ?? 400).json({ error: err.message })
+  recordError('http', err, { where: `${req.method} ${req.path}` })
+  console.error(err)
+  if (!res.headersSent) res.status(500).json({ error: err.message })
+})
+
 scan()
 proactive.setSectionsLoader(id => loadBook(id)?.sections)
 proactive.restoreSessions(listBooks().map(b => b.id))
 initOcr(config.ocr)
-setInterval(() => { try { scan() } catch (e) { console.error(e) } }, 30000)
+setInterval(() => { try { scan() } catch (e) { console.error(e); recordError('library', e, { where: 'scan' }) } }, 30000)
 for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => { flushAll(); process.exit(0) })
 process.on('exit', flushAll)
 

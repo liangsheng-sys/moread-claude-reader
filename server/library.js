@@ -8,6 +8,7 @@ import { chunkSections, BookIndex } from './search.js'
 import { embeddingEnabled, embedPassages } from './embed.js'
 import { bookDir, events, getState, load, save } from './store.js'
 import { bookTags } from './shelf.js'
+import { recordError } from './errors.js'
 import { loadOcr, ocrPageText, ocrStatus, OCR_ENGINE } from './ocr.js'
 
 const EXTRACT_VERSION = 2
@@ -247,6 +248,7 @@ async function runQueue() {
     catch (e) {
       book.status = { stage: 'error', error: e.message }
       console.error(`[书库] 处理失败 ${book.rel}:`, e)
+      recordError('library', e, { where: 'parse', bookId: id })
       events.emit('change', { type: 'book', bookId: id })
     }
   }
@@ -302,6 +304,7 @@ async function processBook(book) {
     } catch (e) {
       // 向量是锦上添花：失败时书照常可读，检索退回纯词法；下次启动或重新扫描时再试
       console.error(`[书库] 向量索引失败《${meta.title}》：${e.message}（可运行 npm run fetch-model 手动下载模型）`)
+      recordError('embed', e, { where: 'index', bookId: book.id })
       setStatus(book, { ...meta.status, vectorError: e.message })
       return
     }

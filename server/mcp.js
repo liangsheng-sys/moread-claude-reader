@@ -15,6 +15,7 @@ import * as shelf from './shelf.js'
 import { READ_STATUS } from './library.js'
 import { startImport, getJob } from './web-import.js'
 import { recordError } from './errors.js'
+import { registerLangTools } from './lang-mcp.js'
 
 const MAX_READ_CHARS = 8000
 
@@ -573,6 +574,8 @@ export function createMcpServer() {
     const all = Object.values(listOutlines(r.id))
     return text(all.length ? all.map(o => `## ${o.title}\n${o.points.map(p => `- ${p.text}`).join('\n')}`).join('\n\n') : '还没有章节大纲。')
   })
+
+  registerLangTools(server, { text, fail, resolve })
 
   return server
 }

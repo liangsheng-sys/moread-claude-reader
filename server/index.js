@@ -21,6 +21,7 @@ import { buildId } from './build.js'
 import { cancelOcr, initOcr, ocrLayer, startOcr } from './ocr.js'
 import { loadConfig, root } from './config.js'
 import { startImport, getJob, parseBookmarks, extractUrls } from './web-import.js'
+import { createLangRouter } from './lang-routes.js'
 import { errorReport, initErrors, listErrors, makeRedactor, recordError } from './errors.js'
 
 const config = loadConfig()
@@ -69,6 +70,9 @@ app.post('/mcp', async (req, res) => {
   }
 })
 app.all('/mcp', (req, res) => res.status(405).set('Allow', 'POST').end())
+
+// ---------- 读外文书：词典、查词、生词本、词下注释、段落翻译 ----------
+app.use('/api', createLangRouter())
 
 // ---------- 书库与阅读 ----------
 
@@ -491,6 +495,7 @@ app.get('/api/inbox/pending', (req, res) => {
     }
     if (i.annotationId) meta.annotation_id = i.annotationId
     if (i.listId) meta.list_id = i.listId
+    if (i.requestId) meta.request_id = i.requestId
     return { id: i.id, content: formatInboxItem(i), meta }
   }))
 })

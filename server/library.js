@@ -7,7 +7,7 @@ import { convertToEpub, needsConvert, CONVERT_FORMATS } from './convert.js'
 import { chunkSections, BookIndex } from './search.js'
 import { embeddingEnabled, embedPassages } from './embed.js'
 import { bookDir, events, getState, load, save } from './store.js'
-import { bookTags } from './shelf.js'
+import { bookKind, bookTags, kindChosen, looksLikeFiction, spoilerOk } from './shelf.js'
 import { recordError } from './errors.js'
 import { loadOcr, ocrPageText, ocrStatus, OCR_ENGINE } from './ocr.js'
 
@@ -217,6 +217,10 @@ export function summary(book) {
     readStatus: readStatus(state),
     category: categoryOf(book.rel),
     tags: bookTags(book.id),
+    // 书的类型（学习 / 小说）；没设过、又像小说时给出建议（kindHint），不自动改
+    kind: bookKind(book.id),
+    kindHint: !kindChosen(book.id) && looksLikeFiction(m, { category: categoryOf(book.rel), tags: bookTags(book.id) }) ? 'fiction' : undefined,
+    spoilerOk: spoilerOk(book.id) || undefined,
     lastOpened: state.lastOpened,
     addedAt: book.born ? new Date(book.born).toISOString() : null,
     readSeconds: Object.values(state.readingLog ?? {}).reduce((a, b) => a + b, 0),

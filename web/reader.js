@@ -1,5 +1,6 @@
 import { marked } from '/vendor/marked/marked.esm.js'
 import { fillColor, lineColor, swatches } from './anchor.js'
+import { createFiction, kindGroup, setKind, suggestKind } from './fiction.js'
 
 const $ = s => document.querySelector(s)
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c])
@@ -76,6 +77,12 @@ try {
 } catch {}
 
 const panel = $('#panel')
+// 小说：侧栏多一个「人物」页（web/fiction.js）
+const fic = book.kind === 'fiction'
+  ? createFiction({ base, book, api, esc, md, where, request: t => request(t), rerender: () => S.tab === 'people' && renderPanel() })
+  : null
+if (fic) $('#tabs [data-tab=chat]').insertAdjacentHTML('beforebegin', '<button data-tab="people">人物</button>')
+else if (S.tab === 'people') S.tab = 'toc'
 const selbar = $('#selbar')
 const pop = $('#popover')
 let popId = null
@@ -101,6 +108,7 @@ function relocate(p) {
     }).catch(() => {})
     if (S.furthest == null || p.section > S.furthest) S.furthest = p.section
     if (S.tab === 'toc') renderPanel()
+    if (fic && S.tab === 'people') fic.refresh().then(renderPanel)
   }, 1500)
 }
 
@@ -199,6 +207,7 @@ function renderPanel() {
   const keepScroll = panel.scrollTop
   const render = {
     toc: renderToc, ann: renderAnnotations, notes: renderNotes, chat: renderChat, search: renderSearch,
+    people: fic ? () => fic.render(panel) : null,
   }[S.tab] ?? renderToc
   render()
   if (S.tab === 'chat') panel.scrollTop = panel.scrollHeight
@@ -364,6 +373,7 @@ async function request(text) {
 
 panel.addEventListener('click', async e => {
   const t = e.target
+  if (fic && S.tab === 'people' && await fic.onClick(e)) return
   const f = t.closest('[data-filter]')
   if (f) { S.annFilter = f.dataset.filter; return renderPanel() }
   const tv = t.closest('[data-tocview]')
@@ -548,6 +558,9 @@ new EventSource('/api/events').onmessage = async ev => {
       S.unread = true
       toast(`Claude：${e.item.text.slice(0, 40)}${e.item.text.length > 40 ? '…' : ''}`)
     }
+  } else if (e.type === 'fiction') {
+    if (!fic) return
+    await fic.refresh()
   } else if (KNOWLEDGE.has(e.type)) {
     S.k = await api(`${base}/knowledge`)
     renderBookmarkButton()
@@ -630,7 +643,7 @@ if (!isPdf) {
 // 「Aa」显示菜单：选项由 pdf-view / epub-view 各自提供
 const menu = $('#displayMenu')
 function renderDisplayMenu() {
-  menu.innerHTML = viewer.displayGroups().filter(g => !g.hidden).map(g => g.options.map(([v, label]) =>
+  menu.innerHTML = [...viewer.displayGroups(), kindGroup(book.kind)].filter(g => !g.hidden).map(g => g.options.map(([v, label]) =>
     `<button class="${g.value === v ? 'on' : ''}" data-key="${g.key}" data-value="${v}">${label}</button>`).join('')).join('<hr>')
 }
 $('#display').onclick = e => {
@@ -645,6 +658,7 @@ $('#display').onclick = e => {
 menu.onclick = e => {
   const b = e.target.closest('button')
   if (!b) return
+  if (b.dataset.key === 'bookKind') return b.dataset.value !== book.kind && setKind(api, base, b.dataset.value)
   viewer.setDisplay(b.dataset.key, b.dataset.value)
   renderDisplayMenu()
 }
@@ -661,6 +675,7 @@ renderOcr()
 renderTheme()
 renderBookmarkButton()
 setTab(S.tab)
+suggestKind({ book, api, base, toastAction })
 
 // 从回顾页 / 统计页跳过来：?section=12&quote=...
 if (params.has('section')) setTimeout(() => viewer.locate(Number(params.get('section')), params.get('quote') ?? ''), 600)

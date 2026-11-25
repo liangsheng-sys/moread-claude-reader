@@ -37,6 +37,12 @@ export const DEFAULTS = {
     breakMinutes: 45,
     dailyEventMax: 20,        // 每日主动事件总上限（防止意外刷屏、占满用量）
   },
+  // 小说（书的类型设为小说时）：读完一章整理人物 / 伏笔 / 剧情摘要，代替术语和大纲
+  fiction: {
+    chapterNotes: true,
+    // 「进入章节时」批注要让 Claude 先读完这一章没读的部分，小说里容易在批注里露出后面的情节，默认小说仍按「读完一章后」
+    allowEntry: false,
+  },
 }
 
 // 自选荧光笔色：[{ hex: '#rrggbb', name }]，最多 8 个

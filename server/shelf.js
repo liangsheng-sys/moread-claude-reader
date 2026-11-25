@@ -10,6 +10,8 @@ const data = () => {
   const d = load(null, 'shelf', null) ?? {}
   d.tags ??= {}
   d.lists ??= []
+  d.kinds ??= {}
+  d.spoilerOk ??= {}
   return d
 }
 const commit = (d, e = {}) => { save(null, 'shelf', d); events.emit('change', { type: 'shelf', ...e }) }
@@ -55,6 +57,48 @@ export function renameTag(from, to) {
   }
   commit(d)
   return n
+}
+
+// ---------- 书的类型：学习类（默认）/ 小说 ----------
+// 类型决定伴读 Claude 的任务：学习类整理术语、大纲、自测题；小说整理人物、伏笔、剧情摘要，防剧透更严。
+// 没设过的书算学习类；用户明确选过「学习类」会记成 'study'，以后不再提示「看起来像小说」。
+
+export const BOOK_KINDS = { study: '学习', fiction: '小说' }
+export const bookKind = id => data().kinds[id] === 'fiction' ? 'fiction' : 'study'
+export const isFiction = id => bookKind(id) === 'fiction'
+/** 用户（或 Claude 应用户要求）设过类型没有。没设过才会给「看起来像小说」的建议。 */
+export const kindChosen = id => id in data().kinds
+
+export function setBookKind(id, kind) {
+  if (!(kind in BOOK_KINDS)) throw new Error(`未知的类型：${kind}`)
+  const d = data()
+  d.kinds[id] = kind
+  commit(d, { bookId: id })
+  events.emit('change', { type: 'book', bookId: id, kind })
+  return kind
+}
+
+// 每本书的「我不怕剧透」：小说里 Claude 读未读部分不用再问、人物面板显示全部资料
+export const spoilerOk = id => !!data().spoilerOk[id]
+export function setSpoilerOk(id, on) {
+  const d = data()
+  if (on) d.spoilerOk[id] = true
+  else delete d.spoilerOk[id]
+  commit(d, { bookId: id })
+  events.emit('change', { type: 'book', bookId: id, spoilerOk: !!on })
+  return !!on
+}
+
+const FICTION_WORDS = /小说|网文|网络文学|轻小说|武侠|言情|玄幻|仙侠|科幻小说|推理小说|悬疑|fiction|novel/i
+/**
+ * 看起来像小说吗（只用来给建议，不会自动改类型）：
+ * TXT / FB2 导入的书多半是小说；目录里有 ≥3 个「第N回」；分类文件夹或标签里带「小说」「武侠」之类的字眼。
+ */
+export function looksLikeFiction(meta, { category = '', tags = [] } = {}) {
+  if (FICTION_WORDS.test([category, ...tags].join(' '))) return true
+  if (!meta) return false
+  if (['txt', 'fb2'].includes(meta.sourceFormat)) return true
+  return (meta.toc ?? []).filter(t => /^\s*第\s*[0-9０-９一二三四五六七八九十百零〇两]+\s*回/.test(t.title)).length >= 3
 }
 
 // ---------- 书单 ----------

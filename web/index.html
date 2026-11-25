@@ -155,7 +155,7 @@ const saveFilter = () => { try { localStorage.setItem('moread.libFilter', JSON.s
 const tagKey = t => (t.cat ? 'cat:' : 'tag:') + t.name
 const match = b => (filter.status === 'all' || b.readStatus === filter.status)
   && (!filter.tag || (filter.tag.startsWith('cat:') ? b.category === filter.tag.slice(4) : b.tags.includes(filter.tag.slice(4))))
-const tagLine = b => (b.category || b.tags.length) ? `<div class="tags">${[b.category && '📁 ' + esc(b.category), ...b.tags.map(t => '#' + esc(t))].filter(Boolean).join(' ')}</div>` : ''
+const tagLine = b => (b.category || b.tags.length || b.kind === 'fiction') ? `<div class="tags">${[b.kind === 'fiction' && '小说', b.category && '📁 ' + esc(b.category), ...b.tags.map(t => '#' + esc(t))].filter(Boolean).join(' ')}</div>` : ''
 // ---------- 排序 ----------
 const SORTS = [['recent', '最近阅读'], ['added', '加入书库时间'], ['title', '书名'], ['author', '作者'], ['progress', '阅读进度'], ['time', '阅读时长'], ['list', '书单顺序']]
 const zh = (a, b) => String(a).localeCompare(String(b), 'zh-Hans-CN')
@@ -195,6 +195,9 @@ async function openMenu(id, anchor) {
     <div class="tagset">${b.tags.map(t => `<button class="chip on" data-untag="${esc(t)}" title="去掉这个标签">#${esc(t)} ×</button>`).join('') || '<span class="hint">还没有标签</span>'}</div>
     ${known.length ? `<div class="tagset">${known.slice(0, 12).map(t => `<button class="chip sug" data-addtag="${esc(t)}" title="加上">+ ${esc(t)}</button>`).join('')}</div>` : ''}
     <input type="text" id="newTag" placeholder="新标签，回车添加">
+    <h4>类型${b.kind !== 'fiction' && b.kindHint === 'fiction' ? ' <span class="hint">· 看起来像小说</span>' : ''}</h4>
+    <button class="act${b.kind !== 'fiction' ? ' on' : ''}" data-kind="study" title="Claude 整理术语、大纲、自测题">学习类</button>
+    <button class="act${b.kind === 'fiction' ? ' on' : ''}" data-kind="fiction" title="Claude 像一起追书的朋友：整理人物、伏笔、剧情摘要，防剧透更严">小说</button>
     <h4>阅读状态 · 现在是「${STATUS_LABEL[b.readStatus]}」</h4>
     <button class="act${b.shelved ? ' on' : ''}" data-shelve="${b.shelved ? 0 : 1}" title="暂时不读了，筛选时单独归一类。再翻页会自动回到「在读」">搁置</button>
     <button class="act${b.finished ? ' on' : ''}" data-finish="${b.finished ? 0 : 1}">已读完</button>
@@ -228,6 +231,7 @@ $('#menu').addEventListener('click', async e => {
   else if (t.dataset.addtag != null) await setTags([...menuTags(), t.dataset.addtag])
   else if (t.dataset.shelve != null) await post(`/api/books/${menuFor}/shelved`, { on: t.dataset.shelve === '1' })
   else if (t.dataset.finish != null) await post(`/api/books/${menuFor}/finished`, { on: t.dataset.finish === '1' })
+  else if (t.dataset.kind) await post(`/api/books/${menuFor}/kind`, { kind: t.dataset.kind }, 'PUT')
   else if (t.dataset.list) {
     if (t.dataset.has === '1') {
       const l = (await (await fetch('/api/lists')).json()).find(x => x.id === t.dataset.list)
@@ -250,7 +254,7 @@ $('#menu').addEventListener('keydown', async e => {
 addEventListener('keydown', e => e.key === 'Escape' && menuFor && closeMenu())
 addEventListener('scroll', () => menuFor && closeMenu(), { passive: true })
 
-const card = (b, n, extra = '') => `<div class="book${extra}" data-id="${b.id}"><button class="more" data-menu="${b.id}" title="标签、搁置、加入书单" aria-label="整理这本书">⋯</button>${n ? `<span class="no">${n}</span>` : ''}${cover(b)}<div class="meta"><div class="name">${esc(b.title)}</div>${b.author ? `<div class="muted" style="font-size:12px">${esc(b.author)}</div>` : ''}${tagLine(b)}${bar(b)}<div class="status">${esc(statusText(b))}</div>${ocrButton(b)}</div></div>`
+const card = (b, n, extra = '') => `<div class="book${extra}" data-id="${b.id}"><button class="more" data-menu="${b.id}" title="类型、标签、搁置、加入书单" aria-label="整理这本书">⋯</button>${n ? `<span class="no">${n}</span>` : ''}${cover(b)}<div class="meta"><div class="name">${esc(b.title)}</div>${b.author ? `<div class="muted" style="font-size:12px">${esc(b.author)}</div>` : ''}${tagLine(b)}${bar(b)}<div class="status">${esc(statusText(b))}</div>${ocrButton(b)}</div></div>`
 const ghost = (it, n, L, next) => `<div class="book missing${next ? ' next' : ''}" data-list-page="${L.id}" title="还不在书库里，放进书库文件夹会自动对上"><span class="no">${n}</span><div class="cover"><span class="t">${esc(it.title.slice(0, 24))}</span></div><div class="meta"><div class="name">${esc(it.title)}</div>${it.author ? `<div class="muted" style="font-size:12px">${esc(it.author)}</div>` : ''}<div class="status">不在书库</div></div></div>`
 
 // 书单选中时，顶上的大卡片是这个书单的「下一本」

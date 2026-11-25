@@ -109,7 +109,7 @@ async function importOne(url, { rescan, force }) {
   try {
     res = await fetchBytes(url, { timeout: 20000, maxBytes: h => /pdf/i.test(h.get('content-type') ?? '') ? PDF_MAX : HTML_MAX })
   } catch (e) {
-    if (e instanceof FetchError) throw new Fail(e.kind === 'toobig' ? `网页太大了（${e.message}）` : e.message)
+    if (e instanceof FetchError) throw new Fail(e.kind === 'toobig' ? `网页太大了（${e.message}）` : e.message) // blocked 的原因已经是人话
     throw e
   }
   if (res.status >= 400) httpFail(res.status)
@@ -124,7 +124,7 @@ async function importOne(url, { rescan, force }) {
   if (/pdf/i.test(ctype) || res.body.subarray(0, 5).toString('latin1') === '%PDF-') {
     if (res.body.subarray(0, 5).toString('latin1') !== '%PDF-') throw new Fail('这个链接说是 PDF，但内容不是有效的 PDF')
     const cd = /filename\*?=(?:UTF-8'')?"?([^";]+)/i.exec(res.headers.get('content-disposition') ?? '')?.[1]
-    let name = cd ? (() => { try { return decodeURIComponent(cd) } catch { return cd } })() : decodeURIComponent(path.basename(new URL(res.finalUrl).pathname) || '')
+    let name = cd ? (() => { try { return decodeURIComponent(cd) } catch { return cd } })() : (() => { const b = path.basename(new URL(res.finalUrl).pathname) || ''; try { return decodeURIComponent(b) } catch { return b } })()
     name = safeName(name.replace(/\.pdf$/i, ''), new URL(res.finalUrl).hostname)
     const file = uniquePath(dir, name, '.pdf')
     writeAtomic(file, res.body)

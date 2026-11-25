@@ -6,6 +6,7 @@ import { fetchBytes } from './web-fetch.js'
 
 const MAX_IMAGES = 50
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024
+const MAX_TOTAL_IMAGE_BYTES = 30 * 1024 * 1024 // 单篇图片总量上限，超了后面的图只留 alt
 
 // 保留的标签（其余的把子内容展开），以及每种标签保留的属性
 const KEEP = new Set('p div span a img h1 h2 h3 h4 h5 h6 ul ol li dl dt dd blockquote pre code em strong b i u s sub sup br hr table thead tbody tfoot tr td th caption figure figcaption small mark cite q abbr del ins kbd samp var time'.split(' '))
@@ -111,8 +112,10 @@ export async function toXhtml(contentHtml, base, { isTitleHeading } = {}) {
   }
   const images = []
   let failed = 0
+  let totalBytes = 0
   await pool(jobs, 4, async job => {
     try {
+      if (totalBytes >= MAX_TOTAL_IMAGE_BYTES) throw new Error('budget')
       let body, ctype = ''
       if (job.url.startsWith('data:')) ({ body, ctype } = dataUrlBytes(job.url) ?? {})
       else {
@@ -122,6 +125,8 @@ export async function toXhtml(contentHtml, base, { isTitleHeading } = {}) {
       }
       const ext = body && body.length >= 100 ? sniffImage(body, ctype) : null
       if (!ext || body.length > MAX_IMAGE_BYTES) throw new Error('unsupported')
+      if (totalBytes + body.length > MAX_TOTAL_IMAGE_BYTES) throw new Error('budget')
+      totalBytes += body.length
       job.ext = ext; job.data = body
     } catch { failed++ }
   })

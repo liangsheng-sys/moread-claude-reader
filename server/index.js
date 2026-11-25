@@ -20,6 +20,7 @@ import { formatInboxItem } from './inbox.js'
 import { buildId } from './build.js'
 import { cancelOcr, initOcr, ocrLayer, startOcr } from './ocr.js'
 import { loadConfig, root } from './config.js'
+import { startImport, getJob, parseBookmarks, extractUrls } from './web-import.js'
 
 const config = loadConfig()
 // 调试：MOREAD_DATA_DIR 指向一份数据副本、MOREAD_PORT 换个端口，不碰真实的阅读记录。
@@ -351,6 +352,26 @@ app.get('/api/stats', (req, res) => {
 
 app.get('/api/memories', (req, res) => res.json({ kinds: MEMORY_KINDS, memories: listMemories().map(({ vector, ...m }) => ({ ...m, bookTitle: m.bookId ? getBook(m.bookId)?.meta?.title : null })) }))
 app.delete('/api/memories/:id', (req, res) => res.json({ ok: deleteMemory(req.params.id) }))
+
+// ---------- 网页导入 ----------
+
+app.post('/api/import/urls', (req, res) => {
+  const urls = extractUrls(req.body?.urls)
+  if (!urls.length) return res.status(400).json({ error: '没有找到网址（只支持 http / https）' })
+  const { jobId, total } = startImport(urls, { force: !!req.body?.force })
+  res.json({ jobId, total })
+})
+// 收藏夹文件可能有几 MB：前端用 text/html 直接发原文（JSON { html } 也行，但受 2mb 限制）
+app.post('/api/import/bookmarks', express.text({ type: ['text/html', 'text/plain'], limit: '30mb' }), (req, res) => {
+  const html = typeof req.body === 'string' ? req.body : req.body?.html
+  if (typeof html !== 'string' || !html.trim()) return res.status(400).json({ error: '没有收到收藏夹内容' })
+  res.json(parseBookmarks(html))
+})
+app.get('/api/import/jobs/:id', (req, res) => {
+  const job = getJob(req.params.id)
+  if (!job) return res.status(404).json({ error: '找不到这个导入任务' })
+  res.json({ total: job.total, done: job.done, items: job.items })
+})
 
 app.get('/api/settings', (req, res) => res.json({ settings: getSettings(), quota: proactive.quotaStatus() }))
 app.post('/api/settings', (req, res) => res.json({ settings: updateSettings(req.body), quota: proactive.quotaStatus() }))

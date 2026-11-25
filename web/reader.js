@@ -257,7 +257,8 @@ function renderSearch() {
     (loading ? '<div class="empty">查找中…</div>' : !result ? '<div class="empty">精确查找字词，同时按意思找相关段落。</div>' :
       `<div class="hint" style="margin-bottom:6px">精确匹配 ${result.total} 处${result.total > result.exact.length ? `（显示前 ${result.exact.length} 处）` : ''}</div>` +
       result.exact.map(h => `<div class="hit" data-locate="${h.section}" data-quote="${esc(h.match)}"><span class="num">${esc(where(h.section))}${readTo(h.section) ? '' : ' · 未读'}</span>…${mark(h.context, h.match)}…</div>`).join('') +
-      (result.related.length ? `<div class="hint" style="margin:14px 0 6px">意思相关</div>` + result.related.map(r => `<div class="hit" data-locate="${r.section}" data-quote="${esc(r.text.slice(0, 20))}"><span class="num">${esc(where(r.section))}${readTo(r.section) ? '' : ' · 未读'}</span>${esc(r.text)}…</div>`).join('') : ''))
+      (result.related.length ? `<div class="hint" style="margin:14px 0 6px">意思相关</div>` + result.related.map(r => `<div class="hit" data-locate="${r.section}" data-quote="${esc(r.text.slice(0, 20))}"><span class="num">${esc(where(r.section))}${readTo(r.section) ? '' : ' · 未读'}</span>${esc(r.text)}…</div>`).join('') : '') +
+      `<button class="btn" id="askFind" style="margin-top:14px">没找到？让 Claude 找</button>`)
   $('#searchForm').onsubmit = async e => {
     e.preventDefault()
     const q = $('#searchInput').value.trim()
@@ -268,6 +269,9 @@ function renderSearch() {
     S.search.loading = false
     renderPanel()
   }
+  // 记不清原话时：交给 Claude 按意思找（search_book / grep_book），找到后在伴读面板回复
+  const ask = $('#askFind')
+  if (ask) ask.onclick = () => request(`帮我在这本书里找：「${S.search.q}」。我记不清原话，可能是意思相近的说法。请用 search_book / grep_book 多换几种说法找，找到后用 say 告诉我在第几页 / 哪一节、附上原文；找不到就说没找到。`)
 }
 
 async function request(text) {

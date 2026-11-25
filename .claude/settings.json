@@ -45,7 +45,9 @@
       "mcp__moread__save_chapter_outline",
       "mcp__moread__list_outlines",
       "mcp__moread__save_term",
-      "mcp__moread__list_terms"
+      "mcp__moread__list_terms",
+      "WebSearch",
+      "WebFetch"
     ]
   }
 }

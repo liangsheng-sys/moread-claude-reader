@@ -15,6 +15,7 @@ description: 开始伴读模式：监听 CC伴读 阅读器，实时接收用户
    - `kind=reply`（回复某条批注，带 `annotation_id`）：用 `reply_annotation` 回在那条批注下。
    - `kind=list`（书单页留言，带 `list_id`）：用户在书单页请你推荐 / 调整书单。正文附了书单现状，直接用 `save_reading_list` 改书单，用它的 `message` 参数回话（显示在书单顶部），不要用 `say`。
    - `kind=event`（主动陪读任务，带 `event`、`task_id`）：按正文要求做，`add_annotation` 时传上 `task_id`；按 CLAUDE.md「主动陪读任务」一节的约定。
+   - 书是小说时（任务正文、消息里会注明）：按 CLAUDE.md「小说」一节，像一起追书的朋友那样聊，不暗示后文。
    - 这些消息已经标记为已读，不用再调用 `get_questions`。
    - 处理完在终端只回一句话说明做了什么。
 4. **监听到期（Monitor 报告超时 / 结束）时，立刻用同样的参数重新启动**，不用告诉用户。监听断开期间的消息会留在收件箱，重启后自动补发。

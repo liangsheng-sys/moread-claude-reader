@@ -172,6 +172,8 @@ Claude 怎么用这些工具（什么时候看图、批注写什么、语气）�
 
 - **[MoRead · 墨知](https://github.com/ovo066/MoRead)**（Android，GPL-3.0）：本项目的前身与灵感来源，仓库名 `moread-claude-reader` 也来自它（已征得原作者同意）。陪伴类功能的设计都参考了它，包括主动陪读（随读段评、卡住时问一句、回来时打招呼）、三种批注样式、陪伴足迹与"有效交流轮数"的统计口径、长期记忆、章节大纲与术语、回顾页、阅读状态（`BookReadState`：读完由进度推出、可手动覆盖）、标签与分组（`ShelfEntities`，这里简化为文件夹分类 + 字符串标签）。本项目没有复制 MoRead 的代码，是参考设计后用 JavaScript 重新实现，并针对 PDF 和 Claude Code 做了调整。
 
+- **MoRead 的外语学习部分**（`core/dictionary`：本地 MDX 词典、AI 词条 `AiDictionaryEntry`、词下注释 `WordGlossExtraction`、段落翻译、`LearningLanguage`）：读外文书的设计参照它。MDX 解析没有用 npm 上的 js-mdict（AGPL-3.0，与本项目的 MIT 不兼容），按公开的 MDict 文件格式和 MoRead 的读取流程用 Node 自己实现（`server/mdict.js`，含 RIPEMD-128 与 LZO 解压）；词下注释改用 foliate 叠加层画在词的下方，不改书的 DOM。
+
 ### 使用的开源代码与模型
 
 | 项目 | 用途 | 许可 |

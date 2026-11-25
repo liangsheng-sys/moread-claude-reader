@@ -1,5 +1,6 @@
 import { marked } from '/vendor/marked/marked.esm.js'
 import { fillColor, lineColor, swatches } from './anchor.js'
+import { initLang } from './lang.js'
 
 const $ = s => document.querySelector(s)
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c])
@@ -82,6 +83,7 @@ let popId = null
 let selPost
 
 let viewer
+let lang // 读外文书：查词 / 词下注释 / 翻译（见 lang.js）
 
 // ---------- 进度与阅读时长 ----------
 
@@ -100,7 +102,7 @@ function relocate(p) {
       if (r.finished) { book.finished = { at: new Date().toISOString(), by: 'auto' }; renderFinished(); toast('读完了这本书 🎉 以后重翻不会改掉「已读完」') }
     }).catch(() => {})
     if (S.furthest == null || p.section > S.furthest) S.furthest = p.section
-    if (S.tab === 'toc') renderPanel()
+    if (S.tab === 'toc' || S.tab === 'lang') renderPanel()
   }, 1500)
 }
 
@@ -199,6 +201,7 @@ function renderPanel() {
   const keepScroll = panel.scrollTop
   const render = {
     toc: renderToc, ann: renderAnnotations, notes: renderNotes, chat: renderChat, search: renderSearch,
+    lang: () => { lang.renderLangPanel(panel); lang.bindLangPanel(panel) },
   }[S.tab] ?? renderToc
   render()
   if (S.tab === 'chat') panel.scrollTop = panel.scrollHeight
@@ -437,7 +440,7 @@ function showSelbar(sel) {
   selPost = setTimeout(() => api(`${base}/selection`, { method: 'POST', body: sel ? { section: sel.section, text: sel.text } : {} }).catch(() => {}), 400)
   if (!sel) return hideSelbar()
   hidePopover()
-  selbar.innerHTML = `<div class="row">${swatches(S.colors).map(c => `<button class="sw" data-color="${c.id}" title="${esc(c.title)}" style="background:${fillColor(c.id).replace(/,\s*[\d.]+\)$/, ', .9)')}"></button>`).join('')}<span class="sep"></span><button class="icon-btn" data-act="wavy">波浪线</button><button class="icon-btn" data-act="ask">问 Claude</button><button class="icon-btn" data-act="copy">复制</button></div>`
+  selbar.innerHTML = `<div class="row">${swatches(S.colors).map(c => `<button class="sw" data-color="${c.id}" title="${esc(c.title)}" style="background:${fillColor(c.id).replace(/,\s*[\d.]+\)$/, ', .9)')}"></button>`).join('')}<span class="sep"></span><button class="icon-btn" data-act="wavy">波浪线</button>${lang?.buttons(sel) ?? ''}<button class="icon-btn" data-act="ask">问 Claude</button><button class="icon-btn" data-act="copy">复制</button></div>`
   place(selbar, sel.rect)
 }
 function hideSelbar() { selbar.hidden = true }
@@ -449,6 +452,8 @@ selbar.addEventListener('click', async e => {
   const act = e.target.closest('[data-act]')?.dataset.act
   if (color || act === 'wavy') {
     await api(`${base}/annotations`, { method: 'POST', body: { section: sel.section, quote: sel.text, cfi: sel.cfi, style: color ? 'highlight' : 'wavy', color: color ?? 'blue' } })
+    viewer.clearSelection(); hideSelbar()
+  } else if (lang?.act(act, sel)) {
     viewer.clearSelection(); hideSelbar()
   } else if (act === 'copy') {
     await navigator.clipboard.writeText(sel.text).catch(() => {})
@@ -596,6 +601,7 @@ ocrFetched = Object.keys(S.ocrLayer).length
 
 const stage = $('#stage')
 stage.innerHTML = ''
+lang = await initLang({ api, base, id, isPdf, S, toast, place, esc, md, getViewer: () => viewer, renderPanel: () => renderPanel() })
 const common = {
   stage,
   url: `${base}/file`,
@@ -604,6 +610,9 @@ const common = {
   getOcrPage: n => S.ocrLayer[n],
   onRelocate: relocate,
   onSelect: showSelbar,
+  onWordDblClick: s => { hideSelbar(); lang.onDblClick(s) },
+  onGlossClick: (w, rect, context) => { hideSelbar(); lang.onGlossClick(w, rect, context) },
+  getGlosses: () => lang.glossData(),
   onAnnotationClick: showPopover,
   saveCfi: (annId, cfi) => api(`${base}/annotations/${annId}`, { method: 'PATCH', body: { cfi } }).catch(() => {}),
 }
@@ -618,6 +627,7 @@ try {
   throw e
 }
 
+lang.applyGlosses()
 if (!isPdf) {
   for (const [cls, fn] of [['left', () => viewer.prev()], ['right', () => viewer.next()]]) {
     const b = document.createElement('button')

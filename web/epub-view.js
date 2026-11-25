@@ -5,7 +5,7 @@ import { findQuote, fillColor, lineColor } from './anchor.js'
 
 const DRAW = { highlight: Overlayer.highlight, underline: Overlayer.underline, wavy: Overlayer.squiggly }
 
-const bookCSS = ({ fontSize }) => {
+const bookCSS = ({ fontSize, gloss = false }) => {
   const dark = document.documentElement.dataset.mode === 'dark'
   return `
   @namespace epub "http://www.idpf.org/2007/ops";
@@ -13,14 +13,14 @@ const bookCSS = ({ fontSize }) => {
   ${dark ? `html, body { background: transparent !important; color: #e3ddd2 !important; }
   a:link { color: #a5b8f0; }
   img { filter: brightness(.85); }` : ''}
-  p, li, blockquote, dd { line-height: 1.75; text-align: justify; }
+  p, li, blockquote, dd { line-height: ${gloss ? 2.15 : 1.75}; text-align: justify; }
   pre, code { white-space: pre-wrap !important; font-size: .9em; }
   img, svg { max-width: 100%; height: auto; }
   aside[epub|type~="footnote"], aside[epub|type~="endnote"] { display: none; }
 `
 }
 
-export async function createEpubViewer({ stage, url, initial, onRelocate, onSelect, onAnnotationClick, getAnnotations, saveCfi }) {
+export async function createEpubViewer({ stage, url, initial, onRelocate, onSelect, onAnnotationClick, getAnnotations, saveCfi, onWordDblClick, onGlossClick, getGlosses = () => null }) {
   const view = document.createElement('foliate-view')
   view.className = 'epub-view'
   stage.append(view)
@@ -37,8 +37,10 @@ export async function createEpubViewer({ stage, url, initial, onRelocate, onSele
   try { cols = localStorage.getItem('moread.epubCols') === '1' ? '1' : '2' } catch {}
   r.setAttribute('max-column-count', cols)
   r.setAttribute('gap', '6%')
-  r.setStyles?.(bookCSS({ fontSize }))
-  addEventListener('moread-theme', () => r.setStyles?.(bookCSS({ fontSize })))
+  let glossOn = false // 词下注释：行距要拉开一点，注释才放得下
+  const css = () => bookCSS({ fontSize, gloss: glossOn })
+  r.setStyles?.(css())
+  addEventListener('moread-theme', () => r.setStyles?.(css()))
 
   const byValue = new Map()
   const drawn = new Map() // section index -> Set(cfi)
@@ -57,14 +59,20 @@ export async function createEpubViewer({ stage, url, initial, onRelocate, onSele
   }
 
   view.addEventListener('load', ({ detail: { doc, index } }) => {
-    doc.addEventListener('pointerup', () => setTimeout(() => {
+    const readSel = () => {
       const sel = doc.getSelection()
-      if (!sel || sel.isCollapsed) return onSelect(null)
+      if (!sel || sel.isCollapsed) return null
       const range = sel.getRangeAt(0)
       const text = sel.toString().trim()
-      if (!text) return onSelect(null)
-      onSelect({ section: index, text, cfi: view.getCFI(index, range), rect: toPage(range.getBoundingClientRect(), doc) })
-    }, 10))
+      if (!text) return null
+      // 所在段落的文字：查词时用来取出处原句
+      const node = range.startContainer.nodeType === 3 ? range.startContainer.parentElement : range.startContainer
+      const block = node?.closest?.('p, li, blockquote, dd, td, h1, h2, h3, h4, h5, h6, div')
+      const context = (block?.textContent ?? '').replace(/\s+/g, ' ').trim().slice(0, 1500)
+      return { section: index, text, cfi: view.getCFI(index, range), rect: toPage(range.getBoundingClientRect(), doc), context }
+    }
+    doc.addEventListener('pointerup', () => setTimeout(() => onSelect(readSel()), 10))
+    doc.addEventListener('dblclick', () => setTimeout(() => { const s = readSel(); if (s) onWordDblClick?.(s) }, 20))
     doc.addEventListener('keydown', onKey)
   })
 
@@ -90,14 +98,67 @@ export async function createEpubViewer({ stage, url, initial, onRelocate, onSele
     drawn.set(index, now)
   }
 
-  view.addEventListener('create-overlay', ({ detail: { index } }) => drawSection(index))
+  // ---- 词下注释：用 foliate 的叠加层（SVG）把小字画在词的下方，不改书里的 DOM，所以不影响划线的定位 ----
+  const glossBy = new Map()   // cfi -> { word, gloss }
+  const glossDrawn = new Map() // 节 -> Set(cfi)
+  const NS = 'http://www.w3.org/2000/svg'
+  const drawGloss = (rects, { text }) => {
+    const g = document.createElementNS(NS, 'g')
+    const rc = rects[0]
+    if (rc) {
+      const t = document.createElementNS(NS, 'text')
+      const dark = document.documentElement.dataset.mode === 'dark'
+      Object.assign(t.style, { font: '10.5px system-ui, "Microsoft YaHei", sans-serif', fill: dark ? '#b9a8f2' : '#6b4fbb', stroke: dark ? '#1b1a18' : '#f7f4ec', strokeWidth: '2.5px', paintOrder: 'stroke', textAnchor: 'middle' })
+      t.setAttribute('x', rc.left + rc.width / 2)
+      t.setAttribute('y', rc.bottom + 8)
+      t.textContent = text
+      g.append(t)
+    }
+    return g
+  }
+  const escRe = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  function findWord(root, word) {
+    const re = new RegExp(`(?<![\\p{L}\\p{M}])${escRe(word)}(?![\\p{L}\\p{M}])`, 'iu')
+    const walker = root.ownerDocument.createTreeWalker(root, NodeFilter.SHOW_TEXT)
+    for (let n; (n = walker.nextNode());) {
+      const m = re.exec(n.nodeValue)
+      if (!m) continue
+      const range = root.ownerDocument.createRange()
+      range.setStart(n, m.index); range.setEnd(n, m.index + m[0].length)
+      return range
+    }
+    return null
+  }
+  async function drawGlosses(index) {
+    const content = r.getContents().find(c => c.index === index)
+    if (!content?.doc) return
+    const old = glossDrawn.get(index) ?? new Set()
+    const now = new Set()
+    const data = glossOn ? getGlosses()?.[index]?.items ?? [] : []
+    for (const it of data.slice(0, 80)) {
+      const range = findWord(content.doc.body, it.word)
+      if (!range) continue
+      const cfi = view.getCFI(index, range)
+      glossBy.set(cfi, it)
+      now.add(cfi)
+      await view.addAnnotation({ value: cfi })
+    }
+    for (const cfi of old) if (!now.has(cfi)) { view.deleteAnnotation({ value: cfi }); glossBy.delete(cfi) }
+    glossDrawn.set(index, now)
+  }
+
+  view.addEventListener('create-overlay', ({ detail: { index } }) => { drawSection(index); drawGlosses(index) })
   view.addEventListener('draw-annotation', ({ detail: { draw, annotation } }) => {
+    const gl = glossBy.get(annotation.value)
+    if (gl) return draw(drawGloss, { text: gl.gloss })
     const a = byValue.get(annotation.value)
     if (!a) return
     const style = DRAW[a.style] ?? Overlayer.highlight
     draw(style, a.style === 'highlight' ? { color: fillColor(a.color).replace(/,\s*[\d.]+\)$/, ', 1)') } : { color: lineColor(a.color), width: a.style === 'wavy' ? 1.5 : 2 })
   })
   view.addEventListener('show-annotation', ({ detail: { value, range } }) => {
+    const gl = glossBy.get(value)
+    if (gl) return onGlossClick?.(gl.word, toPage(range.getBoundingClientRect(), range.startContainer.ownerDocument), range.startContainer.parentElement?.closest('p, li, blockquote, div')?.textContent ?? '')
     const a = byValue.get(value)
     if (a) onAnnotationClick(a.id, toPage(range.getBoundingClientRect(), range.startContainer.ownerDocument))
   })
@@ -129,10 +190,13 @@ export async function createEpubViewer({ stage, url, initial, onRelocate, onSele
     },
     goTo: target => view.goTo(target),
     refreshAnnotations: () => { for (const c of r.getContents()) drawSection(c.index) },
+    // 词下注释开关 / 数据更新（EPUB 才有；PDF 版面是固定的，见 pdf-view）
+    setGlosses: on => { if (glossOn !== on) { glossOn = on; r.setStyles?.(css()) } for (const c of r.getContents()) drawGlosses(c.index) },
+    canGloss: true,
     zoom: delta => {
       fontSize = delta === 0 ? 100 : Math.max(60, Math.min(220, fontSize + delta * 10))
       try { localStorage.setItem('moread.epubFont', fontSize) } catch {}
-      r.setStyles?.(bookCSS({ fontSize }))
+      r.setStyles?.(css())
     },
     toggleFlow: () => {
       flow = flow === 'paginated' ? 'scrolled' : 'paginated'

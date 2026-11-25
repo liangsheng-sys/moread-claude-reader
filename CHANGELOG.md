@@ -29,6 +29,7 @@
 
 **修复**
 - 从 git worktree 或另一份拷贝里启动伴读时，不会再把正在用的阅读器服务（8848）停掉。
+- TXT 导入的分章、编码识别、书名作者识别改为自己重新实现：原先的分章规则取自 GPL-3.0 的 Legado，与本项目的 MIT 许可不兼容，已移除。顺带改进：只有 3 章的短篇也能分章；前后文和编号不对的「第三章说过……」之类正文不再被当成章名；目录页不会被当成章；卷名并进下一章标题；无 BOM 的 UTF-16、Big5、Shift_JIS、西欧单字节编码能识别；古腾堡公版书的版权说明自动去掉；文件名里的「全本」「精校」等噪声会清掉。
 
 **新增 MCP 工具**：`set_book_type`、`list_characters`、`save_character`、`merge_characters`、`list_foreshadows`、`save_foreshadow`、`save_plot_summary`、`lookup_word`、`save_dict_entry`、`save_glosses`、`save_translation`、`list_vocabulary`、`save_vocabulary`。
 

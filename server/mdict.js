@@ -295,7 +295,14 @@ export class MdictReader {
 
   #applyStyles(html) {
     if (!this.styles || !html.includes('`')) return html
-    return html.replace(/`(\d+)`/g, (m, id) => this.styles.get(id)?.[0] ?? m)
+    // `n` 开启第 n 号样式，作用到下一个 `m` 之前；每段用开、闭标签包起来
+    const parts = html.split(/`(\d+)`/)
+    let out = parts[0]
+    for (let i = 1; i < parts.length; i += 2) {
+      const st = this.styles.get(parts[i])
+      out += st ? st[0] + parts[i + 1] + (st[1] ?? '') : '`' + parts[i] + '`' + parts[i + 1]
+    }
+    return out
   }
 
   #norm(w) {

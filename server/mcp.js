@@ -15,6 +15,7 @@ import * as shelf from './shelf.js'
 import { READ_STATUS } from './library.js'
 import { startImport, getJob } from './web-import.js'
 import { recordError } from './errors.js'
+import { personaTag } from './persona-api.js'
 
 const MAX_READ_CHARS = 8000
 
@@ -449,7 +450,7 @@ export function createMcpServer() {
     const r = resolve(book_id)
     if (r.error) return fail(r.error)
     const p = store.getState(r.id).progress
-    store.addMessage(r.id, 'claude', message, { section: p?.section })
+    store.addMessage(r.id, 'claude', message, { section: p?.section, ...personaTag() })
     store.logExchange({ role: 'claude', kind: 'chat', source: 'reader', bookId: r.id, chars: chars(message) })
     return text('已发送到阅读器。')
   })

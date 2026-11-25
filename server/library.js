@@ -97,8 +97,11 @@ export function scan(retryVectors = false) {
     const rel = relOf(file)
     const stat = fs.statSync(file)
     const known = paths[rel]
-    const id = known?.id ?? movedFrom(paths, rels, rel, stat.size) ?? createHash('sha1').update(rel).digest('hex').slice(0, 12)
-    if (!known || known.size !== stat.size) { paths[rel] = { id, size: stat.size, name: path.basename(rel) }; pathsChanged = true }
+    const moved = known ? null : movedFrom(paths, rels, rel, stat.size)
+    const id = known?.id ?? moved?.id ?? createHash('sha1').update(rel).digest('hex').slice(0, 12)
+    // 加入书库的时间：第一次见到这个路径时记下；旧记录没有的，用文件创建时间补一次；挪动位置的沿用原记录
+    const addedAt = known?.addedAt ?? moved?.addedAt ?? ((known || moved) ? new Date(stat.birthtimeMs || stat.mtimeMs).toISOString() : new Date().toISOString())
+    if (!known || known.size !== stat.size || known.addedAt !== addedAt) { paths[rel] = { id, size: stat.size, name: path.basename(rel), addedAt }; pathsChanged = true }
     seen.add(id)
     const prev = books.get(id)
     // 文件挪了位置（比如放进分类文件夹）：沿用原来的 id，阅读记录、批注都跟着走
@@ -109,10 +112,10 @@ export function scan(retryVectors = false) {
     }
     let meta = null
     try { meta = JSON.parse(fs.readFileSync(path.join(bookDir(id), 'meta.json'), 'utf8')) } catch {}
-    const fresh = meta && meta.size === stat.size && meta.mtime === stat.mtimeMs && meta.version === EXTRACT_VERSION
+    const fresh = meta && meta.size === stat.size && meta.mtime === stat.mtimeMs && meta.version === EXTRACT_VERSION && (!needsConvert(file) || fs.existsSync(convertedPath(id)))
     if (fresh && fixTitle(meta, file)) fs.writeFileSync(path.join(bookDir(id), 'meta.json'), JSON.stringify(meta))
     if (fresh) applyToc(id, meta)
-    const book = { id, file, rel, size: stat.size, mtime: stat.mtimeMs, born: Math.min(stat.birthtimeMs || stat.mtimeMs, stat.mtimeMs), meta: fresh ? meta : null, status: fresh ? meta.status : { stage: 'queued' } }
+    const book = { id, file, rel, size: stat.size, mtime: stat.mtimeMs, born: Date.parse(addedAt) || stat.mtimeMs, meta: fresh ? meta : null, status: fresh ? meta.status : { stage: 'queued' } }
     books.set(id, book)
     loaded.delete(id)
     if (!fresh) enqueue(id)
@@ -133,7 +136,7 @@ function movedFrom(paths, rels, rel, size) {
   const [oldRel, v] = gone[0]
   delete paths[oldRel]
   console.log(`[书库] ${oldRel} → ${rel}，沿用原来的阅读记录`)
-  return v.id
+  return v
 }
 /** 所在文件夹就是默认分类（书库根目录下的书没有分类）。 */
 export const categoryOf = rel => rel.includes('/') ? rel.split('/').slice(0, -1).join(' / ') : ''
@@ -227,6 +230,13 @@ export const convertedPath = id => path.join(bookDir(id), 'converted.epub')
 export function readableFile(book) {
   return needsConvert(book.file) ? convertedPath(book.id) : book.file
 }
+/** 阅读器要打开这本书时能不能读：{ ok: true } 或 { status, error }。转换文件丢了就重新排队转换。 */
+export function readiness(book) {
+  if (!needsConvert(book.file) || fs.existsSync(convertedPath(book.id))) return { ok: true }
+  if (book.status?.stage === 'error') return { status: 422, error: `这本书没能转换：${book.status.error}` }
+  if (book.status?.stage === 'ready' || book.status?.stage === 'embedding') { book.meta = null; book.status = { stage: 'queued' }; enqueue(book.id) }
+  return { status: 409, error: '这本书正在转换，稍等一会儿再打开' }
+}
 
 export function currentBookId() {
   const g = load(null, 'global', {})
@@ -270,7 +280,9 @@ async function processBook(book) {
     let source = book.file
     if (needsConvert(book.file)) {
       const { epub } = await convertToEpub(book.file)
-      fs.writeFileSync(convertedPath(book.id), epub)
+      const tmp = `${convertedPath(book.id)}.tmp`
+      fs.writeFileSync(tmp, epub)
+      fs.renameSync(tmp, convertedPath(book.id))
       source = convertedPath(book.id)
     }
     const data = await extractBook(source)

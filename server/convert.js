@@ -123,9 +123,13 @@ function markdownToEpub(buf, base, dir) {
       if (/^(https?:|data:)/i.test(s)) return s
       if (seen.get(s)) return seen.get(s)
       try {
-        const data = fsSync.readFileSync(path.resolve(dir, decodeURIComponent(s.split(/[?#]/)[0])))
+        const file = path.resolve(dir, decodeURIComponent(s.split(/[?#]/)[0]))
+        const rel = path.relative(dir, file)
+        if (rel.startsWith('..') || path.isAbsolute(rel)) return null   // 只收 md 所在目录以内的文件
+        const data = fsSync.readFileSync(file)
         if (data.length > 8e6) return null
-        const ext = sniffExt(data) ?? 'png'
+        const ext = sniffExt(data)
+        if (!ext) return null   // 不是图片就不收
         const name = `i${images.length}.${ext}`
         images.push({ name, data: new Uint8Array(data) })
         seen.set(s, `img/${name}`)

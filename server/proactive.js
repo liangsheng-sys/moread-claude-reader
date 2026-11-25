@@ -35,7 +35,7 @@ const CHAPTER_RE = /^\s*(第\s*[0-9０-９一二三四五六七八九十百零�
  * 2. 否则从最浅层往下找，直到最长的一「章」不超过全书的 35%。
  * 3. 没有可用的目录：PDF 每 10 页、EPUB 每节算一章。
  */
-export function chaptersOf(meta) {
+export function chaptersOf(meta, fallbackStep = 10) {
   const last = meta.sectionBase + meta.sectionCount - 1
   let entries = meta.toc.filter(t => t.section != null && t.section <= last).sort((a, b) => a.section - b.section)
   // 有的扫描版 PDF 每页一个书签，标题就是页码，不是真目录
@@ -64,7 +64,7 @@ export function chaptersOf(meta) {
       if (Math.max(...chapters.map(c => c.end - c.start + 1)) <= meta.sectionCount * 0.35) return chapters
     }
   }
-  const step = meta.format === 'pdf' ? 10 : 1
+  const step = meta.format === 'pdf' ? fallbackStep : 1
   const out = []
   for (let s = meta.sectionBase; s <= last; s += step) {
     out.push({ index: out.length, title: meta.format === 'pdf' ? `第${s}–${Math.min(s + step - 1, last)}页` : `第${s}节`, start: s, end: Math.min(s + step - 1, last) })
@@ -83,7 +83,9 @@ export const chapterAt = (meta, section) => chaptersOf(meta).filter(c => c.start
 export function unitsOf(meta) {
   const chapters = chaptersOf(meta)
   const s = getSettings().proactive
-  if (s.annotationMode !== 'pages' || chapters.fallback) return chapters
+  // 没有可用目录时一律按页数分段：按「每段页数」直接切全书（0.7 起；以前固定每 10 页一段、条数按密度算）
+  if (chapters.fallback) return chaptersOf(meta, s.segmentPages)
+  if (s.annotationMode !== 'pages') return chapters
   const n = meta.format === 'pdf' ? s.segmentPages : 1
   const out = []
   for (const c of chapters) {
@@ -102,7 +104,7 @@ const unitAt = (meta, section) => unitsOf(meta).filter(c => c.start <= section).
 /** 这一段该留几条：按章节模式按篇幅算（每 10 页 density 条；EPUB 每 6000 字算 10 页），按页数分段模式用固定条数。 */
 function annotationRange(bookId, meta, ch) {
   const s = getSettings().proactive
-  if (s.annotationMode === 'pages' && !chaptersOf(meta).fallback) return { min: s.minPerChapter, max: s.maxPerChapter, basis: '' }
+  if (s.annotationMode === 'pages' || chaptersOf(meta).fallback) return { min: s.minPerChapter, max: s.maxPerChapter, basis: '' }
   let tens
   if (meta.format === 'pdf') tens = (ch.end - ch.start + 1) / 10
   else {

@@ -29,15 +29,20 @@ export async function createPdfViewer({ stage, url, initial, onRelocate, onSelec
   const total = pdf.numPages
 
   const scaleKey = 'moread.pdfScale'
+  const spreadKey = 'moread.pdfSpread'
+  const SPREADS = { single: 0, odd: 1, even: 2 } // pdf.js SpreadMode：NONE / ODD（1-2 页并排）/ EVEN（封面单独，2-3 并排）
+  const store = (k, v) => { try { localStorage.setItem(k, v) } catch {} }
+  const stored = k => { try { return localStorage.getItem(k) } catch { return null } }
   eventBus.on('pagesinit', () => {
-    let saved = null
-    try { saved = localStorage.getItem(scaleKey) } catch {}
-    viewer.currentScaleValue = saved ?? 'page-width'
+    const spread = stored(spreadKey) in SPREADS ? stored(spreadKey) : 'single'
+    viewer.spreadMode = SPREADS[spread]
+    // 双页默认「适合页面」：两页并排后「适合宽度」会让一屏只看到页面上半截
+    viewer.currentScaleValue = stored(scaleKey) ?? (spread === 'single' ? 'page-width' : 'page-fit')
     if (initial?.section) viewer.currentPageNumber = Math.min(initial.section, total)
     report(viewer.currentPageNumber)
   })
   eventBus.on('scalechanging', ({ scale, presetValue }) => {
-    try { localStorage.setItem(scaleKey, presetValue ?? String(scale)) } catch {}
+    store(scaleKey, presetValue ?? String(scale))
   })
   const report = n => onRelocate({ section: n, fraction: total > 1 ? (n - 1) / (total - 1) : 1, label: `第 ${n} / ${total} 页` })
   eventBus.on('pagechanging', ({ pageNumber }) => report(pageNumber))
@@ -127,14 +132,35 @@ export async function createPdfViewer({ stage, url, initial, onRelocate, onSelec
     if (e.key === 'ArrowLeft' || e.key === 'PageUp') { viewer.previousPage(); e.preventDefault() }
   })
 
+  const preset = v => v === 'page-width' || v === 'page-fit' || v === 'page-actual' ? v : ''
+  const spreadName = () => Object.keys(SPREADS).find(k => SPREADS[k] === viewer.spreadMode) ?? 'single'
+
   return {
+    // 阅读器「Aa」菜单里的显示选项
+    displayGroups: () => [
+      { key: 'spread', value: spreadName(), options: [['single', '单页'], ['odd', '双页'], ['even', '双页（封面单独）']] },
+      { key: 'scale', value: preset(viewer.currentScaleValue), options: [['page-width', '适合宽度'], ['page-fit', '适合整页'], ['page-actual', '实际大小']] },
+    ],
+    setDisplay: (key, value) => {
+      if (key === 'scale') viewer.currentScaleValue = value
+      else if (key === 'spread' && value in SPREADS) {
+        const before = viewer.currentPageNumber
+        const wasSingle = viewer.spreadMode === 0
+        viewer.spreadMode = SPREADS[value]
+        store(spreadKey, value)
+        // 单页 ↔ 双页时，顺手把适合宽度 / 适合整页换成更合适的那个；用户选了实际大小就不动
+        if (wasSingle && value !== 'single' && viewer.currentScaleValue === 'page-width') viewer.currentScaleValue = 'page-fit'
+        else if (!wasSingle && value === 'single' && viewer.currentScaleValue === 'page-fit') viewer.currentScaleValue = 'page-width'
+        viewer.currentPageNumber = before
+      }
+    },
     goTo: section => { viewer.currentPageNumber = section },
     refreshAnnotations: redrawAll,
     refreshOcr: () => {
       for (let i = 1; i <= total; i++) if (viewer.getPageView(i - 1)?.div?.querySelector('.textLayer')) { addOcrLayer(i); draw(i) }
     },
     zoom: delta => {
-      if (delta === 0) viewer.currentScaleValue = 'page-width'
+      if (delta === 0) viewer.currentScaleValue = viewer.spreadMode ? 'page-fit' : 'page-width'
       else viewer.currentScale = Math.max(0.3, Math.min(5, viewer.currentScale * (delta > 0 ? 1.1 : 1 / 1.1)))
     },
     next: () => viewer.nextPage(),

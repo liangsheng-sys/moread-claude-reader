@@ -9,3 +9,6 @@ CLAUDE.local.md
 !/书库/示例/
 # 本机词典（MDX / MDD 体积大、版权归词典作者，不入库）
 /词典/
+# 伴读启动脚本按设置生成的 output style / settings（scripts/companion.mjs）
+.claude/output-styles/*.local.md
+.claude/companion-launch.local.json

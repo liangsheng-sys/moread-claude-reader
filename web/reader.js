@@ -203,6 +203,8 @@ if (innerWidth < 860) $('#side').hidden = true
 const KIND = { insight: '理解', struggle: '困惑', interest: '兴趣', habit: '习惯', milestone: '进展' }
 const avatar = who => who === 'claude' ? '<span class="avatar claude">C</span>' : '<span class="avatar me">我</span>'
 const whoName = who => who === 'claude' ? 'Claude' : '我'
+// 伴读角色说的话（say 时伴读会话选了角色卡）：显示角色头像和名字；没有头像就显示名字的第一个字
+const msgAvatar = m => m.persona ? `<span class="avatar claude persona" title="${esc(m.persona.name)}">${esc([...m.persona.name][0] ?? 'C')}<img src="/api/personas/${encodeURIComponent(m.persona.id)}/avatar" alt="" onerror="this.remove()"></span>` : avatar(m.role)
 const readTo = s => S.furthest != null && s <= S.furthest
 
 function renderPanel() {
@@ -341,7 +343,7 @@ function renderNotes() {
 
 function renderChat() {
   panel.innerHTML = S.messages.length
-    ? `<div class="chat">${S.messages.map(m => `<div class="msg ${m.role === 'claude' ? 'claude' : 'me'}">${avatar(m.role)}<div class="body">${m.quote ? `<div class="quote" data-locate="${m.section}" data-quote="${esc(m.quote)}" style="cursor:pointer">${esc(m.quote)}</div>` : ''}<div class="md">${md(m.text)}</div><time>${fmtTime(m.at)}${m.section != null ? ` · ${esc(where(m.section))}` : ''}</time></div></div>`).join('')}</div>`
+    ? `<div class="chat">${S.messages.map(m => `<div class="msg ${m.role === 'claude' ? 'claude' : 'me'}">${msgAvatar(m)}<div class="body">${m.persona ? `<div class="who">${esc(m.persona.name)}</div>` : ''}${m.quote ? `<div class="quote" data-locate="${m.section}" data-quote="${esc(m.quote)}" style="cursor:pointer">${esc(m.quote)}</div>` : ''}<div class="md">${md(m.text)}</div><time>${fmtTime(m.at)}${m.section != null ? ` · ${esc(where(m.section))}` : ''}</time></div></div>`).join('')}</div>`
     : '<div class="empty">这里是你和 Claude 的伴读对话。<br>选中文字点「问 Claude」，或在下面直接留言。</div>'
 }
 
@@ -561,7 +563,7 @@ new EventSource('/api/events').onmessage = async ev => {
     S.messages.push(e.item)
     if (e.item.role === 'claude' && (S.tab !== 'chat' || $('#side').hidden)) {
       S.unread = true
-      toast(`Claude：${e.item.text.slice(0, 40)}${e.item.text.length > 40 ? '…' : ''}`)
+      toast(`${e.item.persona?.name ?? 'Claude'}：${e.item.text.slice(0, 40)}${e.item.text.length > 40 ? '…' : ''}`)
     }
   } else if (e.type === 'fiction') {
     if (!fic) return

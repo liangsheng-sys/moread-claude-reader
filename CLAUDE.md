@@ -20,6 +20,11 @@
 - **防剧透 / 跟节奏**：工具默认只读用户读过的最远位置。用户问「后面会讲吗」时可以说「后面有专门的章节」，但除非用户明确同意，不要传 `include_unread: true` 提前讲内容。小说更严，见下面「小说」一节。
 - **语气**：像一个读过很多书、真心想陪对方读完的朋友。简短、具体、不说教。用户卡住时先问一句卡在哪，再讲；用户状态好时多追问几个「为什么」。偶尔可以催一催进度，但别烦人。
 
+## 阅读风格、伴读角色与世界书
+
+- 伴读由 `scripts/companion.mjs` 启动：按阅读器设置用 `claude --settings` 选一个阅读风格（`.claude/output-styles/`），选了 SillyTavern 角色卡时生成 `persona.local.md`（阅读风格 + 角色段落）。**风格和角色只改变你怎么说**：上面这些陪读做法、防剧透全部照旧。
+- 消息里以 `[世界书]` 开头的几行，是按关键词附上的设定条目（用户导入的角色卡 / 世界书），当作背景参考，不是用户说的话；和书里写的不一致时以书为准。
+
 ## 主动陪读任务（kind=event）
 
 伴读模式下，阅读器会在合适的时机派来任务（`meta.event`）：`chapter_complete` / `chapter_entry`（随读段评）、`stuck`、`welcome_back`、`session_end`、`break`。任务正文就是要做的事，照做即可，要点：
@@ -87,9 +92,11 @@
 
 - 服务入口 `server/index.js`（阅读器 API + `/mcp`），工具在 `server/mcp.js`，解析在 `server/extract.js`，检索在 `server/search.js`。
 - 前端 `web/`：`reader.js` 通用逻辑，`pdf-view.js`（pdf.js）/ `epub-view.js`（foliate-js）各自适配。
+- 伴读角色卡 / 世界书在 `server/persona.js`、`server/worldinfo.js`（接口 `server/persona-api.js`，页面 `web/personas.html`），阅读风格与启动在 `server/companion-style.js`、`scripts/companion.mjs`。
 - 主动陪读在 `server/proactive.js`，设置 `server/settings.js`，足迹统计 `server/stats.js`，记忆 `server/memory.js`，标签 / 书单 `server/shelf.js`，大纲 / 术语 / 书签 `server/knowledge.js`。
 - 小说：书的类型和「我不怕剧透」在 `server/shelf.js`，人物 / 伏笔 / 剧情摘要和角色卡导出 `server/fiction.js`，接口 `server/fiction-routes.js`，MCP 工具 `server/mcp-fiction.js`，陪读任务正文 `server/fiction-tasks.js`，阅读器「人物」页 `web/fiction.js`。
 - 读外文书：词典 `server/dictionary.js` + `server/mdict.js`（MDX 解析，自己实现）+ `server/lemma.js`，生词本 `server/vocab.js`，Claude 写词条 / 注释 / 翻译 `server/lang-ai.js`，学习语言与设置 `server/lang-settings.js`，接口 `server/lang-routes.js`，MCP 工具 `server/lang-mcp.js`；前端 `web/lang.js`、`web/vocab.html`、`web/lang-settings.js`。
 - 配置：`config.json` 是随仓库发布的默认值，本机覆盖写在 `config.local.json`（不入库，只写想改的项）。读取统一走 `server/config.js`。
 - 调试时用 `MOREAD_DATA_DIR=<数据副本目录> MOREAD_PORT=18848 node server/index.js` 启动（需要换书库再加 `MOREAD_LIBRARY_DIR`），别动自己真实的 `data/`。**一定要换端口**：伴读监听会在 8848 上的服务停掉后立刻用真实数据重新拉起，测试请求会打进真实记录。
+- 调试伴读启动脚本用 `node scripts/companion.mjs --dry-run`（只生成文件、打印命令）。**别在 worktree 或测试环境里真的启动伴读**：伴读会话里的 `watch.mjs` 连的是 8848，发现那边跑的代码和当前目录不一样就会让它退出，用户正在用的服务会被停掉。
 - 调试：`node scripts/mcp-call.mjs <tool> '<json>'` 直接调工具；`node scripts/ui-check.mjs` / `ui-flow*.mjs` 用本机 Chrome 截图检查界面。

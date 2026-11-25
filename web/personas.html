@@ -1,0 +1,207 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CC伴读 · 伴读角色</title>
+<link rel="icon" href="/favicon.svg">
+<script src="/theme.js"></script>
+<link rel="stylesheet" href="/style.css">
+<script type="module" src="/nav.js"></script>
+<style>
+  .page { max-width: 820px; }
+  section { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 6px 18px 14px; margin-bottom: 16px; }
+  section h2 { font: 600 15px var(--serif); margin: 12px 0 2px; display: flex; align-items: center; gap: 10px; }
+  section h2 .btn { margin-left: auto; font: 13px var(--sans, inherit); }
+  section > .desc { font-size: 12px; color: var(--ink-3); margin-bottom: 8px; line-height: 1.6; }
+  .row { display: flex; gap: 14px; align-items: center; padding: 10px 0; border-top: 1px solid var(--line); }
+  .row .label { flex: 1; min-width: 0; }
+  .row .label small { display: block; color: var(--ink-3); font-size: 12px; line-height: 1.5; }
+  .row.off { opacity: .45; }
+  input[type=number] { width: 72px; text-align: right; padding: 4px 6px; }
+  input[type=text] { padding: 4px 8px; width: 140px; }
+  .switch { position: relative; width: 36px; height: 20px; flex: none; }
+  .switch input { opacity: 0; width: 100%; height: 100%; margin: 0; position: absolute; cursor: pointer; z-index: 1; }
+  .switch span { position: absolute; inset: 0; border-radius: 10px; background: var(--line); transition: background .15s; }
+  .switch span::after { content: ""; position: absolute; left: 2px; top: 2px; width: 16px; height: 16px; border-radius: 50%; background: var(--surface); box-shadow: 0 1px 2px rgba(0,0,0,.25); transition: transform .15s; }
+  .switch input:checked + span { background: var(--accent); }
+  .switch input:checked + span::after { transform: translateX(16px); }
+  .cards { display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); margin: 6px 0 4px; }
+  .pcard { border: 1px solid var(--line); border-radius: 10px; padding: 12px; display: flex; flex-direction: column; gap: 8px; background: var(--paper); }
+  .pcard.on { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
+  .pcard .top { display: flex; gap: 10px; align-items: center; }
+  .pava { width: 48px; height: 48px; border-radius: 50%; flex: none; background: var(--accent); color: #fff; display: grid; place-items: center; font-size: 20px; overflow: hidden; position: relative; }
+  .pava img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: top; }
+  .pcard .name { font-weight: 600; }
+  .pcard .meta { font-size: 11px; color: var(--ink-3); }
+  .pcard .text { font-size: 12px; color: var(--ink-2); line-height: 1.6; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; white-space: pre-wrap; }
+  .pcard .acts { display: flex; gap: 6px; flex-wrap: wrap; margin-top: auto; }
+  .pcard .acts .btn { padding: 3px 10px; font-size: 12px; }
+  .badge { font-size: 11px; padding: 0 6px; border-radius: 8px; background: var(--accent-soft); color: var(--accent); }
+  dialog { border: 1px solid var(--line); border-radius: 12px; background: var(--surface); color: var(--ink); max-width: min(680px, 92vw); max-height: 82vh; padding: 0; }
+  dialog::backdrop { background: rgba(0,0,0,.35); }
+  dialog .dh { display: flex; gap: 12px; align-items: center; padding: 14px 18px; border-bottom: 1px solid var(--line); position: sticky; top: 0; background: var(--surface); }
+  dialog .db { padding: 6px 18px 16px; font-size: 13px; line-height: 1.7; }
+  dialog h3 { font: 600 13px var(--serif); margin: 12px 0 2px; color: var(--ink-2); }
+  dialog .db p { white-space: pre-wrap; margin: 0; }
+  .lore { font-size: 12px; border-top: 1px solid var(--line); padding: 5px 0; }
+  .lore b { font-weight: 600; }
+  .lore small { color: var(--ink-3); }
+  .wb { display: flex; gap: 12px; align-items: center; padding: 9px 0; border-top: 1px solid var(--line); font-size: 13px; }
+  .wb .c { flex: 1; min-width: 0; }
+  .wb small { color: var(--ink-3); display: block; font-size: 11px; }
+  .try { display: flex; gap: 8px; margin-top: 10px; }
+  .try input { flex: 1; padding: 5px 8px; }
+  .tryout { font-size: 12px; white-space: pre-wrap; color: var(--ink-2); margin-top: 8px; line-height: 1.6; }
+  .note { font-size: 12px; color: var(--ink-2); background: var(--accent-soft); border-radius: 8px; padding: 6px 10px; margin: 6px 0; }
+  .err { color: #c0392b; font-size: 12px; }
+  .saved { font-size: 12px; color: var(--ok); }
+  section a { color: var(--accent); }
+</style>
+</head>
+<body>
+<div class="page">
+  <div class="page-head">
+    <h1>伴读角色</h1>
+    <span class="saved" id="saved" hidden>已保存</span>
+    <span style="flex:1"></span>
+    <nav class="topnav" id="topnav"></nav>
+  </div>
+  <div id="root"></div>
+  <input type="file" id="cardFile" accept=".png,.json,image/png,application/json" multiple hidden>
+  <input type="file" id="bookFile" accept=".json,.png,application/json" multiple hidden>
+  <dialog id="dlg"></dialog>
+</div>
+<script type="module">
+const $ = s => document.querySelector(s)
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c])
+const json = (url, opts) => fetch(url, opts).then(async r => { const j = await r.json(); if (!r.ok) throw new Error(j.error ?? r.statusText); return j })
+const post = (url, body, method = 'POST') => json(url, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+
+let settings, P, books, styles, msg = '', tryText = '', tryOut = null, confirmDel = null
+
+async function load() {
+  ;[{ settings }, P, books, styles] = await Promise.all([json('/api/settings'), json('/api/personas'), json('/api/worldbooks'), json('/api/styles')])
+}
+let savedTimer
+const flash = () => { $('#saved').hidden = false; clearTimeout(savedTimer); savedTimer = setTimeout(() => { $('#saved').hidden = true }, 1500) }
+const sw = (path, on) => `<label class="switch"><input type="checkbox" data-path="${path}"${on ? ' checked' : ''}><span></span></label>`
+const row = (label, hint, control, off = false) => `<div class="row${off ? ' off' : ''}"><div class="label">${label}${hint ? `<small>${hint}</small>` : ''}</div>${control}</div>`
+const ava = p => `<span class="pava">${esc([...p.name][0] ?? '?')}${p.hasAvatar ? `<img src="/api/personas/${p.id}/avatar" alt="" onerror="this.remove()">` : ''}</span>`
+
+function render() {
+  const cur = P.current
+  const w = settings.worldInfo
+  const style = styles.styles.find(s => s.id === settings.companionStyle)
+  const s = P.session
+  const sessionNote = s && P.online
+    ? `<div class="note">正在进行的伴读：${s.personaName ? `角色「${esc(s.personaName)}」` : '没有用角色'}${s.style ? ` · 阅读风格「${esc(styles.styles.find(x => x.id === s.style)?.label ?? s.style)}」` : ''}。这里的改动在下次启动伴读时生效。</div>` : ''
+  $('#root').innerHTML = `
+  <section>
+    <h2>角色卡 <button class="btn" data-import>导入角色卡</button></h2>
+    <div class="desc">导入 SillyTavern 角色卡（PNG 或 JSON，V1 / V2 / V3 都行），选一个当伴读角色：Claude 会用 ta 的口吻陪你读书，阅读器侧栏里显示 ta 的头像和名字。陪读的做法和防剧透照旧。<br>
+      在「和Claude一起读」启动伴读时生效；在终端里开发、或别的目录里用 Claude Code 不受影响。当前阅读风格：${style ? esc(style.label) : '不使用'}（在<a href="/settings.html">设置</a>里改）。</div>
+    ${sessionNote}
+    ${msg ? `<div class="${msg.startsWith('!') ? 'err' : 'note'}">${esc(msg.replace(/^!/, ''))}</div>` : ''}
+    <div class="cards">
+      <div class="pcard${cur ? '' : ' on'}">
+        <div class="top"><span class="pava">C</span><div><div class="name">Claude</div><div class="meta">不用角色卡</div></div></div>
+        <div class="text">就是 Claude 自己，语气由阅读风格决定。</div>
+        <div class="acts">${cur ? '<button class="btn" data-use="">用这个</button>' : '<span class="badge">当前</span>'}</div>
+      </div>
+      ${P.personas.map(p => `<div class="pcard${cur === p.id ? ' on' : ''}">
+        <div class="top">${ava(p)}<div style="min-width:0"><div class="name">${esc(p.nickname || p.name)}</div><div class="meta">${esc([p.creator && `by ${p.creator}`, ...(p.tags ?? []).slice(0, 3)].filter(Boolean).join(' · '))}${p.bookEntries ? ` · 世界书 ${p.bookEntries} 条` : ''}</div></div></div>
+        <div class="text">${esc(p.creatorNotes || p.description || p.personality || '（没有简介）')}</div>
+        <div class="acts">${cur === p.id ? '<span class="badge">当前伴读角色</span>' : `<button class="btn primary" data-use="${p.id}">设为伴读角色</button>`}
+          <button class="btn" data-view="${p.id}">预览</button>
+          <button class="btn" data-del="${p.id}">${confirmDel === p.id ? '确定删除？' : '删除'}</button></div>
+      </div>`).join('')}
+    </div>
+    ${row('伴读开始时打招呼', '用角色卡的开场白（first_mes），Claude 会按你正在读的书稍作调整，发到阅读器侧栏', sw('persona.greeting', settings.persona.greeting !== false))}
+    ${row('角色怎么称呼你', '替换角色卡里的 {{user}}；不填就是「用户」', `<input type="text" data-path="persona.userName" value="${esc(settings.persona.userName ?? '')}" maxlength="20" placeholder="用户">`)}
+  </section>
+  <section>
+    <h2>世界书 <button class="btn" data-importbook>导入世界书</button></h2>
+    <div class="desc">世界书是一组「关键词 → 设定」条目。你说的话、选中的文字或最近几条对话里出现关键词时，对应条目会附在消息后面（标着「[世界书]」）发给 Claude，适合人物设定、术语、世界观。<br>
+      角色卡自带的世界书只在用这个角色伴读时生效；这里单独导入的（SillyTavern 世界书 JSON）打开开关就一直生效，终端里问也会带上。</div>
+    ${row('启用世界书', '', sw('worldInfo.enabled', w.enabled))}
+    ${row('扫描最近几条消息', '关键词在多近的对话里出现才算数（1 = 只看这一句）', `<span><input type="number" data-path="worldInfo.scanDepth" value="${w.scanDepth}" min="1" max="20"> 条</span>`, !w.enabled)}
+    ${row('每次最多附上', '条目按 order 从高到低放，超出字数的跳过', `<span><input type="number" data-path="worldInfo.budgetChars" value="${w.budgetChars}" min="100" max="8000" step="100"> 字</span>`, !w.enabled)}
+    ${row('区分大小写', '条目自己设了的以条目为准', sw('worldInfo.caseSensitive', w.caseSensitive), !w.enabled)}
+    ${row('英文按整词匹配', '比如关键词 tea 不匹配 teapot；中文不受影响', sw('worldInfo.matchWholeWords', w.matchWholeWords), !w.enabled)}
+    ${books.length ? books.map(b => `<div class="wb"><div class="c"><b>${esc(b.name)}</b><small>${b.entries} 条${b.constant ? `（常驻 ${b.constant} 条）` : ''} · ${esc(b.source || '')} · ${new Date(b.importedAt).toLocaleDateString('zh-CN')}</small></div>
+      <button class="btn" data-viewbook="${b.id}">查看</button>${sw(`book:${b.id}`, b.enabled)}<button class="icon-btn" data-delbook="${b.id}" title="删除">${confirmDel === b.id ? '确定？' : '×'}</button></div>`).join('') : '<div class="wb"><div class="c muted">还没有单独导入的世界书。</div></div>'}
+    <div class="try"><input type="text" id="tryText" placeholder="试一试：输入一句话，看会附上哪些条目" value="${esc(tryText)}"><button class="btn" data-try>试一试</button></div>
+    ${tryOut ? `<div class="tryout">${tryOut.hits.length ? esc(tryOut.text) : `没有命中（参与匹配的条目共 ${tryOut.total} 条：当前角色的世界书 + 打开的世界书）。`}</div>` : ''}
+  </section>`
+}
+
+function showPersona(p) {
+  const c = p.card
+  const sec = (t, v) => v ? `<h3>${t}</h3><p>${esc(v)}</p>` : ''
+  $('#dlg').innerHTML = `<div class="dh">${ava({ ...p, name: c.name })}<div><b>${esc(c.nickname || c.name)}</b><div class="muted" style="font-size:12px">${esc(c.spec)}${c.creator ? ` · by ${esc(c.creator)}` : ''}${c.version ? ` · ${esc(c.version)}` : ''}</div></div><span style="flex:1"></span><button class="icon-btn" data-close>×</button></div>
+    <div class="db">${sec('作者说明', c.creatorNotes)}${sec('描述', c.description)}${sec('性格', c.personality)}${sec('场景', c.scenario)}${sec('开场白', c.firstMes)}${sec('说话示例', c.mesExample)}${sec('附带的指令', c.systemPrompt)}${sec('每次回复前牢记', c.postHistoryInstructions)}
+    ${c.book ? `<h3>世界书：${esc(c.book.name)}（${c.book.entries.length} 条）</h3>${loreList(c.book.entries)}` : ''}
+    <p class="muted" style="margin-top:10px">{{char}} / {{user}} 在伴读时会换成角色名和你的称呼。</p></div>`
+  $('#dlg').showModal()
+}
+const LOGIC = ['任一次关键词', '不是全部次关键词', '没有次关键词', '全部次关键词']
+const loreList = entries => entries.map(e => `<div class="lore"><b>${esc(e.comment || e.keys[0] || '（无名）')}</b> <small>${e.constant ? '常驻' : esc(e.keys.join('、'))}${e.secondaryKeys.length ? ` · 且需${LOGIC[e.logic] ?? ''}：${esc(e.secondaryKeys.join('、'))}` : ''}${e.enabled ? '' : ' · 已停用'} · order ${e.order}</small><div>${esc(e.content.slice(0, 300))}${e.content.length > 300 ? '…' : ''}</div></div>`).join('')
+
+async function importFiles(files, url) {
+  const out = []
+  for (const f of files) {
+    try {
+      const r = await json(`${url}?name=${encodeURIComponent(f.name)}`, { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: await f.arrayBuffer() })
+      out.push(`${f.name}：${r.replaced ? '已更新' : '已导入'}「${r.name}」`)
+    } catch (e) { out.push(`!${f.name}：${e.message}`) }
+  }
+  msg = out.some(x => x.startsWith('!')) ? '!' + out.map(x => x.replace(/^!/, '')).join('；') : out.join('；')
+  await load(); render()
+}
+
+$('#cardFile').onchange = e => { importFiles([...e.target.files], '/api/personas/import'); e.target.value = '' }
+$('#bookFile').onchange = e => { importFiles([...e.target.files], '/api/worldbooks/import'); e.target.value = '' }
+$('#dlg').addEventListener('click', e => { if (e.target.closest('[data-close]') || e.target === $('#dlg')) $('#dlg').close() })
+
+$('#root').addEventListener('change', async e => {
+  const t = e.target
+  const path = t.dataset.path
+  if (!path) return
+  if (path.startsWith('book:')) { await post(`/api/worldbooks/${path.slice(5)}`, { enabled: t.checked }, 'PATCH'); books = await json('/api/worldbooks'); render(); return flash() }
+  const value = t.type === 'checkbox' ? t.checked : t.type === 'number' ? Number(t.value) : t.value
+  const patch = {}
+  const keys = path.split('.')
+  keys.reduce((o, k, i) => (o[k] = i === keys.length - 1 ? value : {}), patch)
+  ;({ settings } = await post('/api/settings', patch))
+  render(); flash()
+})
+$('#root').addEventListener('keydown', e => { if (e.target.id === 'tryText' && e.key === 'Enter') $('[data-try]').click() })
+$('#root').addEventListener('click', async e => {
+  const b = e.target.closest('button')
+  if (!b) return
+  const d = b.dataset
+  if ('import' in d) return $('#cardFile').click()
+  if ('importbook' in d) return $('#bookFile').click()
+  if (d.use != null) { await post('/api/personas/current', { id: d.use || null }); msg = ''; await load(); render(); return flash() }
+  if (d.view) return showPersona(await json(`/api/personas/${d.view}`))
+  if (d.viewbook) {
+    const wb = await json(`/api/worldbooks/${d.viewbook}`)
+    $('#dlg').innerHTML = `<div class="dh"><b>${esc(wb.name)}</b><span class="muted" style="font-size:12px">${wb.entries.length} 条</span><span style="flex:1"></span><button class="icon-btn" data-close>×</button></div><div class="db">${loreList(wb.entries)}</div>`
+    return $('#dlg').showModal()
+  }
+  if (d.del || d.delbook) {
+    const id = d.del || d.delbook
+    if (confirmDel !== id) { confirmDel = id; render(); setTimeout(() => { if (confirmDel === id) { confirmDel = null; render() } }, 4000); return }
+    confirmDel = null
+    await json(d.del ? `/api/personas/${id}` : `/api/worldbooks/${id}`, { method: 'DELETE' })
+    await load(); return render()
+  }
+  if ('try' in d) { tryText = $('#tryText').value; tryOut = await post('/api/worldinfo/test', { text: tryText }); render() }
+})
+
+await load()
+render()
+</script>
+</body>
+</html>

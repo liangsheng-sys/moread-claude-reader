@@ -68,6 +68,7 @@ const post = body => fetch('/api/settings', { method: 'POST', headers: { 'Conten
 
 let { settings, quota } = await (await fetch('/api/settings')).json()
 let memories = await (await fetch('/api/memories')).json()
+const [styles, personas] = await Promise.all([fetch('/api/styles').then(r => r.json()), fetch('/api/personas').then(r => r.json())])
 
 const sw = (path, on) => `<label class="switch"><input type="checkbox" data-path="${path}"${on ? ' checked' : ''}><span></span></label>`
 const num = (path, v, unit) => `<span><input type="number" data-path="${path}" value="${v}"> ${unit}</span>`
@@ -113,6 +114,12 @@ function render() {
     <div class="desc">在书库「⋯」菜单或阅读器「Aa」里把书设为小说后生效。Claude 像一起追书的朋友：聊人物和情节，不出题、不整理术语。</div>
     ${row('读完一章时整理人物、伏笔、剧情摘要', '显示在阅读器的「人物」页，只显示到你读到的地方', sw('fiction.chapterNotes', settings.fiction?.chapterNotes !== false))}
     ${row('小说也在「进入章节时」批注', 'Claude 要先读完这一章你还没读的部分，批注和说话时可能不小心透露后面的情节。关着时，小说一律读完一章后再批注', sw('fiction.allowEntry', !!settings.fiction?.allowEntry), { dim: p.timing !== 'entry' })}
+  </section>
+  <section>
+    <h2>伴读风格与角色</h2>
+    <div class="desc">在「和Claude一起读」启动伴读时生效，改了之后下次启动伴读才用上；不影响你在终端里开发、或在别的目录用 Claude Code。</div>
+    ${row('阅读风格', esc((styles.styles.find(s => s.id === settings.companionStyle)?.description) ?? '和以前一样：不加阅读风格，语气照 CLAUDE.md 里写的'), `<select data-path="companionStyle">${styles.styles.map(s => `<option value="${s.id}"${s.id === settings.companionStyle ? ' selected' : ''}>${esc(s.label)}</option>`).join('')}<option value="${styles.none}"${settings.companionStyle === styles.none ? ' selected' : ''}>不使用（和以前一样）</option></select>`)}
+    ${row('伴读角色', (() => { const p = personas.personas.find(p => p.id === personas.current); return p ? `用角色卡「${esc(p.nickname || p.name)}」的口吻陪读` : '不用角色卡，就是 Claude' })() + '；可导入 SillyTavern 角色卡和世界书', '<a class="btn" href="/personas.html">管理角色和世界书</a>')}
   </section>
   <section>
     <h2>阅读</h2>

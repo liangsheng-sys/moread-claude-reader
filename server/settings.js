@@ -5,6 +5,12 @@ import { load, save } from './store.js'
 export const DEFAULTS = {
   spoilerGuard: true,
   highlightColors: [],
+  // 伴读的阅读风格（.claude/output-styles/<id>.md；'none' = 不用，和 0.7 以前一样）。只在「和Claude一起读」启动伴读时生效
+  companionStyle: 'reading-friend',
+  // 伴读角色（SillyTavern 角色卡，见 server/persona.js）：current 为角色 id；userName 替换卡里的 {{user}}；greeting 伴读开始时发开场白
+  persona: { current: null, userName: '', greeting: true },
+  // 世界书：按关键词把设定条目附在消息后面（终端走 hook，伴读走收件箱）
+  worldInfo: { enabled: true, scanDepth: 4, budgetChars: 1500, caseSensitive: false, matchWholeWords: false },
   proactive: {
     // 读完 / 进入一章时请 Claude 留批注（MoRead「随读段评」）
     chapterAnnotations: true,
@@ -78,6 +84,12 @@ export function updateSettings(patch) {
   }
   if ('annotationMode' in p && !['chapter', 'pages'].includes(p.annotationMode)) p.annotationMode = DEFAULTS.proactive.annotationMode
   if ('minReadBasis' in p && !['pages', 'fixed'].includes(p.minReadBasis)) p.minReadBasis = DEFAULTS.proactive.minReadBasis
+  if (next.worldInfo) {
+    const w = next.worldInfo
+    if ('scanDepth' in w) w.scanDepth = clamp(w.scanDepth, 1, 20, DEFAULTS.worldInfo.scanDepth)
+    if ('budgetChars' in w) w.budgetChars = clamp(w.budgetChars, 100, 8000, DEFAULTS.worldInfo.budgetChars)
+  }
+  if (next.persona && 'userName' in next.persona) next.persona.userName = String(next.persona.userName ?? '').trim().slice(0, 20)
   if ('highlightColors' in next) next.highlightColors = cleanColors(next.highlightColors)
   save(null, 'settings', next)
   return getSettings()

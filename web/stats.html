@@ -47,6 +47,22 @@
   .ev .muted { font-size: 12px; }
   .empty { color: var(--ink-3); text-align: center; padding: 30px 0; }
   @media (max-width: 600px) { .day { grid-template-columns: 1fr; gap: 4px; } }
+  /* 需要留意：没派出去的段评、排队的学习摘要、报错。没有问题时整块不显示 */
+  .issues { border-color: color-mix(in srgb, var(--me) 45%, var(--line)); }
+  .issues h3 { display: flex; align-items: baseline; gap: 8px; }
+  .issue { display: flex; gap: 8px; align-items: baseline; padding: 4px 0; flex-wrap: wrap; }
+  .issue .what { flex: 1; min-width: 200px; }
+  .issue .what a { color: var(--ink); }
+  .issue .why { color: var(--me); }
+  .issue time { font-size: 12px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+  .issue button { border: 0; background: none; padding: 0 4px; color: var(--accent); font-size: 13px; }
+  .issue button.x { color: var(--ink-3); }
+  .issues .group + .group { border-top: 1px dashed var(--line); margin-top: 8px; padding-top: 8px; }
+  .issues details summary { cursor: pointer; color: var(--ink-2); font-size: 13px; padding: 2px 0; }
+  .err { font-size: 12px; padding: 4px 0; border-top: 1px dashed var(--line); }
+  .err a { color: var(--ink-2); }
+  .err code { font-size: 11px; color: var(--ink-3); white-space: pre-wrap; word-break: break-all; display: block; }
+  #reportBox { width: 100%; height: 220px; font: 12px/1.5 ui-monospace, Consolas, monospace; margin-top: 8px; }
 </style>
 </head>
 <body>
@@ -57,6 +73,7 @@
     <span style="flex:1"></span>
     <nav class="topnav" id="topnav"></nav>
   </div>
+  <div id="issues"></div>
   <div id="root"><div class="empty">加载中…</div></div>
 </div>
 <div class="tooltip" id="tip" hidden></div>
@@ -179,6 +196,59 @@ async function load() {
       return r.perBook.map(b => `<div class="row" data-id="${b.id}" data-tip="${esc(b.title)} · ${dur(b.seconds)} · ${b.finished ? '已读完' : `读到 ${b.percent}%`}"><span class="name">${esc(b.title)}</span><span class="track"><i style="width:${(b.seconds / max) * 100}%"></i></span><span class="num">${dur(b.seconds)} · ${b.finished ? '读完' : `${b.percent}%`}</span></div>`).join('')
     })() : '<div class="empty">这段时间还没有读书记录。</div>'}</div>`
 }
+// ---- 需要留意：没派出去的段评、排队的学习摘要、最近的报错 ----
+const REASON = { quick: '读得快，跳过了', offline: '当时 Claude 不在线', quota: '当天次数用完了', unsent: '当时没派出去', unknown: '没派出去' }
+const SOURCE = { http: '接口', mcp: 'Claude 的工具', library: '解析书', embed: '建检索索引', ocr: '文字识别', proactive: '主动陪读', process: '服务', web: '页面' }
+const when = iso => { const d = new Date(iso); return `${d.getMonth() + 1}/${d.getDate()} ${hm(iso)}` }
+const range = (u, fmt) => fmt === 'epub' ? `「${esc(u.title)}」` : u.start === u.end ? `第 ${u.start} 页` : `第 ${u.start}–${u.end} 页`
+async function loadIssues() {
+  const d = await (await fetch('/api/issues')).json()
+  const t = d.titles
+  const bookLink = (id, extra = '') => `<a href="/reader.html?id=${id}${extra}">《${esc(t[id] ?? id)}》</a>`
+  const due = d.summaries.filter(x => x.waiting !== 'gathering')
+  const gathering = d.summaries.filter(x => x.waiting === 'gathering')
+  if (!d.missed.length && !d.queued.length && !due.length && !d.errors.length) return ($('#issues').innerHTML = '')
+  const groups = []
+  if (d.missed.length || d.queued.length) {
+    const row = u => `<div class="issue"><span class="what">${bookLink(u.bookId, `&section=${u.start}`)}${range(u, d.formats[u.bookId])} · <span class="why">${u.state === 'queued' ? '等 Claude 上线后补发' : REASON[u.reason] ?? REASON.unknown}</span></span>${u.at ? `<time>${when(u.at)}</time>` : ''}${u.state === 'missed' ? `<button data-resend="${u.bookId}:${u.start}">补发</button>` : ''}<button class="x" data-dismiss="${u.bookId}:${u.start}" title="不用补了">×</button></div>`
+    const all = [...d.queued, ...d.missed]
+    groups.push(`<div class="group">${all.slice(0, 6).map(row).join('')}${all.length > 6 ? `<details><summary>还有 ${all.length - 6} 段</summary>${all.slice(6).map(row).join('')}</details>` : ''}</div>`)
+  }
+  if (due.length) {
+    groups.push(`<div class="group">${due.map(x => `<div class="issue"><span class="what">${bookLink(x.bookId)}${x.pieces > 1 ? `最近 ${x.pieces} 次` : ''}读了 ${x.minutes} 分钟（第 ${x.from}–${x.to} ${d.formats[x.bookId] === "pdf" ? "页" : "节"}）的学习摘要 · <span class="why">${x.waiting === 'offline' ? '等 Claude 上线后补做' : x.waiting === 'quota' ? '今天次数用完了，明天补做' : '马上就整理'}</span></span>${x.endedAt ? `<time>${when(x.endedAt)}</time>` : ''}</div>`).join('')}${gathering.length ? `<div class="issue muted">另有 ${gathering.map(x => bookLink(x.bookId)).join('、')}在攒阅读时长，满 ${gathering[0].needMinutes} 分钟再整理</div>` : ''}</div>`)
+  }
+  if (d.errors.length) {
+    groups.push(`<div class="group"><details><summary>最近的报错 ${d.errors.length} 条（最新 ${when(d.errors[0].at)}）</summary>${d.errors.map(e => `<div class="err"><time>${when(e.at)}</time> · ${SOURCE[e.source] ?? esc(e.source)}${e.bookId ? ` · ${bookLink(e.bookId)}` : ''}<div>${esc(e.message)}</div>${e.where ? `<code>${esc(e.where)}</code>` : ''}</div>`).join('')}</details>
+      <div style="margin-top:6px"><button class="btn" id="copyReport">复制报错信息</button> <span class="muted" style="font-size:12px">可以直接贴到 GitHub issue 里，不含书名和书的内容</span></div><div id="reportOut"></div></div>`)
+  }
+  const n = d.missed.length + d.queued.length
+  $('#issues').innerHTML = `<div class="panel issues"><h3>需要留意${n ? `<span class="muted" style="font-weight:400">${n} 段没派段评${d.online ? '' : ' · Claude 现在不在线'}</span>` : ''}</h3>${groups.join('')}</div>`
+}
+$('#issues').addEventListener('click', async e => {
+  const rs = e.target.closest('[data-resend]'), dm = e.target.closest('[data-dismiss]')
+  if (rs || dm) {
+    const [bookId, start] = (rs ?? dm).dataset[rs ? 'resend' : 'dismiss'].split(':')
+    const r = await (await fetch(`/api/books/${bookId}/companion/${rs ? 'resend' : 'dismiss'}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ start: Number(start) }) })).json().catch(() => ({}))
+    if (rs) (rs.closest('.issue').querySelector('.why').textContent = r.ok ? '已请 Claude 补写' : r.queued ? '等 Claude 上线后补发' : r.reason === 'quota' ? '今天次数用完了，明天再补' : r.error ?? '没发出去')
+    return setTimeout(loadIssues, rs ? 1500 : 0)
+  }
+  if (e.target.id === 'copyReport') {
+    const text = await (await fetch('/api/issues/report')).text()
+    try {
+      await navigator.clipboard.writeText(text)
+      e.target.textContent = '已复制'
+      setTimeout(() => { e.target.textContent = '复制报错信息' }, 2000)
+    } catch {
+      // 剪贴板用不了：给一个全选好的文本框，手动复制
+      $('#reportOut').innerHTML = '<textarea id="reportBox" readonly></textarea>'
+      $('#reportBox').value = text
+      $('#reportBox').focus()
+      $('#reportBox').select()
+    }
+  }
+})
+loadIssues()
+
 $('#root').addEventListener('click', e => {
   const row = e.target.closest('.books .row')
   if (row) location.href = `/reader.html?id=${row.dataset.id}`

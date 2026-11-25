@@ -13,6 +13,7 @@ import { renderPdfPage } from './render.js'
 import { formatInboxItem } from './inbox.js'
 import * as shelf from './shelf.js'
 import { READ_STATUS } from './library.js'
+import { recordError } from './errors.js'
 
 const MAX_READ_CHARS = 8000
 
@@ -48,6 +49,11 @@ const chars = s => [...(s ?? '')].length
 export function createMcpServer() {
   const server = new McpServer({ name: 'moread-desk', version: '0.2.0' }, {
     instructions: 'CC伴读：读取用户在本地阅读器里的进度、正文、划线，并能在书页上留下批注、在侧栏说话。默认只读取用户已读范围。',
+  })
+  // 工具执行出错（不是参数不对那种预料中的失败）记进报错记录，再照常交给 SDK 返回给 Claude
+  const register = server.registerTool.bind(server)
+  server.registerTool = (name, config, handler) => register(name, config, async (...args) => {
+    try { return await handler(...args) } catch (e) { recordError('mcp', e, { tool: name, bookId: args[0]?.book_id }); throw e }
   })
 
   const bookArg = { book_id: z.string().optional().describe('书籍 ID，省略则为用户当前正在读的书') }
@@ -327,6 +333,7 @@ export function createMcpServer() {
       const part = region ? `（区域 x=${region.x} y=${region.y} w=${region.w} h=${region.h}）` : ''
       return { content: [{ type: 'image', data: img.data, mimeType: img.mimeType }, { type: 'text', text: `${sectionName(r.meta, page)}${part} · ${img.width}×${img.height}` }] }
     } catch (e) {
+      recordError('mcp', e, { tool: 'view_page', bookId: r.id, where: `page ${page}` })
       return fail(`渲染失败：${e.message}`)
     }
   })

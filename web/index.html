@@ -112,7 +112,7 @@ const palette = ['#6b4f3a', '#3d5a6c', '#5b4a7a', '#4a6b52', '#7a4a4a', '#5a5a3d
 const hue = s => palette[[...s].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7) % palette.length]
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c])
 
-const cover = b => `<div class="cover" style="background:linear-gradient(160deg, ${hue(b.title)}, #222 160%)"><span class="t">${esc(b.title.replace(/\.(pdf|epub)$/i, '').slice(0, 24))}</span><span class="fmt">${b.format}</span></div>`
+const cover = b => `<div class="cover" style="background:linear-gradient(160deg, ${hue(b.title)}, #222 160%)"><span class="t">${esc(b.title.replace(/\.(pdf|epub|txt|md|markdown|mobi|azw3?|fb2|fbz|cbz)$/i, '').slice(0, 24))}</span><span class="fmt">${b.format}</span></div>`
 const pct = b => Math.round((b.progress?.fraction ?? 0) * 100)
 // 读完之后重翻：进度条保持满格，文字写「已读完 · 重读到 x%」
 const rereading = b => b.finished && b.progress && Date.parse(b.progress.updatedAt) > Date.parse(b.finished.at) + 60000 && pct(b) < 100

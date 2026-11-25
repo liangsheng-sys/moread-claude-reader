@@ -258,7 +258,8 @@ function renderToc() {
 
 const REASON = { quick: '读得快，跳过了', offline: '当时 Claude 不在线', quota: '当天次数用完了', unsent: '当时没派出去', unknown: '没派出去' }
 const unitLabel = u => isPdf ? (u.start === u.end ? `第 ${u.start} 页` : `第 ${u.start}–${u.end} 页`) : `「${u.title}」`
-const mins = s => `${Math.max(1, Math.round(s / 60))} 分钟`
+// 精确到秒：四舍五入成分钟会出现「读了约 3 分钟，不到 3 分钟」
+const dur = s => { s = Math.round(s); const m = Math.floor(s / 60), r = s % 60; return m ? `${m} 分${r ? ` ${r} 秒` : '钟'}` : `${r} 秒` }
 
 /** 把每个单元挂到目录里它所在的那一条下面；目录前面的（或没有目录时）单独放。 */
 function companionByRow() {
@@ -277,7 +278,7 @@ function missRow(u, depth = 0) {
   const pad = `style="margin-left:${8 + depth * 14}px"`
   if (u.state === 'queued') return `<div class="toc-miss queued" ${pad}><span>${esc(unitLabel(u))} · 等 Claude 上线后补发</span><button class="x" data-dismiss="${u.start}" title="不用补了">×</button></div>`
   const why = [
-    u.reason === 'quick' && u.active != null ? `认真读了约 ${mins(u.active)}，不到 ${mins(u.need)}，算作翻过` : '',
+    u.reason === 'quick' && u.active != null ? `认真读了 ${dur(u.active)}，${u.inferred ? '按当时的规则' : ''}要 ${dur(u.need)} 才算读完` : '',
     u.at ? (u.inferred ? `读完于 ${fmtTime(u.at)}` : `${fmtTime(u.at)}`) : '',
     u.inferred ? '从以前的记录推断' : '',
   ].filter(Boolean).join(' · ')

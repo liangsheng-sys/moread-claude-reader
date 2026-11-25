@@ -56,6 +56,24 @@ export function listErrors(limit = 50) {
 const escRe = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
 /** 去掉隐私：书名 / 书的文件名换成 bookId，本机路径、用户名换成占位符。 */
+// 本机路径的开头：盘符、/Users、/home、~、或已经换成占位符的目录
+const PATH_HEAD = String.raw`(?:(?<![A-Za-z])[A-Za-z]:[\\/]|/(?:Users|home)/|~[\\/]|<(?:书库|data|app)>[\\/])`
+// 路径里常有空格和括号：带扩展名的一直吃到这一行最后一个「.扩展名」（宁可多遮，也不漏出文件名）
+const PATH_WITH_EXT = new RegExp(PATH_HEAD + String.raw`[^\n"'<>|*?\x60]*\.[A-Za-z0-9]{1,8}(?::\d+(?::\d+)?)?`, 'g')
+// 没有扩展名的（目录）：遇到引号、括号或行尾为止
+const PATH_NO_EXT = new RegExp(PATH_HEAD + String.raw`[^\n"'<>|*?()\x60]*`, 'g')
+
+/** 一段本机路径只留：依赖库 node_modules 之后的部分，或者「占位符 + 扩展名 + 行列号」。 */
+function redactPath(m) {
+  const i = m.search(/node_modules[\\/]/)
+  if (i >= 0) return m.slice(i)
+  const pos = m.match(/:\d+(:\d+)?$/)?.[0] ?? ''
+  const head = m.match(/^<(书库|data|app)>/)?.[0]
+  // 程序自己的源码路径不涉及隐私，留着方便定位（书库、data 目录比程序目录长，会先被换掉）
+  if (head === '<app>') return m
+  return `${head ? head + '/…' : '<path>'}${path.extname(m.slice(0, m.length - pos.length))}${pos}`
+}
+
 export function makeRedactor({ books = [], dirs = [] } = {}) {
   const pairs = []
   for (const b of books) {
@@ -74,14 +92,9 @@ export function makeRedactor({ books = [], dirs = [] } = {}) {
     // 堆栈里的 file:/// 地址是转义过的，先还原成普通路径再替换
     let out = String(s ?? '').replace(/file:\/\/\/([^\s)'"]+)/g, (m, p) => { try { return decodeURIComponent(p) } catch { return p } })
     for (const [from, to] of pairs) out = out.replace(new RegExp(escRe(from), 'gi'), to)
+    out = out.replace(PATH_WITH_EXT, redactPath).replace(PATH_NO_EXT, m => /^<(书库|data|app)>[\\/]?$/.test(m) ? m : redactPath(m))
+    // 用户名放在路径之后换：先换会在路径中间插进「<」，把路径截断，后半段就漏出来了
     if (user && user.length >= 3) out = out.replace(new RegExp(`\\b${escRe(user)}\\b`, 'gi'), '<user>')
-    // 剩下的本机绝对路径（书库外的书、别的盘）：依赖库只留 node_modules 之后，其余只留扩展名
-    out = out.replace(/(?<![A-Za-z])(?:[A-Za-z]:[\\/]|\/(?:Users|home)\/)[^\s"'<>|*?()]*/g, m => {
-      const i = m.search(/node_modules[\\/]/)
-      if (i >= 0) return m.slice(i)
-      const pos = m.match(/:\d+(:\d+)?$/)?.[0] ?? ''
-      return `<path>${path.extname(m.slice(0, m.length - pos.length))}${pos}`
-    })
     return out
   }
 }

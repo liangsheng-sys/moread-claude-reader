@@ -33,9 +33,10 @@ const CHAPTER_RE = /^\s*(第\s*[0-9０-９一二三四五六七八九十百零�
  *    （含其后的附录、后记）；章的结尾是下一个同层或更上层条目（如「第二部分」）。
  *    这样不管书把章挂在目录的第几层（有的 PDF 把全书都挂在「目录」书签下面）都能找对。
  * 2. 否则从最浅层往下找，直到最长的一「章」不超过全书的 35%。
- * 3. 没有可用的目录：PDF 每 10 页、EPUB 每节算一章。
+ * 3. 没有可用的目录：PDF 每「每段页数」（设置，默认 10）页、EPUB 每节算一章。
+ *    随读段评、大纲、阅读器的章节都用这同一个划分，改了每段页数也一起变。
  */
-export function chaptersOf(meta, fallbackStep = 10) {
+export function chaptersOf(meta, fallbackStep = getSettings().proactive.segmentPages) {
   const last = meta.sectionBase + meta.sectionCount - 1
   let entries = meta.toc.filter(t => t.section != null && t.section <= last).sort((a, b) => a.section - b.section)
   // 有的扫描版 PDF 每页一个书签，标题就是页码，不是真目录
@@ -83,8 +84,8 @@ export const chapterAt = (meta, section) => chaptersOf(meta).filter(c => c.start
 export function unitsOf(meta) {
   const chapters = chaptersOf(meta)
   const s = getSettings().proactive
-  // 没有可用目录时一律按页数分段：按「每段页数」直接切全书（0.7 起；以前固定每 10 页一段、条数按密度算）
-  if (chapters.fallback) return chaptersOf(meta, s.segmentPages)
+  // 没有可用目录时一律按页数分段：chaptersOf 已经按「每段页数」切好了（0.7 起；以前固定每 10 页一段、条数按密度算）
+  if (chapters.fallback) return chapters
   if (s.annotationMode !== 'pages') return chapters
   const n = meta.format === 'pdf' ? s.segmentPages : 1
   const out = []
@@ -290,14 +291,18 @@ function clearMissed(bookId, ch) {
   store.events.emit('change', { type: 'companion', bookId })
 }
 
-function maybeComplete(bookId, meta, ch) {
+/**
+ * 这一段读完了吗、该不该派段评。
+ * fromDwell：在一段的最后一页停了 90 秒触发（人可能还在读这一页），这时时间不够只是还没读完，不记「读得快」。
+ */
+function maybeComplete(bookId, meta, ch, { fromDwell = false } = {}) {
   const s = getSettings().proactive
   const furthest = store.getState(bookId).furthest ?? -1
   const active = store.getState(bookId).chapterActive?.[ch.start] ?? 0
   if (furthest < ch.end) return
   const need = minActiveSeconds(bookId, meta, ch)
   if (active < need) {
-    if (s.chapterAnnotations && s.timing === 'after' && !ledger().done[`${bookId}:complete:${ch.start}`] && !store.getState(bookId).finished)
+    if (!fromDwell && s.chapterAnnotations && s.timing === 'after' && !ledger().done[`${bookId}:complete:${ch.start}`] && !store.getState(bookId).finished)
       noteMissed(bookId, ch, 'quick', { active, need })
     return
   }
@@ -308,6 +313,8 @@ function maybeComplete(bookId, meta, ch) {
   const fin = store.getState(bookId).finished
   if (fin && Date.now() - Date.parse(fin.at) > 60000) return
   once(`${bookId}:complete:${ch.start}`, () => {
+    // 改过分段方式（每段页数、按章节 / 按页数）后，新的段起点可能落在已经评过的页里：Claude 在这一段已有随读批注就不再派
+    if (store.listAnnotations(bookId).some(a => a.author === 'claude' && a.proactive && a.section >= ch.start && a.section <= ch.end)) { clearMissed(bookId, ch); return true }
     const offline = !channelOnline()
     const capped = ledger().events >= s.dailyEventMax
     const ok = emit('chapter_complete', bookId, chapterTask('chapter_complete', bookId, meta, ch, `，认真读了约 ${Math.max(1, Math.round(active / MIN))} 分钟`))
@@ -364,7 +371,7 @@ export function onHeartbeat(bookId, seconds) {
   // 读到一章最后一页并停留了 90 秒：不必等翻到下一章
   if (ch && section === ch.end) {
     r.endDwell += seconds
-    if (r.endDwell >= 90) maybeComplete(bookId, meta, ch)
+    if (r.endDwell >= 90) maybeComplete(bookId, meta, ch, { fromDwell: true })
   }
 
   if (s.stuck && r.sectionActive >= s.stuckMinutes * MIN) {

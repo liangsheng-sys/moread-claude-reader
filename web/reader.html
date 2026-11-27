@@ -26,8 +26,10 @@
   :root[data-mode="dark"] .pdfViewer .page { background: #111 !important; }
   .mo-hl { position: absolute; border-radius: 2px; }
   .epub-view { position: absolute; inset: 0; }
-  .nav-zone { position: absolute; top: 0; bottom: 0; width: 44px; z-index: 2; display: flex; align-items: center; justify-content: center; opacity: 0; transition: opacity .2s; border: 0; background: none; font-size: 22px; color: var(--ink-3); }
+  /* 翻页热区：平时淡淡露出箭头，提示这里能点；只占页边，不压正文，拖选文字时也不挡 */
+  .nav-zone { position: absolute; top: 0; bottom: 0; width: 36px; z-index: 2; display: flex; align-items: center; justify-content: center; opacity: .3; transition: opacity .2s; border: 0; background: none; font-size: 22px; color: var(--ink-3); }
   .nav-zone:hover { opacity: 1; }
+  main.selecting .nav-zone { pointer-events: none; }
   .nav-zone.left { left: 0; } .nav-zone.right { right: 0; }
 
   aside { width: 360px; border-left: 1px solid var(--line); background: var(--surface); display: flex; flex-direction: column; min-height: 0; }

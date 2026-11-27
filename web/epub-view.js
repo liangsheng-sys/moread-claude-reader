@@ -20,7 +20,7 @@ const bookCSS = ({ fontSize, gloss = false }) => {
 `
 }
 
-export async function createEpubViewer({ stage, url, initial, onRelocate, onSelect, onAnnotationClick, getAnnotations, saveCfi, onWordDblClick, onGlossClick, getGlosses = () => null }) {
+export async function createEpubViewer({ stage, url, initial, onRelocate, onSelect, onAnnotationClick, getAnnotations, saveCfi, onWordDblClick, onGlossClick, getGlosses = () => null, onHotkey = () => false, keysBlocked = () => false }) {
   const view = document.createElement('foliate-view')
   view.className = 'epub-view'
   stage.append(view)
@@ -71,9 +71,16 @@ export async function createEpubViewer({ stage, url, initial, onRelocate, onSele
       const context = (block?.textContent ?? '').replace(/\s+/g, ' ').trim().slice(0, 1500)
       return { section: index, text, cfi: view.getCFI(index, range), rect: toPage(range.getBoundingClientRect(), doc), context }
     }
-    doc.addEventListener('pointerup', () => setTimeout(() => onSelect(readSel()), 10))
+    // 按住拖选文字时，两侧翻页热区让开，拖到页边也能接着选
+    doc.addEventListener('pointerdown', () => stage.closest('main')?.classList.add('selecting'))
+    doc.addEventListener('pointerup', () => {
+      stage.closest('main')?.classList.remove('selecting')
+      setTimeout(() => onSelect(readSel()), 10)
+    })
     doc.addEventListener('dblclick', () => setTimeout(() => { const s = readSel(); if (s) onWordDblClick?.(s) }, 20))
-    doc.addEventListener('keydown', onKey)
+    // iframe 里的按键不冒泡到外层：阅读器级的快捷键（Alt+← 返回原处）也要在这里转一手
+    doc.addEventListener('keydown', e => { if (!onHotkey(e)) onKey(e) })
+    doc.addEventListener('wheel', onWheel, { passive: false })
   })
 
   async function drawSection(index) {
@@ -164,11 +171,55 @@ export async function createEpubViewer({ stage, url, initial, onRelocate, onSele
   })
 
   function onKey(e) {
-    if (e.target.closest?.('textarea, input')) return
-    if (e.key === 'ArrowLeft' || e.key === 'PageUp') view.goLeft()
-    if (e.key === 'ArrowRight' || e.key === 'PageDown') view.goRight()
+    if (e.target.closest?.('textarea, input, select, [contenteditable]') || e.target.isContentEditable) return
+    if (e.altKey || e.ctrlKey || e.metaKey) return // Alt+← 是「返回原处」
+    const k = e.key
+    if (k === 'ArrowLeft' || k === 'PageUp') return view.goLeft()
+    if (k === 'ArrowRight' || k === 'PageDown') return view.goRight()
+    // 翻页模式下 ↓ / ↑ / 空格也翻页；滚动模式交给浏览器自己滚
+    if (flow !== 'paginated') return
+    const down = k === 'ArrowDown' || (k === ' ' && !e.shiftKey)
+    const up = k === 'ArrowUp' || (k === ' ' && e.shiftKey)
+    if (!down && !up) return
+    if (k === ' ' && e.target.closest?.('button, a, summary')) return // 空格落在按钮上是「按下按钮」
+    if (keysBlocked()) return
+    e.preventDefault()
+    down ? view.next() : view.prev()
   }
   document.addEventListener('keydown', onKey)
+
+  // ---- 翻页模式下滚轮翻页：累计到一定距离才翻，翻完冷却一会儿；触控板的惯性小滚动不连翻 ----
+  const WHEEL_STEP = 90       // 累计多少像素算一次
+  const WHEEL_COOL = 300      // 翻完之后至少隔这么久
+  const WHEEL_GAP = 160       // 两次滚动隔这么久没动静，算新的一次手势
+  let wheelAcc = 0, wheelLast = 0, wheelUntil = 0, wheelArmed = true, wheelPrev = 0
+  function onWheel(e) {
+    if (flow !== 'paginated' || e.ctrlKey) return // Ctrl+滚轮是缩放
+    const dy = e.deltaY * (e.deltaMode === 1 ? 40 : e.deltaMode === 2 ? 800 : 1)
+    if (!dy || Math.abs(e.deltaX) > Math.abs(dy)) return
+    e.preventDefault()
+    const now = performance.now()
+    const quiet = now - wheelLast > WHEEL_GAP
+    const prev = wheelPrev
+    wheelLast = now
+    wheelPrev = Math.abs(dy)
+    if (now < wheelUntil) return
+    // 翻过一次之后：等手势停下，或者是鼠标滚轮那种一格一格、步子不变小的大步，才重新开始累计。
+    // 触控板松手后的惯性滚动步子越来越小，不会再翻
+    if (!wheelArmed) {
+      if (!quiet && (Math.abs(dy) < 50 || Math.abs(dy) < prev)) return
+      wheelArmed = true
+      wheelAcc = 0
+    }
+    if (quiet || Math.sign(dy) !== Math.sign(wheelAcc)) wheelAcc = 0
+    wheelAcc += dy
+    if (Math.abs(wheelAcc) < WHEEL_STEP) return
+    wheelAcc > 0 ? view.next() : view.prev()
+    wheelAcc = 0
+    wheelArmed = false
+    wheelUntil = now + WHEEL_COOL
+  }
+  view.addEventListener('wheel', onWheel, { passive: false })
 
   await view.init({ lastLocation: initial?.cfi ?? null, showTextStart: !initial })
 
@@ -189,6 +240,13 @@ export async function createEpubViewer({ stage, url, initial, onRelocate, onSele
       }
     },
     goTo: target => view.goTo(target),
+    goToFraction: frac => view.goToFraction(Math.max(0, Math.min(1, frac))),
+    // 返回原处用：CFI 能精确回到那一屏
+    getPosition: () => {
+      const l = view.lastLocation
+      return l ? { cfi: l.cfi, section: l.section?.current ?? 0, fraction: l.fraction ?? 0 } : null
+    },
+    restore: pos => view.goTo(pos.cfi ?? pos.section),
     refreshAnnotations: () => { for (const c of r.getContents()) drawSection(c.index) },
     // 词下注释开关 / 数据更新（EPUB 才有；PDF 版面是固定的，见 pdf-view）
     setGlosses: on => { if (glossOn !== on) { glossOn = on; r.setStyles?.(css()) } for (const c of r.getContents()) drawGlosses(c.index) },

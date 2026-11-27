@@ -3,7 +3,7 @@ import { findQuote, mergeRects, fillColor, lineColor } from './anchor.js'
 
 const wave = color => `url("data:image/svg+xml,${encodeURIComponent(`<svg xmlns='http://www.w3.org/2000/svg' width='8' height='4'><path d='M0 3 Q2 0 4 3 T8 3' fill='none' stroke='${color}' stroke-width='1.4'/></svg>`)}") repeat-x left bottom`
 
-export async function createPdfViewer({ stage, url, initial, onRelocate, onSelect, onAnnotationClick, getAnnotations, getOcrPage = () => null, onWordDblClick }) {
+export async function createPdfViewer({ stage, url, initial, onRelocate, onSelect, onAnnotationClick, getAnnotations, getOcrPage = () => null, onWordDblClick, onOffset, keysBlocked = () => false }) {
   const pdfjsLib = await import('/vendor/pdfjs/build/pdf.mjs')
   pdfjsLib.GlobalWorkerOptions.workerSrc = '/vendor/pdfjs/build/pdf.worker.mjs'
   globalThis.pdfjsLib = pdfjsLib
@@ -30,6 +30,7 @@ export async function createPdfViewer({ stage, url, initial, onRelocate, onSelec
 
   const scaleKey = 'moread.pdfScale'
   const spreadKey = 'moread.pdfSpread'
+  const flipKey = 'moread.pdfFlip' // 翻页键：screen＝按屏（页比一屏高时先滚一屏），page＝按页（0.8 及以前）
   const SPREADS = { single: 0, odd: 1, even: 2 } // pdf.js SpreadMode：NONE / ODD（1-2 页并排）/ EVEN（封面单独，2-3 并排）
   const store = (k, v) => { try { localStorage.setItem(k, v) } catch {} }
   const stored = k => { try { return localStorage.getItem(k) } catch { return null } }
@@ -38,14 +39,46 @@ export async function createPdfViewer({ stage, url, initial, onRelocate, onSelec
     viewer.spreadMode = SPREADS[spread]
     // 双页默认「适合页面」：两页并排后「适合宽度」会让一屏只看到页面上半截
     viewer.currentScaleValue = stored(scaleKey) ?? (spread === 'single' ? 'page-width' : 'page-fit')
-    if (initial?.section) viewer.currentPageNumber = Math.min(initial.section, total)
+    restoreInitial()
     report(viewer.currentPageNumber)
   })
+  // pdf.js 先按第 1 页的尺寸排好所有页，取完各页真实尺寸后再改，前面跳到的位置会整体错开几页。
+  // 取完时（用户还没动过）再回一次上次读到的地方
+  let touched = false
+  for (const ev of ['pointerdown', 'wheel', 'keydown']) container.addEventListener(ev, () => { touched = true }, { passive: true, capture: true })
+  document.addEventListener('keydown', () => { touched = true }, { capture: true, once: true })
+  eventBus.on('pagesloaded', () => { if (!touched) restoreInitial() })
+  function restoreInitial() {
+    if (!initial?.section) return
+    viewer.currentPageNumber = Math.min(initial.section, total)
+    // 回到上次在这一页里滚到的地方（老进度没有 offset，就停在页顶）
+    if (initial.offset > 0) requestAnimationFrame(() => scrollToOffset(viewer.currentPageNumber, initial.offset))
+  }
   eventBus.on('scalechanging', ({ scale, presetValue }) => {
     store(scaleKey, presetValue ?? String(scale))
   })
-  const report = n => onRelocate({ section: n, fraction: total > 1 ? (n - 1) / (total - 1) : 1, label: `第 ${n} / ${total} 页` })
+  const report = n => onRelocate({ section: n, fraction: total > 1 ? (n - 1) / (total - 1) : 1, label: `第 ${n} / ${total} 页`, offset: offsetIn(n) })
   eventBus.on('pagechanging', ({ pageNumber }) => report(pageNumber))
+
+  // ---- 页内位置：视口中线落在当前页的哪儿（0＝页顶，1＝页底），用来精确恢复进度、返回原处。
+  // 用中线而不用顶边：pdf.js 的「当前页」是露出最多的那页，视口顶边常常还在上一页里 ----
+  const pageRect = n => viewer.getPageView(n - 1)?.div?.getBoundingClientRect()
+  const midline = () => { const c = container.getBoundingClientRect(); return c.top + c.height / 2 }
+  function offsetIn(n) {
+    const r = pageRect(n)
+    if (!r?.height) return 0
+    return Math.round(Math.max(0, Math.min(1, (midline() - r.top) / r.height)) * 1000) / 1000
+  }
+  function scrollToOffset(n, offset) {
+    const r = pageRect(n)
+    if (!r?.height) return
+    container.scrollTop += r.top + offset * r.height - midline()
+  }
+  let offsetTimer
+  container.addEventListener('scroll', () => {
+    clearTimeout(offsetTimer)
+    offsetTimer = setTimeout(() => onOffset?.(viewer.currentPageNumber, offsetIn(viewer.currentPageNumber)), 400)
+  }, { passive: true })
   eventBus.on('textlayerrendered', ({ pageNumber }) => { addOcrLayer(pageNumber); draw(pageNumber) })
 
   // ---- 扫描页：把本机识别出的文字按行框叠成透明文字，和真文字层一样能选中、划线 ----
@@ -132,10 +165,84 @@ export async function createPdfViewer({ stage, url, initial, onRelocate, onSelec
     }
   })
 
+  // ---- 翻页键 ----
+  let flip = stored(flipKey) === 'page' ? 'page' : 'screen'
+  const OVERLAP = 0.1 // 按屏滚动时留一成上一屏的内容，接得上
+  // 视口顶边所在的那一页（页与页之间的空隙算下一页）；双页时取左边那页，同一行的页 top 相同
+  function pageAtTop() {
+    const top = container.getBoundingClientRect().top + 1
+    const cur = viewer.currentPageNumber
+    for (let n = Math.max(1, cur - 3); n <= Math.min(total, cur + 3); n++) {
+      const r = pageRect(n)
+      if (r && r.bottom > top) return n
+    }
+    return cur
+  }
+  // 下一行 / 上一行的第一页（单页时就是 ±1 页，双页时跳过并排的那页）
+  function rowStep(n, dir) {
+    const t = pageRect(n)?.top
+    for (let m = n + dir; m >= 1 && m <= total; m += dir) {
+      const r = pageRect(m)
+      if (!r || t == null || Math.abs(r.top - t) > 2) {
+        if (dir > 0) return m
+        // 往前：这一行可能有两页，取这一行最左边（页码最小）的那页
+        let first = m
+        while (first > 1 && Math.abs((pageRect(first - 1)?.top ?? NaN) - (pageRect(m)?.top ?? NaN)) <= 2) first--
+        return first
+      }
+    }
+    return null
+  }
+  function screenDown() {
+    const view = container.getBoundingClientRect()
+    const n = pageAtTop()
+    const r = pageRect(n)
+    if (r && r.bottom > view.bottom + 2) {
+      // 这一页的页底还没露出来：往下滚一屏（最多滚到页底贴住视口底边）
+      container.scrollTop += Math.min(view.height * (1 - OVERLAP), r.bottom - view.bottom)
+      return
+    }
+    const next = rowStep(n, 1)
+    if (next) viewer.scrollPageIntoView({ pageNumber: next })
+  }
+  function screenUp() {
+    const view = container.getBoundingClientRect()
+    const n = pageAtTop()
+    const r = pageRect(n)
+    if (r && r.top < view.top - 2) {
+      container.scrollTop -= Math.min(view.height * (1 - OVERLAP), view.top - r.top)
+      return
+    }
+    const prev = rowStep(n, -1)
+    if (!prev) return
+    viewer.scrollPageIntoView({ pageNumber: prev })
+    // 上一页比一屏高：停在它的页底（和往下翻时对称），而不是页顶
+    const pr = pageRect(prev)
+    if (pr && pr.height > view.height) container.scrollTop += pr.bottom - view.bottom
+  }
+  // 「适合整页」或双页时，←/→ 仍然整页翻
+  const wholePageArrows = () => viewer.spreadMode !== 0 || viewer.currentScaleValue === 'page-fit'
   document.addEventListener('keydown', e => {
-    if (e.target.closest?.('textarea, input')) return
-    if (e.key === 'ArrowRight' || e.key === 'PageDown') { viewer.nextPage(); e.preventDefault() }
-    if (e.key === 'ArrowLeft' || e.key === 'PageUp') { viewer.previousPage(); e.preventDefault() }
+    if (e.target.closest?.('textarea, input, select, [contenteditable]') || e.target.isContentEditable) return
+    if (e.altKey || e.ctrlKey || e.metaKey) return // Alt+← 是「返回原处」
+    const k = e.key
+    if (flip === 'page') {
+      if (k === 'ArrowRight' || k === 'PageDown') { viewer.nextPage(); e.preventDefault() }
+      if (k === 'ArrowLeft' || k === 'PageUp') { viewer.previousPage(); e.preventDefault() }
+      return
+    }
+    if ((k === 'ArrowRight' || k === 'ArrowLeft') && wholePageArrows()) {
+      k === 'ArrowRight' ? viewer.nextPage() : viewer.previousPage()
+      return e.preventDefault()
+    }
+    const down = k === 'PageDown' || k === 'ArrowDown' || k === 'ArrowRight' || (k === ' ' && !e.shiftKey)
+    const up = k === 'PageUp' || k === 'ArrowUp' || k === 'ArrowLeft' || (k === ' ' && e.shiftKey)
+    if (!down && !up) return
+    // 空格落在按钮上是「按下按钮」；查词卡片、批注弹窗开着时不抢方向键和空格
+    if (k === ' ' && e.target.closest?.('button, a, summary')) return
+    if (keysBlocked()) return
+    e.preventDefault()
+    down ? screenDown() : screenUp()
   })
 
   const preset = v => v === 'page-width' || v === 'page-fit' || v === 'page-actual' ? v : ''
@@ -146,9 +253,11 @@ export async function createPdfViewer({ stage, url, initial, onRelocate, onSelec
     displayGroups: () => [
       { key: 'spread', value: spreadName(), options: [['single', '单页'], ['odd', '双页'], ['even', '双页（封面单独）']] },
       { key: 'scale', value: preset(viewer.currentScaleValue), options: [['page-width', '适合宽度'], ['page-fit', '适合整页'], ['page-actual', '实际大小']] },
+      { key: 'flip', title: '翻页键', value: flip, options: [['screen', '按屏（默认）'], ['page', '按页']] },
     ],
     setDisplay: (key, value) => {
-      if (key === 'scale') viewer.currentScaleValue = value
+      if (key === 'flip') { flip = value === 'page' ? 'page' : 'screen'; store(flipKey, flip) }
+      else if (key === 'scale') viewer.currentScaleValue = value
       else if (key === 'spread' && value in SPREADS) {
         const before = viewer.currentPageNumber
         const wasSingle = viewer.spreadMode === 0
@@ -161,6 +270,13 @@ export async function createPdfViewer({ stage, url, initial, onRelocate, onSelec
       }
     },
     goTo: section => { viewer.currentPageNumber = section },
+    // 返回原处用：记下当前页和页内位置，之后原样回去
+    getPosition: () => ({ section: viewer.currentPageNumber, offset: offsetIn(viewer.currentPageNumber) }),
+    restore: ({ section, offset }) => {
+      viewer.currentPageNumber = section
+      if (offset > 0) scrollToOffset(section, offset)
+    },
+    total,
     refreshAnnotations: redrawAll,
     refreshOcr: () => {
       for (let i = 1; i <= total; i++) if (viewer.getPageView(i - 1)?.div?.querySelector('.textLayer')) { addOcrLayer(i); draw(i) }

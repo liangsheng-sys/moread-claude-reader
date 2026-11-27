@@ -104,13 +104,29 @@ function relocate(p) {
   renderBookmarkButton()
   // 停留 1.5 秒才算「读到这里」，快速翻过的页不计入已读范围
   clearTimeout(progressTimer)
+  clearTimeout(offsetTimer)
   progressTimer = setTimeout(() => {
-    api(`${base}/progress`, { method: 'POST', body: p }).then(r => {
+    progressTimer = null
+    // PDF：发出去时带上此刻的页内位置（停下来之后可能又在这一页里滚过）
+    api(`${base}/progress`, { method: 'POST', body: S.pos.offset != null && S.pos.section === p.section ? { ...p, offset: S.pos.offset } : p }).then(r => {
       if (r.finished) { book.finished = { at: new Date().toISOString(), by: 'auto' }; renderFinished(); toast('读完了这本书 🎉 以后重翻不会改掉「已读完」') }
     }).catch(() => {})
     if (S.furthest == null || p.section > S.furthest) S.furthest = p.section
     if (S.tab === 'toc' || S.tab === 'lang') renderPanel()
     if (fic && S.tab === 'people') fic.refresh().then(renderPanel)
+  }, 1500)
+}
+
+// PDF 在同一页里滚动：只更新页内位置（不算翻页，不打断上面的 1.5 秒计时）
+let offsetTimer
+function onOffset(section, offset) {
+  if (!S.pos || S.pos.section !== section || S.pos.offset === offset) return
+  S.pos.offset = offset
+  if (progressTimer) return // 翻页的那次保存还没发，发的时候会带上
+  clearTimeout(offsetTimer)
+  offsetTimer = setTimeout(() => {
+    const { section, fraction, label, tocLabel, cfi, offset } = S.pos
+    api(`${base}/progress`, { method: 'POST', body: { section, fraction, label, tocLabel, cfi, offset } }).catch(() => {})
   }, 1500)
 }
 
@@ -615,6 +631,7 @@ ocrFetched = Object.keys(S.ocrLayer).length
 // ---------- 阅读器 ----------
 
 const stage = $('#stage')
+const menu = $('#displayMenu')
 stage.innerHTML = ''
 lang = await initLang({ api, base, id, isPdf, S, toast, place, esc, md, getViewer: () => viewer, renderPanel: () => renderPanel() })
 const common = {
@@ -629,6 +646,9 @@ const common = {
   onGlossClick: (w, rect, context) => { hideSelbar(); lang.onGlossClick(w, rect, context) },
   getGlosses: () => lang.glossData(),
   onAnnotationClick: showPopover,
+  onOffset,
+  // 查词卡片、批注弹窗、显示菜单开着时，空格和 ↑↓ 不翻页
+  keysBlocked: () => [pop, $('#dictcard'), menu].some(el => el && !el.hidden),
   saveCfi: (annId, cfi) => api(`${base}/annotations/${annId}`, { method: 'PATCH', body: { cfi } }).catch(() => {}),
 }
 try {
@@ -653,9 +673,8 @@ if (!isPdf) {
   }
 }
 // 「Aa」显示菜单：选项由 pdf-view / epub-view 各自提供
-const menu = $('#displayMenu')
 function renderDisplayMenu() {
-  menu.innerHTML = [...viewer.displayGroups(), kindGroup(book.kind)].filter(g => !g.hidden).map(g => g.options.map(([v, label]) =>
+  menu.innerHTML = [...viewer.displayGroups(), kindGroup(book.kind)].filter(g => !g.hidden).map(g => (g.title ? `<div class="menu-title">${esc(g.title)}</div>` : '') + g.options.map(([v, label]) =>
     `<button class="${g.value === v ? 'on' : ''}" data-key="${g.key}" data-value="${v}">${label}</button>`).join('')).join('<hr>')
 }
 $('#display').onclick = e => {

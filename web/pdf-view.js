@@ -256,6 +256,7 @@ export async function createPdfViewer({ stage, url, initial, onRelocate, onSelec
       { key: 'flip', title: '翻页键', value: flip, options: [['screen', '按屏（默认）'], ['page', '按页']] },
     ],
     setDisplay: (key, value) => {
+      touched = true
       if (key === 'flip') { flip = value === 'page' ? 'page' : 'screen'; store(flipKey, flip) }
       else if (key === 'scale') viewer.currentScaleValue = value
       else if (key === 'spread' && value in SPREADS) {
@@ -269,10 +270,11 @@ export async function createPdfViewer({ stage, url, initial, onRelocate, onSelec
         viewer.currentPageNumber = before
       }
     },
-    goTo: section => { viewer.currentPageNumber = section },
+    goTo: section => { touched = true; viewer.currentPageNumber = section },
     // 返回原处用：记下当前页和页内位置，之后原样回去
     getPosition: () => ({ section: viewer.currentPageNumber, offset: offsetIn(viewer.currentPageNumber) }),
     restore: ({ section, offset }) => {
+      touched = true
       viewer.currentPageNumber = section
       if (offset > 0) scrollToOffset(section, offset)
     },
@@ -290,6 +292,7 @@ export async function createPdfViewer({ stage, url, initial, onRelocate, onSelec
     clearSelection: () => document.getSelection()?.removeAllRanges(),
     // 跳到某页并选中一句原文（搜索结果、大纲依据、术语出处）
     locate: async (section, quote) => {
+      touched = true
       viewer.currentPageNumber = section
       if (!quote) return
       for (let i = 0; i < 30; i++) {

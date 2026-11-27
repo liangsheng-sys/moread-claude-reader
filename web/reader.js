@@ -6,6 +6,7 @@ import { initLang } from './lang.js'
 const $ = s => document.querySelector(s)
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c])
 const md = s => marked.parse(esc(s), { breaks: true })
+const inField = el => !!(el?.closest?.('textarea, input, select, [contenteditable]') || el?.isContentEditable)
 const api = async (url, opts = {}) => {
   const res = await fetch(url, { ...opts, headers: { 'Content-Type': 'application/json' }, body: opts.body && JSON.stringify(opts.body) })
   if (!res.ok) throw new Error(`${res.status}`)
@@ -52,6 +53,37 @@ const isPdf = book.format === 'pdf'
 const unit = isPdf ? '页' : '节'
 const tocTitleAt = s => book.toc.filter(t => t.section != null && t.section <= s).pop()?.title
 const where = s => isPdf ? `第${s}页` : (tocTitleAt(s) ?? `第${s}节`)
+
+// PDF 书：伴读消息、笔记里的「第 N 页」「p.N」「pN」变成能点的链接（代码、已有链接里的不动）
+const PAGE_RE = /第\s*(\d{1,5})\s*(?:[-–~～至到]\s*\d{1,5}\s*)?页|(?<![\p{L}\p{N}_])p(?:\.\s?)?(\d{1,5})(?![\p{L}\p{N}_])/gu
+function linkPages(html) {
+  const total = book.sectionCount ?? Infinity
+  const t = document.createElement('template')
+  t.innerHTML = html
+  const walker = document.createTreeWalker(t.content, NodeFilter.SHOW_TEXT)
+  const nodes = []
+  for (let n; (n = walker.nextNode());) if (!n.parentElement?.closest('a, code, pre')) nodes.push(n)
+  for (const n of nodes) {
+    const text = n.nodeValue
+    const frag = document.createDocumentFragment()
+    let last = 0
+    for (const m of text.matchAll(PAGE_RE)) {
+      const page = Number(m[1] ?? m[2])
+      if (!(page >= 1 && page <= total)) continue
+      const a = document.createElement('a')
+      a.className = 'pagelink'
+      a.href = '#'
+      a.dataset.page = page
+      a.title = `跳到第 ${page} 页`
+      a.textContent = m[0]
+      frag.append(text.slice(last, m.index), a)
+      last = m.index + m[0].length
+    }
+    if (last) { frag.append(text.slice(last)); n.replaceWith(frag) }
+  }
+  return t.innerHTML
+}
+const mdp = s => isPdf ? linkPages(md(s)) : md(s)
 
 const S = {
   annotations: await api(`${base}/annotations`),
@@ -102,6 +134,7 @@ function relocate(p) {
   hideSelbar()
   hidePopover()
   renderBookmarkButton()
+  noteMoveForBack()
   // 停留 1.5 秒才算「读到这里」，快速翻过的页不计入已读范围
   clearTimeout(progressTimer)
   clearTimeout(offsetTimer)
@@ -343,7 +376,7 @@ function onMissed(m) {
 function renderAnnotations() {
   const list = S.annotations.filter(a => S.annFilter === 'all' || a.author === S.annFilter).sort((a, b) => a.section - b.section)
   panel.innerHTML = `<div class="chips">${[['all', '全部'], ['me', '我的'], ['claude', 'Claude']].map(([k, l]) => `<button class="chip${S.annFilter === k ? ' on' : ''}" data-filter="${k}">${l}</button>`).join('')}</div>` +
-    (list.length ? list.map(a => `<div class="card" data-ann="${a.id}" data-section="${a.section}"><div class="head">${avatar(a.author)}<span>${esc(where(a.section))}</span>${a.proactive ? '<span title="Claude 主动留下的">· 随读</span>' : ''}<span style="flex:1"></span>${a.replies.length ? `💬 ${a.replies.length}` : ''}</div><div class="quote" style="border-color:${lineColor(a.color)}">${esc(a.quote)}</div>${a.note ? `<div class="md">${md(a.note)}</div>` : ''}</div>`).join('')
+    (list.length ? list.map(a => `<div class="card" data-ann="${a.id}" data-section="${a.section}"><div class="head">${avatar(a.author)}<span>${esc(where(a.section))}</span>${a.proactive ? '<span title="Claude 主动留下的">· 随读</span>' : ''}<span style="flex:1"></span>${a.replies.length ? `💬 ${a.replies.length}` : ''}</div><div class="quote" style="border-color:${lineColor(a.color)}">${esc(a.quote)}</div>${a.note ? `<div class="md">${mdp(a.note)}</div>` : ''}</div>`).join('')
       : '<div class="empty">还没有批注。<br>选中文字就能划线，或者让 Claude 在书上留言。</div>')
 }
 
@@ -351,15 +384,15 @@ function renderNotes() {
   const sum = S.k.summary
   const mems = S.k.memories
   panel.innerHTML = `<div style="display:flex;gap:6px;margin-bottom:10px"><button class="btn" id="newNote" style="flex:1">＋ 写笔记</button><a class="btn" href="${base}/export.md" download title="导出这本书的摘要、大纲、术语、划线、笔记和对话">导出 Markdown</a></div><div id="noteForm"></div>` +
-    (sum ? `<div class="card summary" style="cursor:default"><div class="head">${avatar('claude')}<b style="color:var(--ink)">学习进度摘要</b><span style="flex:1"></span><time>${fmtTime(sum.updatedAt)}</time></div><div class="md">${md(sum.content)}</div></div>` : '') +
+    (sum ? `<div class="card summary" style="cursor:default"><div class="head">${avatar('claude')}<b style="color:var(--ink)">学习进度摘要</b><span style="flex:1"></span><time>${fmtTime(sum.updatedAt)}</time></div><div class="md">${mdp(sum.content)}</div></div>` : '') +
     (mems.length ? `<details class="card" style="cursor:default"><summary class="head" style="cursor:pointer">${avatar('claude')}<b style="color:var(--ink)">Claude 记住的 ${mems.length} 件事</b></summary>${[...mems].reverse().map(m => `<div class="mem"><span class="tag">${esc(KIND[m.kind] ?? m.kind)}</span>${esc(m.content)}<time> · ${fmtTime(m.createdAt)}</time></div>`).join('')}</details>` : '') +
-    (S.notes.length ? [...S.notes].reverse().map(n => `<div class="card" style="cursor:default"><div class="head">${avatar(n.author)}<b style="color:var(--ink)">${esc(n.title || '无题')}</b><span style="flex:1"></span><time>${fmtTime(n.updatedAt)}</time></div><div class="md">${md(n.content)}</div></div>`).join('')
+    (S.notes.length ? [...S.notes].reverse().map(n => `<div class="card" style="cursor:default"><div class="head">${avatar(n.author)}<b style="color:var(--ink)">${esc(n.title || '无题')}</b><span style="flex:1"></span><time>${fmtTime(n.updatedAt)}</time></div><div class="md">${mdp(n.content)}</div></div>`).join('')
       : (sum ? '' : '<div class="empty">还没有笔记。<br>可以请 Claude 帮你做章节总结、知识点梳理或练习题。</div>'))
 }
 
 function renderChat() {
   panel.innerHTML = S.messages.length
-    ? `<div class="chat">${S.messages.map(m => `<div class="msg ${m.role === 'claude' ? 'claude' : 'me'}">${msgAvatar(m)}<div class="body">${m.persona ? `<div class="who">${esc(m.persona.name)}</div>` : ''}${m.quote ? `<div class="quote" data-locate="${m.section}" data-quote="${esc(m.quote)}" style="cursor:pointer">${esc(m.quote)}</div>` : ''}<div class="md">${md(m.text)}</div><time>${fmtTime(m.at)}${m.section != null ? ` · ${esc(where(m.section))}` : ''}</time></div></div>`).join('')}</div>`
+    ? `<div class="chat">${S.messages.map(m => `<div class="msg ${m.role === 'claude' ? 'claude' : 'me'}">${msgAvatar(m)}<div class="body">${m.persona ? `<div class="who">${esc(m.persona.name)}</div>` : ''}${m.quote ? `<div class="quote" data-locate="${m.section}" data-quote="${esc(m.quote)}" style="cursor:pointer">${esc(m.quote)}</div>` : ''}<div class="md">${mdp(m.text)}</div><time>${fmtTime(m.at)}${m.section != null ? ` · ${esc(where(m.section))}` : ''}</time></div></div>`).join('')}</div>`
     : '<div class="empty">这里是你和 Claude 的伴读对话。<br>选中文字点「问 Claude」，或在下面直接留言。</div>'
 }
 
@@ -394,6 +427,8 @@ async function request(text) {
 
 panel.addEventListener('click', async e => {
   const t = e.target
+  const pl = t.closest('.pagelink')
+  if (pl) { e.preventDefault(); e.stopPropagation(); return viewer.goTo(Number(pl.dataset.page)) }
   if (fic && S.tab === 'people' && await fic.onClick(e)) return
   const f = t.closest('[data-filter]')
   if (f) { S.annFilter = f.dataset.filter; return renderPanel() }
@@ -512,14 +547,16 @@ function showPopover(annId, rect) {
   const mine = a.author === 'me'
   pop.innerHTML = `<div class="head" style="display:flex;gap:8px;align-items:center;font-size:12px;color:var(--ink-3)">${avatar(a.author)}<span class="who">${whoName(a.author)}</span><span>${esc(where(a.section))} · ${fmtTime(a.createdAt)}</span></div>
     <div class="quote full" style="border-color:${lineColor(a.color)}">${esc(a.quote)}</div>
-    ${a.note ? `<div class="md">${md(a.note)}</div>` : ''}
-    <div class="replies">${a.replies.map(r => `<div class="reply">${avatar(r.author)}<div class="md" style="flex:1">${md(r.text)}</div></div>`).join('')}</div>
+    ${a.note ? `<div class="md">${mdp(a.note)}</div>` : ''}
+    <div class="replies">${a.replies.map(r => `<div class="reply">${avatar(r.author)}<div class="md" style="flex:1">${mdp(r.text)}</div></div>`).join('')}</div>
     <textarea id="replyInput" rows="2" style="margin-top:10px" placeholder="${mine ? '写点想法，或问问 Claude…' : '回复 Claude…'}"></textarea>
     <div class="actions">${mine ? `${swatches(S.colors).map(c => `<button class="sw" data-recolor="${c.id}" title="${esc(c.title)}" style="width:16px;height:16px;border-radius:50%;border:0;background:${fillColor(c.id).replace(/,\s*[\d.]+\)$/, ', .9)')}"></button>`).join('')}<button class="icon-btn" data-del>删除</button>` : ''}<span style="flex:1"></span>${mine ? '<button class="btn" data-savenote>存为想法</button>' : ''}<button class="btn primary" data-reply>${mine ? '问 Claude' : '回复'}</button></div>`
   place(pop, rect, true)
 }
 function hidePopover() { pop.hidden = true; popId = null }
 pop.addEventListener('click', async e => {
+  const pl = e.target.closest('.pagelink')
+  if (pl) { e.preventDefault(); hidePopover(); return viewer.goTo(Number(pl.dataset.page)) }
   const a = S.annotations.find(x => x.id === popId)
   if (!a) return
   const text = $('#replyInput')?.value.trim()
@@ -627,6 +664,107 @@ async function onOcrStatus(o) {
 }
 ocrFetched = Object.keys(S.ocrLayer).length
 
+// ---------- 返回原处：程序性跳转（目录、查找、批注、书签、跳页……）前记下当前位置 ----------
+
+const backStack = []
+const backBar = document.createElement('button')
+backBar.className = 'back-bar'
+backBar.hidden = true
+backBar.title = '回到跳转前的位置（Alt+←）'
+$('main').append(backBar)
+let backShownAt = 0, backMoves = 0, backTimer
+const posLabel = () => {
+  const p = S.pos
+  if (!p) return ''
+  return [p.tocLabel ?? (isPdf ? tocTitleAt(p.section) : ''), isPdf ? `第${p.section}页` : `${Math.round((p.fraction ?? 0) * 100)}%`].filter(Boolean).join(' · ')
+}
+const samePlace = (a, b) => !!a && !!b && a.section === b.section &&
+  (isPdf ? Math.abs((a.offset ?? 0) - (b.offset ?? 0)) < 0.1 : a.cfi === b.cfi)
+async function jump(fn) {
+  const from = viewer.getPosition?.()
+  const label = posLabel()
+  const r = await fn()
+  // 等位置稳定下来再比：真的挪了地方才记
+  setTimeout(() => {
+    if (!from || samePlace(from, viewer.getPosition?.())) return
+    if (!samePlace(backStack.at(-1)?.pos, from)) backStack.push({ pos: from, label })
+    if (backStack.length > 50) backStack.shift()
+    showBack()
+  }, 400)
+  return r
+}
+function showBack() {
+  const top = backStack.at(-1)
+  if (!top) return
+  backBar.textContent = `← 回到 ${top.label}`
+  backBar.hidden = false
+  backBar.classList.remove('fade')
+  backShownAt = Date.now()
+  backMoves = 0
+  clearTimeout(backTimer)
+  backTimer = setTimeout(hideBack, 20000)
+}
+// 淡出只是不显示了，栈还在，Alt+← 照样能回去
+function hideBack(now = false) {
+  if (backBar.hidden) return
+  clearTimeout(backTimer)
+  if (now) { backBar.hidden = true; return }
+  backBar.classList.add('fade')
+  backTimer = setTimeout(() => { backBar.hidden = true }, 400)
+}
+// 跳转之后又正常翻了几页，就不再提示
+function noteMoveForBack() {
+  if (!backBar.hidden && Date.now() - backShownAt > 800 && ++backMoves >= 3) hideBack()
+}
+function goBack() {
+  const top = backStack.pop()
+  if (!top) return
+  hideBack(true)
+  viewer.restore(top.pos)
+}
+backBar.onclick = goBack
+// Alt+←：EPUB 书页 iframe 里的按键也转到这里（见 epub-view 的 onHotkey）
+function hotkey(e) {
+  if (!(e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && e.key === 'ArrowLeft') || inField(e.target) || !backStack.length) return false
+  e.preventDefault()
+  goBack()
+  return true
+}
+document.addEventListener('keydown', hotkey)
+
+// ---------- 跳页：点顶栏的位置文字，PDF 填页码，EPUB 填百分比 ----------
+
+const whereEl = $('#where')
+whereEl.title = isPdf ? '点击输入页码跳转' : '点击输入百分比跳转'
+whereEl.onclick = () => {
+  if (!viewer || whereEl.hidden) return
+  const box = document.createElement('span')
+  box.className = 'jump-box'
+  const total = viewer.total
+  box.innerHTML = isPdf
+    ? `第 <input type="number" min="1" max="${total}" value="${S.pos?.section ?? 1}"> / ${total} 页`
+    : `跳到 <input type="number" min="0" max="100" step="any" value="${Math.round((S.pos?.fraction ?? 0) * 100)}"> %`
+  whereEl.hidden = true
+  whereEl.after(box)
+  const input = box.querySelector('input')
+  input.focus()
+  input.select()
+  let closed = false
+  const close = () => { if (closed) return; closed = true; box.remove(); whereEl.hidden = false }
+  input.addEventListener('keydown', e => {
+    if (e.key === 'Escape') { e.stopPropagation(); close() }
+    else if (e.key === 'Enter') {
+      const v = Number(input.value)
+      const empty = input.value.trim() === ''
+      close()
+      if (empty || !Number.isFinite(v)) return
+      if (isPdf) viewer.goTo(Math.max(1, Math.min(total, Math.round(v))))
+      else viewer.goToFraction(Math.max(0, Math.min(100, v)) / 100)
+    }
+  })
+  input.addEventListener('blur', close)
+}
+
 // 阅读器放在最后创建：初始化时就会触发 relocate / 选区回调，用到上面声明的所有状态
 // ---------- 阅读器 ----------
 
@@ -647,6 +785,7 @@ const common = {
   getGlosses: () => lang.glossData(),
   onAnnotationClick: showPopover,
   onOffset,
+  onHotkey: hotkey,
   // 查词卡片、批注弹窗、显示菜单开着时，空格和 ↑↓ 不翻页
   keysBlocked: () => [pop, $('#dictcard'), menu].some(el => el && !el.hidden),
   saveCfi: (annId, cfi) => api(`${base}/annotations/${annId}`, { method: 'PATCH', body: { cfi } }).catch(() => {}),
@@ -660,6 +799,12 @@ try {
   const why = await fetch(common.url).then(r => r.ok ? (r.body?.cancel(), null) : r.json().then(j => j.error)).catch(() => null)
   stage.innerHTML = `<div class="loading">${why ? esc(why) : `打开失败：${esc(e.message)}`}</div>`
   throw e
+}
+
+// 所有程序性跳转都先记下当前位置，好「返回原处」
+for (const k of ['goTo', 'locate', 'goToFraction']) {
+  const f = viewer[k]
+  if (f) viewer[k] = (...args) => jump(() => f(...args))
 }
 
 lang.applyGlosses()

@@ -22,6 +22,11 @@
   .row.sub3 { padding-left: 68px; border-top: 0; padding-top: 5px; padding-bottom: 5px; }
   .row.off { opacity: .45; }
   .row.dim { opacity: .5; }
+  .dict-row { cursor: grab; position: relative; }
+  .dict-row .grip { color: var(--ink-3); font-size: 16px; user-select: none; margin-right: -6px; }
+  .dict-row.dragging { opacity: .35; }
+  .dict-row.drop-before { box-shadow: inset 0 2px 0 var(--accent); }
+  .dict-row.drop-after { box-shadow: inset 0 -2px 0 var(--accent); }
   .row.mode { padding-bottom: 4px; }
   .row.mode label { display: flex; gap: 8px; align-items: center; cursor: pointer; }
   .row.mode input { accent-color: var(--accent); margin: 0; }
@@ -122,11 +127,16 @@ function render() {
     ${row('伴读角色', (() => { const p = personas.personas.find(p => p.id === personas.current); return p ? `用角色卡「${esc(p.nickname || p.name)}」的口吻陪读` : '不用角色卡，就是 Claude' })() + '；可导入 SillyTavern 角色卡和世界书', '<a class="btn" href="/personas.html">管理角色和世界书</a>')}
   </section>
   <section>
+    <h2>书库</h2>
+    ${row('书单的先后', '书库页上方书单一栏的排列', `<select data-path="library.listOrder"><option value="recent"${settings.library?.listOrder !== 'manual' ? ' selected' : ''}>最近在读的在前，读完的在后</option><option value="manual"${settings.library?.listOrder === 'manual' ? ' selected' : ''}>和书单页一样</option></select>`)}
+    ${row('隐藏读完的书单', '书单里的书全部读完后，书库页不再列出它；书单页里还在', sw('library.hideFinishedLists', !!settings.library?.hideFinishedLists))}
+  </section>
+  <section>
     <h2>阅读</h2>
     ${row('防剧透', '', sw('spoilerGuard', settings.spoilerGuard))}
     ${row('自选荧光笔颜色', '', `<button class="btn" data-addcolor>＋ 添加</button>`)}
     ${(settings.highlightColors ?? []).map((c, i) => row(`<span style="display:inline-flex;gap:8px;align-items:center"><input type="color" data-color="${i}" value="${c.hex}"><input type="text" data-colorname="${i}" value="${esc(c.name)}" placeholder="用途（可选）" maxlength="12" style="width:140px"></span>`, '', `<button class="icon-btn" data-delcolor="${i}" title="删除">×</button>`, { sub: true })).join('')}
-    ${row('主题', '', `<select id="theme"><option value="system"${theme === 'system' ? ' selected' : ''}>跟随系统</option><option value="light"${theme === 'light' ? ' selected' : ''}>浅色</option><option value="dark"${theme === 'dark' ? ' selected' : ''}>深色</option></select>`)}
+    ${row('主题', '', `<select id="theme"><option value="system"${theme === 'system' ? ' selected' : ''}>跟随系统</option><option value="light"${theme === 'light' ? ' selected' : ''}>浅色</option><option value="sepia"${theme === 'sepia' ? ' selected' : ''}>米黄（护眼）</option><option value="green"${theme === 'green' ? ' selected' : ''}>豆沙绿（护眼）</option><option value="dark"${theme === 'dark' ? ' selected' : ''}>深色</option></select>`)}
   </section>
   <section>
     <h2>Claude 记住的事</h2>

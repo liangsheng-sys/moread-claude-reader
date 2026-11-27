@@ -26,6 +26,7 @@ import { errorReport, initErrors, listErrors, makeRedactor, recordError } from '
 import { fictionRouter } from './fiction-routes.js'
 import { initPersonas } from './persona.js'
 import { mountPersonaRoutes, worldInfoFor, isCompanionSession } from './persona-api.js'
+import { sectionInfo } from './eta.js'
 
 const config = loadConfig()
 // 调试：MOREAD_DATA_DIR 指向一份数据副本、MOREAD_PORT 换个端口，不碰真实的阅读记录。
@@ -93,7 +94,8 @@ app.get('/api/books/:id', (req, res) => {
   const book = bookOr404(req, res)
   if (!book) return
   const chapters = book.meta ? proactive.chaptersOf(book.meta) : []
-  res.json({ ...summary(book), toc: book.meta?.toc ?? [], tocSource: book.meta?.tocSource ?? 'book', tocUsable: !chapters.fallback, chapters, state: store.getState(book.id) })
+  const si = book.meta?.format === 'pdf' ? null : sectionInfo(book.id)
+  res.json({ ...summary(book), sectionChars: si?.sectionChars, cjk: si?.cjk, toc: book.meta?.toc ?? [], tocSource: book.meta?.tocSource ?? 'book', tocUsable: !chapters.fallback, chapters, state: store.getState(book.id) })
 })
 
 // 扫描版 PDF：本机文字识别（排队、暂停、取透明文字层）
@@ -122,13 +124,15 @@ app.get('/api/books/:id/file', (req, res) => {
 app.post('/api/books/:id/progress', (req, res) => {
   const book = bookOr404(req, res)
   if (!book) return
-  const { section, fraction, label, tocLabel, cfi, activeSeconds, idleSeconds } = req.body
+  const { section, fraction, label, tocLabel, cfi, offset, activeSeconds, idleSeconds } = req.body
   let finished = false
   if (Number.isInteger(section)) {
     const before = store.getState(book.id)
     const prev = before.progress?.section ?? null
     const prevFurthest = before.furthest
-    store.updateProgress(book.id, { section, fraction, label, tocLabel, cfi })
+    // offset：PDF 页内滚到的位置（0~1，页顶为 0），重开时回到页内同一处；老数据没有就停在页顶
+    const off = typeof offset === 'number' && offset >= 0 && offset <= 1 ? Math.round(offset * 1000) / 1000 : undefined
+    store.updateProgress(book.id, { section, fraction, label, tocLabel, cfi, offset: off })
     // 搁置的书又翻页了，就回到「在读」
     if (before.shelved && prev != null && section !== prev) setShelved(book.id, false)
     // 主动陪读出错不能连累进度保存

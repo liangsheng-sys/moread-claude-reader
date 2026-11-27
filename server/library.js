@@ -9,6 +9,7 @@ import { embeddingEnabled, embedPassages } from './embed.js'
 import { bookDir, events, getState, load, save } from './store.js'
 import { bookKind, bookTags, kindChosen, looksLikeFiction, spoilerOk } from './shelf.js'
 import { recordError } from './errors.js'
+import { bookEta } from './eta.js'
 import { loadOcr, ocrPageText, ocrStatus, OCR_ENGINE } from './ocr.js'
 
 const EXTRACT_VERSION = 2
@@ -224,6 +225,8 @@ export function summary(book) {
     lastOpened: state.lastOpened,
     addedAt: book.born ? new Date(book.born).toISOString() : null,
     readSeconds: Object.values(state.readingLog ?? {}).reduce((a, b) => a + b, 0),
+    // 剩余阅读时间（分钟）：本章 / 全书；书库卡片用
+    eta: (() => { try { const e = bookEta(book.id, m, state, m?.format); return e ? { chapterMin: Math.round(e.chapterMin * 10) / 10, bookMin: Math.round(e.bookMin), real: e.real } : null } catch { return null } })(),
   }
 }
 

@@ -20,6 +20,8 @@ export function dictionaryDir() {
   const chosen = process.env.MOREAD_DICT_DIR || getLang().dictionaryDir || loadConfig().dictionaryDir || './词典'
   return path.resolve(root, chosen)
 }
+// 不在设置页改时用的目录（环境变量或 config），设置页据此判断「填回默认」
+export const defaultDictionaryDir = () => path.resolve(root, process.env.MOREAD_DICT_DIR || loadConfig().dictionaryDir || './词典')
 
 let cache = null // { at, dir, list }
 const readers = new Map() // 文件 -> { mtime, reader }

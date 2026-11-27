@@ -1,10 +1,12 @@
-// 主题：跟随系统 / 浅色 / 深色。同步脚本，放在 <head> 里，避免闪白。
-// 结果写在 <html data-mode="light|dark">，CSS 只认这个属性。
+// 主题：跟随系统 / 浅色 / 米黄 / 豆沙绿 / 深色。同步脚本，放在 <head> 里，避免闪白。
+// 结果写在 <html data-mode="light|sepia|green|dark">，CSS 只认这个属性。
+// 米黄、豆沙绿是护眼的浅色底，除了底色字色外都按浅色处理；只有 dark 走反色那套。
 (() => {
   const media = matchMedia('(prefers-color-scheme: dark)')
   const pref = () => { try { return localStorage.getItem('moread.theme') || 'system' } catch { return 'system' } }
   const apply = () => {
-    const p = pref()
+    let p = pref()
+    if (!['system', 'light', 'sepia', 'green', 'dark'].includes(p)) p = 'system'
     const mode = p === 'system' ? (media.matches ? 'dark' : 'light') : p
     if (document.documentElement.dataset.mode !== mode) {
       document.documentElement.dataset.mode = mode

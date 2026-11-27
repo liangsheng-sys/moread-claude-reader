@@ -26,6 +26,7 @@ import { errorReport, initErrors, listErrors, makeRedactor, recordError } from '
 import { fictionRouter } from './fiction-routes.js'
 import { initPersonas } from './persona.js'
 import { mountPersonaRoutes, worldInfoFor, isCompanionSession } from './persona-api.js'
+import { sectionInfo } from './eta.js'
 
 const config = loadConfig()
 // 调试：MOREAD_DATA_DIR 指向一份数据副本、MOREAD_PORT 换个端口，不碰真实的阅读记录。
@@ -93,7 +94,8 @@ app.get('/api/books/:id', (req, res) => {
   const book = bookOr404(req, res)
   if (!book) return
   const chapters = book.meta ? proactive.chaptersOf(book.meta) : []
-  res.json({ ...summary(book), toc: book.meta?.toc ?? [], tocSource: book.meta?.tocSource ?? 'book', tocUsable: !chapters.fallback, chapters, state: store.getState(book.id) })
+  const si = book.meta?.format === 'pdf' ? null : sectionInfo(book.id)
+  res.json({ ...summary(book), sectionChars: si?.sectionChars, cjk: si?.cjk, toc: book.meta?.toc ?? [], tocSource: book.meta?.tocSource ?? 'book', tocUsable: !chapters.fallback, chapters, state: store.getState(book.id) })
 })
 
 // 扫描版 PDF：本机文字识别（排队、暂停、取透明文字层）

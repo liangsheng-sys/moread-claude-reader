@@ -71,6 +71,7 @@
   .book.next .no { background: var(--accent); }
   .continue.missing .cover { background: none !important; border: 1.5px dashed var(--ink-3); box-shadow: none; align-items: center; }
   .continue.missing .cover .t { color: var(--ink-3); }
+  .continue .eta-line { font-size: 12px; margin-top: 2px; }
   .continue .go { margin-top: 10px; }
   .empty { text-align: center; padding: 80px 20px; color: var(--ink-2); }
   .empty code { background: var(--surface); border: 1px solid var(--line); padding: 2px 8px; border-radius: 6px; }
@@ -107,6 +108,7 @@
 </div>
 <div class="menu" id="menu" hidden></div>
 <script type="module">
+import { fmtMinutes } from '/eta.js'
 const $ = s => document.querySelector(s)
 const palette = ['#6b4f3a', '#3d5a6c', '#5b4a7a', '#4a6b52', '#7a4a4a', '#5a5a3d', '#3d4f6b', '#6b3d5a']
 const hue = s => palette[[...s].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7) % palette.length]
@@ -117,6 +119,7 @@ const pct = b => Math.round((b.progress?.fraction ?? 0) * 100)
 // 读完之后重翻：进度条保持满格，文字写「已读完 · 重读到 x%」
 const rereading = b => b.finished && b.progress && Date.parse(b.progress.updatedAt) > Date.parse(b.finished.at) + 60000 && pct(b) < 100
 const readText = b => b.shelved ? `搁置${b.progress ? ` · 读到 ${pct(b)}%` : ''}` : b.finished ? (rereading(b) ? `✓ 已读完 · 重读到 ${pct(b)}%` : '✓ 已读完') : b.progress ? `读到 ${pct(b)}%` : '未开始'
+const etaLine = b => b.eta && !b.finished && !b.shelved && b.eta.bookMin > 0 ? `<div class="muted eta-line" title="${b.eta.real ? '按你读这本书的速度估算' : '读得还不多，先按默认速度估算'}">本章还剩约 ${fmtMinutes(b.eta.chapterMin)}</div>` : ''
 const bar = (b, style = '') => `<div class="bar${b.finished ? ' done' : ''}"${style}><i style="width:${b.finished ? 100 : pct(b)}%"></i></div>`
 const statusText = b => {
   const s = b.status
@@ -281,7 +284,7 @@ function nextCard(L, books) {
   const tip = `<div class="muted" style="font-size:12px">${esc(L.name)} · 下一本（第 ${n} / ${L.items.length} 本）${skipped.length ? ` · 前面还有《${esc(skipped[0].title)}》${skipped.length > 1 ? '等' : ''}不在书库` : ''}</div>`
   const note = it.note ? `<div style="margin-top:4px;color:var(--ink-2)">${esc(it.note)}</div>` : ''
   if (!b) return `<div class="continue missing" data-list-page="${L.id}">${cover({ title: it.title, format: '' })}<div style="flex:1">${tip}<h2>${esc(it.title)}</h2><div class="muted">${esc(it.author)}</div>${note}<div class="status">还不在书库里，放进书库文件夹会自动对上</div></div></div>`
-  return `<div class="continue" data-id="${b.id}">${cover(b)}<div style="flex:1">${tip}<h2>${esc(b.title)}</h2><div class="muted">${esc(b.author)}</div>${note}${b.progress ? bar(b, ' style="max-width:320px"') : ''}<div class="status">${esc(readText(b))}</div><button class="btn primary go">${b.progress ? '继续读' : '开始读'}</button></div></div>`
+  return `<div class="continue" data-id="${b.id}">${cover(b)}<div style="flex:1">${tip}<h2>${esc(b.title)}</h2><div class="muted">${esc(b.author)}</div>${note}${b.progress ? bar(b, ' style="max-width:320px"') : ''}<div class="status">${esc(readText(b))}</div>${etaLine(b)}<button class="btn primary go">${b.progress ? '继续读' : '开始读'}</button></div></div>`
 }
 
 async function render() {
@@ -292,7 +295,7 @@ async function render() {
   const L = lists.find(l => l.id === filter.list) ?? null
   if (sort === 'list' && !L) sort = 'recent'
   const recent = books.find(b => b.progress)
-  $('#continue').innerHTML = L ? nextCard(L, books) : recent ? `<div class="continue" data-id="${recent.id}">${cover(recent)}<div style="flex:1"><div class="muted" style="font-size:12px">继续阅读</div><h2>${esc(recent.title)}</h2><div class="muted">${esc([recent.progress.tocLabel, recent.progress.label].filter(Boolean).join(' · '))}</div>${bar(recent, ' style="max-width:320px"')}<div class="status">${esc(readText(recent))}</div></div></div>` : ''
+  $('#continue').innerHTML = L ? nextCard(L, books) : recent ? `<div class="continue" data-id="${recent.id}">${cover(recent)}<div style="flex:1"><div class="muted" style="font-size:12px">继续阅读</div><h2>${esc(recent.title)}</h2><div class="muted">${esc([recent.progress.tocLabel, recent.progress.label].filter(Boolean).join(' · '))}</div>${bar(recent, ' style="max-width:320px"')}<div class="status">${esc(readText(recent))}</div>${etaLine(recent)}</div></div>` : ''
   renderFilters(books, lists, L)
   let html
   if (L) {

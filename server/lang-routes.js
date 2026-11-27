@@ -64,7 +64,7 @@ export function createLangRouter() {
       suggestions: results.length ? [] : dict.suggestions(word),
       ai: ai.getAiEntry(language, word),
       vocab: vocab.findVocab(language, word) ?? (results[0]?.lemma ? vocab.findVocab(language, results[0].matched) : null),
-      online: channelOnline(), aiFallback: getLang().aiFallback,
+      online: channelOnline(), aiFallback: getLang().aiFallback, autoVocab: getLang().autoVocab,
     })
   }))
   r.post('/lang/ai-entry', wrap((req, res) => {
@@ -110,7 +110,7 @@ export function createLangRouter() {
 
   r.get('/vocab', wrap((req, res) => {
     const q = req.query
-    const items = vocab.listVocab({ language: q.language || undefined, bookId: q.book || undefined, mastered: q.mastered == null || q.mastered === '' ? undefined : q.mastered === '1', q: q.q || undefined })
+    const items = vocab.listVocab({ language: q.language || undefined, bookId: q.book || undefined, mastered: q.mastered == null || q.mastered === '' ? undefined : q.mastered === '1', q: q.q || undefined, source: q.source || undefined })
     const all = vocab.listVocab({})
     const counts = {}
     for (const v of all) counts[v.language] = (counts[v.language] ?? 0) + 1

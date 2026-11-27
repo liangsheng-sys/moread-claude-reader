@@ -6,11 +6,12 @@ export const vocabKey = w => String(w ?? '').normalize('NFC').replace(/[’‘]/
 const all = () => store.load(null, 'vocab', [])
 const changed = (bookId, extra = {}) => store.events.emit('change', { type: 'lang', what: 'vocab', bookId: bookId ?? null, ...extra })
 
-export function listVocab({ language, bookId, mastered, q } = {}) {
+export function listVocab({ language, bookId, mastered, q, source } = {}) {
   const needle = q ? vocabKey(q) : ''
   return all().filter(v =>
     (!language || v.language === language) && (!bookId || v.bookId === bookId) &&
     (mastered == null || !!v.mastered === mastered) &&
+    (!source || (source === 'auto' ? v.source === 'auto' : v.source !== 'auto')) &&
     (!needle || v.key.includes(needle) || (v.gloss ?? '').includes(q) || (v.definition ?? '').includes(q)))
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
 }
@@ -28,6 +29,8 @@ export function addVocab({ word, language, gloss, phonetic, definition, context,
     if (phonetic) item.phonetic = phonetic
     if (definition) item.definition = definition
     if (context && !item.context) Object.assign(item, { context, bookId, bookTitle, section, cfi })
+    // 自动加入的词，用户之后手动加（或 Claude 加）就算正式收藏，不再带「自动」标记
+    if (source && source !== 'auto' && item.source === 'auto') item.source = source
     item.count = (item.count ?? 1) + 1
     item.lastAt = store.now()
     if (item.mastered) Object.assign(item, { mastered: false, masteredAt: null }) // 又查到了，说明还没掌握牢

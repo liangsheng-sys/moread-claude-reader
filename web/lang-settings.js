@@ -17,6 +17,7 @@ function render() {
     ${row('双击单词查词', '关掉后，只能选中文字再点工具条上的「查词」', sw('dblClick', s.dblClick))}
     ${row('查不到时请 Claude 写词条', '本地词典没有这个词时，卡片上出现「请 Claude 写一条」；需要伴读模式在线', sw('aiFallback', s.aiFallback))}
     ${row('默认显示词下注释', 'Claude 给某一节挑的生词释义，显示在词的下方（仅 EPUB）；阅读器里可单独开关', sw('glosses', s.glosses))}
+    ${row('查过的词自动进生词本', '外文书里查词后自动加入，带上出处原句；生词本里标「自动」，可单独筛选。已在生词本里的不重复加', sw('autoVocab', s.autoVocab))}
     ${row('我的外语水平', '写给 Claude 挑生词时参考，比如「大学英语四级」「读得懂新闻但小说吃力」', `<input type="text" data-lang="glossLevel" value="${esc(s.glossLevel)}" style="width:240px" placeholder="留空 = 中级学习者">`)}
     <div class="row"><div class="label">词典目录<small>把 .mdx 词典连同同名的 .mdd、.css 放进去（可以一本词典一个文件夹）。下面是目前的位置，改位置就在这里填新路径。</small></div></div>
     <div class="row sub"><input type="text" id="dictDir" value="${esc(s.dictionaryDir || d.dictionaryDir)}" style="flex:1"><button class="btn" id="dictSave">保存</button><button class="btn" id="dictOpen">打开文件夹</button><button class="btn" id="dictRescan">重新扫描</button></div>

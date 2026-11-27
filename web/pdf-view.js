@@ -291,13 +291,13 @@ export async function createPdfViewer({ stage, url, initial, onRelocate, onSelec
     prev: () => viewer.previousPage(),
     clearSelection: () => document.getSelection()?.removeAllRanges(),
     // 跳到某页并选中一句原文（搜索结果、大纲依据、术语出处）
-    locate: async (section, quote) => {
+    locate: async (section, quote, nth) => {
       touched = true
       viewer.currentPageNumber = section
       if (!quote) return
       for (let i = 0; i < 30; i++) {
         const layer = viewer.getPageView(section - 1)?.div?.querySelector('.textLayer')
-        const range = layer?.querySelector('span') && findQuote(layer, quote)
+        const range = layer?.querySelector('span') && findQuote(layer, quote, nth)
         if (range) {
           const sel = document.getSelection()
           sel.removeAllRanges()

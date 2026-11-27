@@ -24,6 +24,9 @@
   /* 深色模式下把 PDF 页面反色（保留色相），夜里读不刺眼 */
   :root[data-mode="dark"] .pdfViewer .canvasWrapper { filter: invert(.88) hue-rotate(180deg); }
   :root[data-mode="dark"] .pdfViewer .page { background: #111 !important; }
+  /* 米黄 / 豆沙绿：PDF 的白纸换成底色，页面内容用 multiply 叠上去（白→底色，黑字不变） */
+  :root[data-mode="sepia"] .pdfViewer .page, :root[data-mode="green"] .pdfViewer .page { background-color: var(--pdf-tint) !important; }
+  :root[data-mode="sepia"] .pdfViewer .canvasWrapper canvas, :root[data-mode="green"] .pdfViewer .canvasWrapper canvas { mix-blend-mode: multiply; }
   .mo-hl { position: absolute; border-radius: 2px; }
   .epub-view { position: absolute; inset: 0; }
   /* 翻页热区：平时淡淡露出箭头，提示这里能点；只占页边，不压正文，拖选文字时也不挡 */
@@ -37,6 +40,21 @@
   /* 跳页：顶栏的位置文字点一下变成输入框 */
   header .where { cursor: pointer; }
   header .where:hover { color: var(--accent); }
+  header .eta { color: var(--accent); font-size: 12px; white-space: nowrap; cursor: pointer; flex: none; padding: 1px 8px; border-radius: 10px; background: var(--accent-soft); }
+  header .eta:hover { filter: brightness(.95); }
+  header .eta.off { background: none; color: var(--ink-3); padding: 1px 4px; }
+  @media (max-width: 700px) { header .eta:not(.off) { display: none; } }
+  #displayMenu { max-height: calc(100vh - 70px); overflow-y: auto; width: 270px; }
+  #displayMenu .seg { display: flex; flex-wrap: wrap; gap: 4px; padding: 3px 12px 6px; }
+  #displayMenu .seg button { width: auto; padding: 3px 9px; border: 1px solid var(--line); border-radius: 12px; font-size: 12px; justify-content: center; }
+  #displayMenu .seg button.on { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
+  #displayMenu .seg button.on::before { content: none; }
+  #displayMenu .seg button.sw-sepia { background: #f1e7cf; color: #3b2f20; }
+  #displayMenu .seg button.sw-green { background: #cde8d0; color: #1d2b20; }
+  #displayMenu .seg button.sw-light { background: #fffdf8; color: #1f1d1a; }
+  #displayMenu .seg button.sw-dark { background: #242220; color: #e9e4da; }
+  #displayMenu .seg button.on[class*="sw-"] { border-width: 2px; border-color: var(--accent); }
+  #displayMenu .menu-note { padding: 4px 14px 6px; font-size: 11px; color: var(--ink-3); }
   .jump-box { font-size: 12px; color: var(--ink-3); white-space: nowrap; }
   .jump-box input { width: 64px; padding: 1px 4px; font-size: 12px; display: inline-block; }
   a.pagelink { color: var(--accent); text-decoration: underline dotted; text-underline-offset: 2px; cursor: pointer; }
@@ -149,6 +167,7 @@
   <a class="icon-btn" href="/" title="返回书库">← 书库</a>
   <span class="title" id="title"></span>
   <span class="where" id="where"></span>
+  <span class="eta" id="eta" hidden></span>
   <span class="ocr" id="ocr" hidden></span>
   <button class="icon-btn" id="finished"></button>
   <span class="grow"></span>

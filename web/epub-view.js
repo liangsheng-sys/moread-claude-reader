@@ -5,22 +5,47 @@ import { findQuote, fillColor, lineColor } from './anchor.js'
 
 const DRAW = { highlight: Overlayer.highlight, underline: Overlayer.underline, wavy: Overlayer.squiggly }
 
-const bookCSS = ({ fontSize, gloss = false }) => {
-  const dark = document.documentElement.dataset.mode === 'dark'
+// 排版选项：字体 / 行距 / 正文宽度 / 两端对齐。默认值就是原来的效果。
+const FONTS = {
+  book: ['跟随书', ''],
+  song: ['宋体', '"Songti SC", "Noto Serif SC", "Source Han Serif SC", SimSun, NSimSun, serif'],
+  kai: ['楷体', 'KaiTi, "Kaiti SC", STKaiti, "楷体", serif'],
+  hei: ['黑体', '"Microsoft YaHei", "PingFang SC", "Source Han Sans SC", SimHei, sans-serif'],
+  serif: ['衬线', 'Georgia, "Times New Roman", "Noto Serif", serif'],
+  sans: ['无衬线', '"Segoe UI", system-ui, Arial, "Microsoft YaHei", sans-serif'],
+}
+const LINE_H = { tight: ['紧凑', 1.5], normal: ['默认', 1.75], loose: ['宽松', 2.1] }
+const WIDTHS = { narrow: ['窄', 600], normal: ['默认', 760], wide: ['宽', 980] }
+const TYPO_DEFAULT = { font: 'book', lh: 'normal', width: 'normal', justify: true }
+// 主题 → 书页的底色字色（浅色不覆盖，保持书自己的样子）
+const BOOK_THEME = {
+  dark: { fg: '#e3ddd2', link: '#a5b8f0' },
+  sepia: { fg: '#3b2f20', link: '#8a5a2b' },
+  green: { fg: '#1d2b20', link: '#2f7d4f' },
+}
+
+const bookCSS = ({ fontSize, gloss = false, typo = TYPO_DEFAULT }) => {
+  const mode = document.documentElement.dataset.mode
+  const dark = mode === 'dark'
+  const th = BOOK_THEME[mode]
+  const stack = FONTS[typo.font]?.[1]
+  const lh = Math.max(LINE_H[typo.lh]?.[1] ?? 1.75, gloss ? 2.15 : 0)
   return `
   @namespace epub "http://www.idpf.org/2007/ops";
   html { color-scheme: ${dark ? 'dark' : 'light'}; font-size: ${fontSize}% !important; }
-  ${dark ? `html, body { background: transparent !important; color: #e3ddd2 !important; }
-  a:link { color: #a5b8f0; }
-  img { filter: brightness(.85); }` : ''}
-  p, li, blockquote, dd { line-height: ${gloss ? 2.15 : 1.75}; text-align: justify; }
+  ${th ? `html, body { background: transparent !important; color: ${th.fg} !important; }
+  a:link { color: ${th.link}; }` : ''}
+  ${dark ? 'img { filter: brightness(.85); }' : ''}
+  ${stack ? `html, body, p, li, blockquote, dd, dt, td, th, h1, h2, h3, h4, h5, h6, div, span { font-family: ${stack} !important; }
+  pre, code, kbd, samp { font-family: ui-monospace, Consolas, "Courier New", monospace !important; }` : ''}
+  p, li, blockquote, dd { line-height: ${lh}; text-align: ${typo.justify ? 'justify' : 'start'}; }
   pre, code { white-space: pre-wrap !important; font-size: .9em; }
   img, svg { max-width: 100%; height: auto; }
   aside[epub|type~="footnote"], aside[epub|type~="endnote"] { display: none; }
 `
 }
 
-export async function createEpubViewer({ stage, url, initial, onRelocate, onSelect, onAnnotationClick, getAnnotations, saveCfi, onWordDblClick, onGlossClick, getGlosses = () => null, onHotkey = () => false, keysBlocked = () => false }) {
+export async function createEpubViewer({ stage, url, initial, onRelocate, onSelect, onAnnotationClick, getAnnotations, saveCfi, onWordDblClick, onGlossClick, getGlosses = () => null, typeset = 'zh', onHotkey = () => false, keysBlocked = () => false }) {
   const view = document.createElement('foliate-view')
   view.className = 'epub-view'
   stage.append(view)
@@ -32,13 +57,18 @@ export async function createEpubViewer({ stage, url, initial, onRelocate, onSele
   try { flow = localStorage.getItem('moread.epubFlow') || 'paginated' } catch {}
   const r = view.renderer
   r.setAttribute('flow', flow)
-  r.setAttribute('max-inline-size', '760px')
   let cols = '2'  // 'auto'：窗口够宽时双栏；'1' 始终单栏
   try { cols = localStorage.getItem('moread.epubCols') === '1' ? '1' : '2' } catch {}
   r.setAttribute('max-column-count', cols)
   r.setAttribute('gap', '6%')
+  // 排版设置按书的语言分两套记：中文书一套，外文书一套
+  const typoKey = `moread.epubTypo.${typeset === 'foreign' ? 'foreign' : 'zh'}`
+  let typo = { ...TYPO_DEFAULT }
+  try { Object.assign(typo, JSON.parse(localStorage.getItem(typoKey) ?? '{}')) } catch {}
+  const applyWidth = () => r.setAttribute('max-inline-size', `${WIDTHS[typo.width]?.[1] ?? 760}px`)
+  applyWidth()
   let glossOn = false // 词下注释：行距要拉开一点，注释才放得下
-  const css = () => bookCSS({ fontSize, gloss: glossOn })
+  const css = () => bookCSS({ fontSize, gloss: glossOn, typo })
   r.setStyles?.(css())
   addEventListener('moread-theme', () => r.setStyles?.(css()))
 
@@ -49,7 +79,7 @@ export async function createEpubViewer({ stage, url, initial, onRelocate, onSele
     const section = d.section?.current ?? 0
     onRelocate({
       section, fraction: d.fraction ?? 0, cfi: d.cfi, tocLabel: d.tocItem?.label?.trim(),
-      label: `${Math.round((d.fraction ?? 0) * 100)}% · 位置 ${d.location?.current ?? '?'}/${d.location?.total ?? '?'}`,
+      label: `${Math.round((d.fraction ?? 0) * 100)}% · 位置 ${d.location?.current != null ? d.location.current + 1 : '?'}/${d.location?.total ?? '?'}`,
     })
   })
 
@@ -115,7 +145,7 @@ export async function createEpubViewer({ stage, url, initial, onRelocate, onSele
     if (rc) {
       const t = document.createElementNS(NS, 'text')
       const dark = document.documentElement.dataset.mode === 'dark'
-      Object.assign(t.style, { font: '10.5px system-ui, "Microsoft YaHei", sans-serif', fill: dark ? '#b9a8f2' : '#6b4fbb', stroke: dark ? '#1b1a18' : '#f7f4ec', strokeWidth: '2.5px', paintOrder: 'stroke', textAnchor: 'middle' })
+      Object.assign(t.style, { font: '10.5px system-ui, "Microsoft YaHei", sans-serif', fill: dark ? '#b9a8f2' : '#6b4fbb', stroke: getComputedStyle(document.documentElement).getPropertyValue('--paper').trim() || '#f7f4ec', strokeWidth: '2.5px', paintOrder: 'stroke', textAnchor: 'middle' })
       t.setAttribute('x', rc.left + rc.width / 2)
       t.setAttribute('y', rc.bottom + 8)
       t.textContent = text
@@ -227,7 +257,12 @@ export async function createEpubViewer({ stage, url, initial, onRelocate, onSele
     displayGroups: () => [
       { key: 'flow', value: flow, options: [['paginated', '翻页'], ['scrolled', '滚动']] },
       { key: 'cols', value: cols, options: [['1', '单栏'], ['2', '双栏（窗口够宽时）']], hidden: flow === 'scrolled' },
+      { key: 'font', title: '字体', inline: true, value: typo.font, options: Object.entries(FONTS).map(([k, v]) => [k, v[0]]) },
+      { key: 'lh', title: '行距', inline: true, value: typo.lh, options: Object.entries(LINE_H).map(([k, v]) => [k, v[0]]) },
+      { key: 'width', title: '正文宽度', inline: true, value: typo.width, options: Object.entries(WIDTHS).map(([k, v]) => [k, v[0]]) },
+      { key: 'justify', title: '对齐', inline: true, value: typo.justify ? 'on' : 'off', options: [['on', '两端对齐'], ['off', '左对齐']] },
     ],
+    typesetNote: typeset === 'foreign' ? '外文书' : '中文书',
     setDisplay: (key, value) => {
       if (key === 'flow') {
         flow = value
@@ -237,6 +272,11 @@ export async function createEpubViewer({ stage, url, initial, onRelocate, onSele
         cols = value
         try { localStorage.setItem('moread.epubCols', cols) } catch {}
         r.setAttribute('max-column-count', cols)
+      } else if (key in TYPO_DEFAULT) {
+        typo[key] = key === 'justify' ? value === 'on' : value
+        try { localStorage.setItem(typoKey, JSON.stringify(typo)) } catch {}
+        if (key === 'width') applyWidth()
+        else r.setStyles?.(css())
       }
     },
     goTo: target => view.goTo(target),

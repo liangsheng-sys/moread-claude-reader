@@ -2,6 +2,7 @@ import { marked } from '/vendor/marked/marked.esm.js'
 import { fillColor, lineColor, swatches } from './anchor.js'
 import { createFiction, kindGroup, setKind, suggestKind } from './fiction.js'
 import { initLang } from './lang.js'
+import { estimate, fmtMinutes } from './eta.js'
 
 const $ = s => document.querySelector(s)
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c])
@@ -55,7 +56,8 @@ const tocTitleAt = s => book.toc.filter(t => t.section != null && t.section <= s
 const where = s => isPdf ? `第${s}页` : (tocTitleAt(s) ?? `第${s}节`)
 
 // PDF 书：伴读消息、笔记里的「第 N 页」「p.N」「pN」变成能点的链接（代码、已有链接里的不动）
-const PAGE_RE = /第\s*(\d{1,5})\s*(?:[-–~～至到]\s*\d{1,5}\s*)?页|(?<![\p{L}\p{N}_])p(?:\.\s?)?(\d{1,5})(?![\p{L}\p{N}_])/gu
+// 列举「第 75、80、102 页」「75、80、102页」：每个数字各是一个链接。没有「第」时只认「几个数字用顿号 / 逗号 / 和 隔开、紧跟『页』」，不误伤普通数字
+const PAGE_RE = /(?<![\p{N}.])(第\s*)?(\d{1,5}(?:\s*(?:[、,，]|和|及|与)\s*\d{1,5})+)\s*页|第\s*(\d{1,5})\s*(?:[-–~～至到]\s*\d{1,5}\s*)?页|(?<![\p{L}\p{N}_])p(?:\.\s?)?(\d{1,5})(?![\p{L}\p{N}_])/gu
 function linkPages(html) {
   const total = book.sectionCount ?? Infinity
   const t = document.createElement('template')
@@ -63,20 +65,40 @@ function linkPages(html) {
   const walker = document.createTreeWalker(t.content, NodeFilter.SHOW_TEXT)
   const nodes = []
   for (let n; (n = walker.nextNode());) if (!n.parentElement?.closest('a, code, pre')) nodes.push(n)
+  const mk = (page, text) => {
+    const a = document.createElement('a')
+    a.className = 'pagelink'
+    a.href = '#'
+    a.dataset.page = page
+    a.title = `跳到第 ${page} 页`
+    a.textContent = text
+    return a
+  }
   for (const n of nodes) {
     const text = n.nodeValue
     const frag = document.createDocumentFragment()
     let last = 0
     for (const m of text.matchAll(PAGE_RE)) {
-      const page = Number(m[1] ?? m[2])
+      if (m[2]) {
+        // 列举：逐个数字做链接，最后一个连「页」一起
+        const nums = [...m[2].matchAll(/\d+/g)].map(x => ({ page: Number(x[0]), at: x.index, len: x[0].length }))
+        if (nums.some(x => !(x.page >= 1 && x.page <= total))) continue
+        const start = m.index + (m[1]?.length ?? 0)
+        let pos = m.index
+        nums.forEach((x, i) => {
+          const from = start + x.at
+          const to = i === nums.length - 1 ? m.index + m[0].length : from + x.len
+          frag.append(text.slice(last, i === 0 ? m.index : from))
+          if (i === 0 && m[1]) frag.append(m[1])
+          frag.append(mk(x.page, text.slice(from, to)))
+          last = to
+          pos = to
+        })
+        continue
+      }
+      const page = Number(m[3] ?? m[4])
       if (!(page >= 1 && page <= total)) continue
-      const a = document.createElement('a')
-      a.className = 'pagelink'
-      a.href = '#'
-      a.dataset.page = page
-      a.title = `跳到第 ${page} 页`
-      a.textContent = m[0]
-      frag.append(text.slice(last, m.index), a)
+      frag.append(text.slice(last, m.index), mk(page, m[0]))
       last = m.index + m[0].length
     }
     if (last) { frag.append(text.slice(last)); n.replaceWith(frag) }
@@ -126,11 +148,34 @@ let lang // 读外文书：查词 / 词下注释 / 翻译（见 lang.js）
 
 // ---------- 进度与阅读时长 ----------
 
+// 剩余阅读时间：顶栏位置文字旁的一小段，点一下在「本章剩余 / 全书剩余 / 隐藏」之间循环（页码仍在左边，点它跳页）
+const ETA_MODES = ['chapter', 'book', 'off']
+let etaMode = 'chapter'
+try { const m = localStorage.getItem('moread.etaMode'); if (ETA_MODES.includes(m)) etaMode = m } catch {}
+function renderEta() {
+  const el = $('#eta')
+  if (!el || !S.pos) return
+  const e = estimate({ ...book, format: isPdf ? 'pdf' : 'epub', furthest: Math.max(S.furthest ?? -1, S.pos.section) }, S.pos)
+  if (!e) { el.hidden = true; return }
+  el.hidden = false
+  const tip = e.real ? '按你读这本书的速度估算' : '读得还不多，先按默认速度估算'
+  if (etaMode === 'chapter') { el.textContent = `本章还剩约 ${fmtMinutes(e.chapterMin)}`; el.title = `${tip}。点击切换：全书剩余 / 不显示` }
+  else if (etaMode === 'book') { el.textContent = `全书还剩约 ${fmtMinutes(e.bookMin)}`; el.title = `${tip}。点击切换：不显示 / 本章剩余` }
+  else { el.textContent = '⏱'; el.title = '剩余时间已隐藏，点击显示本章剩余' }
+  el.classList.toggle('off', etaMode === 'off')
+}
+$('#eta').onclick = () => {
+  etaMode = ETA_MODES[(ETA_MODES.indexOf(etaMode) + 1) % ETA_MODES.length]
+  try { localStorage.setItem('moread.etaMode', etaMode) } catch {}
+  renderEta()
+}
+
 let progressTimer
 function relocate(p) {
   S.pos = { ...S.pos, ...p }
   $('#where').textContent = [p.tocLabel ?? (isPdf ? tocTitleAt(p.section) : ''), p.label].filter(Boolean).join(' · ')
   $('#progressBar i').style.width = `${Math.round((p.fraction ?? 0) * 100)}%`
+  renderEta()
   hideSelbar()
   hidePopover()
   renderBookmarkButton()
@@ -155,6 +200,7 @@ let offsetTimer
 function onOffset(section, offset) {
   if (!S.pos || S.pos.section !== section || S.pos.offset === offset) return
   S.pos.offset = offset
+  renderEta()
   if (progressTimer) return // 翻页的那次保存还没发，发的时候会带上
   clearTimeout(offsetTimer)
   offsetTimer = setTimeout(() => {
@@ -217,10 +263,12 @@ function renderStatus() {
   $('#chatHint').textContent = online ? 'Claude 在线，会实时收到' : 'Claude 不在伴读模式：下次在终端说话时才会看到'
 }
 
-const THEMES = [['system', '◐', '跟随系统'], ['light', '☀', '浅色'], ['dark', '☾', '深色']]
+const THEMES = [['system', '◐', '跟随系统'], ['light', '☀', '浅色'], ['sepia', '●', '米黄'], ['green', '●', '豆沙绿'], ['dark', '☾', '深色']]
+const THEME_COLOR = { sepia: '#c9a35a', green: '#6fae7a' }
 function renderTheme() {
   const [, icon, label] = THEMES.find(t => t[0] === moreadTheme.get()) ?? THEMES[0]
   $('#theme').textContent = icon
+  $('#theme').style.color = THEME_COLOR[moreadTheme.get()] ?? ''
   $('#theme').title = `主题：${label}（点击切换）`
 }
 $('#theme').onclick = () => {
@@ -772,6 +820,8 @@ const stage = $('#stage')
 const menu = $('#displayMenu')
 stage.innerHTML = ''
 lang = await initLang({ api, base, id, isPdf, S, toast, place, esc, md, getViewer: () => viewer, renderPanel: () => renderPanel() })
+// 排版设置按书的语言分两套：学习语言为空（中文书）一套，外文书一套
+const typesetKind = (await api(`${base}/lang`).catch(() => null))?.effective ? 'foreign' : 'zh'
 const common = {
   stage,
   url: `${base}/file`,
@@ -787,6 +837,7 @@ const common = {
   onOffset,
   onHotkey: hotkey,
   // 查词卡片、批注弹窗、显示菜单开着时，空格和 ↑↓ 不翻页
+  typeset: typesetKind,
   keysBlocked: () => [pop, $('#dictcard'), menu].some(el => el && !el.hidden),
   saveCfi: (annId, cfi) => api(`${base}/annotations/${annId}`, { method: 'PATCH', body: { cfi } }).catch(() => {}),
 }
@@ -817,10 +868,17 @@ if (!isPdf) {
     $('main').append(b)
   }
 }
-// 「Aa」显示菜单：选项由 pdf-view / epub-view 各自提供
+// 「Aa」显示面板：字号、版式（pdf-view / epub-view 各自提供）、书的类型、主题。inline 的选项排成一行
+const sizeGroup = () => ({ key: 'fontSize', title: isPdf ? '缩放' : '字号', inline: true, value: null, options: [['dec', 'A−'], ['reset', isPdf ? '适应' : '默认'], ['inc', 'A+']] })
+const themeGroup = () => ({ key: 'theme', title: '主题', inline: true, theme: true, value: moreadTheme.get(), options: THEMES.map(t => [t[0], t[2]]) })
 function renderDisplayMenu() {
-  menu.innerHTML = [...viewer.displayGroups(), kindGroup(book.kind)].filter(g => !g.hidden).map(g => (g.title ? `<div class="menu-title">${esc(g.title)}</div>` : '') + g.options.map(([v, label]) =>
-    `<button class="${g.value === v ? 'on' : ''}" data-key="${g.key}" data-value="${v}">${label}</button>`).join('')).join('<hr>')
+  const groups = [sizeGroup(), ...viewer.displayGroups(), kindGroup(book.kind), themeGroup()].filter(g => !g.hidden)
+  const note = viewer.typesetNote ? `<div class="menu-note">排版设置按书的语言分开记：当前是${esc(viewer.typesetNote)}那一套</div>` : ''
+  menu.innerHTML = groups.map(g => {
+    const title = g.title ? `<div class="menu-title">${esc(g.title)}</div>` : ''
+    if (g.inline) return `${title}<div class="seg">${g.options.map(([v, label]) => `<button class="${g.value === v ? 'on' : ''}${g.theme ? ' sw-' + v : ''}" data-key="${g.key}" data-value="${v}">${label}</button>`).join('')}</div>`
+    return title + g.options.map(([v, label]) => `<button class="${g.value === v ? 'on' : ''}" data-key="${g.key}" data-value="${v}">${label}</button>`).join('')
+  }).join('<hr>') + note
 }
 $('#display').onclick = e => {
   e.stopPropagation()
@@ -835,12 +893,18 @@ menu.onclick = e => {
   const b = e.target.closest('button')
   if (!b) return
   if (b.dataset.key === 'bookKind') return b.dataset.value !== book.kind && setKind(api, base, b.dataset.value)
+  if (b.dataset.key === 'theme') { moreadTheme.set(b.dataset.value); renderTheme(); return renderDisplayMenu() }
+  if (b.dataset.key === 'fontSize') { viewer.zoom({ dec: -1, inc: 1, reset: 0 }[b.dataset.value]); return }
   viewer.setDisplay(b.dataset.key, b.dataset.value)
   renderDisplayMenu()
 }
-document.addEventListener('click', e => { if (!menu.hidden && !menu.contains(e.target)) menu.hidden = true })
+// 点面板里的按钮会重画面板，被点的按钮已经不在 DOM 里：不算点在外面
+document.addEventListener('click', e => { if (!menu.hidden && e.target.isConnected && !menu.contains(e.target)) menu.hidden = true })
 document.addEventListener('keydown', e => { if (e.key === 'Escape') menu.hidden = true })
-addEventListener('blur', () => { menu.hidden = true })
+// 改排版会让书页重新排版、焦点短暂离开窗口：刚在面板里点过的那一会儿不因此收起面板
+let menuKeep = 0
+menu.addEventListener('click', () => { menuKeep = Date.now() + 2000 })
+addEventListener('blur', () => { if (Date.now() > menuKeep) menu.hidden = true })
 $('#zoomIn').onclick = () => viewer.zoom(1)
 $('#zoomOut').onclick = () => viewer.zoom(-1)
 $('#zoomFit').onclick = () => viewer.zoom(0)

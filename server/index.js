@@ -246,6 +246,12 @@ app.delete('/api/books/:id/annotations/:ann', (req, res) => {
   const book = bookOr404(req, res)
   if (book) res.json({ ok: store.deleteAnnotation(book.id, req.params.ann) })
 })
+app.post('/api/books/:id/annotations/:ann/restore', (req, res) => {
+  const book = bookOr404(req, res)
+  if (!book) return
+  const item = store.restoreAnnotation(book.id, req.params.ann)
+  item ? res.json(item) : res.status(410).json({ error: '删除太久了，没法撤销' })
+})
 app.post('/api/books/:id/annotations/:ann/replies', (req, res) => {
   const book = bookOr404(req, res)
   if (!book) return

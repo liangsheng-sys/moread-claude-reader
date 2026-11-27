@@ -551,7 +551,7 @@ function showSelbar(sel) {
   selPost = setTimeout(() => api(`${base}/selection`, { method: 'POST', body: sel ? { section: sel.section, text: sel.text } : {} }).catch(() => {}), 400)
   if (!sel) return hideSelbar()
   hidePopover()
-  selbar.innerHTML = `<div class="row">${swatches(S.colors).map(c => `<button class="sw" data-color="${c.id}" title="${esc(c.title)}" style="background:${fillColor(c.id).replace(/,\s*[\d.]+\)$/, ', .9)')}"></button>`).join('')}<span class="sep"></span><button class="icon-btn" data-act="wavy">波浪线</button>${lang?.buttons(sel) ?? ''}<button class="icon-btn" data-act="ask">问 Claude</button><button class="icon-btn" data-act="copy">复制</button></div>`
+  selbar.innerHTML = `<div class="row">${swatches(S.colors).map(c => `<button class="sw" data-color="${c.id}" title="${esc(c.title)}" style="background:${fillColor(c.id).replace(/,\s*[\d.]+\)$/, ', .9)')}"></button>`).join('')}<span class="sep"></span><button class="icon-btn" data-act="wavy">波浪线</button><button class="icon-btn" data-act="note" title="划线并写批注">笔记</button>${lang?.buttons(sel) ?? ''}<button class="icon-btn" data-act="ask">问 Claude</button><button class="icon-btn" data-act="copy">复制</button></div>`
   place(selbar, sel.rect)
 }
 function hideSelbar() { selbar.hidden = true }
@@ -564,6 +564,13 @@ selbar.addEventListener('click', async e => {
   if (color || act === 'wavy') {
     await api(`${base}/annotations`, { method: 'POST', body: { section: sel.section, quote: sel.text, cfi: sel.cfi, style: color ? 'highlight' : 'wavy', color: color ?? 'blue' } })
     viewer.clearSelection(); hideSelbar()
+  } else if (act === 'note') {
+    // 一步到位：按第一种颜色划线，直接打开批注输入框（参考 Kindle 的「笔记」）
+    const item = await api(`${base}/annotations`, { method: 'POST', body: { section: sel.section, quote: sel.text, cfi: sel.cfi, style: 'highlight', color: swatches(S.colors)[0]?.id ?? 'yellow' } })
+    if (!S.annotations.some(a => a.id === item.id)) S.annotations.push(item)
+    viewer.clearSelection(); hideSelbar()
+    viewer.refreshAnnotations()
+    showPopover(item.id, sel.rect, { compose: true })
   } else if (lang?.act(act, sel)) {
     viewer.clearSelection(); hideSelbar()
   } else if (act === 'copy') {
@@ -587,32 +594,79 @@ selbar.addEventListener('click', async e => {
 
 // ---------- 批注详情 / 讨论 ----------
 
-function showPopover(annId, rect) {
+// compose：刚用「笔记」划的线，输入框就是写批注（Ctrl+Enter 保存）；什么都没写就关掉，这条划线也不留
+let popRect = null, popCompose = false
+function showPopover(annId, rect, { compose } = {}) {
   const a = S.annotations.find(x => x.id === annId)
   if (!a) return
+  // 同一条批注重画（Claude 回复了、改了颜色）：输入框里写了一半的字和位置都留着
+  const same = popId === annId && !pop.hidden
+  const draft = same ? $('#replyInput')?.value ?? '' : ''
+  const hadFocus = same && document.activeElement?.id === 'replyInput'
+  if (!same) popCompose = !!compose
+  popRect = same && popRect ? popRect : rect
   popId = annId
   hideSelbar()
   const mine = a.author === 'me'
+  const placeholder = popCompose ? '写批注…（Ctrl+Enter 保存）' : mine ? '写点想法，或问问 Claude…' : '回复 Claude…'
+  const right = popCompose
+    ? '<button class="btn" data-reply>问 Claude</button><button class="btn primary" data-savenote>保存</button>'
+    : `${mine ? '<button class="btn" data-savenote>存为想法</button>' : ''}<button class="btn primary" data-reply>${mine ? '问 Claude' : '回复'}</button>`
   pop.innerHTML = `<div class="head" style="display:flex;gap:8px;align-items:center;font-size:12px;color:var(--ink-3)">${avatar(a.author)}<span class="who">${whoName(a.author)}</span><span>${esc(where(a.section))} · ${fmtTime(a.createdAt)}</span></div>
     <div class="quote full" style="border-color:${lineColor(a.color)}">${esc(a.quote)}</div>
     ${a.note ? `<div class="md">${mdp(a.note)}</div>` : ''}
     <div class="replies">${a.replies.map(r => `<div class="reply">${avatar(r.author)}<div class="md" style="flex:1">${mdp(r.text)}</div></div>`).join('')}</div>
-    <textarea id="replyInput" rows="2" style="margin-top:10px" placeholder="${mine ? '写点想法，或问问 Claude…' : '回复 Claude…'}"></textarea>
-    <div class="actions">${mine ? `${swatches(S.colors).map(c => `<button class="sw" data-recolor="${c.id}" title="${esc(c.title)}" style="width:16px;height:16px;border-radius:50%;border:0;background:${fillColor(c.id).replace(/,\s*[\d.]+\)$/, ', .9)')}"></button>`).join('')}<button class="icon-btn" data-del>删除</button>` : ''}<span style="flex:1"></span>${mine ? '<button class="btn" data-savenote>存为想法</button>' : ''}<button class="btn primary" data-reply>${mine ? '问 Claude' : '回复'}</button></div>`
-  place(pop, rect, true)
+    <textarea id="replyInput" rows="${popCompose ? 3 : 2}" style="margin-top:10px" placeholder="${placeholder}"></textarea>
+    <div class="actions">${mine ? `${swatches(S.colors).map(c => `<button class="sw" data-recolor="${c.id}" title="${esc(c.title)}" style="width:16px;height:16px;border-radius:50%;border:0;background:${fillColor(c.id).replace(/,\s*[\d.]+\)$/, ', .9)')}"></button>`).join('')}<button class="icon-btn" data-del>删除</button>` : ''}<span style="flex:1"></span>${right}</div>`
+  const input = $('#replyInput')
+  input.value = draft
+  input.addEventListener('keydown', e => {
+    if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); pop.querySelector(popCompose ? '[data-savenote]' : '[data-reply]')?.click() }
+  })
+  place(pop, popRect, true)
+  if (popCompose && !same) input.focus()
+  else if (hadFocus) input.focus()
 }
-function hidePopover() { pop.hidden = true; popId = null }
+function hidePopover() {
+  if (pop.hidden) return
+  // 「笔记」打开的输入框：关掉时写了字就存下，什么都没写就当没划过
+  if (popCompose) {
+    const a = S.annotations.find(x => x.id === popId)
+    const text = $('#replyInput')?.value.trim()
+    if (a && text) api(`${base}/annotations/${a.id}`, { method: 'PATCH', body: { note: a.note ? `${a.note}\n\n${text}` : text } }).catch(() => {})
+    else if (a && !a.note && !a.replies.length) api(`${base}/annotations/${a.id}`, { method: 'DELETE' }).catch(() => {})
+  }
+  popCompose = false
+  pop.hidden = true; popId = null; popRect = null
+}
+async function deleteAnnotation(a) {
+  popCompose = false
+  await api(`${base}/annotations/${a.id}`, { method: 'DELETE' })
+  hidePopover()
+  // 撤销：服务端把删掉的批注留了一会儿，原样放回（同一个 id、批注、颜色、讨论都在）
+  toastAction(a.note || a.replies.length ? '已删除批注' : '已删除划线', '撤销', async () => {
+    try { await api(`${base}/annotations/${a.id}/restore`, { method: 'POST' }) } catch { toast('删除太久了，没法撤销') }
+  })
+}
 pop.addEventListener('click', async e => {
   const pl = e.target.closest('.pagelink')
   if (pl) { e.preventDefault(); hidePopover(); return viewer.goTo(Number(pl.dataset.page)) }
   const a = S.annotations.find(x => x.id === popId)
   if (!a) return
   const text = $('#replyInput')?.value.trim()
-  if (e.target.closest('[data-del]')) { await api(`${base}/annotations/${a.id}`, { method: 'DELETE' }); hidePopover() }
+  if (e.target.closest('[data-del]')) return deleteAnnotation(a)
   const rc = e.target.closest('[data-recolor]')?.dataset.recolor
   if (rc) await api(`${base}/annotations/${a.id}`, { method: 'PATCH', body: { color: rc, style: 'highlight' } })
-  if (e.target.closest('[data-savenote]') && text) await api(`${base}/annotations/${a.id}`, { method: 'PATCH', body: { note: a.note ? `${a.note}\n\n${text}` : text } })
+  if (e.target.closest('[data-savenote]') && text) {
+    const compose = popCompose
+    popCompose = false
+    $('#replyInput').value = ''
+    await api(`${base}/annotations/${a.id}`, { method: 'PATCH', body: { note: a.note ? `${a.note}\n\n${text}` : text } })
+    if (compose) hidePopover()
+  }
   if (e.target.closest('[data-reply]') && text) {
+    popCompose = false
+    $('#replyInput').value = ''
     await api(`${base}/annotations/${a.id}/replies`, { method: 'POST', body: { text } })
     toast(S.status.online ? '已发给 Claude' : '已发给 Claude，回终端说一声就行')
   }

@@ -132,14 +132,35 @@ export function replyAnnotation(id, annId, author, text) {
   return item
 }
 
+// 删掉的批注先在内存里留一会儿，阅读器的「撤销」可以原样放回（同一个 id、批注内容、颜色、讨论回复都在）
+const trash = new Map() // `${书}/${批注}` -> { item, index, at }
+const TRASH_MS = 10 * 60000
+
 export function deleteAnnotation(id, annId) {
   const list = listAnnotations(id)
   const i = list.findIndex(a => a.id === annId)
   if (i < 0) return false
-  list.splice(i, 1)
+  const [item] = list.splice(i, 1)
   save(id, 'annotations', list)
+  const t = Date.now()
+  for (const [k, v] of trash) if (t - v.at > TRASH_MS) trash.delete(k)
+  trash.set(`${id}/${annId}`, { item, index: i, at: t })
   events.emit('change', { type: 'annotation-deleted', bookId: id, id: annId })
   return true
+}
+
+/** 撤销删除：放回原来的位置。超时或已经放回过返回 null。 */
+export function restoreAnnotation(id, annId) {
+  const key = `${id}/${annId}`
+  const t = trash.get(key)
+  trash.delete(key)
+  if (!t || Date.now() - t.at > TRASH_MS) return null
+  const list = listAnnotations(id)
+  if (list.some(a => a.id === annId)) return null
+  list.splice(Math.min(t.index, list.length), 0, t.item)
+  save(id, 'annotations', list)
+  events.emit('change', { type: 'annotation', bookId: id, item: t.item })
+  return t.item
 }
 
 export const listNotes = id => load(id, 'notes', [])

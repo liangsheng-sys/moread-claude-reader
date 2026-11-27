@@ -168,7 +168,19 @@ const cmp = {
   progress: (a, b) => frac(b) - frac(a) || zh(a.title, b.title),
   time: (a, b) => (b.readSeconds ?? 0) - (a.readSeconds ?? 0) || zh(a.title, b.title),
 }
-function renderFilters(books, lists, L) {
+// 书单的先后：默认最近读过的书所在的书单在前、全部读完的在后；设置里可改回书单页的顺序，或藏起读完的
+let shelfPrefs = { listOrder: 'recent', hideFinishedLists: false }
+function arrangeLists(lists, books) {
+  const finished = l => l.items.length > 0 && l.done === l.items.length
+  const last = new Map(books.map(b => [b.id, b.lastOpened ?? '']))
+  const latest = l => l.items.reduce((m, i) => { const t = last.get(i.bookId) ?? ''; return t > m ? t : m }, '')
+  let out = shelfPrefs.hideFinishedLists ? lists.filter(l => !finished(l) || l.id === filter.list) : [...lists]
+  if (shelfPrefs.listOrder !== 'manual') out = out.map((l, i) => ({ l, i, f: finished(l), t: latest(l) }))
+    .sort((a, b) => a.f - b.f || b.t.localeCompare(a.t) || a.i - b.i).map(x => x.l)
+  return out
+}
+function renderFilters(books, allLists, L) {
+  const lists = arrangeLists(allLists, books)
   const scope = L ? books.filter(b => L.items.some(i => i.bookId === b.id)) : books
   const count = st => st === 'all' ? scope.length : scope.filter(b => b.readStatus === st).length
   const cats = [...new Set(books.map(b => b.category).filter(Boolean))].map(name => ({ name, cat: true, n: books.filter(b => b.category === name).length }))
@@ -273,7 +285,8 @@ function nextCard(L, books) {
 }
 
 async function render() {
-  const [{ books, libraryDir }, lists] = await Promise.all([fetch('/api/books').then(r => r.json()), fetch('/api/lists').then(r => r.json())])
+  const [{ books, libraryDir }, lists, st] = await Promise.all([fetch('/api/books').then(r => r.json()), fetch('/api/lists').then(r => r.json()), fetch('/api/settings').then(r => r.json()).catch(() => null)])
+  if (st?.settings?.library) shelfPrefs = { ...shelfPrefs, ...st.settings.library }
   $('#libPath').textContent = libraryDir
   if (filter.list && !lists.some(l => l.id === filter.list)) filter.list = null
   const L = lists.find(l => l.id === filter.list) ?? null

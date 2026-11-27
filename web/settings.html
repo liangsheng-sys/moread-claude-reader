@@ -22,6 +22,11 @@
   .row.sub3 { padding-left: 68px; border-top: 0; padding-top: 5px; padding-bottom: 5px; }
   .row.off { opacity: .45; }
   .row.dim { opacity: .5; }
+  .dict-row { cursor: grab; position: relative; }
+  .dict-row .grip { color: var(--ink-3); font-size: 16px; user-select: none; margin-right: -6px; }
+  .dict-row.dragging { opacity: .35; }
+  .dict-row.drop-before { box-shadow: inset 0 2px 0 var(--accent); }
+  .dict-row.drop-after { box-shadow: inset 0 -2px 0 var(--accent); }
   .row.mode { padding-bottom: 4px; }
   .row.mode label { display: flex; gap: 8px; align-items: center; cursor: pointer; }
   .row.mode input { accent-color: var(--accent); margin: 0; }
@@ -120,6 +125,11 @@ function render() {
     <div class="desc">在「和Claude一起读」启动伴读时生效，改了之后下次启动伴读才用上；不影响你在终端里开发、或在别的目录用 Claude Code。</div>
     ${row('阅读风格', esc((styles.styles.find(s => s.id === settings.companionStyle)?.description) ?? '和以前一样：不加阅读风格，语气照 CLAUDE.md 里写的'), `<select data-path="companionStyle">${styles.styles.map(s => `<option value="${s.id}"${s.id === settings.companionStyle ? ' selected' : ''}>${esc(s.label)}</option>`).join('')}<option value="${styles.none}"${settings.companionStyle === styles.none ? ' selected' : ''}>不使用（和以前一样）</option></select>`)}
     ${row('伴读角色', (() => { const p = personas.personas.find(p => p.id === personas.current); return p ? `用角色卡「${esc(p.nickname || p.name)}」的口吻陪读` : '不用角色卡，就是 Claude' })() + '；可导入 SillyTavern 角色卡和世界书', '<a class="btn" href="/personas.html">管理角色和世界书</a>')}
+  </section>
+  <section>
+    <h2>书库</h2>
+    ${row('书单的先后', '书库页上方书单一栏的排列', `<select data-path="library.listOrder"><option value="recent"${settings.library?.listOrder !== 'manual' ? ' selected' : ''}>最近在读的在前，读完的在后</option><option value="manual"${settings.library?.listOrder === 'manual' ? ' selected' : ''}>和书单页一样</option></select>`)}
+    ${row('隐藏读完的书单', '书单里的书全部读完后，书库页不再列出它；书单页里还在', sw('library.hideFinishedLists', !!settings.library?.hideFinishedLists))}
   </section>
   <section>
     <h2>阅读</h2>

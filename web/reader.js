@@ -245,7 +245,7 @@ const bookmarkHere = () => S.k.bookmarks.find(b => b.section === S.pos?.section)
 function renderBookmarkButton() {
   const on = !!bookmarkHere()
   $('#bookmark').textContent = on ? '★' : '☆'
-  $('#bookmark').title = on ? '移除这里的书签' : '在这里加书签'
+  $('#bookmark').title = on ? '移除这里的书签（B）' : '在这里加书签（B）'
 }
 $('#bookmark').onclick = async () => {
   if (!S.pos) return
@@ -294,9 +294,65 @@ function setTab(tab) {
   renderPanel()
 }
 $('#tabs').onclick = e => { const t = e.target.closest('[data-tab]')?.dataset.tab; if (t) setTab(t) }
-$('#toggleSide').onclick = () => { $('#side').hidden = !$('#side').hidden }
-$('#searchBtn').onclick = () => { $('#side').hidden = false; setTab('search'); setTimeout(() => $('#searchInput')?.focus(), 0) }
-if (innerWidth < 860) $('#side').hidden = true
+// 侧栏开 / 关跨会话记住（全局一份：这是读书习惯和屏幕大小决定的，不随书变）。
+// 只记 ☰ 和 [ 这两个开关；为了查找、看目录临时打开的不算。窄屏时侧栏是浮层，一直默认收起、也不记
+const side = $('#side')
+const wide = () => innerWidth >= 860
+const SIDE_KEY = 'moread.side'
+function toggleSide() {
+  side.hidden = !side.hidden
+  if (wide() && !chromeOff) try { localStorage.setItem(SIDE_KEY, side.hidden ? 'closed' : 'open') } catch {}
+}
+const showSearch = () => {
+  side.hidden = false
+  setTab('search')
+  setTimeout(() => { const i = $('#searchInput'); i?.focus(); i?.select() }, 0)
+}
+$('#toggleSide').onclick = toggleSide
+$('#searchBtn').onclick = showSearch
+if (!wide()) side.hidden = true
+else try { if (localStorage.getItem(SIDE_KEY) === 'closed') side.hidden = true } catch {}
+
+// ---------- 专注模式：顶栏、侧栏收起，只留书页 ----------
+// 「Aa」里打开后，每次进书都先收起；不开时也能按 F 临时收起 / 展开。收起时鼠标移到窗口顶边，顶栏滑出来
+const FOCUS_KEY = 'moread.focusMode'
+let focusPref = 'off'
+try { if (localStorage.getItem(FOCUS_KEY) === 'on') focusPref = 'on' } catch {}
+let chromeOff = false, sideBeforeFocus = false
+const header = $('header')
+const peekStrip = document.createElement('div')
+peekStrip.className = 'peek-strip'
+document.body.append(peekStrip)
+function setChrome(off) {
+  if (off === chromeOff) return
+  chromeOff = off
+  if (off) { sideBeforeFocus = !side.hidden; side.hidden = true }
+  else side.hidden = !sideBeforeFocus
+  document.body.classList.toggle('chrome-off', off)
+  document.body.classList.remove('peek')
+}
+let peekTimer
+const peek = on => {
+  clearTimeout(peekTimer)
+  if (on) return document.body.classList.add('peek')
+  // 离开顶栏一会儿再收；「Aa」面板、跳页输入框开着、鼠标又回到顶栏时等一等
+  const later = () => {
+    peekTimer = setTimeout(() => {
+      if (!chromeOff) return
+      if (!$('#displayMenu').hidden || header.contains(document.activeElement) || header.matches(':hover')) return later()
+      document.body.classList.remove('peek')
+    }, 600)
+  }
+  later()
+}
+peekStrip.addEventListener('mouseenter', () => chromeOff && peek(true))
+header.addEventListener('mouseenter', () => chromeOff && peek(true))
+header.addEventListener('mouseleave', () => chromeOff && peek(false))
+if (focusPref === 'on') {
+  setChrome(true)
+  // 每次打开浏览器后第一次进书提示一下怎么把顶栏叫回来
+  try { if (!sessionStorage.getItem('moread.focusHint')) { sessionStorage.setItem('moread.focusHint', '1'); setTimeout(() => toast('专注模式：鼠标移到窗口顶边显示顶栏，按 F 展开顶栏和侧栏'), 800) } } catch {}
+}
 
 const KIND = { insight: '理解', struggle: '困惑', interest: '兴趣', habit: '习惯', milestone: '进展' }
 const avatar = who => who === 'claude' ? '<span class="avatar claude">C</span>' : '<span class="avatar me">我</span>'
@@ -416,7 +472,7 @@ function onMissed(m) {
   if (Date.now() - (missedRecent.at(-1)?.t ?? 0) > 10000) missedRecent = []
   missedRecent.push({ ...m, t: Date.now() })
   if (missedRecent.length > 1) {
-    return toastAction(`有 ${missedRecent.length} 段没派段评`, '查看', () => { $('#side').hidden = false; S.tocView = 'toc'; setTab('toc') })
+    return toastAction(`有 ${missedRecent.length} 段没派段评`, '查看', () => { side.hidden = false; S.tocView = 'toc'; setTab('toc') })
   }
   const what = m.reason === 'quick' ? `${unitLabel(m)}读得快，没请 Claude 写段评` : `${unitLabel(m)}没派段评：${{ offline: 'Claude 不在线', quota: '今天的次数用完了' }[m.reason] ?? '没发出去'}`
   toastAction(what, '补发', () => resend(m.start))
@@ -899,14 +955,100 @@ function goBack() {
   viewer.restore(top.pos)
 }
 backBar.onclick = goBack
-// Alt+←：EPUB 书页 iframe 里的按键也转到这里（见 epub-view 的 onHotkey）
+// ---------- 快捷键 ----------
+// EPUB 书页 iframe 里的按键不冒泡到外层，epub-view 的 onHotkey 会把它们转到这里，所以这里处理的键在书页里也管用。
+// 单键（T / B / [ / F / ?）：焦点在输入框里、按着 Ctrl / Alt / ⌘ 时都不算
+const CTRLF_KEY = 'moread.ctrlF' // book＝Ctrl+F 打开书内查找（默认）；native＝留给浏览器自带的查找
+let ctrlF = 'book'
+try { if (localStorage.getItem(CTRLF_KEY) === 'native') ctrlF = 'native' } catch {}
+// Esc 先关浮层再关查找条：外层文档的 Esc 处理先于这里执行，所以在捕获阶段先记下按键那一刻有没有浮层
+let escSnap = null
+document.addEventListener('keydown', e => { if (e.key === 'Escape') escSnap = { e, open: overlaysOpen() } }, true)
+const overlaysOpen = () => [pop, selbar, $('#displayMenu'), $('#dictcard'), helpBox].some(el => el && !el.hidden)
 function hotkey(e) {
-  if (!(e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && e.key === 'ArrowLeft') || inField(e.target) || !backStack.length) return false
-  e.preventDefault()
-  goBack()
-  return true
+  if (e.isComposing || e.defaultPrevented) return false
+  const k = e.key
+  const mod = e.ctrlKey || e.metaKey || e.altKey
+  const field = inField(e.target)
+  const done = fn => { e.preventDefault(); fn(); return true }
+  // Alt+←：返回原处
+  if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && k === 'ArrowLeft') {
+    if (field || !backStack.length) return false
+    return done(goBack)
+  }
+  // Ctrl+F：书内查找。已经在查找框里再按一次，交给浏览器自己的查找
+  if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && (k === 'f' || k === 'F')) {
+    if (ctrlF !== 'book' || document.activeElement?.id === 'searchInput') return false
+    return done(showSearch)
+  }
+  // 查找条开着：Enter / Shift+Enter（F3 / Shift+F3）逐处跳，Esc 关掉（先关别的浮层）
+  if (find.active && !mod && !field) {
+    if ((k === 'Enter' && !e.target.closest?.('button, a, summary')) || k === 'F3') return done(() => findStep(e.shiftKey ? -1 : 1))
+    if (k === 'Escape' && !(escSnap?.e === e ? escSnap.open : overlaysOpen())) return done(closeFind)
+  }
+  if (k === 'Escape' && !helpBox.hidden) return done(() => { helpBox.hidden = true })
+  if (mod || field || e.repeat) return false
+  if (k === '?') return done(toggleHelp)
+  if (e.shiftKey) return false
+  const key = k.length === 1 ? k.toLowerCase() : k
+  if (key === 't') return done(() => {
+    if (!side.hidden && S.tab === 'toc' && S.tocView === 'toc') { side.hidden = true; return }
+    side.hidden = false
+    S.tocView = 'toc'
+    setTab('toc')
+  })
+  if (key === 'b') return done(() => $('#bookmark').click())
+  if (key === '[' || key === '【') return done(toggleSide)
+  if (key === 'f') return done(() => setChrome(!chromeOff))
+  return false
 }
 document.addEventListener('keydown', hotkey)
+
+// 快捷键表（按 ?）。列的是阅读器里所有的快捷键，包括各自视图里的翻页键
+const helpBox = document.createElement('div')
+helpBox.className = 'help-box'
+helpBox.hidden = true
+document.body.append(helpBox)
+const KEYS = () => [
+  ['翻页', [
+    [isPdf ? '↓ / PageDown / 空格' : '→ / PageDown', isPdf ? '往下一屏，这页看完了才到下一页（「Aa」里可改成按页）' : '下一页'],
+    [isPdf ? '↑ / PageUp / Shift+空格' : '← / PageUp', isPdf ? '往上一屏' : '上一页'],
+    ...(isPdf ? [['← / →', '上一屏 / 下一屏；适合整页、双页时整页翻']] : [['↓ / ↑ / 空格 / 滚轮', '翻页模式下也是翻页']]),
+    ['Alt+←', '返回跳转前的位置'],
+  ]],
+  ['查找', [
+    ['Ctrl+F', ctrlF === 'book' ? '书内查找（在查找框里再按一次是浏览器查找）' : '浏览器自带的查找'],
+    ['Enter / Shift+Enter', '查找后：下一处 / 上一处（F3 也行）'],
+    ['Esc', '关掉查找条、弹窗'],
+  ]],
+  ['侧栏与界面', [
+    ['T', '目录（再按一次收起）'],
+    ['B', '在这一页加书签 / 去掉书签'],
+    ['[', '打开 / 收起侧栏'],
+    ['F', '专注：收起 / 展开顶栏和侧栏'],
+    ['?', '这张快捷键表'],
+  ]],
+  ['写字的时候', [
+    ['Ctrl+Enter', '发送消息、提问，保存批注'],
+    ['双击单词', '外文书里查词', true],
+  ]],
+]
+function renderHelp() {
+  helpBox.innerHTML = `<div class="help-card" role="dialog" aria-label="快捷键"><div class="help-head"><b>快捷键</b><span style="flex:1"></span><button class="icon-btn" data-help="close" title="关闭（Esc）">×</button></div>` +
+    KEYS().map(([title, rows]) => `<div class="help-title">${title}</div>` + rows.map(([k, d, plain]) => `<div class="help-row"><span class="keys">${plain ? esc(k) : k.split(' / ').map(x => `<kbd>${esc(x)}</kbd>`).join(' ')}</span><span>${esc(d)}</span></div>`).join('')).join('') +
+    `<div class="help-title">Ctrl+F 用来</div><div class="seg">${[['book', '书内查找'], ['native', '浏览器查找']].map(([v, l]) => `<button class="${ctrlF === v ? 'on' : ''}" data-ctrlf="${v}">${l}</button>`).join('')}</div>` +
+    '<div class="help-note">单键快捷键在输入框里打字时不起作用。</div></div>'
+}
+function toggleHelp() {
+  if (!helpBox.hidden) { helpBox.hidden = true; return }
+  renderHelp()
+  helpBox.hidden = false
+}
+helpBox.onclick = e => {
+  const v = e.target.closest('[data-ctrlf]')?.dataset.ctrlf
+  if (v) { ctrlF = v; try { localStorage.setItem(CTRLF_KEY, v) } catch {} return renderHelp() }
+  if (e.target === helpBox || e.target.closest('[data-help=close]')) helpBox.hidden = true
+}
 
 // ---------- 跳页：点顶栏的位置文字，PDF 填页码，EPUB 填百分比 ----------
 
@@ -999,9 +1141,10 @@ if (!isPdf) {
 }
 // 「Aa」显示面板：字号、版式（pdf-view / epub-view 各自提供）、书的类型、主题。inline 的选项排成一行
 const sizeGroup = () => ({ key: 'fontSize', title: isPdf ? '缩放' : '字号', inline: true, value: null, options: [['dec', 'A−'], ['reset', isPdf ? '适应' : '默认'], ['inc', 'A+']] })
+const focusGroup = () => ({ key: 'focus', title: '专注模式（按 F 随时收起 / 展开）', inline: true, value: focusPref, options: [['off', '关'], ['on', '进书时收起顶栏和侧栏']] })
 const themeGroup = () => ({ key: 'theme', title: '主题', inline: true, theme: true, value: moreadTheme.get(), options: THEMES.map(t => [t[0], t[2]]) })
 function renderDisplayMenu() {
-  const groups = [sizeGroup(), ...viewer.displayGroups(), kindGroup(book.kind), themeGroup()].filter(g => !g.hidden)
+  const groups = [sizeGroup(), ...viewer.displayGroups(), kindGroup(book.kind), themeGroup(), focusGroup()].filter(g => !g.hidden)
   const note = viewer.typesetNote ? `<div class="menu-note">排版设置按书的语言分开记：当前是${esc(viewer.typesetNote)}那一套</div>` : ''
   menu.innerHTML = groups.map(g => {
     const title = g.title ? `<div class="menu-title">${esc(g.title)}</div>` : ''
@@ -1023,6 +1166,13 @@ menu.onclick = e => {
   if (!b) return
   if (b.dataset.key === 'bookKind') return b.dataset.value !== book.kind && setKind(api, base, b.dataset.value)
   if (b.dataset.key === 'theme') { moreadTheme.set(b.dataset.value); renderTheme(); return renderDisplayMenu() }
+  if (b.dataset.key === 'focus') {
+    focusPref = b.dataset.value === 'on' ? 'on' : 'off'
+    try { localStorage.setItem(FOCUS_KEY, focusPref) } catch {}
+    setChrome(focusPref === 'on')
+    if (chromeOff) { peek(true); peek(false) } // 面板关掉、鼠标离开顶栏后再收起
+    return renderDisplayMenu()
+  }
   if (b.dataset.key === 'fontSize') { viewer.zoom({ dec: -1, inc: 1, reset: 0 }[b.dataset.value]); return }
   viewer.setDisplay(b.dataset.key, b.dataset.value)
   renderDisplayMenu()

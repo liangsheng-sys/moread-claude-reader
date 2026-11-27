@@ -44,6 +44,26 @@
   .find-bar button { border: 0; background: none; color: var(--ink-2); font-size: 16px; line-height: 1; padding: 3px 7px; border-radius: 10px; }
   .find-bar button:hover { background: var(--line); color: var(--ink); }
   .hit.current { background: var(--accent-soft); }
+  /* 专注模式：顶栏收到窗口外，鼠标碰到顶边（或按 F）再出来 */
+  .peek-strip { display: none; }
+  body.chrome-off { grid-template-rows: 1fr; }
+  body.chrome-off header { position: fixed; top: 0; left: 0; right: 0; z-index: 45; transform: translateY(-100%); transition: transform .18s; }
+  body.chrome-off.peek header { transform: none; box-shadow: var(--shadow); }
+  body.chrome-off .peek-strip { display: block; position: fixed; top: 0; left: 0; right: 0; height: 6px; z-index: 44; }
+  /* 快捷键表（按 ?） */
+  .help-box { position: fixed; inset: 0; z-index: 60; background: rgba(0,0,0,.25); display: grid; place-items: center; }
+  .help-box[hidden] { display: none; }
+  .help-card { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--shadow); padding: 12px 18px 14px; width: min(460px, 92vw); max-height: 86vh; overflow-y: auto; font-size: 13px; }
+  .help-head { display: flex; align-items: center; font-size: 15px; margin-bottom: 4px; }
+  .help-title { font-size: 11px; color: var(--ink-3); margin: 10px 0 4px; }
+  .help-row { display: flex; gap: 12px; padding: 3px 0; align-items: baseline; }
+  .help-row .keys { flex: none; width: 170px; }
+  .help-row span:last-child { color: var(--ink-2); }
+  kbd { font: 11px ui-monospace, Consolas, monospace; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 4px; padding: 0 5px; background: var(--paper); color: var(--ink); white-space: nowrap; }
+  .help-card .seg { display: flex; gap: 4px; }
+  .help-card .seg button { padding: 3px 10px; border: 1px solid var(--line); border-radius: 12px; font-size: 12px; background: none; color: var(--ink-2); }
+  .help-card .seg button.on { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
+  .help-note { margin-top: 10px; font-size: 11px; color: var(--ink-3); }
   /* 跳页：顶栏的位置文字点一下变成输入框 */
   header .where { cursor: pointer; }
   header .where:hover { color: var(--accent); }
@@ -183,10 +203,10 @@
   <button class="icon-btn" id="zoomIn" title="放大">A+</button>
   <button class="icon-btn" id="display" title="页面显示" aria-haspopup="true">Aa</button>
   <span class="presence" id="presence"></span>
-  <button class="icon-btn" id="searchBtn" title="在书中查找">⌕</button>
+  <button class="icon-btn" id="searchBtn" title="在书中查找（Ctrl+F）">⌕</button>
   <button class="icon-btn" id="bookmark" title="书签">☆</button>
   <button class="icon-btn" id="theme" title="主题">◐</button>
-  <button class="icon-btn" id="toggleSide" title="侧栏">☰</button>
+  <button class="icon-btn" id="toggleSide" title="侧栏（[）；按 ? 看全部快捷键">☰</button>
 </header>
 <main>
   <div id="stage"><div class="loading">正在打开…</div></div>

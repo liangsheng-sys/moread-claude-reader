@@ -36,6 +36,21 @@
   --ok: #6cc083;
   color-scheme: dark;
 }
+/* 护眼主题：米黄（纸感）、豆沙绿。界面跟着变暖 / 变绿；色阶也各取一组同色系的浅 → 深 */
+:root[data-mode="sepia"] {
+  --paper: #f1e7cf; --surface: #f8f0dc; --ink: #3b2f20; --ink-2: #64533c; --ink-3: #8d7c63;
+  --line: #ddcfae; --accent: #8a5a2b; --accent-soft: #eadcb8; --me: #a0701a;
+  --shadow: 0 6px 24px rgba(70, 50, 20, .15);
+  --seq-0: #e6dbc0; --seq-1: #e9d3a6; --seq-2: #dcb577; --seq-3: #b98443; --seq-4: #8a5a2b;
+  --ok: #4f8a4a; --pdf-tint: #f1e7cf;
+}
+:root[data-mode="green"] {
+  --paper: #cde8d0; --surface: #dcf0de; --ink: #1d2b20; --ink-2: #3f5744; --ink-3: #688470;
+  --line: #aacdb0; --accent: #2f7d4f; --accent-soft: #bfe0c5; --me: #8a6a12;
+  --shadow: 0 6px 24px rgba(20, 50, 30, .15);
+  --seq-0: #bddac1; --seq-1: #a6d3ae; --seq-2: #78bd8a; --seq-3: #479a62; --seq-4: #1f6a40;
+  --ok: #2a7a46; --pdf-tint: #cde8d0;
+}
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 html, body { height: 100%; }

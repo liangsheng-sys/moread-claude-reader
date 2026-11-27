@@ -136,7 +136,7 @@ function render() {
     ${row('防剧透', '', sw('spoilerGuard', settings.spoilerGuard))}
     ${row('自选荧光笔颜色', '', `<button class="btn" data-addcolor>＋ 添加</button>`)}
     ${(settings.highlightColors ?? []).map((c, i) => row(`<span style="display:inline-flex;gap:8px;align-items:center"><input type="color" data-color="${i}" value="${c.hex}"><input type="text" data-colorname="${i}" value="${esc(c.name)}" placeholder="用途（可选）" maxlength="12" style="width:140px"></span>`, '', `<button class="icon-btn" data-delcolor="${i}" title="删除">×</button>`, { sub: true })).join('')}
-    ${row('主题', '', `<select id="theme"><option value="system"${theme === 'system' ? ' selected' : ''}>跟随系统</option><option value="light"${theme === 'light' ? ' selected' : ''}>浅色</option><option value="dark"${theme === 'dark' ? ' selected' : ''}>深色</option></select>`)}
+    ${row('主题', '', `<select id="theme"><option value="system"${theme === 'system' ? ' selected' : ''}>跟随系统</option><option value="light"${theme === 'light' ? ' selected' : ''}>浅色</option><option value="sepia"${theme === 'sepia' ? ' selected' : ''}>米黄（护眼）</option><option value="green"${theme === 'green' ? ' selected' : ''}>豆沙绿（护眼）</option><option value="dark"${theme === 'dark' ? ' selected' : ''}>深色</option></select>`)}
   </section>
   <section>
     <h2>Claude 记住的事</h2>

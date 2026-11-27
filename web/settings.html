@@ -130,6 +130,7 @@ function render() {
     <h2>书库</h2>
     ${row('书单的先后', '书库页上方书单一栏的排列', `<select data-path="library.listOrder"><option value="recent"${settings.library?.listOrder !== 'manual' ? ' selected' : ''}>最近在读的在前，读完的在后</option><option value="manual"${settings.library?.listOrder === 'manual' ? ' selected' : ''}>和书单页一样</option></select>`)}
     ${row('隐藏读完的书单', '书单里的书全部读完后，书库页不再列出它；书单页里还在', sw('library.hideFinishedLists', !!settings.library?.hideFinishedLists))}
+    ${row('显示「继续阅读」卡片', '书库页顶部列出最近在读的 2~3 本，点一下直接进书；读完、搁置的不列', sw('library.showContinue', settings.library?.showContinue !== false))}
   </section>
   <section>
     <h2>阅读</h2>

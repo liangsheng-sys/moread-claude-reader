@@ -73,6 +73,16 @@
   .continue.missing .cover .t { color: var(--ink-3); }
   .continue .eta-line { font-size: 12px; margin-top: 2px; }
   .continue .go { margin-top: 10px; }
+  .continues { display: flex; gap: 14px; flex-wrap: wrap; margin: 20px 0 28px; }
+  .continues .continue { flex: 1 1 280px; min-width: 0; margin: 0; padding: 14px 16px; gap: 14px; }
+  .continues .continue h2 { font-size: 16px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .continues .continue .cover { width: 56px; }
+  .continues.one .continue { padding: 18px 20px; gap: 20px; }
+  .continues.one .continue .cover { width: 72px; }
+  .continues.one .continue h2 { font-size: 18px; }
+  .searchbar { margin: 0 0 14px; }
+  .searchbar input { width: 100%; max-width: 360px; font: inherit; font-size: 13px; padding: 6px 12px; border: 1px solid var(--line); border-radius: 16px; background: var(--surface); color: var(--ink); }
+  .searchbar input:focus { outline: none; border-color: var(--accent); }
   .empty { text-align: center; padding: 80px 20px; color: var(--ink-2); }
   .empty code { background: var(--surface); border: 1px solid var(--line); padding: 2px 8px; border-radius: 6px; }
   .imp { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 16px 18px; margin: 16px 0 0; }
@@ -103,12 +113,14 @@
   </header>
   <div class="imp" id="imp" hidden></div>
   <div id="continue"></div>
+  <div class="searchbar" id="searchbar" hidden><input type="search" id="q" placeholder="搜索书名、作者，或拼音首字母（如 sjgdjk）" aria-label="搜索书库" autocomplete="off"></div>
   <div class="filters" id="filters"></div>
   <div class="grid" id="grid"></div>
 </div>
 <div class="menu" id="menu" hidden></div>
 <script type="module">
 import { fmtMinutes } from '/eta.js'
+import { pinyinInitials } from '/pinyin.js'
 const $ = s => document.querySelector(s)
 const palette = ['#6b4f3a', '#3d5a6c', '#5b4a7a', '#4a6b52', '#7a4a4a', '#5a5a3d', '#3d4f6b', '#6b3d5a']
 const hue = s => palette[[...s].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7) % palette.length]
@@ -156,8 +168,23 @@ const saveFilter = () => { try { localStorage.setItem('moread.libFilter', JSON.s
 // 从书单页过来（?list=...）：直接按这个书单看
 { const l = new URLSearchParams(location.search).get('list'); if (l) { filter.list = l; sort = 'list'; history.replaceState(null, '', '/') } }
 const tagKey = t => (t.cat ? 'cat:' : 'tag:') + t.name
+// 搜索框：书名、作者、拼音首字母；空格隔开的几段要同时满足。和状态 / 标签 / 书单筛选叠加
+let query = ''
+const keyCache = new Map()
+const searchKey = (title, author) => {
+  const k = title + '|' + author
+  if (!keyCache.has(k)) keyCache.set(k, { text: (title + ' ' + author).toLowerCase(), py: pinyinInitials(title) + ' ' + pinyinInitials(author) })
+  return keyCache.get(k)
+}
+const textMatch = (title, author) => {
+  const terms = query.toLowerCase().split(/\s+/).filter(Boolean)
+  if (!terms.length) return true
+  const k = searchKey(title ?? '', author ?? '')
+  return terms.every(t => k.text.includes(t) || k.py.includes(t.replace(/[^a-z0-9]/g, '') || '#'))
+}
 const match = b => (filter.status === 'all' || b.readStatus === filter.status)
   && (!filter.tag || (filter.tag.startsWith('cat:') ? b.category === filter.tag.slice(4) : b.tags.includes(filter.tag.slice(4))))
+  && textMatch(b.title, b.author)
 const tagLine = b => (b.category || b.tags.length || b.kind === 'fiction') ? `<div class="tags">${[b.kind === 'fiction' && '小说', b.category && '📁 ' + esc(b.category), ...b.tags.map(t => '#' + esc(t))].filter(Boolean).join(' ')}</div>` : ''
 // ---------- 排序 ----------
 const SORTS = [['recent', '最近阅读'], ['added', '加入书库时间'], ['title', '书名'], ['author', '作者'], ['progress', '阅读进度'], ['time', '阅读时长'], ['list', '书单顺序']]
@@ -172,7 +199,7 @@ const cmp = {
   time: (a, b) => (b.readSeconds ?? 0) - (a.readSeconds ?? 0) || zh(a.title, b.title),
 }
 // 书单的先后：默认最近读过的书所在的书单在前、全部读完的在后；设置里可改回书单页的顺序，或藏起读完的
-let shelfPrefs = { listOrder: 'recent', hideFinishedLists: false }
+let shelfPrefs = { listOrder: 'recent', hideFinishedLists: false, showContinue: true }
 function arrangeLists(lists, books) {
   const finished = l => l.items.length > 0 && l.done === l.items.length
   const last = new Map(books.map(b => [b.id, b.lastOpened ?? '']))
@@ -287,20 +314,31 @@ function nextCard(L, books) {
   return `<div class="continue" data-id="${b.id}">${cover(b)}<div style="flex:1">${tip}<h2>${esc(b.title)}</h2><div class="muted">${esc(b.author)}</div>${note}${b.progress ? bar(b, ' style="max-width:320px"') : ''}<div class="status">${esc(readText(b))}</div>${etaLine(b)}<button class="btn primary go">${b.progress ? '继续读' : '开始读'}</button></div></div>`
 }
 
+// 继续阅读：最近读过、还在读的几本（读完、搁置、没开始的不放）；books 已按最近打开排序
+const continueCards = books => books.filter(b => b.readStatus === 'reading' && b.progress).slice(0, 3)
+const continueCard = (b, one) => `<div class="continue" data-id="${b.id}">${cover(b)}<div style="flex:1;min-width:0"><div class="muted" style="font-size:12px">继续阅读</div><h2>${esc(b.title)}</h2><div class="muted">${esc([b.progress.tocLabel, b.progress.label].filter(Boolean).join(' · '))}</div>${bar(b, one ? ' style="max-width:320px"' : '')}<div class="status">${esc(readText(b))}</div>${etaLine(b)}</div></div>`
+
+let data = null
 async function render() {
   const [{ books, libraryDir }, lists, st] = await Promise.all([fetch('/api/books').then(r => r.json()), fetch('/api/lists').then(r => r.json()), fetch('/api/settings').then(r => r.json()).catch(() => null)])
   if (st?.settings?.library) shelfPrefs = { ...shelfPrefs, ...st.settings.library }
+  data = { books, libraryDir, lists }
+  draw()
+}
+function draw() {
+  const { books, libraryDir, lists } = data
+  $('#searchbar').hidden = !books.length
   $('#libPath').textContent = libraryDir
   if (filter.list && !lists.some(l => l.id === filter.list)) filter.list = null
   const L = lists.find(l => l.id === filter.list) ?? null
   if (sort === 'list' && !L) sort = 'recent'
-  const recent = books.find(b => b.progress)
-  $('#continue').innerHTML = L ? nextCard(L, books) : recent ? `<div class="continue" data-id="${recent.id}">${cover(recent)}<div style="flex:1"><div class="muted" style="font-size:12px">继续阅读</div><h2>${esc(recent.title)}</h2><div class="muted">${esc([recent.progress.tocLabel, recent.progress.label].filter(Boolean).join(' · '))}</div>${bar(recent, ' style="max-width:320px"')}<div class="status">${esc(readText(recent))}</div>${etaLine(recent)}</div></div>` : ''
+  const recents = shelfPrefs.showContinue === false ? [] : continueCards(books)
+  $('#continue').innerHTML = L ? nextCard(L, books) : recents.length ? `<div class="continues${recents.length === 1 ? ' one' : ''}">${recents.map(b => continueCard(b, recents.length === 1)).join('')}</div>` : ''
   renderFilters(books, lists, L)
   let html
   if (L) {
     const nos = new Map(L.items.map((it, i) => [it.id, i + 1]))
-    let rows = L.items.map(it => ({ it, b: it.inLibrary ? books.find(x => x.id === it.bookId) : null })).filter(r => r.b ? match(r.b) : filter.status === 'all' && !filter.tag)
+    let rows = L.items.map(it => ({ it, b: it.inLibrary ? books.find(x => x.id === it.bookId) : null })).filter(r => r.b ? match(r.b) : filter.status === 'all' && !filter.tag && textMatch(r.it.title, r.it.author))
     if (sort !== 'list') rows = [...rows.filter(r => r.b).sort((x, y) => cmp[sort](x.b, y.b)), ...rows.filter(r => !r.b)]
     html = rows.map(({ it, b }) => b ? card(b, nos.get(it.id), (it.status === 'finished' ? ' done' : '') + (it.id === nextOf(L)?.id ? ' next' : '')) : ghost(it, nos.get(it.id), L, it.id === nextOf(L)?.id)).join('')
     if (!html && L.items.length) html = `<div class="empty" style="grid-column:1/-1">这个书单里没有符合筛选的书。 <button class="btn" id="clearFilter">清除筛选</button></div>`
@@ -330,7 +368,7 @@ document.addEventListener('click', async e => {
   }
   const lp = e.target.closest('[data-list-page]')
   if (lp) return location.href = `/lists.html?id=${lp.dataset.listPage}`
-  if (e.target.id === 'clearFilter') { filter = { status: 'all', tag: null, list: filter.list }; saveFilter(); return render() }
+  if (e.target.id === 'clearFilter') { filter = { status: 'all', tag: null, list: filter.list }; query = ''; $('#q').value = ''; saveFilter(); return draw() }
   const ocr = e.target.closest('[data-ocr]')
   if (ocr) {
     e.stopPropagation()
@@ -342,6 +380,11 @@ document.addEventListener('click', async e => {
   if (el) location.href = `/reader.html?id=${el.dataset.id}`
 })
 $('#filters').addEventListener('change', e => { if (e.target.id === 'sort') { sort = e.target.value; saveFilter(); render() } })
+let composing = false
+$('#q').addEventListener('compositionstart', () => composing = true)
+$('#q').addEventListener('compositionend', e => { composing = false; query = e.target.value; data && draw() })
+$('#q').addEventListener('input', e => { if (composing) return; query = e.target.value; data && draw() })
+$('#q').addEventListener('keydown', e => { if (e.key === 'Escape' && query) { e.target.value = query = ''; draw() } })
 $('#rescan').onclick = async () => { await fetch('/api/rescan', { method: 'POST' }); render() }
 let t
 new EventSource('/api/events').onmessage = e => {

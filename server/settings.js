@@ -43,8 +43,9 @@ export const DEFAULTS = {
     breakMinutes: 45,
     dailyEventMax: 20,        // 每日主动事件总上限（防止意外刷屏、占满用量）
   },
+  // showContinue：书库页顶部显示最近在读的几本（「继续阅读」卡片）
   // 书库页的书单：listOrder 'recent' 最近读过的书所在的书单在前、读完的在后 | 'manual' 按书单页的顺序（0.8 及以前）
-  library: { listOrder: 'recent', hideFinishedLists: false },
+  library: { listOrder: 'recent', hideFinishedLists: false, showContinue: true },
   // 小说（书的类型设为小说时）：读完一章整理人物 / 伏笔 / 剧情摘要，代替术语和大纲
   fiction: {
     chapterNotes: true,

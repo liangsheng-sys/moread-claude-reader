@@ -24,7 +24,7 @@ export function createLangRouter() {
 
   const settingsPayload = () => ({
     settings: getLang(), languages: LANGUAGES, targets: TARGETS, online: channelOnline(),
-    dictionaryDir: dict.dictionaryDir(), dictionaries: dict.scanDictionaries().map(dict.publicDict),
+    dictionaryDir: dict.dictionaryDir(), defaultDictionaryDir: dict.defaultDictionaryDir(), dictionaries: dict.scanDictionaries().map(dict.publicDict),
   })
   r.get('/lang/settings', wrap((req, res) => res.json(settingsPayload())))
   r.post('/lang/settings', wrap((req, res) => {

@@ -20,11 +20,12 @@ function render() {
     ${row('我的外语水平', '写给 Claude 挑生词时参考，比如「大学英语四级」「读得懂新闻但小说吃力」', `<input type="text" data-lang="glossLevel" value="${esc(s.glossLevel)}" style="width:240px" placeholder="留空 = 中级学习者">`)}
     <div class="row"><div class="label">词典目录<small>把 .mdx 词典连同同名的 .mdd、.css 放进去（可以一本词典一个文件夹）。下面是目前的位置，改位置就在这里填新路径。</small></div></div>
     <div class="row sub"><input type="text" id="dictDir" value="${esc(s.dictionaryDir || d.dictionaryDir)}" style="flex:1"><button class="btn" id="dictSave">保存</button><button class="btn" id="dictOpen">打开文件夹</button><button class="btn" id="dictRescan">重新扫描</button></div>
-    ${d.dictionaries.length ? d.dictionaries.map((x, i) => `<div class="row sub${x.enabled ? '' : ' dim'}" data-dict="${x.id}">
+    <div id="dictList">${d.dictionaries.length ? d.dictionaries.map((x, i) => `<div class="row sub dict-row${x.enabled ? '' : ' dim'}" data-dict="${x.id}" draggable="true">
+        <span class="grip" title="拖动排序">⠿</span>
         <div class="label">${esc(x.title)}<small>${esc(x.relative)} · ${fmt(x.size)}${x.resources ? ` · ${x.resources} 个资源包（图片 / 样式）` : ''}${x.css ? ' · 带样式表' : ''}${x.error ? ` · <span style="color:var(--me)">读不了：${esc(x.error)}</span>` : ''}</small></div>
         <button class="icon-btn" data-up="${x.id}" title="上移"${i === 0 ? ' disabled' : ''}>↑</button><button class="icon-btn" data-down="${x.id}" title="下移"${i === d.dictionaries.length - 1 ? ' disabled' : ''}>↓</button>
-        <label class="switch"><input type="checkbox" data-dictsw="${x.id}"${x.enabled ? ' checked' : ''}${x.error ? ' disabled' : ''}><span></span></label></div>`).join('') : '<div class="foot">这个目录里还没有 .mdx 词典。</div>'}
-    <div class="foot">词典靠前的先显示。词形会自动还原（英文的复数、过去式、进行时等）。词条里的脚本不会运行，样式只在词典卡片里生效。</div>
+        <label class="switch"><input type="checkbox" data-dictsw="${x.id}"${x.enabled ? ' checked' : ''}${x.error ? ' disabled' : ''}><span></span></label></div>`).join('') : '<div class="foot">这个目录里还没有 .mdx 词典。</div>'}</div>
+    <div class="foot">拖动左边的 ⠿ 排序，靠前的先显示。词形会自动还原（英文的复数、过去式、进行时等）。词条里的脚本不会运行，样式只在词典卡片里生效。</div>
   </section>`
 }
 
@@ -42,7 +43,12 @@ root.addEventListener('click', async e => {
   const t = e.target
   if (t.id === 'dictOpen') return api('/api/lang/dicts/open', {})
   if (t.id === 'dictRescan') { d = await api('/api/lang/dicts/rescan', {}); return render() }
-  if (t.id === 'dictSave') return save({ dictionaryDir: document.getElementById('dictDir').value.trim() === d.dictionaryDir ? '' : document.getElementById('dictDir').value.trim() })
+  if (t.id === 'dictSave') {
+    // 填的就是默认目录（或留空）时存空值，以后默认目录变了也跟着走；否则存填的路径
+    const v = document.getElementById('dictDir').value.trim()
+    const same = (a, b) => a.replace(/[\\/]+$/, '').toLowerCase() === b.replace(/[\\/]+$/, '').toLowerCase()
+    return save({ dictionaryDir: !v || same(v, d.defaultDictionaryDir) ? '' : v })
+  }
   const mv = t.closest('[data-up],[data-down]')
   if (mv) {
     const ids = d.dictionaries.map(x => x.id)
@@ -51,4 +57,37 @@ root.addEventListener('click', async e => {
     save({ dictOrder: ids })
   }
 })
+// 拖动排序：拖起整行，放到别的行上半部分 = 插在它前面，下半部分 = 插在它后面
+let dragId = null
+const clearMarks = () => root.querySelectorAll('.drop-before,.drop-after').forEach(x => x.classList.remove('drop-before', 'drop-after'))
+root.addEventListener('dragstart', e => {
+  const r = e.target.closest?.('.dict-row')
+  if (!r) return
+  dragId = r.dataset.dict
+  r.classList.add('dragging')
+  e.dataTransfer.effectAllowed = 'move'
+  e.dataTransfer.setData('text/plain', dragId)
+})
+root.addEventListener('dragover', e => {
+  const r = e.target.closest?.('.dict-row')
+  if (!dragId || !r) return
+  e.preventDefault()
+  clearMarks()
+  if (r.dataset.dict === dragId) return
+  const { top, height } = r.getBoundingClientRect()
+  r.classList.add(e.clientY < top + height / 2 ? 'drop-before' : 'drop-after')
+})
+root.addEventListener('drop', e => {
+  const r = e.target.closest?.('.dict-row')
+  if (!dragId || !r) return
+  e.preventDefault()
+  const after = r.classList.contains('drop-after'), target = r.dataset.dict
+  clearMarks()
+  if (target === dragId) return
+  const ids = d.dictionaries.map(x => x.id).filter(x => x !== dragId)
+  ids.splice(ids.indexOf(target) + (after ? 1 : 0), 0, dragId)
+  dragId = null
+  save({ dictOrder: ids })
+})
+root.addEventListener('dragend', () => { dragId = null; clearMarks(); root.querySelectorAll('.dragging').forEach(x => x.classList.remove('dragging')) })
 render()

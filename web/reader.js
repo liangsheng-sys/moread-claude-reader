@@ -144,6 +144,7 @@ let popId = null
 let selPost
 
 let viewer
+let rawLocate // 不记「返回原处」的 locate：查找逐处跳的第二处起用
 let lang // 读外文书：查词 / 词下注释 / 翻译（见 lang.js）
 
 // ---------- 进度与阅读时长 ----------
@@ -444,29 +445,97 @@ function renderChat() {
     : '<div class="empty">这里是你和 Claude 的伴读对话。<br>选中文字点「问 Claude」，或在下面直接留言。</div>'
 }
 
+const LIST_MAX = 100 // 侧栏只列前 100 处；底部的逐处跳用全部命中
 function renderSearch() {
   const { q, result, loading } = S.search
   const mark = (ctx, m) => esc(ctx).replace(esc(m), `<mark>${esc(m)}</mark>`)
-  panel.innerHTML = `<form id="searchForm" style="display:flex;gap:6px;margin-bottom:12px"><input type="text" id="searchInput" placeholder="在书中查找…" value="${esc(q)}"><button class="btn primary">查找</button></form>` +
+  const cur = find.active && find.q === q ? find.i : -1
+  const list = result?.exact.slice(0, LIST_MAX) ?? []
+  panel.innerHTML = `<form id="searchForm" style="display:flex;gap:6px;margin-bottom:12px"><input type="text" id="searchInput" placeholder="在书中查找…（Enter 查找 / 下一处）" value="${esc(q)}"><button class="btn primary">查找</button></form>` +
     (loading ? '<div class="empty">查找中…</div>' : !result ? '<div class="empty">精确查找字词，同时按意思找相关段落。</div>' :
-      `<div class="hint" style="margin-bottom:6px">精确匹配 ${result.total} 处${result.total > result.exact.length ? `（显示前 ${result.exact.length} 处）` : ''}</div>` +
-      result.exact.map(h => `<div class="hit" data-locate="${h.section}" data-quote="${esc(h.match)}"><span class="num">${esc(where(h.section))}${readTo(h.section) ? '' : ' · 未读'}</span>…${mark(h.context, h.match)}…</div>`).join('') +
+      `<div class="hint" style="margin-bottom:6px">精确匹配 ${result.total} 处${result.total > list.length ? `（列出前 ${list.length} 处）` : ''}${list.length ? ' · Enter / Shift+Enter 在书里逐处跳' : ''}</div>` +
+      list.map((h, i) => `<div class="hit${i === cur ? ' current' : ''}" data-hit="${i}"><span class="num">${esc(where(h.section))}${readTo(h.section) ? '' : ' · 未读'}</span>…${mark(h.context, h.match)}…</div>`).join('') +
       (result.related.length ? `<div class="hint" style="margin:14px 0 6px">意思相关</div>` + result.related.map(r => `<div class="hit" data-locate="${r.section}" data-quote="${esc(r.text.slice(0, 20))}"><span class="num">${esc(where(r.section))}${readTo(r.section) ? '' : ' · 未读'}</span>${esc(r.text)}…</div>`).join('') : '') +
       `<button class="btn" id="askFind" style="margin-top:14px">没找到？让 Claude 找</button>`)
+  const input = $('#searchInput')
+  // 查过的词再按 Enter：跳到下一处（Shift+Enter 上一处），像浏览器的查找
+  input.addEventListener('keydown', e => {
+    if (e.key !== 'Enter' || e.isComposing) return
+    if (find.hits.length && input.value.trim() === find.q) { e.preventDefault(); findStep(e.shiftKey ? -1 : 1) }
+  })
   $('#searchForm').onsubmit = async e => {
     e.preventDefault()
-    const q = $('#searchInput').value.trim()
+    const q = input.value.trim()
     if (!q) return
     S.search = { q, result: null, loading: true }
     renderPanel()
-    try { S.search.result = await api(`${base}/search?q=${encodeURIComponent(q)}`) } catch { toast('查找失败') }
+    try { S.search.result = await api(`${base}/search?q=${encodeURIComponent(q)}&max=1000`) } catch { toast('查找失败') }
     S.search.loading = false
+    openFind(q, S.search.result)
     renderPanel()
+    $('#searchInput')?.focus()
   }
   // 记不清原话时：交给 Claude 按意思找（search_book / grep_book），找到后在伴读面板回复
   const ask = $('#askFind')
   if (ask) ask.onclick = () => request(`帮我在这本书里找：「${S.search.q}」。我记不清原话，可能是意思相近的说法。请用 search_book / grep_book 多换几种说法找，找到后用 say 告诉我在第几页 / 哪一节、附上原文；找不到就说没找到。`)
 }
+
+// ---------- 书内查找：阅读区底部「‹ 3/17 ›」逐处跳（参考浏览器 / Readest 的查找条） ----------
+
+const find = { active: false, q: '', hits: [], total: 0, i: -1, jumped: false }
+const findBar = document.createElement('div')
+findBar.className = 'find-bar'
+findBar.hidden = true
+findBar.innerHTML = '<span class="q"></span><button data-find="-1" title="上一处（Shift+Enter）">‹</button><span class="n"></span><button data-find="1" title="下一处（Enter）">›</button><button data-find="close" title="关闭（Esc）">×</button>'
+$('main').append(findBar)
+findBar.addEventListener('mousedown', e => e.preventDefault()) // 别把书里当前命中的选区点掉
+findBar.onclick = e => {
+  const b = e.target.closest('[data-find]')?.dataset.find
+  if (b === 'close') closeFind()
+  else if (b) findStep(Number(b))
+}
+function renderFindBar() {
+  findBar.hidden = !find.active
+  if (!find.active) return
+  findBar.querySelector('.q').textContent = find.q
+  const more = find.total > find.hits.length ? '+' : ''
+  findBar.querySelector('.n').textContent = find.i < 0 ? `${find.hits.length}${more} 处` : `${find.i + 1}/${find.hits.length}${more}`
+}
+function openFind(q, result) {
+  Object.assign(find, { active: !!result?.exact.length, q, hits: result?.exact ?? [], total: result?.total ?? 0, i: -1, jumped: false })
+  if (result && !result.exact.length) find.active = false
+  renderFindBar()
+}
+function closeFind() {
+  if (!find.active) return
+  find.active = false
+  renderFindBar()
+  viewer?.clearSelection()
+  if (S.tab === 'search') panel.querySelectorAll('.hit.current').forEach(el => el.classList.remove('current'))
+}
+// 位置先后：PDF 按页，EPUB 按节；同一页 / 节里按第几处
+const hitAfterHere = dir => {
+  const s = S.pos?.section ?? 0
+  if (dir > 0) { const i = find.hits.findIndex(h => h.section >= s); return i < 0 ? 0 : i }
+  for (let i = find.hits.length - 1; i >= 0; i--) if (find.hits[i].section <= s) return i
+  return find.hits.length - 1
+}
+function findGo(i) {
+  if (!find.hits.length) return
+  find.i = (i + find.hits.length) % find.hits.length
+  const h = find.hits[find.i]
+  // 第一次跳记下原处（Alt+← / 返回条回到查找前的地方），之后逐处跳不再一处处记
+  ;(find.jumped ? rawLocate : viewer.locate)(h.section, h.match, h.nth ?? 0)
+  find.jumped = true
+  renderFindBar()
+  if (S.tab === 'search' && !$('#side').hidden) {
+    panel.querySelectorAll('.hit.current').forEach(el => el.classList.remove('current'))
+    const el = panel.querySelector(`[data-hit="${find.i}"]`)
+    if (el) { el.classList.add('current'); el.scrollIntoView({ block: 'nearest' }) }
+  }
+}
+// 还没跳过：从当前位置往后（往前）找最近的一处
+const findStep = dir => findGo(find.i < 0 ? hitAfterHere(dir) : find.i + dir)
 
 async function request(text) {
   await api(`${base}/ask`, { method: 'POST', body: { text, section: S.pos?.section } })
@@ -478,6 +547,11 @@ panel.addEventListener('click', async e => {
   const pl = t.closest('.pagelink')
   if (pl) { e.preventDefault(); e.stopPropagation(); return viewer.goTo(Number(pl.dataset.page)) }
   if (fic && S.tab === 'people' && await fic.onClick(e)) return
+  const hit = t.closest('[data-hit]')
+  if (hit) {
+    if (!find.active || find.q !== S.search.q) openFind(S.search.q, S.search.result)
+    return findGo(Number(hit.dataset.hit))
+  }
   const f = t.closest('[data-filter]')
   if (f) { S.annFilter = f.dataset.filter; return renderPanel() }
   const tv = t.closest('[data-tocview]')
@@ -907,6 +981,7 @@ try {
 }
 
 // 所有程序性跳转都先记下当前位置，好「返回原处」
+rawLocate = viewer.locate
 for (const k of ['goTo', 'locate', 'goToFraction']) {
   const f = viewer[k]
   if (f) viewer[k] = (...args) => jump(() => f(...args))

@@ -211,7 +211,9 @@ app.get('/api/books/:id/search', async (req, res) => {
   const q = String(req.query.q ?? '').trim()
   if (!entry) return res.status(409).json({ error: '还在解析中' })
   if (!q) return res.json({ exact: [], total: 0, related: [] })
-  const { hits, total } = grep(entry.sections, q, { max: 100, context: 30 })
+  // 阅读区底部的「‹ 3/17 ›」逐处跳要用到全部命中，所以多给一些（侧栏仍只列前 100 处）
+  const max = Math.max(1, Math.min(1000, Number(req.query.max) || 100))
+  const { hits, total } = grep(entry.sections, q, { max, context: 30 })
   let related = []
   try {
     const exactSections = new Set(hits.map(h => h.section))

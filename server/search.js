@@ -131,16 +131,19 @@ export function grep(sections, pattern, { regex = false, allow = () => true, max
   let total = 0
   for (const s of sections) {
     if (!allow(s)) continue
+    let nth = 0 // 这一节里的第几处，阅读器逐处跳时用来定位到同一页里的后几处
     for (const m of s.text.matchAll(re)) {
       total++
       if (hits.length < max) {
         const start = Math.max(0, m.index - context)
         hits.push({
           section: s.index,
+          nth,
           match: m[0],
           context: s.text.slice(start, m.index + m[0].length + context).replace(/\n/g, ' '),
         })
       }
+      nth++
       if (m[0].length === 0) break
     }
   }

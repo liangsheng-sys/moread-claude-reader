@@ -37,6 +37,13 @@
   .back-bar { position: absolute; left: 48px; bottom: 16px; z-index: 3; max-width: calc(100% - 96px); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; border: 1px solid var(--line); background: var(--surface); color: var(--ink-2); border-radius: 16px; padding: 5px 14px; font-size: 13px; box-shadow: var(--shadow); transition: opacity .4s; }
   .back-bar:hover { color: var(--accent); border-color: var(--accent); }
   .back-bar.fade { opacity: 0; pointer-events: none; }
+  /* 书内查找：阅读区右下角「‹ 3/17 ›」 */
+  .find-bar { position: absolute; right: 48px; bottom: 16px; z-index: 3; display: flex; align-items: center; gap: 2px; border: 1px solid var(--line); background: var(--surface); color: var(--ink-2); border-radius: 16px; padding: 3px 6px 3px 12px; font-size: 13px; box-shadow: var(--shadow); max-width: calc(100% - 96px); }
+  .find-bar .q { max-width: 12em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink); margin-right: 6px; }
+  .find-bar .n { min-width: 4.5em; text-align: center; font-variant-numeric: tabular-nums; }
+  .find-bar button { border: 0; background: none; color: var(--ink-2); font-size: 16px; line-height: 1; padding: 3px 7px; border-radius: 10px; }
+  .find-bar button:hover { background: var(--line); color: var(--ink); }
+  .hit.current { background: var(--accent-soft); }
   /* 跳页：顶栏的位置文字点一下变成输入框 */
   header .where { cursor: pointer; }
   header .where:hover { color: var(--accent); }

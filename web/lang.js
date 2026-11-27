@@ -97,8 +97,25 @@ export async function initLang(ctx) {
     } catch { c.data = { results: [], error: true } }
     if (cur !== c) return
     c.tab = 0
+    if (!dictId) await autoAdd(c)
+    if (cur !== c) return
     renderCard()
     place(card, c.sel.rect)
+  }
+
+  // 设置里打开「查过的词自动进生词本」时：查到了词条（本地词典或 Claude 写的）就加进去。
+  // 已在生词本的不重复加；用户在这张卡上手动移除过就不再自动加；查不到的词（多半是拼错）不加。
+  async function autoAdd(c) {
+    const d = c.data
+    if (!c.data?.autoVocab || c.noAuto || !d || d.vocab || d.error) return
+    if (!d.results?.length && !d.ai) return
+    const first = d.results?.[0]
+    try {
+      d.vocab = await api('/api/vocab', { method: 'POST', body: {
+        word: first?.lemma ? first.matched : c.word, language: L.info.effective, gloss: d.ai?.gloss ?? '',
+        phonetic: d.ai?.phonetic, definition: d.ai?.definition, context: c.sentence, bookId: id, section: c.sel.section, cfi: c.sel.cfi, source: 'auto',
+      } })
+    } catch { /* 自动加词失败不打扰查词 */ }
   }
 
   function renderCard() {
@@ -179,7 +196,7 @@ export async function initLang(ctx) {
     }
     if (act === 'vocab') {
       const d = c.data
-      if (d?.vocab) { await api(`/api/vocab/${d.vocab.id}`, { method: 'DELETE' }); d.vocab = null; toast('已从生词本移除') }
+      if (d?.vocab) { await api(`/api/vocab/${d.vocab.id}`, { method: 'DELETE' }); d.vocab = null; c.noAuto = true; toast('已从生词本移除') }
       else {
         const first = d?.results?.[0]
         d.vocab = await api('/api/vocab', { method: 'POST', body: {
@@ -310,7 +327,7 @@ export async function initLang(ctx) {
     if (e.what === 'dict' && cur && (e.bookId === id || !e.bookId)) {
       const was = cur
       const d = await api(`/api/lang/lookup?word=${encodeURIComponent(was.word)}&book=${id}`).catch(() => null)
-      if (d && cur === was) { was.data = d; was.status = ''; was.tab = d.results.length && !d.ai ? 0 : d.results.length; renderCard(); place(card, was.sel.rect); toast('Claude 写好了词条') }
+      if (d && cur === was) { was.data = d; await autoAdd(was); was.status = ''; was.tab = d.results.length && !d.ai ? 0 : d.results.length; renderCard(); place(card, was.sel.rect); toast('Claude 写好了词条') }
     } else if (e.what === 'gloss' && e.bookId === id) {
       L.glosses = await api(`${base}/glosses`).catch(() => L.glosses)
       L.waiting.delete('gloss')

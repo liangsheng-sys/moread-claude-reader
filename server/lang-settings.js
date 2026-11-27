@@ -17,6 +17,7 @@ const DEFAULTS = {
   dblClick: true,          // 双击外文单词查词
   aiFallback: true,        // 本地词典查不到时，允许请 Claude 写词条
   glosses: true,           // 默认是否在词下显示 Claude 给的注释
+  autoVocab: false,        // 查过的词自动加入生词本（带出处原句，标「自动」）；默认关
   glossLevel: '',          // 读者水平的人话描述，写进请求里（如「大学英语四级」）
 }
 

@@ -144,6 +144,7 @@ let popId = null
 let selPost
 
 let viewer
+let rawLocate // 不记「返回原处」的 locate：查找逐处跳的第二处起用
 let lang // 读外文书：查词 / 词下注释 / 翻译（见 lang.js）
 
 // ---------- 进度与阅读时长 ----------
@@ -244,7 +245,7 @@ const bookmarkHere = () => S.k.bookmarks.find(b => b.section === S.pos?.section)
 function renderBookmarkButton() {
   const on = !!bookmarkHere()
   $('#bookmark').textContent = on ? '★' : '☆'
-  $('#bookmark').title = on ? '移除这里的书签' : '在这里加书签'
+  $('#bookmark').title = on ? '移除这里的书签（B）' : '在这里加书签（B）'
 }
 $('#bookmark').onclick = async () => {
   if (!S.pos) return
@@ -293,9 +294,65 @@ function setTab(tab) {
   renderPanel()
 }
 $('#tabs').onclick = e => { const t = e.target.closest('[data-tab]')?.dataset.tab; if (t) setTab(t) }
-$('#toggleSide').onclick = () => { $('#side').hidden = !$('#side').hidden }
-$('#searchBtn').onclick = () => { $('#side').hidden = false; setTab('search'); setTimeout(() => $('#searchInput')?.focus(), 0) }
-if (innerWidth < 860) $('#side').hidden = true
+// 侧栏开 / 关跨会话记住（全局一份：这是读书习惯和屏幕大小决定的，不随书变）。
+// 只记 ☰ 和 [ 这两个开关；为了查找、看目录临时打开的不算。窄屏时侧栏是浮层，一直默认收起、也不记
+const side = $('#side')
+const wide = () => innerWidth >= 860
+const SIDE_KEY = 'moread.side'
+function toggleSide() {
+  side.hidden = !side.hidden
+  if (wide() && !chromeOff) try { localStorage.setItem(SIDE_KEY, side.hidden ? 'closed' : 'open') } catch {}
+}
+const showSearch = () => {
+  side.hidden = false
+  setTab('search')
+  setTimeout(() => { const i = $('#searchInput'); i?.focus(); i?.select() }, 0)
+}
+$('#toggleSide').onclick = toggleSide
+$('#searchBtn').onclick = showSearch
+if (!wide()) side.hidden = true
+else try { if (localStorage.getItem(SIDE_KEY) === 'closed') side.hidden = true } catch {}
+
+// ---------- 专注模式：顶栏、侧栏收起，只留书页 ----------
+// 「Aa」里打开后，每次进书都先收起；不开时也能按 F 临时收起 / 展开。收起时鼠标移到窗口顶边，顶栏滑出来
+const FOCUS_KEY = 'moread.focusMode'
+let focusPref = 'off'
+try { if (localStorage.getItem(FOCUS_KEY) === 'on') focusPref = 'on' } catch {}
+let chromeOff = false, sideBeforeFocus = false
+const header = $('header')
+const peekStrip = document.createElement('div')
+peekStrip.className = 'peek-strip'
+document.body.append(peekStrip)
+function setChrome(off) {
+  if (off === chromeOff) return
+  chromeOff = off
+  if (off) { sideBeforeFocus = !side.hidden; side.hidden = true }
+  else side.hidden = !sideBeforeFocus
+  document.body.classList.toggle('chrome-off', off)
+  document.body.classList.remove('peek')
+}
+let peekTimer
+const peek = on => {
+  clearTimeout(peekTimer)
+  if (on) return document.body.classList.add('peek')
+  // 离开顶栏一会儿再收；「Aa」面板、跳页输入框开着、鼠标又回到顶栏时等一等
+  const later = () => {
+    peekTimer = setTimeout(() => {
+      if (!chromeOff) return
+      if (!$('#displayMenu').hidden || header.contains(document.activeElement) || header.matches(':hover')) return later()
+      document.body.classList.remove('peek')
+    }, 600)
+  }
+  later()
+}
+peekStrip.addEventListener('mouseenter', () => chromeOff && peek(true))
+header.addEventListener('mouseenter', () => chromeOff && peek(true))
+header.addEventListener('mouseleave', () => chromeOff && peek(false))
+if (focusPref === 'on') {
+  setChrome(true)
+  // 每次打开浏览器后第一次进书提示一下怎么把顶栏叫回来
+  try { if (!sessionStorage.getItem('moread.focusHint')) { sessionStorage.setItem('moread.focusHint', '1'); setTimeout(() => toast('专注模式：鼠标移到窗口顶边显示顶栏，按 F 展开顶栏和侧栏'), 800) } } catch {}
+}
 
 const KIND = { insight: '理解', struggle: '困惑', interest: '兴趣', habit: '习惯', milestone: '进展' }
 const avatar = who => who === 'claude' ? '<span class="avatar claude">C</span>' : '<span class="avatar me">我</span>'
@@ -415,7 +472,7 @@ function onMissed(m) {
   if (Date.now() - (missedRecent.at(-1)?.t ?? 0) > 10000) missedRecent = []
   missedRecent.push({ ...m, t: Date.now() })
   if (missedRecent.length > 1) {
-    return toastAction(`有 ${missedRecent.length} 段没派段评`, '查看', () => { $('#side').hidden = false; S.tocView = 'toc'; setTab('toc') })
+    return toastAction(`有 ${missedRecent.length} 段没派段评`, '查看', () => { side.hidden = false; S.tocView = 'toc'; setTab('toc') })
   }
   const what = m.reason === 'quick' ? `${unitLabel(m)}读得快，没请 Claude 写段评` : `${unitLabel(m)}没派段评：${{ offline: 'Claude 不在线', quota: '今天的次数用完了' }[m.reason] ?? '没发出去'}`
   toastAction(what, '补发', () => resend(m.start))
@@ -444,29 +501,97 @@ function renderChat() {
     : '<div class="empty">这里是你和 Claude 的伴读对话。<br>选中文字点「问 Claude」，或在下面直接留言。</div>'
 }
 
+const LIST_MAX = 100 // 侧栏只列前 100 处；底部的逐处跳用全部命中
 function renderSearch() {
   const { q, result, loading } = S.search
   const mark = (ctx, m) => esc(ctx).replace(esc(m), `<mark>${esc(m)}</mark>`)
-  panel.innerHTML = `<form id="searchForm" style="display:flex;gap:6px;margin-bottom:12px"><input type="text" id="searchInput" placeholder="在书中查找…" value="${esc(q)}"><button class="btn primary">查找</button></form>` +
+  const cur = find.active && find.q === q ? find.i : -1
+  const list = result?.exact.slice(0, LIST_MAX) ?? []
+  panel.innerHTML = `<form id="searchForm" style="display:flex;gap:6px;margin-bottom:12px"><input type="text" id="searchInput" placeholder="在书中查找…（Enter 查找 / 下一处）" value="${esc(q)}"><button class="btn primary">查找</button></form>` +
     (loading ? '<div class="empty">查找中…</div>' : !result ? '<div class="empty">精确查找字词，同时按意思找相关段落。</div>' :
-      `<div class="hint" style="margin-bottom:6px">精确匹配 ${result.total} 处${result.total > result.exact.length ? `（显示前 ${result.exact.length} 处）` : ''}</div>` +
-      result.exact.map(h => `<div class="hit" data-locate="${h.section}" data-quote="${esc(h.match)}"><span class="num">${esc(where(h.section))}${readTo(h.section) ? '' : ' · 未读'}</span>…${mark(h.context, h.match)}…</div>`).join('') +
+      `<div class="hint" style="margin-bottom:6px">精确匹配 ${result.total} 处${result.total > list.length ? `（列出前 ${list.length} 处）` : ''}${list.length ? ' · Enter / Shift+Enter 在书里逐处跳' : ''}</div>` +
+      list.map((h, i) => `<div class="hit${i === cur ? ' current' : ''}" data-hit="${i}"><span class="num">${esc(where(h.section))}${readTo(h.section) ? '' : ' · 未读'}</span>…${mark(h.context, h.match)}…</div>`).join('') +
       (result.related.length ? `<div class="hint" style="margin:14px 0 6px">意思相关</div>` + result.related.map(r => `<div class="hit" data-locate="${r.section}" data-quote="${esc(r.text.slice(0, 20))}"><span class="num">${esc(where(r.section))}${readTo(r.section) ? '' : ' · 未读'}</span>${esc(r.text)}…</div>`).join('') : '') +
       `<button class="btn" id="askFind" style="margin-top:14px">没找到？让 Claude 找</button>`)
+  const input = $('#searchInput')
+  // 查过的词再按 Enter：跳到下一处（Shift+Enter 上一处），像浏览器的查找
+  input.addEventListener('keydown', e => {
+    if (e.key !== 'Enter' || e.isComposing) return
+    if (find.hits.length && input.value.trim() === find.q) { e.preventDefault(); findStep(e.shiftKey ? -1 : 1) }
+  })
   $('#searchForm').onsubmit = async e => {
     e.preventDefault()
-    const q = $('#searchInput').value.trim()
+    const q = input.value.trim()
     if (!q) return
     S.search = { q, result: null, loading: true }
     renderPanel()
-    try { S.search.result = await api(`${base}/search?q=${encodeURIComponent(q)}`) } catch { toast('查找失败') }
+    try { S.search.result = await api(`${base}/search?q=${encodeURIComponent(q)}&max=1000`) } catch { toast('查找失败') }
     S.search.loading = false
+    openFind(q, S.search.result)
     renderPanel()
+    $('#searchInput')?.focus()
   }
   // 记不清原话时：交给 Claude 按意思找（search_book / grep_book），找到后在伴读面板回复
   const ask = $('#askFind')
   if (ask) ask.onclick = () => request(`帮我在这本书里找：「${S.search.q}」。我记不清原话，可能是意思相近的说法。请用 search_book / grep_book 多换几种说法找，找到后用 say 告诉我在第几页 / 哪一节、附上原文；找不到就说没找到。`)
 }
+
+// ---------- 书内查找：阅读区底部「‹ 3/17 ›」逐处跳（参考浏览器 / Readest 的查找条） ----------
+
+const find = { active: false, q: '', hits: [], total: 0, i: -1, jumped: false }
+const findBar = document.createElement('div')
+findBar.className = 'find-bar'
+findBar.hidden = true
+findBar.innerHTML = '<span class="q"></span><button data-find="-1" title="上一处（Shift+Enter）">‹</button><span class="n"></span><button data-find="1" title="下一处（Enter）">›</button><button data-find="close" title="关闭（Esc）">×</button>'
+$('main').append(findBar)
+findBar.addEventListener('mousedown', e => e.preventDefault()) // 别把书里当前命中的选区点掉
+findBar.onclick = e => {
+  const b = e.target.closest('[data-find]')?.dataset.find
+  if (b === 'close') closeFind()
+  else if (b) findStep(Number(b))
+}
+function renderFindBar() {
+  findBar.hidden = !find.active
+  if (!find.active) return
+  findBar.querySelector('.q').textContent = find.q
+  const more = find.total > find.hits.length ? '+' : ''
+  findBar.querySelector('.n').textContent = find.i < 0 ? `${find.hits.length}${more} 处` : `${find.i + 1}/${find.hits.length}${more}`
+}
+function openFind(q, result) {
+  Object.assign(find, { active: !!result?.exact.length, q, hits: result?.exact ?? [], total: result?.total ?? 0, i: -1, jumped: false })
+  if (result && !result.exact.length) find.active = false
+  renderFindBar()
+}
+function closeFind() {
+  if (!find.active) return
+  find.active = false
+  renderFindBar()
+  viewer?.clearSelection()
+  if (S.tab === 'search') panel.querySelectorAll('.hit.current').forEach(el => el.classList.remove('current'))
+}
+// 位置先后：PDF 按页，EPUB 按节；同一页 / 节里按第几处
+const hitAfterHere = dir => {
+  const s = S.pos?.section ?? 0
+  if (dir > 0) { const i = find.hits.findIndex(h => h.section >= s); return i < 0 ? 0 : i }
+  for (let i = find.hits.length - 1; i >= 0; i--) if (find.hits[i].section <= s) return i
+  return find.hits.length - 1
+}
+function findGo(i) {
+  if (!find.hits.length) return
+  find.i = (i + find.hits.length) % find.hits.length
+  const h = find.hits[find.i]
+  // 第一次跳记下原处（Alt+← / 返回条回到查找前的地方），之后逐处跳不再一处处记
+  ;(find.jumped ? rawLocate : viewer.locate)(h.section, h.match, h.nth ?? 0)
+  find.jumped = true
+  renderFindBar()
+  if (S.tab === 'search' && !$('#side').hidden) {
+    panel.querySelectorAll('.hit.current').forEach(el => el.classList.remove('current'))
+    const el = panel.querySelector(`[data-hit="${find.i}"]`)
+    if (el) { el.classList.add('current'); el.scrollIntoView({ block: 'nearest' }) }
+  }
+}
+// 还没跳过：从当前位置往后（往前）找最近的一处
+const findStep = dir => findGo(find.i < 0 ? hitAfterHere(dir) : find.i + dir)
 
 async function request(text) {
   await api(`${base}/ask`, { method: 'POST', body: { text, section: S.pos?.section } })
@@ -478,6 +603,11 @@ panel.addEventListener('click', async e => {
   const pl = t.closest('.pagelink')
   if (pl) { e.preventDefault(); e.stopPropagation(); return viewer.goTo(Number(pl.dataset.page)) }
   if (fic && S.tab === 'people' && await fic.onClick(e)) return
+  const hit = t.closest('[data-hit]')
+  if (hit) {
+    if (!find.active || find.q !== S.search.q) openFind(S.search.q, S.search.result)
+    return findGo(Number(hit.dataset.hit))
+  }
   const f = t.closest('[data-filter]')
   if (f) { S.annFilter = f.dataset.filter; return renderPanel() }
   const tv = t.closest('[data-tocview]')
@@ -551,7 +681,7 @@ function showSelbar(sel) {
   selPost = setTimeout(() => api(`${base}/selection`, { method: 'POST', body: sel ? { section: sel.section, text: sel.text } : {} }).catch(() => {}), 400)
   if (!sel) return hideSelbar()
   hidePopover()
-  selbar.innerHTML = `<div class="row">${swatches(S.colors).map(c => `<button class="sw" data-color="${c.id}" title="${esc(c.title)}" style="background:${fillColor(c.id).replace(/,\s*[\d.]+\)$/, ', .9)')}"></button>`).join('')}<span class="sep"></span><button class="icon-btn" data-act="wavy">波浪线</button>${lang?.buttons(sel) ?? ''}<button class="icon-btn" data-act="ask">问 Claude</button><button class="icon-btn" data-act="copy">复制</button></div>`
+  selbar.innerHTML = `<div class="row">${swatches(S.colors).map(c => `<button class="sw" data-color="${c.id}" title="${esc(c.title)}" style="background:${fillColor(c.id).replace(/,\s*[\d.]+\)$/, ', .9)')}"></button>`).join('')}<span class="sep"></span><button class="icon-btn" data-act="wavy">波浪线</button><button class="icon-btn" data-act="note" title="划线并写批注">笔记</button>${lang?.buttons(sel) ?? ''}<button class="icon-btn" data-act="ask">问 Claude</button><button class="icon-btn" data-act="copy">复制</button></div>`
   place(selbar, sel.rect)
 }
 function hideSelbar() { selbar.hidden = true }
@@ -564,6 +694,13 @@ selbar.addEventListener('click', async e => {
   if (color || act === 'wavy') {
     await api(`${base}/annotations`, { method: 'POST', body: { section: sel.section, quote: sel.text, cfi: sel.cfi, style: color ? 'highlight' : 'wavy', color: color ?? 'blue' } })
     viewer.clearSelection(); hideSelbar()
+  } else if (act === 'note') {
+    // 一步到位：按第一种颜色划线，直接打开批注输入框（参考 Kindle 的「笔记」）
+    const item = await api(`${base}/annotations`, { method: 'POST', body: { section: sel.section, quote: sel.text, cfi: sel.cfi, style: 'highlight', color: swatches(S.colors)[0]?.id ?? 'yellow' } })
+    if (!S.annotations.some(a => a.id === item.id)) S.annotations.push(item)
+    viewer.clearSelection(); hideSelbar()
+    viewer.refreshAnnotations()
+    showPopover(item.id, sel.rect, { compose: true })
   } else if (lang?.act(act, sel)) {
     viewer.clearSelection(); hideSelbar()
   } else if (act === 'copy') {
@@ -587,32 +724,79 @@ selbar.addEventListener('click', async e => {
 
 // ---------- 批注详情 / 讨论 ----------
 
-function showPopover(annId, rect) {
+// compose：刚用「笔记」划的线，输入框就是写批注（Ctrl+Enter 保存）；什么都没写就关掉，这条划线也不留
+let popRect = null, popCompose = false
+function showPopover(annId, rect, { compose } = {}) {
   const a = S.annotations.find(x => x.id === annId)
   if (!a) return
+  // 同一条批注重画（Claude 回复了、改了颜色）：输入框里写了一半的字和位置都留着
+  const same = popId === annId && !pop.hidden
+  const draft = same ? $('#replyInput')?.value ?? '' : ''
+  const hadFocus = same && document.activeElement?.id === 'replyInput'
+  if (!same) popCompose = !!compose
+  popRect = same && popRect ? popRect : rect
   popId = annId
   hideSelbar()
   const mine = a.author === 'me'
+  const placeholder = popCompose ? '写批注…（Ctrl+Enter 保存）' : mine ? '写点想法，或问问 Claude…' : '回复 Claude…'
+  const right = popCompose
+    ? '<button class="btn" data-reply>问 Claude</button><button class="btn primary" data-savenote>保存</button>'
+    : `${mine ? '<button class="btn" data-savenote>存为想法</button>' : ''}<button class="btn primary" data-reply>${mine ? '问 Claude' : '回复'}</button>`
   pop.innerHTML = `<div class="head" style="display:flex;gap:8px;align-items:center;font-size:12px;color:var(--ink-3)">${avatar(a.author)}<span class="who">${whoName(a.author)}</span><span>${esc(where(a.section))} · ${fmtTime(a.createdAt)}</span></div>
     <div class="quote full" style="border-color:${lineColor(a.color)}">${esc(a.quote)}</div>
     ${a.note ? `<div class="md">${mdp(a.note)}</div>` : ''}
     <div class="replies">${a.replies.map(r => `<div class="reply">${avatar(r.author)}<div class="md" style="flex:1">${mdp(r.text)}</div></div>`).join('')}</div>
-    <textarea id="replyInput" rows="2" style="margin-top:10px" placeholder="${mine ? '写点想法，或问问 Claude…' : '回复 Claude…'}"></textarea>
-    <div class="actions">${mine ? `${swatches(S.colors).map(c => `<button class="sw" data-recolor="${c.id}" title="${esc(c.title)}" style="width:16px;height:16px;border-radius:50%;border:0;background:${fillColor(c.id).replace(/,\s*[\d.]+\)$/, ', .9)')}"></button>`).join('')}<button class="icon-btn" data-del>删除</button>` : ''}<span style="flex:1"></span>${mine ? '<button class="btn" data-savenote>存为想法</button>' : ''}<button class="btn primary" data-reply>${mine ? '问 Claude' : '回复'}</button></div>`
-  place(pop, rect, true)
+    <textarea id="replyInput" rows="${popCompose ? 3 : 2}" style="margin-top:10px" placeholder="${placeholder}"></textarea>
+    <div class="actions">${mine ? `${swatches(S.colors).map(c => `<button class="sw" data-recolor="${c.id}" title="${esc(c.title)}" style="width:16px;height:16px;border-radius:50%;border:0;background:${fillColor(c.id).replace(/,\s*[\d.]+\)$/, ', .9)')}"></button>`).join('')}<button class="icon-btn" data-del>删除</button>` : ''}<span style="flex:1"></span>${right}</div>`
+  const input = $('#replyInput')
+  input.value = draft
+  input.addEventListener('keydown', e => {
+    if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); pop.querySelector(popCompose ? '[data-savenote]' : '[data-reply]')?.click() }
+  })
+  place(pop, popRect, true)
+  if (popCompose && !same) input.focus()
+  else if (hadFocus) input.focus()
 }
-function hidePopover() { pop.hidden = true; popId = null }
+function hidePopover() {
+  if (pop.hidden) return
+  // 「笔记」打开的输入框：关掉时写了字就存下，什么都没写就当没划过
+  if (popCompose) {
+    const a = S.annotations.find(x => x.id === popId)
+    const text = $('#replyInput')?.value.trim()
+    if (a && text) api(`${base}/annotations/${a.id}`, { method: 'PATCH', body: { note: a.note ? `${a.note}\n\n${text}` : text } }).catch(() => {})
+    else if (a && !a.note && !a.replies.length) api(`${base}/annotations/${a.id}`, { method: 'DELETE' }).catch(() => {})
+  }
+  popCompose = false
+  pop.hidden = true; popId = null; popRect = null
+}
+async function deleteAnnotation(a) {
+  popCompose = false
+  await api(`${base}/annotations/${a.id}`, { method: 'DELETE' })
+  hidePopover()
+  // 撤销：服务端把删掉的批注留了一会儿，原样放回（同一个 id、批注、颜色、讨论都在）
+  toastAction(a.note || a.replies.length ? '已删除批注' : '已删除划线', '撤销', async () => {
+    try { await api(`${base}/annotations/${a.id}/restore`, { method: 'POST' }) } catch { toast('删除太久了，没法撤销') }
+  })
+}
 pop.addEventListener('click', async e => {
   const pl = e.target.closest('.pagelink')
   if (pl) { e.preventDefault(); hidePopover(); return viewer.goTo(Number(pl.dataset.page)) }
   const a = S.annotations.find(x => x.id === popId)
   if (!a) return
   const text = $('#replyInput')?.value.trim()
-  if (e.target.closest('[data-del]')) { await api(`${base}/annotations/${a.id}`, { method: 'DELETE' }); hidePopover() }
+  if (e.target.closest('[data-del]')) return deleteAnnotation(a)
   const rc = e.target.closest('[data-recolor]')?.dataset.recolor
   if (rc) await api(`${base}/annotations/${a.id}`, { method: 'PATCH', body: { color: rc, style: 'highlight' } })
-  if (e.target.closest('[data-savenote]') && text) await api(`${base}/annotations/${a.id}`, { method: 'PATCH', body: { note: a.note ? `${a.note}\n\n${text}` : text } })
+  if (e.target.closest('[data-savenote]') && text) {
+    const compose = popCompose
+    popCompose = false
+    $('#replyInput').value = ''
+    await api(`${base}/annotations/${a.id}`, { method: 'PATCH', body: { note: a.note ? `${a.note}\n\n${text}` : text } })
+    if (compose) hidePopover()
+  }
   if (e.target.closest('[data-reply]') && text) {
+    popCompose = false
+    $('#replyInput').value = ''
     await api(`${base}/annotations/${a.id}/replies`, { method: 'POST', body: { text } })
     toast(S.status.online ? '已发给 Claude' : '已发给 Claude，回终端说一声就行')
   }
@@ -771,14 +955,100 @@ function goBack() {
   viewer.restore(top.pos)
 }
 backBar.onclick = goBack
-// Alt+←：EPUB 书页 iframe 里的按键也转到这里（见 epub-view 的 onHotkey）
+// ---------- 快捷键 ----------
+// EPUB 书页 iframe 里的按键不冒泡到外层，epub-view 的 onHotkey 会把它们转到这里，所以这里处理的键在书页里也管用。
+// 单键（T / B / [ / F / ?）：焦点在输入框里、按着 Ctrl / Alt / ⌘ 时都不算
+const CTRLF_KEY = 'moread.ctrlF' // book＝Ctrl+F 打开书内查找（默认）；native＝留给浏览器自带的查找
+let ctrlF = 'book'
+try { if (localStorage.getItem(CTRLF_KEY) === 'native') ctrlF = 'native' } catch {}
+// Esc 先关浮层再关查找条：外层文档的 Esc 处理先于这里执行，所以在捕获阶段先记下按键那一刻有没有浮层
+let escSnap = null
+document.addEventListener('keydown', e => { if (e.key === 'Escape') escSnap = { e, open: overlaysOpen() } }, true)
+const overlaysOpen = () => [pop, selbar, $('#displayMenu'), $('#dictcard'), helpBox].some(el => el && !el.hidden)
 function hotkey(e) {
-  if (!(e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && e.key === 'ArrowLeft') || inField(e.target) || !backStack.length) return false
-  e.preventDefault()
-  goBack()
-  return true
+  if (e.isComposing || e.defaultPrevented) return false
+  const k = e.key
+  const mod = e.ctrlKey || e.metaKey || e.altKey
+  const field = inField(e.target)
+  const done = fn => { e.preventDefault(); fn(); return true }
+  // Alt+←：返回原处
+  if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && k === 'ArrowLeft') {
+    if (field || !backStack.length) return false
+    return done(goBack)
+  }
+  // Ctrl+F：书内查找。已经在查找框里再按一次，交给浏览器自己的查找
+  if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && (k === 'f' || k === 'F')) {
+    if (ctrlF !== 'book' || document.activeElement?.id === 'searchInput') return false
+    return done(showSearch)
+  }
+  // 查找条开着：Enter / Shift+Enter（F3 / Shift+F3）逐处跳，Esc 关掉（先关别的浮层）
+  if (find.active && !mod && !field) {
+    if ((k === 'Enter' && !e.target.closest?.('button, a, summary')) || k === 'F3') return done(() => findStep(e.shiftKey ? -1 : 1))
+    if (k === 'Escape' && !(escSnap?.e === e ? escSnap.open : overlaysOpen())) return done(closeFind)
+  }
+  if (k === 'Escape' && !helpBox.hidden) return done(() => { helpBox.hidden = true })
+  if (mod || field || e.repeat) return false
+  if (k === '?') return done(toggleHelp)
+  if (e.shiftKey) return false
+  const key = k.length === 1 ? k.toLowerCase() : k
+  if (key === 't') return done(() => {
+    if (!side.hidden && S.tab === 'toc' && S.tocView === 'toc') { side.hidden = true; return }
+    side.hidden = false
+    S.tocView = 'toc'
+    setTab('toc')
+  })
+  if (key === 'b') return done(() => $('#bookmark').click())
+  if (key === '[' || key === '【') return done(toggleSide)
+  if (key === 'f') return done(() => setChrome(!chromeOff))
+  return false
 }
 document.addEventListener('keydown', hotkey)
+
+// 快捷键表（按 ?）。列的是阅读器里所有的快捷键，包括各自视图里的翻页键
+const helpBox = document.createElement('div')
+helpBox.className = 'help-box'
+helpBox.hidden = true
+document.body.append(helpBox)
+const KEYS = () => [
+  ['翻页', [
+    [isPdf ? '↓ / PageDown / 空格' : '→ / PageDown', isPdf ? '往下一屏，这页看完了才到下一页（「Aa」里可改成按页）' : '下一页'],
+    [isPdf ? '↑ / PageUp / Shift+空格' : '← / PageUp', isPdf ? '往上一屏' : '上一页'],
+    ...(isPdf ? [['← / →', '上一屏 / 下一屏；适合整页、双页时整页翻']] : [['↓ / ↑ / 空格 / 滚轮', '翻页模式下也是翻页']]),
+    ['Alt+←', '返回跳转前的位置'],
+  ]],
+  ['查找', [
+    ['Ctrl+F', ctrlF === 'book' ? '书内查找（在查找框里再按一次是浏览器查找）' : '浏览器自带的查找'],
+    ['Enter / Shift+Enter', '查找后：下一处 / 上一处（F3 也行）'],
+    ['Esc', '关掉查找条、弹窗'],
+  ]],
+  ['侧栏与界面', [
+    ['T', '目录（再按一次收起）'],
+    ['B', '在这一页加书签 / 去掉书签'],
+    ['[', '打开 / 收起侧栏'],
+    ['F', '专注：收起 / 展开顶栏和侧栏'],
+    ['?', '这张快捷键表'],
+  ]],
+  ['写字的时候', [
+    ['Ctrl+Enter', '发送消息、提问，保存批注'],
+    ['双击单词', '外文书里查词', true],
+  ]],
+]
+function renderHelp() {
+  helpBox.innerHTML = `<div class="help-card" role="dialog" aria-label="快捷键"><div class="help-head"><b>快捷键</b><span style="flex:1"></span><button class="icon-btn" data-help="close" title="关闭（Esc）">×</button></div>` +
+    KEYS().map(([title, rows]) => `<div class="help-title">${title}</div>` + rows.map(([k, d, plain]) => `<div class="help-row"><span class="keys">${plain ? esc(k) : k.split(' / ').map(x => `<kbd>${esc(x)}</kbd>`).join(' ')}</span><span>${esc(d)}</span></div>`).join('')).join('') +
+    `<div class="help-title">Ctrl+F 用来</div><div class="seg">${[['book', '书内查找'], ['native', '浏览器查找']].map(([v, l]) => `<button class="${ctrlF === v ? 'on' : ''}" data-ctrlf="${v}">${l}</button>`).join('')}</div>` +
+    '<div class="help-note">单键快捷键在输入框里打字时不起作用。</div></div>'
+}
+function toggleHelp() {
+  if (!helpBox.hidden) { helpBox.hidden = true; return }
+  renderHelp()
+  helpBox.hidden = false
+}
+helpBox.onclick = e => {
+  const v = e.target.closest('[data-ctrlf]')?.dataset.ctrlf
+  if (v) { ctrlF = v; try { localStorage.setItem(CTRLF_KEY, v) } catch {} return renderHelp() }
+  if (e.target === helpBox || e.target.closest('[data-help=close]')) helpBox.hidden = true
+}
 
 // ---------- 跳页：点顶栏的位置文字，PDF 填页码，EPUB 填百分比 ----------
 
@@ -853,6 +1123,7 @@ try {
 }
 
 // 所有程序性跳转都先记下当前位置，好「返回原处」
+rawLocate = viewer.locate
 for (const k of ['goTo', 'locate', 'goToFraction']) {
   const f = viewer[k]
   if (f) viewer[k] = (...args) => jump(() => f(...args))
@@ -870,9 +1141,10 @@ if (!isPdf) {
 }
 // 「Aa」显示面板：字号、版式（pdf-view / epub-view 各自提供）、书的类型、主题。inline 的选项排成一行
 const sizeGroup = () => ({ key: 'fontSize', title: isPdf ? '缩放' : '字号', inline: true, value: null, options: [['dec', 'A−'], ['reset', isPdf ? '适应' : '默认'], ['inc', 'A+']] })
+const focusGroup = () => ({ key: 'focus', title: '专注模式（按 F 随时收起 / 展开）', inline: true, value: focusPref, options: [['off', '关'], ['on', '进书时收起顶栏和侧栏']] })
 const themeGroup = () => ({ key: 'theme', title: '主题', inline: true, theme: true, value: moreadTheme.get(), options: THEMES.map(t => [t[0], t[2]]) })
 function renderDisplayMenu() {
-  const groups = [sizeGroup(), ...viewer.displayGroups(), kindGroup(book.kind), themeGroup()].filter(g => !g.hidden)
+  const groups = [sizeGroup(), ...viewer.displayGroups(), kindGroup(book.kind), themeGroup(), focusGroup()].filter(g => !g.hidden)
   const note = viewer.typesetNote ? `<div class="menu-note">排版设置按书的语言分开记：当前是${esc(viewer.typesetNote)}那一套</div>` : ''
   menu.innerHTML = groups.map(g => {
     const title = g.title ? `<div class="menu-title">${esc(g.title)}</div>` : ''
@@ -894,6 +1166,13 @@ menu.onclick = e => {
   if (!b) return
   if (b.dataset.key === 'bookKind') return b.dataset.value !== book.kind && setKind(api, base, b.dataset.value)
   if (b.dataset.key === 'theme') { moreadTheme.set(b.dataset.value); renderTheme(); return renderDisplayMenu() }
+  if (b.dataset.key === 'focus') {
+    focusPref = b.dataset.value === 'on' ? 'on' : 'off'
+    try { localStorage.setItem(FOCUS_KEY, focusPref) } catch {}
+    setChrome(focusPref === 'on')
+    if (chromeOff) { peek(true); peek(false) } // 面板关掉、鼠标离开顶栏后再收起
+    return renderDisplayMenu()
+  }
   if (b.dataset.key === 'fontSize') { viewer.zoom({ dec: -1, inc: 1, reset: 0 }[b.dataset.value]); return }
   viewer.setDisplay(b.dataset.key, b.dataset.value)
   renderDisplayMenu()

@@ -3,9 +3,13 @@ const COMPAT = /[⺀-⿟豈-﫿０-９Ａ-Ｚａ-ｚ]/g
 const norm = s => s.replace(COMPAT, c => c.normalize('NFKC'))
 
 // 在 DOM 里按「逐字原文」定位 Range：忽略所有空白，兼容 PDF 文字层的断行与 EPUB 的排版空格。
-export function findQuote(root, quote) {
+// nth：查找命中在这一页 / 这一节里是第几处（从 0 数，书内查找逐处跳用）：此时和服务端查找一样不分大小写；
+// 这一页里没那么多处（文字层和提取的文字略有出入）时退回第一处
+const lower = c => { const l = c.toLowerCase(); return l.length === 1 ? l : c }
+export function findQuote(root, quote, nth = null) {
   const doc = root.ownerDocument
-  const q = norm(quote).replace(/\s+/g, '')
+  const ci = nth != null
+  const q = [...norm(quote).replace(/\s+/g, '')].map(c => ci ? lower(c) : c).join('')
   if (!q) return null
   const map = []
   let flat = ''
@@ -14,12 +18,17 @@ export function findQuote(root, quote) {
     const t = norm(n.nodeValue)
     for (let i = 0; i < t.length; i++) {
       if (/\s/.test(t[i])) continue
-      flat += t[i]
+      flat += ci ? lower(t[i]) : t[i]
       map.push(n, i)
     }
   }
-  const at = flat.indexOf(q)
+  let at = flat.indexOf(q)
   if (at < 0) return null
+  for (let i = 0, next = at; i < (nth ?? 0); i++) {
+    next = flat.indexOf(q, next + q.length)
+    if (next < 0) break
+    if (i === nth - 1) at = next
+  }
   const range = doc.createRange()
   range.setStart(map[at * 2], map[at * 2 + 1])
   const end = at + q.length - 1

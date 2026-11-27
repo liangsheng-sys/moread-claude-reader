@@ -306,12 +306,13 @@ export async function createEpubViewer({ stage, url, initial, onRelocate, onSele
     prev: () => view.goLeft(),
     clearSelection: () => { for (const c of r.getContents()) c.doc?.getSelection()?.removeAllRanges() },
     // 跳到某节并选中一句原文（搜索结果、大纲依据、术语出处）
-    locate: async (section, quote) => {
-      await view.goTo(section)
+    locate: async (section, quote, nth) => {
+      // 查找逐处跳：同一节里的下一处不用先回节首
+      if (!(quote && r.getContents().some(c => c.index === section && c.doc))) await view.goTo(section)
       if (!quote) return
       for (let i = 0; i < 20; i++) {
         const c = r.getContents().find(c => c.index === section)
-        const range = c?.doc && findQuote(c.doc.body, quote)
+        const range = c?.doc && findQuote(c.doc.body, quote, nth)
         if (range) { await view.select(view.getCFI(section, range)); return }
         await new Promise(res => setTimeout(res, 100))
       }

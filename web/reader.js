@@ -121,6 +121,7 @@ const S = {
   tab: 'toc',
   tocView: 'toc',
   annFilter: 'all',
+  favSort: 'pos',
   termQuery: '',
   search: { q: '', result: null, loading: false },
   selection: null,
@@ -372,12 +373,13 @@ const avatar = who => who === 'claude' ? '<span class="avatar claude">C</span>' 
 const whoName = who => who === 'claude' ? 'Claude' : '我'
 // 伴读角色说的话（say 时伴读会话选了角色卡）：显示角色头像和名字；没有头像就显示名字的第一个字
 const msgAvatar = m => m.persona ? `<span class="avatar claude persona" title="${esc(m.persona.name)}">${esc([...m.persona.name][0] ?? 'C')}<img src="/api/personas/${encodeURIComponent(m.persona.id)}/avatar" alt="" onerror="this.remove()"></span>` : avatar(m.role)
+const star = (on, attr) => `<button class="star${on ? ' on' : ''}" ${attr} title="${on ? '取消收藏' : '收藏'}">${on ? '★' : '☆'}</button>`
 const readTo = s => S.furthest != null && s <= S.furthest
 
 function renderPanel() {
   const keepScroll = panel.scrollTop
   const render = {
-    toc: renderToc, ann: renderAnnotations, notes: renderNotes, chat: renderChat, search: renderSearch,
+    toc: renderToc, ann: renderAnnotations, fav: renderFavorites, notes: renderNotes, chat: renderChat, search: renderSearch,
     people: fic ? () => fic.render(panel) : null,
     lang: () => { lang.renderLangPanel(panel); lang.bindLangPanel(panel) },
   }[S.tab] ?? renderToc
@@ -494,8 +496,28 @@ function onMissed(m) {
 function renderAnnotations() {
   const list = S.annotations.filter(a => S.annFilter === 'all' || a.author === S.annFilter).sort((a, b) => a.section - b.section)
   panel.innerHTML = `<div class="chips">${[['all', '全部'], ['me', '我的'], ['claude', 'Claude']].map(([k, l]) => `<button class="chip${S.annFilter === k ? ' on' : ''}" data-filter="${k}">${l}</button>`).join('')}</div>` +
-    (list.length ? list.map(a => `<div class="card" data-ann="${a.id}" data-section="${a.section}"><div class="head">${avatar(a.author)}<span>${esc(where(a.section))}</span>${a.proactive ? '<span title="Claude 主动留下的">· 随读</span>' : ''}<span style="flex:1"></span>${a.replies.length ? `💬 ${a.replies.length}` : ''}</div><div class="quote" style="border-color:${lineColor(a.color)}">${esc(a.quote)}</div>${a.note ? `<div class="md">${mdp(a.note)}</div>` : ''}</div>`).join('')
+    (list.length ? list.map(a => `<div class="card" data-ann="${a.id}" data-section="${a.section}"><div class="head">${avatar(a.author)}<span>${esc(where(a.section))}</span>${a.proactive ? '<span title="Claude 主动留下的">· 随读</span>' : ''}<span style="flex:1"></span>${a.replies.length ? `💬 ${a.replies.length}` : ''}${star(a.favoritedAt, `data-favann="${a.id}"`)}</div><div class="quote" style="border-color:${lineColor(a.color)}">${esc(a.quote)}</div>${a.note ? `<div class="md">${mdp(a.note)}</div>` : ''}</div>`).join('')
       : '<div class="empty">还没有批注。<br>选中文字就能划线，或者让 Claude 在书上留言。</div>')
+}
+
+// 收藏：这本书里收藏的批注和伴读消息。点一条跳回原文；按书中位置或收藏时间排
+function renderFavorites() {
+  const items = [
+    ...S.annotations.filter(a => a.favoritedAt).map(a => ({ kind: 'ann', item: a, section: a.section, at: a.favoritedAt })),
+    ...S.messages.filter(m => m.favoritedAt).map(m => ({ kind: 'msg', item: m, section: m.section, at: m.favoritedAt })),
+  ]
+  items.sort(S.favSort === 'pos'
+    ? (a, b) => (a.section ?? 1e9) - (b.section ?? 1e9) || a.at.localeCompare(b.at)
+    : (a, b) => b.at.localeCompare(a.at))
+  const sorts = `<div class="chips">${[['pos', '按位置'], ['time', '按收藏时间']].map(([k, l]) => `<button class="chip${S.favSort === k ? ' on' : ''}" data-favsort="${k}">${l}</button>`).join('')}<span style="flex:1"></span><a class="link-btn" href="/favorites.html" title="所有书的收藏">全部书 ›</a></div>`
+  panel.innerHTML = sorts + (items.length ? items.map(({ kind, item: x, section }) => {
+    const pos = section != null ? `<span>${esc(where(section))}</span>` : ''
+    if (kind === 'ann') {
+      return `<div class="card" data-ann="${x.id}" data-section="${x.section}"><div class="head"><span class="fav-tag">批注</span>${avatar(x.author)}${pos}<span style="flex:1"></span>${star(true, `data-favann="${x.id}"`)}</div><div class="quote" style="border-color:${lineColor(x.color)}">${esc(x.quote)}</div>${x.note ? `<div class="md">${mdp(x.note)}</div>` : ''}${x.replies.length ? `<div class="fav-replies">${x.replies.map(r => `<div class="reply">${avatar(r.author)}<div class="md" style="flex:1;min-width:0">${mdp(r.text)}</div></div>`).join('')}</div>` : ''}</div>`
+    }
+    const jump = section != null ? (x.quote ? `data-locate="${section}" data-quote="${esc(x.quote)}"` : `data-section="${section}"`) : 'style="cursor:default"'
+    return `<div class="card" ${jump}><div class="head"><span class="fav-tag">对话</span>${msgAvatar(x)}${pos}<span style="flex:1"></span>${star(true, `data-favmsg="${x.id}"`)}</div>${x.quote ? `<div class="quote">${esc(x.quote)}</div>` : ''}<div class="md">${mdp(x.text)}</div></div>`
+  }).join('') : '<div class="empty">还没有收藏。<br>批注、伴读对话上的 ☆ 点一下，就会收在这里。</div>')
 }
 
 function renderNotes() {
@@ -516,7 +538,7 @@ function clearWaiting(rerender = true) {
 }
 function renderChat() {
   panel.innerHTML = S.messages.length
-    ? `<div class="chat">${S.messages.map(m => `<div class="msg ${m.role === 'claude' ? 'claude' : 'me'}">${msgAvatar(m)}<div class="body">${m.persona ? `<div class="who">${esc(m.persona.name)}</div>` : ''}${m.quote ? `<div class="quote" data-locate="${m.section}" data-quote="${esc(m.quote)}" style="cursor:pointer">${esc(m.quote)}</div>` : ''}<div class="md">${mdp(m.text)}</div><time>${fmtTime(m.at)}${m.section != null ? ` · ${esc(where(m.section))}` : ''}</time>${waiting.has(m.id) ? '<div class="wait-hint">Claude 正在忙别的，写完就来</div>' : ''}</div></div>`).join('')}</div>`
+    ? `<div class="chat">${S.messages.map(m => `<div class="msg ${m.role === 'claude' ? 'claude' : 'me'}">${msgAvatar(m)}<div class="body">${m.persona ? `<div class="who">${esc(m.persona.name)}</div>` : ''}${m.quote ? `<div class="quote" data-locate="${m.section}" data-quote="${esc(m.quote)}" style="cursor:pointer">${esc(m.quote)}</div>` : ''}<div class="md">${mdp(m.text)}</div><time>${fmtTime(m.at)}${m.section != null ? ` · ${esc(where(m.section))}` : ''}</time>${star(m.favoritedAt, `data-favmsg="${m.id}"`)}${waiting.has(m.id) ? '<div class="wait-hint">Claude 正在忙别的，写完就来</div>' : ''}</div></div>`).join('')}</div>`
     : '<div class="empty">这里是你和 Claude 的伴读对话。<br>选中文字点「问 Claude」，或在下面直接留言。</div>'
 }
 
@@ -627,6 +649,13 @@ panel.addEventListener('click', async e => {
     if (!find.active || find.q !== S.search.q) openFind(S.search.q, S.search.result)
     return findGo(Number(hit.dataset.hit))
   }
+  const fa = t.closest('[data-favann]')
+  if (fa) { e.stopPropagation(); return setFav('annotations', fa.dataset.favann, !S.annotations.find(a => a.id === fa.dataset.favann)?.favoritedAt) }
+  const fm = t.closest('[data-favmsg]')
+  if (fm) { e.stopPropagation(); return setFav('messages', fm.dataset.favmsg, !S.messages.find(m => m.id === fm.dataset.favmsg)?.favoritedAt) }
+  const fs = t.closest('[data-favsort]')
+  if (fs) { S.favSort = fs.dataset.favsort; return renderPanel() }
+  if (t.closest('a[href]')) return
   const f = t.closest('[data-filter]')
   if (f) { S.annFilter = f.dataset.filter; return renderPanel() }
   const tv = t.closest('[data-tocview]')
@@ -662,6 +691,11 @@ panel.addEventListener('click', async e => {
   if (sec && sec.dataset.section !== '') viewer.goTo(Number(sec.dataset.section))
   if (ann) setTimeout(() => showPopover(ann.dataset.ann, ann.getBoundingClientRect()), 300)
 })
+
+// 收藏 / 取消收藏：服务端改完会推实时更新，侧栏、弹窗跟着刷新
+async function setFav(coll, itemId, on) {
+  try { await api(`${base}/${coll}/${itemId}/favorite`, { method: 'POST', body: { on } }) } catch { toast('没收藏成功，再试一次') }
+}
 
 function noteForm() {
   $('#noteForm').innerHTML = `<div class="card" style="cursor:default"><input type="text" id="nfTitle" placeholder="标题"><textarea id="nfBody" rows="5" placeholder="支持 Markdown" style="margin-top:6px"></textarea><div style="display:flex;gap:6px;margin-top:6px;justify-content:flex-end"><button class="btn" id="nfCancel">取消</button><button class="btn primary" id="nfSave">保存</button></div></div>`
@@ -761,7 +795,7 @@ function showPopover(annId, rect, { compose } = {}) {
   const right = popCompose
     ? '<button class="btn" data-reply>问 Claude</button><button class="btn primary" data-savenote>保存</button>'
     : `${mine ? '<button class="btn" data-savenote>存为想法</button>' : ''}<button class="btn primary" data-reply>${mine ? '问 Claude' : '回复'}</button>`
-  pop.innerHTML = `<div class="head" style="display:flex;gap:8px;align-items:center;font-size:12px;color:var(--ink-3)">${avatar(a.author)}<span class="who">${whoName(a.author)}</span><span>${esc(where(a.section))} · ${fmtTime(a.createdAt)}</span></div>
+  pop.innerHTML = `<div class="head" style="display:flex;gap:8px;align-items:center;font-size:12px;color:var(--ink-3)">${avatar(a.author)}<span class="who">${whoName(a.author)}</span><span>${esc(where(a.section))} · ${fmtTime(a.createdAt)}</span><span style="flex:1"></span>${star(a.favoritedAt, 'data-favpop')}</div>
     <div class="quote full" style="border-color:${lineColor(a.color)}">${esc(a.quote)}</div>
     ${a.note ? `<div class="md">${mdp(a.note)}</div>` : ''}
     <div class="replies">${a.replies.map(r => `<div class="reply">${avatar(r.author)}<div class="md" style="flex:1">${mdp(r.text)}</div></div>`).join('')}</div>
@@ -803,6 +837,7 @@ pop.addEventListener('click', async e => {
   const a = S.annotations.find(x => x.id === popId)
   if (!a) return
   const text = $('#replyInput')?.value.trim()
+  if (e.target.closest('[data-favpop]')) return setFav('annotations', a.id, !a.favoritedAt)
   if (e.target.closest('[data-del]')) return deleteAnnotation(a)
   const rc = e.target.closest('[data-recolor]')?.dataset.recolor
   if (rc) await api(`${base}/annotations/${a.id}`, { method: 'PATCH', body: { color: rc, style: 'highlight' } })
@@ -879,6 +914,9 @@ new EventSource('/api/events').onmessage = async ev => {
       S.unread = true
       toast(`${e.item.persona?.name ?? 'Claude'}：${e.item.text.slice(0, 40)}${e.item.text.length > 40 ? '…' : ''}`)
     }
+  } else if (e.type === 'message-updated') {
+    const i = S.messages.findIndex(m => m.id === e.item.id)
+    if (i >= 0) S.messages[i] = e.item
   } else if (e.type === 'fiction') {
     if (!fic) return
     await fic.refresh()
@@ -1222,8 +1260,16 @@ renderFinished()
 renderOcr()
 renderTheme()
 renderBookmarkButton()
+if (['chat', 'fav'].includes(params.get('tab'))) { side.hidden = false; S.tab = params.get('tab') }
 setTab(S.tab)
 suggestKind({ book, api, base, toastAction })
 
 // 从回顾页 / 统计页跳过来：?section=12&quote=...
-if (params.has('section')) setTimeout(() => viewer.locate(Number(params.get('section')), params.get('quote') ?? ''), 600)
+// 从收藏页跳过来：?ann=批注id（定位到批注并打开）、?tab=chat（打开侧栏的伴读页）
+const annParam = S.annotations.find(a => a.id === params.get('ann'))
+if (annParam) {
+  setTimeout(async () => {
+    await viewer.locate(annParam.section, annParam.quote)
+    setTimeout(() => showPopover(annParam.id, { left: innerWidth / 2 - 160, right: innerWidth / 2 + 160, top: 120, bottom: 140, width: 320, height: 20 }), 400)
+  }, 600)
+} else if (params.has('section')) setTimeout(() => viewer.locate(Number(params.get('section')), params.get('quote') ?? ''), 600)

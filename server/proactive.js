@@ -213,7 +213,7 @@ const VOICE = '批注用你自己的口吻写，像朋友在书边随手写的�
 const QUIET = '这是阅读器自动派来的陪读任务，用户在看书、不在看终端：做完后在终端只回一句话说明做了什么，不要长篇输出。'
 
 /** 这一段里用户自己划的线：列给 Claude，想对哪条说话就回在那条下面（设置里可改回在伴读面板里说）。 */
-export function highlightLines(bookId, ch, unit) {
+function highlightLines(bookId, ch, unit) {
   if (getSettings().proactive.remarkOnHighlights === 'chat') return []
   const mine = store.listAnnotations(bookId).filter(a => a.author === 'me' && a.section >= ch.start && a.section <= ch.end)
   if (!mine.length) return []

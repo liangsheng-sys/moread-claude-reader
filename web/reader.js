@@ -188,7 +188,7 @@ function relocate(p) {
     progressTimer = null
     // PDF：发出去时带上此刻的页内位置（停下来之后可能又在这一页里滚过）
     api(`${base}/progress`, { method: 'POST', body: S.pos.offset != null && S.pos.section === p.section ? { ...p, offset: S.pos.offset } : p }).then(r => {
-      if (r.finished) { book.finished = { at: new Date().toISOString(), by: 'auto' }; renderFinished(); toast('读完了这本书 🎉 以后重翻不会改掉「已读完」') }
+      if (r.finished) { book.finished = { at: new Date().toISOString(), by: 'auto' }; renderFinished(); toastAction('读完了这本书 🎉 以后重翻不会改掉「已读完」', '看看纪念页', () => { location.href = `/book.html?id=${id}` }) }
     }).catch(() => {})
     if (S.furthest == null || p.section > S.furthest) S.furthest = p.section
     if (S.tab === 'toc' || S.tab === 'lang') renderPanel()
@@ -429,7 +429,7 @@ function renderToc() {
     body = list.length ? list.map(b => `<div class="toc-item" data-bookmark="${b.id}"><span>★</span><span style="flex:1">${esc(b.label || where(b.section))}</span><span class="num">${fmtTime(b.createdAt)}</span><button class="icon-btn" data-delbm="${b.id}" title="删除" style="padding:0 4px">×</button></div>`).join('')
       : '<div class="empty">还没有书签。<br>点顶栏的 ☆ 在当前位置加书签。</div>'
   }
-  panel.innerHTML = head + body
+  panel.innerHTML = head + body + `<div class="hint" style="margin:14px 0 4px;text-align:center"><a href="/book.html?id=${id}" style="color:var(--ink-3)" title="读了多久、留下了什么、收藏">这本书的纪念页 →</a></div>`
   if (S.tocView === 'toc') panel.querySelector('.current')?.scrollIntoView({ block: 'center' })
   const input = $('#termSearch')
   if (input) input.oninput = () => { S.termQuery = input.value; const pos = input.selectionStart; renderPanel(); const n = $('#termSearch'); n.focus(); n.setSelectionRange(pos, pos) }

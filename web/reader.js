@@ -225,6 +225,13 @@ setInterval(() => {
   const active = focused() && Date.now() - lastActive < 3 * 60000
   api(`${base}/progress`, { method: 'POST', body: active ? { activeSeconds: secs } : { idleSeconds: secs } }).catch(() => {})
 }, 30000)
+// 离开阅读器（回书库、关标签页）时补报最后不到 30 秒，书库的「刚才读了多久」才对得上
+addEventListener('pagehide', () => {
+  const secs = Math.min(120, Math.round((Date.now() - tick) / 1000))
+  tick = Date.now()
+  if (secs < 1 || Date.now() - lastActive >= 3 * 60000) return
+  fetch(`${base}/progress`, { method: 'POST', keepalive: true, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ activeSeconds: secs }) }).catch(() => {})
+})
 
 // ---------- 顶栏：书签 / 在线状态 / 主题 / 读完 ----------
 

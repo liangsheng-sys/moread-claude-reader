@@ -11,12 +11,11 @@ import { spawn } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { applyOcrText, getBook } from './library.js'
 import { recordError } from './errors.js'
-import { joinLines, tidy } from './extract.js'
+import { layerLines, ocrPageText } from './ocr-layout.js'
 import { bookDir, events, getState } from './store.js'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 export const OCR_ENGINE = 'RapidOCR'
-const MIN_SCORE = 0.5
 let python = 'python'
 const jobs = new Map()   // id -> { stage: 'queued' | 'running', done, total, child? }
 const queue = []
@@ -28,28 +27,15 @@ export function loadOcr(id) {
 }
 const saveOcr = (id, data) => fs.writeFileSync(ocrPath(id), JSON.stringify(data))
 
-/** 一页的识别结果 → 正文（与 PDF 文字层同样的分段规则）。 */
-export function ocrPageText(lines) {
-  const ok = lines.filter(l => l.s >= MIN_SCORE && l.t.trim())
-    .sort((a, b) => (Math.abs(a.b[1] - b.b[1]) < 0.006 ? a.b[0] - b.b[0] : a.b[1] - b.b[1]))
-  // OCR 的行框紧贴字形，比排版字号小，直接当行高会把普通行距误判成分段。
-  // 改用本页常见的行距（中位数）推算行高：正常行距 < 1.9 倍行高，段间距才会超过。
-  const gaps = ok.slice(1).map((l, i) => l.b[3] - ok[i].b[3]).filter(g => g > 0).sort((a, b) => a - b)
-  const pitch = gaps.length >= 3 ? gaps[gaps.length >> 1] * 1000 : null
-  // 页眉页码常常比正文更靠边：正文的左右边界取长行（超过半页宽）的中位数
-  const median = xs => xs.sort((a, b) => a - b)[xs.length >> 1]
-  const long = ok.filter(l => l.b[2] - l.b[0] > 0.5)
-  const margins = long.length >= 3 ? { left: median(long.map(l => l.b[0] * 1000)), right: median(long.map(l => l.b[2] * 1000)) } : {}
-  // 换成「向上为正」的坐标，单位为页面的千分之一
-  return tidy(joinLines(ok.map(l => ({ text: l.t, y: -l.b[3] * 1000, h: pitch ? pitch / 1.5 : (l.b[3] - l.b[1]) * 1000, x0: l.b[0] * 1000, x1: l.b[2] * 1000 })), margins))
-}
+// 一页的识别结果 → 正文（与 PDF 文字层同样的分段规则）。多栏、图文混排的页按栏 / 块排阅读顺序，见 ocr-layout.js
+export { ocrPageText }
 
-/** 给阅读器画透明文字层用：{ 页码: [{ t, b }] } */
+/** 给阅读器画透明文字层用：{ 页码: [{ t, b }] }，行序与正文一致（选中的文字、划线引文都按这个顺序） */
 export function ocrLayer(id) {
   const data = loadOcr(id)
   if (!data) return {}
   const out = {}
-  for (const [n, lines] of Object.entries(data.pages)) out[n] = lines.filter(l => l.s >= MIN_SCORE).map(({ t, b }) => ({ t, b }))
+  for (const [n, lines] of Object.entries(data.pages)) out[n] = layerLines(lines).map(({ t, b }) => ({ t, b }))
   return out
 }
 

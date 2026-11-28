@@ -85,6 +85,7 @@ function render() {
   const off = !p.chapterAnnotations
   const byChapter = p.annotationMode !== 'pages'
   const theme = moreadTheme.get()
+  const pdfDark = (() => { try { return localStorage.getItem('moread.pdfDark') || 'invert' } catch { return 'invert' } })()
   $('#root').innerHTML = `
   <section>
     <h2>主动陪读</h2>
@@ -104,6 +105,7 @@ function render() {
     ${row('至少读多久才算读完', '', `<span><select data-path="proactive.minReadBasis"><option value="pages"${p.minReadBasis !== 'fixed' ? ' selected' : ''}>按篇幅</option><option value="fixed"${p.minReadBasis === 'fixed' ? ' selected' : ''}>固定时长</option></select> ${p.minReadBasis === 'fixed' ? num('proactive.chapterMinMinutes', p.chapterMinMinutes, '分钟') : num('proactive.minMinutesPer10Pages', p.minMinutesPer10Pages, '分钟 / 10 页')}</span>`, { sub: true })}
     ${row('读完一章时整理术语', '', sw('proactive.termsOnChapter', p.termsOnChapter))}
     ${row('读完一章时写大纲', '', sw('proactive.outlineOnChapter', p.outlineOnChapter))}
+    ${row('对你划的线有话说时', '段评时 Claude 看得到你这一章划的线', `<select data-path="proactive.remarkOnHighlights"><option value="annotation"${p.remarkOnHighlights !== 'chat' ? ' selected' : ''}>回在那条划线下</option><option value="chat"${p.remarkOnHighlights === 'chat' ? ' selected' : ''}>在伴读面板里说（旧）</option></select>`)}
     ${row('卡住时问一句', '', sw('proactive.stuck', p.stuck))}
     ${row('停留多久算卡住', '', num('proactive.stuckMinutes', p.stuckMinutes, '分钟'), { sub: true, off: !p.stuck })}
     ${row('回来时打招呼', '', sw('proactive.welcomeBack', p.welcomeBack))}
@@ -125,6 +127,7 @@ function render() {
     <div class="desc">在「和Claude一起读」启动伴读时生效，改了之后下次启动伴读才用上；不影响你在终端里开发、或在别的目录用 Claude Code。</div>
     ${row('阅读风格', esc((styles.styles.find(s => s.id === settings.companionStyle)?.description) ?? '和以前一样：不加阅读风格，语气照 CLAUDE.md 里写的'), `<select data-path="companionStyle">${styles.styles.map(s => `<option value="${s.id}"${s.id === settings.companionStyle ? ' selected' : ''}>${esc(s.label)}</option>`).join('')}<option value="${styles.none}"${settings.companionStyle === styles.none ? ' selected' : ''}>不使用（和以前一样）</option></select>`)}
     ${row('伴读角色', (() => { const p = personas.personas.find(p => p.id === personas.current); return p ? `用角色卡「${esc(p.nickname || p.name)}」的口吻陪读` : '不用角色卡，就是 Claude' })() + '；可导入 SillyTavern 角色卡和世界书', '<a class="btn" href="/personas.html">管理角色和世界书</a>')}
+    ${row('显示伴读使用的模型', '阅读器顶栏「Claude 在线」旁边显示这次伴读用的模型，比如「Opus 5.5」', sw('companion.showModel', settings.companion?.showModel !== false))}
   </section>
   <section>
     <h2>书库</h2>
@@ -138,6 +141,7 @@ function render() {
     ${row('自选荧光笔颜色', '', `<button class="btn" data-addcolor>＋ 添加</button>`)}
     ${(settings.highlightColors ?? []).map((c, i) => row(`<span style="display:inline-flex;gap:8px;align-items:center"><input type="color" data-color="${i}" value="${c.hex}"><input type="text" data-colorname="${i}" value="${esc(c.name)}" placeholder="用途（可选）" maxlength="12" style="width:140px"></span>`, '', `<button class="icon-btn" data-delcolor="${i}" title="删除">×</button>`, { sub: true })).join('')}
     ${row('主题', '', `<select id="theme"><option value="system"${theme === 'system' ? ' selected' : ''}>跟随系统</option><option value="light"${theme === 'light' ? ' selected' : ''}>浅色</option><option value="sepia"${theme === 'sepia' ? ' selected' : ''}>米黄（护眼）</option><option value="green"${theme === 'green' ? ' selected' : ''}>豆沙绿（护眼）</option><option value="dark"${theme === 'dark' ? ' selected' : ''}>深色</option></select>`)}
+    ${row('深色主题下的 PDF 页面', '反色（默认）适合纯文字；带图的书选「原样」或「调暗」。', `<select id="pdfDark">${[['invert', '反色（默认）'], ['none', '原样'], ['dim', '调暗']].map(([v, l]) => `<option value="${v}"${pdfDark === v ? ' selected' : ''}>${l}</option>`).join('')}</select>`)}
   </section>
   <section>
     <h2>Claude 记住的事</h2>
@@ -151,6 +155,7 @@ const flash = () => { $('#saved').hidden = false; clearTimeout(savedTimer); save
 const saveColors = async list => { ({ settings, quota } = await post({ highlightColors: list })); render(); flash() }
 $('#root').addEventListener('change', async e => {
   const t = e.target
+  if (t.id === 'pdfDark') { try { localStorage.setItem('moread.pdfDark', t.value) } catch {} return flash() }
   if (t.id === 'theme') { moreadTheme.set(t.value); return flash() }
   if (t.dataset.color != null || t.dataset.colorname != null) {
     const list = structuredClone(settings.highlightColors ?? [])

@@ -255,11 +255,24 @@ $('#bookmark').onclick = async () => {
   toast(b ? '已移除书签' : '已加书签')
 }
 
+const waiting = new Set()   // 用户在 Claude 忙时发的消息 id（见 clearWaiting）
+// claude-opus-5-5 → Opus 5.5；claude-3-5-sonnet-20241022 → Sonnet 3.5；认不出就原样显示
+function modelName(id) {
+  const s = String(id ?? '').replace(/\[.*?\]$/, '').replace(/-\d{8}$/, '')
+  const m = s.match(/^claude-(opus|sonnet|haiku)-(\d+(?:-\d+)?)$/) ?? s.match(/^claude-(\d+(?:-\d+)?)-(opus|sonnet|haiku)$/)
+  if (!m) return id
+  const [fam, ver] = /^\d/.test(m[1]) ? [m[2], m[1]] : [m[1], m[2]]
+  return `${fam[0].toUpperCase()}${fam.slice(1)} ${ver.replace('-', '.')}`
+}
 function renderStatus() {
   const online = S.status.online
-  $('#presence').innerHTML = `<span class="dot-status ${online ? 'on' : ''}"></span>${online ? 'Claude 在线' : 'Claude 离线'}`
+  const busy = online && S.status.busy
+  const label = !online ? 'Claude 离线' : busy ? `Claude ${busy.label}…` : `Claude 在线${S.status.model ? ` · ${esc(modelName(S.status.model))}` : ''}`
+  $('#presence').innerHTML = `<span class="dot-status ${online ? (busy ? 'busy' : 'on') : ''}"></span>${label}`
+  if (S.status.model && online) $('#presence').dataset.model = S.status.model; else delete $('#presence').dataset.model
+  if (!busy || !online) clearWaiting()
   $('#presence').title = online
-    ? `伴读模式已连接：提问会实时送达，Claude 也会主动陪读。今日主动批注 ${S.status.annotations}/${S.status.annotationMax}`
+    ? `${S.status.model ? `伴读用的模型：${S.status.model}。` : ''}伴读模式已连接：提问会实时送达，Claude 也会主动陪读。今日主动批注 ${S.status.annotations}/${S.status.annotationMax}`
     : '用「和Claude一起读.bat」启动后，提问会实时送达，Claude 也会主动陪读'
   $('#chatHint').textContent = online ? 'Claude 在线，会实时收到' : 'Claude 不在伴读模式：下次在终端说话时才会看到'
 }
@@ -495,9 +508,15 @@ function renderNotes() {
       : (sum ? '' : '<div class="empty">还没有笔记。<br>可以请 Claude 帮你做章节总结、知识点梳理或练习题。</div>'))
 }
 
+// 用户在 Claude 忙的时候发的消息：显示「写完就来」，Claude 回话了或不忙了就去掉
+function clearWaiting(rerender = true) {
+  if (!waiting.size) return
+  waiting.clear()
+  if (rerender && S.tab === 'chat') renderPanel()
+}
 function renderChat() {
   panel.innerHTML = S.messages.length
-    ? `<div class="chat">${S.messages.map(m => `<div class="msg ${m.role === 'claude' ? 'claude' : 'me'}">${msgAvatar(m)}<div class="body">${m.persona ? `<div class="who">${esc(m.persona.name)}</div>` : ''}${m.quote ? `<div class="quote" data-locate="${m.section}" data-quote="${esc(m.quote)}" style="cursor:pointer">${esc(m.quote)}</div>` : ''}<div class="md">${mdp(m.text)}</div><time>${fmtTime(m.at)}${m.section != null ? ` · ${esc(where(m.section))}` : ''}</time></div></div>`).join('')}</div>`
+    ? `<div class="chat">${S.messages.map(m => `<div class="msg ${m.role === 'claude' ? 'claude' : 'me'}">${msgAvatar(m)}<div class="body">${m.persona ? `<div class="who">${esc(m.persona.name)}</div>` : ''}${m.quote ? `<div class="quote" data-locate="${m.section}" data-quote="${esc(m.quote)}" style="cursor:pointer">${esc(m.quote)}</div>` : ''}<div class="md">${mdp(m.text)}</div><time>${fmtTime(m.at)}${m.section != null ? ` · ${esc(where(m.section))}` : ''}</time>${waiting.has(m.id) ? '<div class="wait-hint">Claude 正在忙别的，写完就来</div>' : ''}</div></div>`).join('')}</div>`
     : '<div class="empty">这里是你和 Claude 的伴读对话。<br>选中文字点「问 Claude」，或在下面直接留言。</div>'
 }
 
@@ -840,12 +859,22 @@ new EventSource('/api/events').onmessage = async ev => {
     refreshTimer = setTimeout(() => viewer.refreshAnnotations(), 100)
     if (e.type === 'annotation' && popId === e.item.id) showPopover(popId, pop.getBoundingClientRect())
     if (e.item?.author === 'claude' && !e.item.replies.length && Date.now() - Date.parse(e.item.createdAt) < 5000) toast(`Claude 在${where(e.item.section)}留了批注`)
-    else if (e.item?.replies?.at(-1)?.author === 'claude' && popId !== e.item.id) toast('Claude 回复了你的批注')
+    else if (e.item?.replies?.at(-1)?.author === 'claude' && popId !== e.item.id) {
+      // 用户没在看这条：可能是段评时 Claude 回在了用户的划线下，给个入口跳过去
+      const it = e.item
+      const what = it.author === 'me' && !it.note ? '划线' : '批注'
+      toastAction(`Claude 回复了你在${where(it.section)}的${what}`, '看看', () => {
+        viewer.goTo(it.section)
+        setTimeout(() => showPopover(it.id, { left: innerWidth / 2 - 160, right: innerWidth / 2 + 160, top: 120, bottom: 140, width: 320, height: 20 }), 400)
+      })
+    }
   } else if (e.type === 'note') {
     S.notes = await api(`${base}/notes`)
     if (e.item.author === 'claude') toast(`Claude 写了笔记：${e.item.title}`)
   } else if (e.type === 'message') {
     S.messages.push(e.item)
+    if (e.item.role === 'user' && S.status.online && S.status.busy) waiting.add(e.item.id)
+    else if (e.item.role === 'claude') waiting.clear()
     if (e.item.role === 'claude' && (S.tab !== 'chat' || $('#side').hidden)) {
       S.unread = true
       toast(`${e.item.persona?.name ?? 'Claude'}：${e.item.text.slice(0, 40)}${e.item.text.length > 40 ? '…' : ''}`)

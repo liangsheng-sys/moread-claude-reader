@@ -212,6 +212,19 @@ const STYLE_GUIDE = 'style 按语义选：highlight＝金句 / 核心结论；un
 const VOICE = '批注用你自己的口吻写，像朋友在书边随手写的话：可以点破、追问、类比、提醒易错点，一两句话；不要复述或概括原文。'
 const QUIET = '这是阅读器自动派来的陪读任务，用户在看书、不在看终端：做完后在终端只回一句话说明做了什么，不要长篇输出。'
 
+/** 这一段里用户自己划的线：列给 Claude，想对哪条说话就回在那条下面（设置里可改回在伴读面板里说）。 */
+function highlightLines(bookId, ch, unit) {
+  if (getSettings().proactive.remarkOnHighlights === 'chat') return []
+  const mine = store.listAnnotations(bookId).filter(a => a.author === 'me' && a.section >= ch.start && a.section <= ch.end)
+  if (!mine.length) return []
+  const cut = (s, n) => (s.length > n ? `${s.slice(0, n)}…` : s)
+  return [
+    `用户在这${ch.chapter ? '一段' : '一章'}自己划了 ${mine.length} 处线${mine.length > 8 ? '（下面是最近的 8 处）' : ''}：`,
+    ...mine.slice(-8).map(a => `- id ${a.id}，第 ${a.section} ${unit}：「${cut(a.quote, 40)}」${a.note ? `，用户写了：${cut(a.note, 60)}` : ''}`),
+    '想就其中某一处跟用户说话时，用 reply_annotation 回在那条划线下面（一两句话；不必每条都回，没话说就不回），不要用 say 笼统地说「你刚选中的那段」。say 只留给不针对某一处划线的话。',
+  ]
+}
+
 function chapterTask(type, bookId, meta, ch, extra = '') {
   const s = getSettings().proactive
   const p = ledger()
@@ -234,6 +247,7 @@ function chapterTask(type, bookId, meta, ch, extra = '') {
   if (s.outlineOnChapter && type === 'chapter_complete') lines.push('用 save_chapter_outline 写这一章的大纲（3~6 个要点，每点附一句逐字原文作为依据）。')
   if (type === 'chapter_complete') lines.push('最后可以用 say 说一句简短的话（可选，比如一个值得想想的问题）。')
   }
+  lines.push(...highlightLines(bookId, ch, unit))
   lines.push(QUIET)
   return { section: ch.start, content: lines.join('\n'), task: n > 0 ? { start: ch.start, end: ch.end, max: n, unit } : null }
 }

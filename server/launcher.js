@@ -7,7 +7,7 @@ import { loadConfig, root } from './config.js'
 
 export { root }
 const config = loadConfig()
-export const base = `http://127.0.0.1:${config.port}`
+export const base = `http://127.0.0.1:${Number(process.env.MOREAD_PORT) || config.port}`   // MOREAD_PORT：测试时换端口
 
 export async function alive() {
   try { return (await fetch(`${base}/api/books`, { signal: AbortSignal.timeout(1500) })).ok } catch { return false }

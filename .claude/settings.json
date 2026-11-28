@@ -18,6 +18,33 @@
             "type": "command",
             "command": "node \"$CLAUDE_PROJECT_DIR/hooks/footprint-stop.mjs\"",
             "timeout": 5
+          },
+          {
+            "type": "command",
+            "command": "node \"$CLAUDE_PROJECT_DIR/hooks/companion-report.mjs\"",
+            "timeout": 3
+          }
+        ]
+      }
+    ],
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$CLAUDE_PROJECT_DIR/hooks/companion-report.mjs\"",
+            "timeout": 3
+          }
+        ]
+      }
+    ],
+    "PostModelSwitch": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$CLAUDE_PROJECT_DIR/hooks/companion-report.mjs\"",
+            "timeout": 3
           }
         ]
       }

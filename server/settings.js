@@ -9,6 +9,8 @@ export const DEFAULTS = {
   companionStyle: 'none',
   // 伴读角色（SillyTavern 角色卡，见 server/persona.js）：current 为角色 id；userName 替换卡里的 {{user}}；greeting 伴读开始时发开场白
   persona: { current: null, userName: '', greeting: true },
+  // 阅读器顶栏在「Claude 在线」旁显示伴读会话用的模型
+  companion: { showModel: true },
   // 世界书：按关键词把设定条目附在消息后面（终端走 hook，伴读走收件箱）
   worldInfo: { enabled: true, scanDepth: 4, budgetChars: 1500, caseSensitive: false, matchWholeWords: false },
   proactive: {
@@ -32,6 +34,8 @@ export const DEFAULTS = {
     chapterMinMinutes: 3,
     termsOnChapter: true,     // 读完一章时顺手整理新术语
     outlineOnChapter: false,  // 读完一章时自动写章节大纲
+    // 对用户自己的划线有话说时：'annotation' 回在那条划线下（0.11 起）| 'chat' 在伴读面板里说（0.10 及以前）
+    remarkOnHighlights: 'annotation',
     // 其他主动行为
     stuck: true,              // 在同一页停留过久时问一句要不要帮忙
     stuckMinutes: 8,

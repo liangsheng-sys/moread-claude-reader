@@ -17,6 +17,7 @@ import * as knowledge from './knowledge.js'
 import { grep } from './search.js'
 import { exportBookMarkdown } from './export.js'
 import { formatInboxItem } from './inbox.js'
+import * as companionStatus from './companion-status.js'
 import { buildId } from './build.js'
 import { cancelOcr, initOcr, ocrLayer, startOcr } from './ocr.js'
 import { loadConfig, root } from './config.js'
@@ -423,9 +424,24 @@ app.get('/api/import/jobs/:id', (req, res) => {
 })
 
 app.get('/api/settings', (req, res) => res.json({ settings: getSettings(), quota: proactive.quotaStatus() }))
-app.post('/api/settings', (req, res) => res.json({ settings: updateSettings(req.body), quota: proactive.quotaStatus() }))
+app.post('/api/settings', (req, res) => {
+  const settings = updateSettings(req.body)
+  if (req.body?.companion) events.emit('change', { type: 'status' })   // 显示 / 隐藏模型，打开着的阅读器跟着变
+  res.json({ settings, quota: proactive.quotaStatus() })
+})
 mountPersonaRoutes(app)   // 伴读角色 / 阅读风格 / 世界书（server/persona-api.js）
-app.get('/api/status', (req, res) => res.json({ ...proactive.quotaStatus(), build: BUILD, root }))
+const statusNow = () => {
+  const q = proactive.quotaStatus()
+  return { ...q, ...companionStatus.snapshot({ showModel: getSettings().companion?.showModel !== false, online: q.online }), build: BUILD, root }
+}
+app.get('/api/status', (req, res) => res.json(statusNow()))
+// 伴读会话的 hooks 上报：{ model } 当前模型；{ idle: true } 这一轮结束。只有伴读会话（MOREAD_COMPANION=1）才会调用。
+app.post('/api/companion/status', (req, res) => {
+  if (!proactive.channelOnline()) return res.json({ ok: true, ignored: true })
+  if (req.body?.model) companionStatus.setModel(String(req.body.model))
+  if (req.body?.idle) companionStatus.clearBusy()
+  res.json({ ok: true })
+})
 
 // ---------- 陪读问题与报错（足迹页） ----------
 
@@ -534,8 +550,10 @@ app.get('/api/inbox/pending', (req, res) => {
 app.post('/api/inbox/ack', (req, res) => {
   const ids = new Set(req.body.ids ?? [])
   const list = store.listInbox()
+  const taken = list.filter(i => ids.has(i.id) && !i.seen)
   for (const i of list) if (ids.has(i.id)) i.seen = true
   store.save(null, 'inbox', list)
+  companionStatus.markBusy(taken)
   res.json({ ok: true })
 })
 
@@ -551,7 +569,10 @@ app.get('/api/events', (req, res) => {
   req.on('close', () => {
     clearInterval(ping)
     events.off('change', send)
-    if (isChannel) proactive.setChannelClient(-1)
+    if (isChannel) {
+      proactive.setChannelClient(-1)
+      if (!proactive.channelOnline()) { companionStatus.clearBusy() }
+    }
   })
 })
 

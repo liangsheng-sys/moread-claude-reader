@@ -63,6 +63,7 @@ npm install
 2. 双击 **`启动阅读器.bat`**，浏览器会打开书库。第一次会在后台解析书、建索引。
 3. 打开 Claude：
    - **伴读模式（推荐）**：双击 **`和Claude一起读.bat`**。它会以 `/companion` 启动 Claude Code，Claude 挂上监听后，阅读器里的提问和主动陪读任务都会实时到达，回答显示在阅读器侧栏。
+     装了 Windows Terminal（`wt`）时会自动在它的新窗口里打开；想留在原来的黑窗口，在 `config.local.json` 写 `"terminal": "console"`。
    - **普通模式**：在本目录运行 `claude`。Claude 只在你在终端说话时响应，但同样知道你读到哪。
    - 第一次会询问是否启用本项目的 `moread` MCP 服务器、是否允许运行 `node scripts/watch.mjs`，都选允许。
 4. 监听意外停了，在终端输入 `/companion` 即可恢复，期间的消息不会丢。

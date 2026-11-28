@@ -31,9 +31,13 @@ export async function createPdfViewer({ stage, url, initial, onRelocate, onSelec
   const scaleKey = 'moread.pdfScale'
   const spreadKey = 'moread.pdfSpread'
   const flipKey = 'moread.pdfFlip' // 翻页键：screen＝按屏（页比一屏高时先滚一屏），page＝按页（0.8 及以前）
+  const darkKey = 'moread.pdfDark' // 深色主题下 PDF 页面：invert（默认）/ none / dim
   const SPREADS = { single: 0, odd: 1, even: 2 } // pdf.js SpreadMode：NONE / ODD（1-2 页并排）/ EVEN（封面单独，2-3 并排）
   const store = (k, v) => { try { localStorage.setItem(k, v) } catch {} }
   const stored = k => { try { return localStorage.getItem(k) } catch { return null } }
+  const darkMode = () => ['none', 'dim'].includes(stored(darkKey)) ? stored(darkKey) : 'invert'
+  const applyDark = () => document.documentElement.setAttribute('data-pdf-dark', darkMode())
+  applyDark()
   eventBus.on('pagesinit', () => {
     const spread = stored(spreadKey) in SPREADS ? stored(spreadKey) : 'single'
     viewer.spreadMode = SPREADS[spread]
@@ -253,11 +257,13 @@ export async function createPdfViewer({ stage, url, initial, onRelocate, onSelec
     displayGroups: () => [
       { key: 'spread', value: spreadName(), options: [['single', '单页'], ['odd', '双页'], ['even', '双页（封面单独）']] },
       { key: 'scale', value: preset(viewer.currentScaleValue), options: [['page-width', '适合宽度'], ['page-fit', '适合整页'], ['page-actual', '实际大小']] },
+      { key: 'pdfDark', title: '深色主题下的页面', value: darkMode(), options: [['invert', '反色（默认）'], ['none', '原样（带图的书）'], ['dim', '调暗']] },
       { key: 'flip', title: '翻页键', value: flip, options: [['screen', '按屏（默认）'], ['page', '按页']] },
     ],
     setDisplay: (key, value) => {
       touched = true
-      if (key === 'flip') { flip = value === 'page' ? 'page' : 'screen'; store(flipKey, flip) }
+      if (key === 'pdfDark') { store(darkKey, value); applyDark() }
+      else if (key === 'flip') { flip = value === 'page' ? 'page' : 'screen'; store(flipKey, flip) }
       else if (key === 'scale') viewer.currentScaleValue = value
       else if (key === 'spread' && value in SPREADS) {
         const before = viewer.currentPageNumber

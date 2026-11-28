@@ -6,7 +6,7 @@
 // 调试：MOREAD_DATA_DIR / MOREAD_PORT 同服务端。
 import fs from 'node:fs'
 import path from 'node:path'
-import { spawn } from 'node:child_process'
+import { spawn, execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { loadConfig, root } from '../server/config.js'
 import { DEFAULTS } from '../server/settings.js'
@@ -14,6 +14,8 @@ import { initPersonas, writeCompanionSession, clearCompanionSession } from '../s
 import { prepareLaunch } from '../server/companion-style.js'
 
 const dryRun = process.argv.includes('--dry-run')
+// 标记这是伴读会话：hooks/companion-report.mjs 只在有它时上报模型和忙闲（开发会话不带）。放进 process.env，下面所有 spawn（含经 Windows 终端启动）都会继承
+process.env.MOREAD_COMPANION = '1'
 const config = loadConfig()
 const dataDir = path.resolve(root, process.env.MOREAD_DATA_DIR || config.dataDir)
 const port = Number(process.env.MOREAD_PORT || config.port)
@@ -45,6 +47,32 @@ try { launch = prepareLaunch({ root, settings }) } catch (e) {
 for (const n of launch.notes) console.log(`[墨知] ${n}`)
 const label = [launch.style ? `阅读风格：${launch.style.label}` : '不用阅读风格', launch.persona ? `伴读角色：${launch.persona.card.name}` : ''].filter(Boolean).join(' · ')
 console.log(`[墨知] ${label}`)
+
+// 终端：Win10 不能把 Windows Terminal 设为默认终端，双击 .bat 会落在旧的 conhost 里。
+// config.json 的 terminal："auto"（默认）= 不在 WT 里且找得到 wt.exe 时用 wt 新窗口重跑本脚本；"console" = 总在当前窗口。
+function findWt() {
+  if (process.platform !== 'win32') return null
+  try { return execFileSync('where', ['wt'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 3000 }).split('\n').map(x => x.trim()).find(Boolean) || null } catch { return null }
+}
+const wantWt = process.platform === 'win32' && config.terminal !== 'console' && !process.env.WT_SESSION && !process.env.MOREAD_IN_WT
+// 返回 true = 已交给 wt（本进程应退出）；false = 就在当前窗口运行
+async function relaunchInWt() {
+  const wt = findWt()
+  if (!wt) return false
+  const rest = process.argv.slice(2)
+  const wtArgs = ['-d', root, process.execPath, path.join(root, 'scripts', 'companion.mjs'), ...rest]
+  return await new Promise(resolve => {
+    let child
+    try { child = spawn(wt, wtArgs, { stdio: 'ignore', windowsHide: true, env: { ...process.env, MOREAD_IN_WT: '1' } }) } catch { return resolve(false) }
+    const timer = setTimeout(() => resolve(true), 8000)   // wt 一般几百毫秒内交接完；超时也当成功，免得重复开
+    child.on('error', () => { clearTimeout(timer); resolve(false) })
+    child.on('exit', code => { clearTimeout(timer); resolve(code === 0) })
+  })
+}
+if (wantWt && !dryRun) {
+  if (await relaunchInWt()) { console.log('[墨知] 已在 Windows Terminal 中打开'); process.exit(0) }
+  console.error('[墨知] 没能用 Windows Terminal 打开，改在当前窗口运行')
+} else if (dryRun) console.log(`[墨知] 终端：${wantWt && findWt() ? '将用 Windows Terminal 新窗口' : '当前窗口'}（config.terminal=${config.terminal ?? 'auto'}）`)
 
 const sessionId = randomUUID()
 const args = ['--session-id', sessionId, ...launch.args, '/companion']

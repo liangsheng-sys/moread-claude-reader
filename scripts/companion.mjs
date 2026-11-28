@@ -63,7 +63,7 @@ async function relaunchInWt() {
   const wtArgs = ['-d', root, process.execPath, path.join(root, 'scripts', 'companion.mjs'), ...rest]
   return await new Promise(resolve => {
     let child
-    try { child = spawn(wt, wtArgs, { stdio: 'ignore', windowsHide: true, env: { ...process.env, MOREAD_IN_WT: '1' } }) } catch { return resolve(false) }
+    try { child = spawn(wt, wtArgs, { stdio: 'ignore', env: { ...process.env, MOREAD_IN_WT: '1' } }) } catch { return resolve(false) }
     const timer = setTimeout(() => resolve(true), 8000)   // wt 一般几百毫秒内交接完；超时也当成功，免得重复开
     child.on('error', () => { clearTimeout(timer); resolve(false) })
     child.on('exit', code => { clearTimeout(timer); resolve(code === 0) })

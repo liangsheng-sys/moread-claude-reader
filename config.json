@@ -3,6 +3,7 @@
   "libraryDir": "./书库",
   "dataDir": "./data",
   "spoilerGuard": true,
+  "terminal": "auto",
   "embedding": {
     "enabled": true,
     "model": "Xenova/multilingual-e5-small",

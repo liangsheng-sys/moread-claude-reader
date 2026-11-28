@@ -11,6 +11,7 @@ const defaults = {
   libraryDir: './书库',
   dataDir: './data',
   spoilerGuard: true,
+  terminal: 'auto',   // 伴读启动：auto = 在 Windows 终端新窗口里运行（没装就用当前窗口），console = 总在当前窗口
   dictionaryDir: './词典',   // 本地 MDX 词典目录（设置页也能改）
   embedding: { enabled: true, model: 'Xenova/multilingual-e5-small', dtype: 'q8' },
 }
@@ -38,5 +39,6 @@ export function loadConfig() {
 }
 
 export function configPort() {
+  if (Number(process.env.MOREAD_PORT)) return Number(process.env.MOREAD_PORT)
   try { return loadConfig().port ?? defaults.port } catch { return defaults.port }
 }

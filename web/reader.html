@@ -93,7 +93,7 @@
   aside { width: 360px; border-left: 1px solid var(--line); background: var(--surface); display: flex; flex-direction: column; min-height: 0; }
   aside[hidden] { display: none; }
   .tabs { display: flex; border-bottom: 1px solid var(--line); }
-  .tabs button { flex: 1; border: 0; background: none; padding: 10px 0; color: var(--ink-3); border-bottom: 2px solid transparent; position: relative; }
+  .tabs button { flex: 1; min-width: 0; border: 0; background: none; padding: 10px 0; color: var(--ink-3); border-bottom: 2px solid transparent; position: relative; }
   .tabs button.on { color: var(--ink); border-bottom-color: var(--accent); font-weight: 600; }
   .tabs .dot { position: absolute; top: 8px; margin-left: 2px; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
   .panel { flex: 1; overflow-y: auto; padding: 12px 14px; min-height: 0; }
@@ -186,6 +186,14 @@
   .tag { display: inline-block; font-size: 11px; padding: 0 6px; border-radius: 8px; background: var(--accent-soft); color: var(--accent); margin-right: 6px; }
   .card.summary { border-color: var(--accent-soft); }
   .tabs button { font-size: 13px; }
+  @media (max-width: 420px) { .tabs button { font-size: 12px; } }
+  /* 收藏星标：未收藏时淡淡的，收藏后金色 */
+  .star { border: 0; background: none; padding: 0 3px; font-size: 15px; line-height: 1; color: var(--ink-3); opacity: .7; cursor: pointer; }
+  .star:hover { opacity: 1; color: var(--me); }
+  .star.on { color: var(--me); opacity: 1; }
+  .fav-tag { font-size: 11px; padding: 0 6px; border-radius: 8px; background: var(--accent-soft); color: var(--accent); }
+  .fav-replies { margin-top: 6px; padding-top: 6px; border-top: 1px dashed var(--line); display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
+  .fav-replies .reply { display: flex; gap: 6px; }
   .empty { color: var(--ink-3); text-align: center; padding: 30px 10px; }
   .loading { position: absolute; inset: 0; display: grid; place-items: center; color: var(--ink-3); }
 
@@ -222,6 +230,7 @@
   <div class="tabs" id="tabs">
     <button data-tab="toc">目录</button>
     <button data-tab="ann">批注</button>
+    <button data-tab="fav">收藏</button>
     <button data-tab="notes">笔记</button>
     <button data-tab="chat">伴读</button>
     <button data-tab="search">查找</button>

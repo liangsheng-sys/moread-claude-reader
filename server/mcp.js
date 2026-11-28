@@ -373,7 +373,7 @@ export function createMcpServer() {
   })
 
   server.registerTool('list_annotations', {
-    description: '列出书中的划线和批注（用户的和你的），含讨论回复。用户自己的批注里常写着他的想法和练习答案：对答案、复习、用户提到「我之前写过」时先查这里。',
+    description: '列出书中的划线和批注（用户的和你的），含讨论回复。带 favorite 的是用户收藏的，说明他特别珍视。用户自己的批注里常写着他的想法和练习答案：对答案、复习、用户提到「我之前写过」时先查这里。',
     inputSchema: {
       ...bookArg, from: z.number().int().optional(), to: z.number().int().optional(),
       author: z.enum(['me', 'claude']).optional().describe('me=用户, claude=你'),
@@ -390,7 +390,7 @@ export function createMcpServer() {
     if (!list.length) return text(q ? `没有含「${query}」的划线或批注。` : '还没有划线或批注。')
     return text(list.map(a => ({
       id: a.id, where: sectionName(r.meta, a.section), by: a.author === 'claude' ? '你' : '用户',
-      quote: a.quote, note: a.note || undefined, style: a.style,
+      quote: a.quote, note: a.note || undefined, style: a.style, favorite: a.favoritedAt ? true : undefined,
       replies: a.replies.length ? a.replies.map(x => `${x.author === 'claude' ? '你' : '用户'}：${x.text}`) : undefined,
     })))
   })

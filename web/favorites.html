@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CC伴读 · 收藏</title>
+<link rel="icon" href="/favicon.svg">
+<script src="/theme.js"></script>
+<link rel="stylesheet" href="/style.css">
+<script type="module" src="/nav.js"></script>
+<style>
+  .page { max-width: 820px; }
+  .bar { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin: 4px 0 14px; }
+  .bar .search { margin-left: auto; width: 200px; max-width: 100%; padding: 4px 10px; }
+  .bar select { font: inherit; color: inherit; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 3px 8px; max-width: 100%; }
+  .chip { font-size: 13px; padding: 2px 12px; }
+  .group-title { font: 600 15px var(--serif); margin: 22px 0 8px; display: flex; gap: 8px; align-items: baseline; }
+  .group-title small { font: 12px var(--sans); color: var(--ink-3); }
+  .group-title a { color: inherit; text-decoration: none; }
+  .group-title a:hover { color: var(--accent); }
+  .fav { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 12px 16px; margin-bottom: 10px; }
+  .fav .top { display: flex; gap: 8px; align-items: center; font-size: 12px; color: var(--ink-3); flex-wrap: wrap; }
+  .fav .top .grow { flex: 1; }
+  .tag { font-size: 11px; padding: 0 6px; border-radius: 8px; background: var(--accent-soft); color: var(--accent); }
+  .who { font-weight: 600; color: var(--ink-2); }
+  .quote { font: 14px/1.7 var(--serif); color: var(--ink-2); border-left: 3px solid var(--line); padding-left: 10px; margin: 8px 0 4px; }
+  .fav mark { background: var(--accent-soft); color: var(--ink); border-radius: 3px; padding: 0 2px; }
+  .replies { margin-top: 8px; padding-top: 8px; border-top: 1px dashed var(--line); font-size: 13px; color: var(--ink-2); }
+  .replies .r { margin: 3px 0; }
+  .fav .meta { display: flex; gap: 12px; font-size: 12px; color: var(--ink-3); align-items: center; flex-wrap: wrap; margin-top: 8px; }
+  .fav .meta a { color: var(--accent); text-decoration: none; }
+  .fav .meta a:hover { text-decoration: underline; }
+  .star { border: 0; background: none; padding: 0 3px; font-size: 17px; line-height: 1; color: var(--me); cursor: pointer; }
+  .empty { text-align: center; color: var(--ink-3); padding: 50px 10px; line-height: 1.8; }
+  .tip { font-size: 12px; color: var(--ink-3); margin-top: 18px; }
+</style>
+</head>
+<body>
+<div class="page">
+  <div class="page-head">
+    <h1>收藏</h1>
+    <span style="flex:1"></span>
+    <nav class="topnav" id="topnav"></nav>
+  </div>
+  <div class="bar">
+    <span id="kindBar"></span>
+    <span id="groupBar"></span>
+    <select id="bookSel" title="按书筛选"></select>
+    <input type="text" class="search" id="q" placeholder="搜原文、批注或对话">
+  </div>
+  <div id="list"></div>
+  <div class="tip">在阅读器里，批注卡片、批注弹窗和伴读消息上的 ☆ 点一下就收藏。点「跳回原文」回到书里的原处。</div>
+</div>
+<script type="module">
+import { marked } from '/vendor/marked/marked.esm.js'
+const $ = s => document.querySelector(s)
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c])
+const md = s => marked.parse(esc(s), { breaks: true })
+const api = (url, opts = {}) => fetch(url, { ...opts, headers: { 'Content-Type': 'application/json' }, body: opts.body && JSON.stringify(opts.body) }).then(r => r.json())
+const escRe = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+
+const store = { get: (k, d) => { try { return localStorage.getItem(k) ?? d } catch { return d } }, set: (k, v) => { try { localStorage.setItem(k, v) } catch {} } }
+let kind = '' // '' 全部 | annotation | message
+let group = store.get('moread.favGroup', 'book') // book 按书 | time 按收藏时间
+let bookId = ''
+let all = []
+
+async function load() {
+  all = (await api('/api/favorites')).favorites ?? []
+  render()
+}
+
+// 命中搜索词的地方高亮（文字先转义再套 mark；Markdown 渲染后只在标签之间的文字里套）
+const mark = (html, q) => q ? html.replace(new RegExp(`(${escRe(esc(q))})(?![^<]*>)`, 'gi'), '<mark>$1</mark>') : html
+const hl = (text, q) => mark(esc(text), q)
+const unit = f => f.format === 'pdf' ? '页' : '节'
+const jumpUrl = f => {
+  const b = `/reader.html?id=${encodeURIComponent(f.bookId)}`
+  if (f.kind === 'annotation') return `${b}&ann=${encodeURIComponent(f.id)}`
+  if (f.section != null) return `${b}&section=${f.section}${f.quote ? `&quote=${encodeURIComponent(f.quote.slice(0, 80))}` : ''}&tab=chat`
+  return `${b}&tab=chat`
+}
+const texts = f => [f.quote, f.note, f.text, ...(f.replies ?? []).map(r => r.text)]
+
+function card(f, q) {
+  const isAnn = f.kind === 'annotation'
+  const who = isAnn ? (f.author === 'claude' ? 'Claude' : '我') : (f.role === 'claude' ? (f.persona?.name ?? 'Claude') : '我')
+  const body = isAnn ? f.note : f.text
+  return `<div class="fav" data-kind="${f.kind}" data-book="${esc(f.bookId)}" data-id="${esc(f.id)}">
+    <div class="top"><span class="tag">${isAnn ? '批注' : '对话'}</span><span class="who">${esc(who)}</span>${f.section != null ? `<span>第 ${f.section} ${unit(f)}</span>` : ''}<span class="grow"></span><button class="star" data-unfav title="取消收藏">★</button></div>
+    ${f.quote ? `<div class="quote">${hl(f.quote, q)}</div>` : ''}
+    ${body ? `<div class="md">${mark(md(body), q)}</div>` : ''}
+    ${f.replies?.length ? `<div class="replies">${f.replies.map(r => `<div class="r"><b>${r.author === 'claude' ? 'Claude' : '我'}</b>：${hl(r.text, q)}</div>`).join('')}</div>` : ''}
+    <div class="meta">${group === 'time' ? `<span>《${esc(f.bookTitle)}》</span>` : ''}<span>收藏于 ${new Date(f.favoritedAt).toLocaleDateString('zh-CN')}</span><span style="flex:1"></span><a href="${jumpUrl(f)}">跳回原文</a></div>
+  </div>`
+}
+
+function render() {
+  // 书筛选：只列有收藏的书
+  const books = new Map()
+  for (const f of all) books.set(f.bookId, f.bookTitle)
+  if (bookId && !books.has(bookId)) bookId = ''
+  $('#bookSel').innerHTML = `<option value="">全部书（${books.size}）</option>` + [...books].map(([id, t]) => `<option value="${esc(id)}"${id === bookId ? ' selected' : ''}>${esc(t)}</option>`).join('')
+  const cnt = k => all.filter(f => !k || f.kind === k).length
+  $('#kindBar').innerHTML = [['', '全部'], ['annotation', '批注'], ['message', '对话']].map(([k, l]) => `<button class="chip${kind === k ? ' on' : ''}" data-kind="${k}">${l} ${cnt(k)}</button>`).join(' ')
+  $('#groupBar').innerHTML = [['book', '按书分组'], ['time', '按收藏时间']].map(([k, l]) => `<button class="chip${group === k ? ' on' : ''}" data-group="${k}">${l}</button>`).join(' ')
+
+  const q = $('#q').value.trim()
+  const ql = q.toLowerCase()
+  const list = all.filter(f => (!kind || f.kind === kind) && (!bookId || f.bookId === bookId) && (!ql || texts(f).some(t => t?.toLowerCase().includes(ql))))
+  if (!list.length) {
+    $('#list').innerHTML = `<div class="empty">${all.length ? '没有符合条件的收藏。' : '还没有收藏。<br>在阅读器里点批注或伴读消息上的 ☆，就会收在这里。'}</div>`
+    return
+  }
+  if (group === 'time') { $('#list').innerHTML = list.map(f => card(f, q)).join(''); return }
+  // 按书分组：书按最近收藏的先后排，组内按书中位置排
+  const groups = new Map()
+  for (const f of list) (groups.get(f.bookId) ?? groups.set(f.bookId, []).get(f.bookId)).push(f)
+  $('#list').innerHTML = [...groups].map(([id, items]) => {
+    items.sort((a, b) => (a.section ?? 1e9) - (b.section ?? 1e9) || a.favoritedAt.localeCompare(b.favoritedAt))
+    return `<div class="group-title"><a href="/reader.html?id=${encodeURIComponent(id)}&tab=fav">《${esc(items[0].bookTitle)}》</a><small>${items.length} 条</small></div>` + items.map(f => card(f, q)).join('')
+  }).join('')
+}
+
+document.addEventListener('click', async e => {
+  const k = e.target.closest('.chip[data-kind]'); if (k) { kind = k.dataset.kind; return render() }
+  const g = e.target.closest('[data-group]'); if (g) { group = g.dataset.group; store.set('moread.favGroup', group); return render() }
+  if (e.target.closest('[data-unfav]')) {
+    const row = e.target.closest('.fav')
+    const coll = row.dataset.kind === 'annotation' ? 'annotations' : 'messages'
+    await api(`/api/books/${row.dataset.book}/${coll}/${row.dataset.id}/favorite`, { method: 'POST', body: { on: false } })
+    load()
+  }
+})
+$('#bookSel').onchange = e => { bookId = e.target.value; render() }
+let timer
+$('#q').addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(render, 150) })
+// 在别处（阅读器、Claude）收藏 / 取消 / 删除批注时跟着刷新
+let refresh
+new EventSource('/api/events').onmessage = ev => {
+  const e = JSON.parse(ev.data)
+  if (['annotation', 'annotation-deleted', 'message-updated'].includes(e.type)) { clearTimeout(refresh); refresh = setTimeout(load, 200) }
+}
+load()
+</script>
+</body>
+</html>

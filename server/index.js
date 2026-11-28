@@ -12,6 +12,7 @@ import { initEmbedding } from './embed.js'
 import { getSettings, initSettings, updateSettings } from './settings.js'
 import * as proactive from './proactive.js'
 import { computeStats } from './stats.js'
+import { keepsake, sessionSummary, latestSessionSummary } from './keepsake.js'
 import { deleteMemory, getBookSummary, listMemories, MEMORY_KINDS } from './memory.js'
 import * as knowledge from './knowledge.js'
 import { grep } from './search.js'
@@ -25,6 +26,7 @@ import { startImport, getJob, parseBookmarks, extractUrls } from './web-import.j
 import { createLangRouter } from './lang-routes.js'
 import { errorReport, initErrors, listErrors, makeRedactor, recordError } from './errors.js'
 import { fictionRouter } from './fiction-routes.js'
+import { favoritesRouter } from './favorites.js'
 import { initPersonas } from './persona.js'
 import { mountPersonaRoutes, worldInfoFor, isCompanionSession } from './persona-api.js'
 import { sectionInfo } from './eta.js'
@@ -188,6 +190,8 @@ app.put('/api/books/:id/tags', (req, res) => {
 
 // 小说：书的类型、「我不怕剧透」、人物 / 伏笔 / 剧情摘要、导出角色卡（server/fiction-routes.js）
 app.use(fictionRouter)
+// 收藏批注 / 伴读消息（server/favorites.js）
+app.use(favoritesRouter())
 
 // 恢复书自带的目录（丢掉重建的目录）
 app.delete('/api/books/:id/toc', (req, res) => {
@@ -394,6 +398,15 @@ app.post('/api/review/ask', (req, res) => {
   store.logExchange({ role: 'user', kind: 'chat', source: 'reader', bookId, chars: chars(text) })
   res.json({ ok: true, count: picked.length })
 })
+
+// 纪念页、合上书时的本地小结（server/keepsake.js）
+app.get('/api/books/:id/keepsake', (req, res) => {
+  const k = keepsake(req.params.id)
+  if (!k) return res.status(404).json({ error: '书籍不存在' })
+  res.json(k)
+})
+app.get('/api/books/:id/session-summary', (req, res) => res.json({ summary: sessionSummary(req.params.id) }))
+app.get('/api/session-summary', (req, res) => res.json({ summary: latestSessionSummary() }))
 
 app.get('/api/stats', (req, res) => {
   const p = req.query.period === 'all' || !req.query.period ? null : Number(req.query.period)

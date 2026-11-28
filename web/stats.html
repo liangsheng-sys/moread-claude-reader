@@ -32,6 +32,7 @@
   .legend i { width: 11px; height: 11px; border-radius: 2px; display: inline-block; }
   .books .row { display: grid; grid-template-columns: minmax(120px, 34%) 1fr auto; gap: 10px; align-items: center; padding: 5px 0; cursor: pointer; }
   .books .row:hover .name { color: var(--accent); }
+  .books .sub2 { font-size: 12px; margin-top: 8px; }
   .books .name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .books .track { height: 10px; border-radius: 0 4px 4px 0; }
   .books .track i { display: block; height: 100%; background: var(--accent); border-radius: 0 4px 4px 0; min-width: 2px; }
@@ -191,7 +192,7 @@ async function load() {
     ${tiles([[rv, ru, `${pname}阅读`], [r.daysRead, '天', `${pname}读过书的日子`], [r.streak, '天', '当前连续'], [r.longestStreak, '天', '最长连续'], [r.totalDaysRead, '天', '累计读书日']])}
     <div class="panel"><h3>近半年每天读了多久</h3>${heatmap(r.heatmap)}</div>
     <div class="panel"><h3>一天中什么时候读书（阅读时长）</h3>${hourBars(r.hours, dur)}</div>
-    <div class="panel books"><h3>每本书花的时间</h3>${r.perBook.length ? (() => {
+    <div class="panel books"><h3>每本书花的时间<span class="muted" style="font-weight:400"> · 点一本进它的纪念页</span></h3>${r.perBook.length ? (() => {
       const max = r.perBook[0].seconds
       return r.perBook.map(b => `<div class="row" data-id="${b.id}" data-tip="${esc(b.title)} · ${dur(b.seconds)} · ${b.finished ? '已读完' : `读到 ${b.percent}%`}"><span class="name">${esc(b.title)}</span><span class="track"><i style="width:${(b.seconds / max) * 100}%"></i></span><span class="num">${dur(b.seconds)} · ${b.finished ? '读完' : `${b.percent}%`}</span></div>`).join('')
     })() : '<div class="empty">这段时间还没有读书记录。</div>'}</div>`
@@ -251,7 +252,7 @@ loadIssues()
 
 $('#root').addEventListener('click', e => {
   const row = e.target.closest('.books .row')
-  if (row) location.href = `/reader.html?id=${row.dataset.id}`
+  if (row) location.href = `/book.html?id=${row.dataset.id}`
 })
 load()
 </script>

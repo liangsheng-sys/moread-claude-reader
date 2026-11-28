@@ -58,9 +58,41 @@ export const today = () => {
 
 export const getState = id => load(id, 'state', { progress: null, furthest: null, readingLog: {}, lastOpened: null })
 
+// 「一段阅读」：相邻两次动作间隔不超过 RUN_GAP_MS 就算同一段，记在 state.lastRun（开始 / 最后一次心跳 / 读了多久 / 页码范围）。
+// 翻页先到、心跳后到，所以只翻页没有读秒时先记在 runDraft，有了读秒再升成 lastRun，免得看一眼就把上一段小结盖掉。老数据没有这两个字段，读取处都要容错。
+export const RUN_GAP_MS = 10 * 60000
+function touchRun(state, section, seconds) {
+  const t = Date.now()
+  const live = r => r && t - r.lastBeat <= RUN_GAP_MS
+  if (seconds == null) {
+    if (live(state.lastRun) && section != null) {
+      state.lastRun.from = Math.min(state.lastRun.from, section)
+      state.lastRun.to = Math.max(state.lastRun.to, section)
+      state.lastRun.lastBeat = t
+    } else if (section != null) {
+      const d = state.runDraft
+      state.runDraft = live(d) ? { ...d, from: Math.min(d.from, section), to: Math.max(d.to, section), lastBeat: t } : { start: t, lastBeat: t, from: section, to: section }
+    }
+    return
+  }
+  if (!live(state.lastRun)) {
+    const d = live(state.runDraft) ? state.runDraft : null
+    const s = state.progress?.section ?? 0
+    state.lastRun = { start: d?.start ?? t, lastBeat: t, active: 0, from: d?.from ?? s, to: d?.to ?? s }
+    delete state.runDraft
+  }
+  state.lastRun.active += seconds
+  state.lastRun.lastBeat = t
+  if (section != null) {
+    state.lastRun.from = Math.min(state.lastRun.from, section)
+    state.lastRun.to = Math.max(state.lastRun.to, section)
+  }
+}
+
 export function updateProgress(id, p) {
   const state = getState(id)
   state.progress = { ...p, updatedAt: now() }
+  touchRun(state, p.section, null)
   if (state.furthest == null || p.section > state.furthest) state.furthest = p.section
   state.lastOpened = now()
   save(id, 'state', state)
@@ -78,6 +110,7 @@ export function addReadingTime(id, seconds) {
   const hours = (state.readingHours ??= {})[key] ??= {}
   const h = new Date().getHours()
   hours[h] = (hours[h] ?? 0) + secs
+  touchRun(state, state.progress?.section ?? null, secs)
   save(id, 'state', state)
 }
 

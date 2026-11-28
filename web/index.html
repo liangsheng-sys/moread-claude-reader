@@ -54,6 +54,13 @@
   .menu .act:hover { background: var(--line); }
   .menu .act::before { content: '○ '; color: var(--ink-3); }
   .menu .act.on::before { content: '✓ '; color: var(--ok); }
+  .menu .mlink { display: block; padding: 5px 6px; margin-bottom: 8px; border-radius: 6px; color: var(--accent); text-decoration: none; background: var(--accent-soft); }
+  .menu .mlink:hover { filter: brightness(.97); }
+  .recap { position: relative; display: flex; align-items: center; gap: 14px; background: var(--accent-soft); border: 1px solid var(--line); border-radius: 14px; padding: 12px 40px 12px 18px; margin: 20px 0 -8px; font-size: 14px; line-height: 1.7; }
+  .recap .x { position: absolute; right: 8px; top: 8px; border: 0; background: none; color: var(--ink-3); font-size: 16px; padding: 2px 8px; }
+  .recap .x:hover { color: var(--ink); }
+  .recap a { color: var(--accent); }
+  .recap .l2 { font-size: 13px; color: var(--ink-2); }
   .menu .hint { font-size: 12px; color: var(--ink-3); }
   .sortsel { margin-left: auto; font: inherit; font-size: 12px; color: var(--ink-2); background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 2px 8px; }
   a.chip { text-decoration: none; }
@@ -112,6 +119,7 @@
     <button class="btn" id="rescan">重新扫描</button>
   </header>
   <div class="imp" id="imp" hidden></div>
+  <div id="recap"></div>
   <div id="continue"></div>
   <div class="searchbar" id="searchbar" hidden><input type="search" id="q" placeholder="搜索书名、作者，或拼音首字母（如 sjgdjk）" aria-label="搜索书库" autocomplete="off"></div>
   <div class="filters" id="filters"></div>
@@ -233,7 +241,7 @@ async function openMenu(id, anchor) {
   const known = [...new Set(books.flatMap(x => x.tags))].filter(t => !b.tags.includes(t))
   const m = $('#menu')
   m.dataset.tags = JSON.stringify(b.tags)
-  m.innerHTML = `<h4>标签${b.category ? ` <span class="hint">· 分类 📁 ${esc(b.category)}（文件夹）</span>` : ''}</h4>
+  m.innerHTML = `<a class="mlink" href="/book.html?id=${id}" title="读了多久、留下了什么、收藏">📖 这本书的纪念页</a><h4>标签${b.category ? ` <span class="hint">· 分类 📁 ${esc(b.category)}（文件夹）</span>` : ''}</h4>
     <div class="tagset">${b.tags.map(t => `<button class="chip on" data-untag="${esc(t)}" title="去掉这个标签">#${esc(t)} ×</button>`).join('') || '<span class="hint">还没有标签</span>'}</div>
     ${known.length ? `<div class="tagset">${known.slice(0, 12).map(t => `<button class="chip sug" data-addtag="${esc(t)}" title="加上">+ ${esc(t)}</button>`).join('')}</div>` : ''}
     <input type="text" id="newTag" placeholder="新标签，回车添加">
@@ -318,8 +326,31 @@ function nextCard(L, books) {
 const continueCards = books => books.filter(b => b.readStatus === 'reading' && b.progress).slice(0, 3)
 const continueCard = (b, one) => `<div class="continue" data-id="${b.id}">${cover(b)}<div style="flex:1;min-width:0"><div class="muted" style="font-size:12px">继续阅读</div><h2>${esc(b.title)}</h2><div class="muted">${esc([b.progress.tocLabel, b.progress.label].filter(Boolean).join(' · '))}</div>${bar(b, one ? ' style="max-width:320px"' : '')}<div class="status">${esc(readText(b))}</div>${etaLine(b)}</div></div>`
 
+// ---------- 合上书时的本地小结：最近一段阅读（server/keepsake.js），关过就不再出现 ----------
+const SEEN_KEY = 'moread.recapSeen'
+const recapSeen = () => { try { return JSON.parse(localStorage.getItem(SEEN_KEY) || '[]') } catch { return [] } }
+const markSeen = key => { try { localStorage.setItem(SEEN_KEY, JSON.stringify([...recapSeen(), key].slice(-30))) } catch {} }
+function recapHtml(s) {
+  const pages = s.from === s.to ? `第 ${s.from} ${s.unit}` : `第 ${s.from}–${s.to} ${s.unit}`
+  const l1 = [`刚才在《${esc(s.title)}》读了 ${s.minutes} 分钟`, pages, s.highlights ? `划了 ${s.highlights} 处` : '', s.rounds ? `和 Claude 聊了 ${s.rounds} 轮` : ''].filter(Boolean).join(' · ')
+  const l2 = [`今天一共读了 ${Math.max(s.todayMinutes, s.minutes)} 分钟`, s.streak ? `已经连续 ${s.streak} 天翻开书` : ''].join(' · ')
+  const fin = s.finishedNow ? `<div>🎉 今天读完了这本书。<a href="/book.html?id=${s.bookId}">看看纪念页</a></div>` : ''
+  return `<div class="recap" data-key="${esc(s.key)}"><div>${fin}<div>${l1}</div><div class="l2">${l2}</div></div><button class="x" title="关掉" aria-label="关掉小结">×</button></div>`
+}
+async function renderRecap() {
+  let s = null
+  try { s = (await (await fetch('/api/session-summary')).json()).summary } catch {}
+  $('#recap').innerHTML = s && s.isToday && !recapSeen().includes(s.key) ? recapHtml(s) : ''
+}
+$('#recap').addEventListener('click', e => {
+  if (!e.target.closest('.x')) return
+  markSeen(e.target.closest('.recap').dataset.key)
+  $('#recap').innerHTML = ''
+})
+
 let data = null
 async function render() {
+  renderRecap()
   const [{ books, libraryDir }, lists, st] = await Promise.all([fetch('/api/books').then(r => r.json()), fetch('/api/lists').then(r => r.json()), fetch('/api/settings').then(r => r.json()).catch(() => null)])
   if (st?.settings?.library) shelfPrefs = { ...shelfPrefs, ...st.settings.library }
   data = { books, libraryDir, lists }

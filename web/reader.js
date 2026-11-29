@@ -786,7 +786,8 @@ async function request(text) {
 }
 
 // 对话里的图加载完才有高度：伴读页保持滚在最底
-panel.addEventListener('load', e => { if (e.target.classList?.contains('att') && S.tab === 'chat') panel.scrollTop = panel.scrollHeight }, true)
+// 没记宽高的老图载入后会变高：只在本来就停在底部附近时跟到底，往上翻看旧消息时不打扰
+panel.addEventListener('load', e => { if (e.target.classList?.contains('att') && S.tab === 'chat' && panel.scrollHeight - panel.scrollTop - panel.clientHeight < e.target.offsetHeight + 80) panel.scrollTop = panel.scrollHeight }, true)
 panel.addEventListener('click', async e => {
   const t = e.target
   const pl = t.closest('.pagelink')

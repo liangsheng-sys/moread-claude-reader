@@ -88,8 +88,10 @@ export function attach({ textarea, strip, base, toast, onChange = () => {} }) {
 }
 
 // ---------- 对话气泡里的缩略图 + 点击放大 ----------
+// 有宽高就先占好位置，图片载入时不顶动对话列表
+const thumbSize = im => { if (!(im.width > 0 && im.height > 0)) return ''; const s = Math.min(1, 120 / Math.max(im.width, im.height)); return ` width="${Math.round(im.width * s)}" height="${Math.round(im.height * s)}"` }
 export const thumbsHtml = (images, base) => images?.length
-  ? `<div class="att-row">${images.map(im => `<img class="att" src="${attUrl(base, im.id)}" data-bigimg="${attUrl(base, im.id)}" alt="附图">`).join('')}</div>`
+  ? `<div class="att-row">${images.map(im => `<img class="att" src="${attUrl(base, im.id)}" data-bigimg="${attUrl(base, im.id)}"${thumbSize(im)} alt="附图">`).join('')}</div>`
   : ''
 
 let box

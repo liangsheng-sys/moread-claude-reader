@@ -52,6 +52,17 @@
   .readings .r:first-of-type { border-top: 0; }
   .readings .r b { font-weight: 600; min-width: 3.5em; }
   .readings .r .muted { font-size: 13px; }
+  .runs .rhead { font-size: 12px; font-weight: 600; color: var(--accent); margin: 14px 0 2px; letter-spacing: .05em; }
+  .runs .rhead:first-child { margin-top: 0; }
+  .runs .day { padding: 8px 0; border-top: 1px solid var(--line); }
+  .runs .day:first-child, .runs .rhead + .day { border-top: 0; }
+  .runs .dh { font-size: 13px; color: var(--ink-2); margin-bottom: 4px; }
+  .runs .dh b { color: var(--ink); font-weight: 600; margin-right: 6px; }
+  .runs .run { font-size: 13px; padding: 2px 0 2px 12px; border-left: 2px solid var(--accent); margin: 2px 0; font-variant-numeric: tabular-nums; }
+  .runs .run .t { font-weight: 600; margin-right: 4px; }
+  .runs .run.rough { border-left-style: dashed; border-left-color: var(--line); color: var(--ink-2); }
+  .runs .gap { font-size: 12px; color: var(--ink-3); padding: 1px 0 1px 12px; border-left: 2px dotted var(--line); margin: 0; }
+  .runs .more { margin-top: 8px; }
   @media (max-width: 520px) { .top { flex-direction: column; } .cover { width: 84px; } .hero { font-size: 16px; } .hero b { font-size: 21px; } }
 </style>
 </head>
@@ -143,15 +154,52 @@ async function load() {
     ${k.chart ? `<div class="panel"><h3>每${k.chart.unit === 'day' ? '天' : '周'}读了多久</h3>${chart(k.chart, today)}</div>` : ''}
     ${readingsPanel}
     ${k.dayparts ? `<div class="panel"><h3>常在什么时段读</h3><div class="parts">${k.dayparts.map(p => `<div data-tip="${p.name} · ${dur(p.seconds)}"><div class="bar"><i style="height:${p.seconds ? Math.max(4, p.seconds / maxPart * 100) : 0}%"></i></div>${p.name}</div>`).join('')}</div></div>` : ''}
+    ${runsHtml(k)}
     <h2>你留下的，和 Claude 留下的</h2>
     ${tiles([...mine, ...theirs, ...extra])}
     <h2>收藏</h2>
     <div class="panel" style="margin-top:0">${favs}</div>
     ${k.summary ? `<h2>陪读摘要</h2><div class="panel" style="margin-top:0"><details class="sum"><summary>Claude 以前写的${b.kind === 'fiction' ? '陪读' : '学习'}摘要 · 更新于 ${md(new Date(k.summary.updatedAt).toLocaleDateString('sv'))}</summary><div class="txt">${esc(k.summary.content)}</div></details></div>` : ''}`
 }
+// ---------- 每一段阅读 ----------
+const hm = iso => new Date(iso).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false })
+let showAllRuns = false
+function runsHtml(k) {
+  const days = k.runs ?? []
+  if (!days.length) return ''
+  const unit = k.book.sectionUnit
+  const pages = (a, b) => a === b ? `第 ${a} ${unit}` : `第 ${Math.min(a, b)}–${Math.max(a, b)} ${unit}`
+  const hours = hs => hs.map(h => h.from === h.to ? `${h.from} 点` : `${h.from}–${h.to} 点`).join('、')
+  const item = x => {
+    if (x.type === 'gap') return `<div class="gap">离开 ${dur(x.seconds)}</div>`
+    if (x.type === 'rough') return x.partial
+      ? `<div class="run rough">另有约 ${dur(x.seconds)} · 没有分段记录（那时只记了按小时的时长）</div>`
+      : `<div class="run rough">${x.hours.length ? `大约在 ${hours(x.hours)} · ` : ''}一共读了约 ${dur(x.seconds)} · 当时只记了按小时的时长，没有每一段的起止</div>`
+    const parts = [
+      `<span class="t">${x.live ? `${hm(x.start)} 起` : `${hm(x.start)}–${hm(x.end)}`}</span>`,
+      `${x.live ? '正在读，' : ''}读了 ${dur(x.active)}${x.idle >= 60 ? `（开着没读 ${dur(x.idle)}）` : ''}`,
+      x.from != null ? pages(x.from, x.to) : '',
+      x.highlights ? `划了 ${x.highlights} 处` : '',
+      x.rounds ? `聊了 ${x.rounds} 轮` : '',
+    ].filter(Boolean)
+    return `<div class="run">${parts.join(' · ')}</div>`
+  }
+  const many = !!k.readings
+  const shown = showAllRuns ? days : days.slice(0, 3)
+  let prev = null
+  const body = shown.map(d => {
+    const head = many && d.reading !== prev ? `<div class="rhead">第 ${d.reading} 遍</div>` : ''
+    prev = d.reading
+    return `${head}<div class="day"><div class="dh"><b>${mdy(d.day, k.today)}</b>读了 ${dur(d.seconds)}${d.idle >= 60 ? ` · 开着没读 ${dur(d.idle)}` : ''}</div>${d.items.map(item).join('')}</div>`
+  }).join('')
+  const more = days.length > 3 ? `<div class="more"><button class="link-btn" id="moreRuns">${showAllRuns ? '只看最近 3 天' : `展开全部（共 ${days.length} 天）`}</button></div>` : ''
+  return `<h2>每一段阅读</h2><div class="panel runs" style="margin-top:0" id="runs">${body}${more}</div>`
+}
+
 let last = null
 document.addEventListener('click', async e => {
   const t = e.target
+  if (t.id === 'moreRuns') { showAllRuns = !showAllRuns; $('#runs').outerHTML = runsHtml(last).replace(/^<h2>每一段阅读<\/h2>/, ''); return }
   if (t.id === 'rereadBtn') {
     const n = last.reading.n + 1, fin = last.book.status === 'finished'
     $('#rereadAsk').innerHTML = `<div class="confirm">${fin

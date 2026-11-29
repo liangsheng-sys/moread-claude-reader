@@ -71,6 +71,59 @@ function timeOf(days, w, today) {
   }
 }
 
+// ---------- 每一段阅读（0.14 起有 state.runs；以前只有按小时的时长） ----------
+const ROUGH_MIN = 120   // 没有分段记录的时长不到 2 分钟就不列
+/** 按天分组（新的在前）：每段的起止、读了多久、开着没读多久、页码、划线、聊了几轮；同一天两段之间「离开」多久。 */
+function runList(id, st) {
+  const runs = store.runsOf(st).slice().sort((a, b) => a.start - b.start)
+  const mine = store.listAnnotations(id).filter(a => a.author === 'me')
+  const rounds = roundsOf(id)
+  const inWin = (r, iso) => { const t = Date.parse(iso); return t >= r.start - 1000 && t <= r.lastBeat + 120000 }
+  const byDay = new Map()
+  const dayEntry = d => byDay.get(d) ?? byDay.set(d, { day: d, items: [], runSeconds: 0 }).get(d)
+  for (const r of runs) {
+    const e = dayEntry(dayOf(r.start))
+    e.items.push({
+      type: 'run', start: new Date(r.start).toISOString(), end: new Date(r.lastBeat).toISOString(),
+      active: Math.round(r.active), idle: Math.round(r.idle ?? 0), from: r.from, to: r.to,
+      highlights: mine.filter(a => inWin(r, a.createdAt)).length,
+      rounds: rounds.filter(x => inWin(r, x.at)).length,
+      reading: store.readingAt(st, r.start),
+      live: st.lastRun?.start === r.start && Date.now() - r.lastBeat <= store.RUN_GAP_MS,
+    })
+    e.runSeconds += r.active
+  }
+  // 没有分段记录的日子（0.14 之前）：只给按小时的粗略一行，不编起止时间
+  for (const [d, total] of Object.entries(st.readingLog ?? {})) {
+    const e = byDay.get(d)
+    const rest = total - (e?.runSeconds ?? 0)
+    if (rest < ROUGH_MIN) continue
+    const hours = []
+    if (!e) for (const [h, s] of Object.entries(st.readingHours?.[d] ?? {}).map(([h, s]) => [Number(h), s]).sort((a, b) => a[0] - b[0])) {
+      if (s < 60) continue
+      const last = hours.at(-1)
+      if (last && last[1] === h - 1) { last[1] = h; last[2] += s } else hours.push([h, h, s])
+    }
+    dayEntry(d).items.push({ type: 'rough', seconds: Math.round(rest), hours: hours.map(([a, b, s]) => ({ from: a, to: b, seconds: Math.round(s) })), partial: !!e, reading: store.readingAt(st, `${d}T12:00:00`) })
+  }
+  const days = [...byDay.values()].sort((a, b) => b.day.localeCompare(a.day))
+  for (const d of days) {
+    const runsOfDay = d.items.filter(x => x.type === 'run')
+    const rough = d.items.filter(x => x.type === 'rough')
+    const items = []
+    runsOfDay.forEach((r, i) => {
+      if (i) items.push({ type: 'gap', seconds: Math.round((Date.parse(r.start) - Date.parse(runsOfDay[i - 1].end)) / 1000) })
+      items.push(r)
+    })
+    // 有分段的那天另有一截没分段的（0.14 装上的那天）：放在最后，只说时长
+    d.items = rough.length && rough[0].partial ? [...items, ...rough] : [...rough, ...items]
+    d.reading = d.items.find(x => x.reading)?.reading ?? 1
+    d.seconds = Math.round(st.readingLog?.[d.day] ?? 0)
+    d.idle = Math.round(st.idleLog?.[d.day] ?? 0)
+    delete d.runSeconds
+  }
+  return days
+}
 
 
 export function keepsake(id) {
@@ -127,6 +180,7 @@ export function keepsake(id) {
     book: { id, title: info.title, author: info.author, format: info.format, status: info.readStatus, percent: Math.round((info.progress?.fraction ?? 0) * 100), finished: info.finished, kind: info.kind, sectionUnit: book.meta?.format === 'pdf' ? '页' : '节', ready: !!book.meta },
     today, time, chart, dayparts,
     reading: store.readingInfo(st), readings: readingsOut,
+    runs: runList(id, st),
     mine: { highlights: mine.length, annotationsWithNote: mine.filter(a => (a.note ?? '').trim()).length, notes: store.listNotes(id).filter(n => n.author !== 'claude').length },
     claude: { annotations: anns.filter(a => a.author === 'claude').length, notes: store.listNotes(id).filter(n => n.author === 'claude').length, rounds: roundsOf(id).length },
     vocab: lang, characters: people,

@@ -96,14 +96,17 @@ export async function createPdfViewer({ stage, url, initial, onRelocate, onSelec
     if (!W || !H) return
     const spans = []
     for (const { t, b: [x0, y0, x1, y1] } of lines) {
+      // 识别框四周比字形多留了一圈白边（约框高的 0.15）：左右各收进框高的 0.12、字号取框高的 0.8 居中，
+      // 选区和划线才贴住原字，不会整行往外胖一圈
+      const bh = (y1 - y0) * H, pad = Math.min(bh * 0.12, (x1 - x0) * W * 0.25)
       const span = document.createElement('span')
       span.className = 'mo-ocr'
       span.textContent = t
-      Object.assign(span.style, { left: `${x0 * 100}%`, top: `${y0 * 100}%`, fontSize: `${(y1 - y0) * H * 0.92}px` })
+      Object.assign(span.style, { left: `${(x0 + pad / W) * 100}%`, top: `${(y0 + (y1 - y0) * 0.1) * 100}%`, fontSize: `${bh * 0.8}px` })
       const br = document.createElement('br')
       br.className = 'mo-ocr-br'
       textLayer.append(span, br)
-      spans.push([span, (x1 - x0) * W])
+      spans.push([span, (x1 - x0) * W - 2 * pad])
     }
     // 先统一量宽度再缩放，避免逐个读写触发多次排版
     const widths = spans.map(([span]) => span.getBoundingClientRect().width)

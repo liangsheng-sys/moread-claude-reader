@@ -47,6 +47,12 @@ export const DEFAULTS = {
     breakMinutes: 45,
     dailyEventMax: 20,        // 每日主动事件总上限（防止意外刷屏、占满用量）
   },
+  // 「新」批注：Claude 新留的批注、在任何批注下新写的回复，书页上那条线带一圈柔光，侧栏卡片标「新」。
+  // 三种消失条件可叠加，满足任一就不再算新：clearOnOpen 点开看过 | clearOnBatch 下一批主动批注来了 | clearAfter 过 clearMinutes 分钟
+  newMark: { enabled: true, clearOnOpen: true, clearOnBatch: true, clearAfter: false, clearMinutes: 30 },
+  // 侧栏：cardExpand 点有回复的批注卡片时在卡片里原地展开（false = 弹出面板，0.12 及以前）；
+  // starAlways 收藏星标常驻（false = 鼠标移到那条消息 / 卡片上才显示，已收藏的一直显示）
+  sidebar: { cardExpand: false, starAlways: false },
   // showContinue：书库页顶部显示最近在读的几本（「继续阅读」卡片）
   // 书库页的书单：listOrder 'recent' 最近读过的书所在的书单在前、读完的在后 | 'manual' 按书单页的顺序（0.8 及以前）
   library: { listOrder: 'recent', hideFinishedLists: false, showContinue: true },
@@ -96,6 +102,7 @@ export function updateSettings(patch) {
     if ('scanDepth' in w) w.scanDepth = clamp(w.scanDepth, 1, 20, DEFAULTS.worldInfo.scanDepth)
     if ('budgetChars' in w) w.budgetChars = clamp(w.budgetChars, 100, 8000, DEFAULTS.worldInfo.budgetChars)
   }
+  if (next.newMark && 'clearMinutes' in next.newMark) next.newMark.clearMinutes = clamp(next.newMark.clearMinutes, 1, 1440, DEFAULTS.newMark.clearMinutes)
   if (next.persona && 'userName' in next.persona) next.persona.userName = String(next.persona.userName ?? '').trim().slice(0, 20)
   if (next.library && 'listOrder' in next.library && !['recent', 'manual'].includes(next.library.listOrder)) next.library.listOrder = DEFAULTS.library.listOrder
   if ('highlightColors' in next) next.highlightColors = cleanColors(next.highlightColors)

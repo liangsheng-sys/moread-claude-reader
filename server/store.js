@@ -145,13 +145,14 @@ export function addAnnotation(id, a) {
   return item
 }
 
-export function updateAnnotation(id, annId, patch) {
+// quiet：只改了阅读器自己的状态（看过「新」批注），阅读器收到后不弹「Claude 回复了你」之类的提示
+export function updateAnnotation(id, annId, patch, { quiet = false } = {}) {
   const list = listAnnotations(id)
   const item = list.find(a => a.id === annId)
   if (!item) return null
   Object.assign(item, patch)
   save(id, 'annotations', list)
-  events.emit('change', { type: 'annotation', bookId: id, item })
+  events.emit('change', { type: 'annotation', bookId: id, item, ...(quiet && { quiet: true }) })
   return item
 }
 

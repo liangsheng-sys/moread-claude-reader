@@ -249,6 +249,13 @@ app.patch('/api/books/:id/annotations/:ann', (req, res) => {
   const item = store.updateAnnotation(book.id, req.params.ann, patch)
   item ? res.json(item) : res.status(404).end()
 })
+// 看过了：Claude 新留的批注 / 新写的回复不再显示「新」
+app.post('/api/books/:id/annotations/:ann/seen', (req, res) => {
+  const book = bookOr404(req, res)
+  if (!book) return
+  const item = store.updateAnnotation(book.id, req.params.ann, { seenAt: store.now() }, { quiet: true })
+  item ? res.json(item) : res.status(404).end()
+})
 app.delete('/api/books/:id/annotations/:ann', (req, res) => {
   const book = bookOr404(req, res)
   if (book) res.json({ ok: store.deleteAnnotation(book.id, req.params.ann) })
@@ -436,7 +443,13 @@ app.get('/api/import/jobs/:id', (req, res) => {
   res.json({ total: job.total, done: job.done, items: job.items })
 })
 
-app.get('/api/settings', (req, res) => res.json({ settings: getSettings(), quota: proactive.quotaStatus() }))
+// 「新」批注标记从哪一刻算起：功能上线（第一次启动这一版）之前的批注和回复都当作看过了
+const newMarkSince = (() => {
+  const g = store.load(null, 'global', {})
+  if (!g.newMarkSince) { g.newMarkSince = store.now(); store.save(null, 'global', g) }
+  return g.newMarkSince
+})()
+app.get('/api/settings', (req, res) => res.json({ settings: getSettings(), quota: proactive.quotaStatus(), newMarkSince }))
 app.post('/api/settings', (req, res) => {
   const settings = updateSettings(req.body)
   if (req.body?.companion) events.emit('change', { type: 'status' })   // 显示 / 隐藏模型，打开着的阅读器跟着变

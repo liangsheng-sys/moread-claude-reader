@@ -107,13 +107,20 @@ function linkPages(html) {
 }
 const mdp = s => isPdf ? linkPages(md(s)) : md(s)
 
+const settingsRes = await api('/api/settings')
 const S = {
   annotations: await api(`${base}/annotations`),
   notes: await api(`${base}/notes`),
   messages: await api(`${base}/messages`),
   k: await api(`${base}/knowledge`),
   status: await api('/api/status'),
-  colors: (await api('/api/settings')).settings.highlightColors ?? [],
+  colors: settingsRes.settings.highlightColors ?? [],
+  newMark: settingsRes.settings.newMark ?? { enabled: false },
+  newSince: settingsRes.newMarkSince ?? new Date().toISOString(),
+  sidebarPrefs: settingsRes.settings.sidebar ?? {},
+  expanded: new Set(),   // 侧栏「批注」页里展开了讨论的卡片
+  replyOpen: new Set(),  // 展开的卡片里打开了回复框的
+  drafts: new Map(),     // 卡片回复框里写了一半的字
   ocrLayer: book.ocr && book.ocr.stage !== 'none' ? await api(`${base}/ocr`) : {},
   companion: await api(`${base}/companion`).catch(() => null),
   pos: book.progress,
@@ -380,6 +387,8 @@ const avatar = who => who === 'claude' ? '<span class="avatar claude">C</span>' 
 const whoName = who => who === 'claude' ? 'Claude' : '我'
 // 伴读角色说的话（say 时伴读会话选了角色卡）：显示角色头像和名字；没有头像就显示名字的第一个字
 const msgAvatar = m => m.persona ? `<span class="avatar claude persona" title="${esc(m.persona.name)}">${esc([...m.persona.name][0] ?? 'C')}<img src="/api/personas/${encodeURIComponent(m.persona.id)}/avatar" alt="" onerror="this.remove()"></span>` : avatar(m.role)
+// 收藏星标：默认鼠标移到那条消息 / 卡片上才显示没收藏的（已收藏的一直在），设置里可选常驻
+document.documentElement.classList.toggle('star-hover', !S.sidebarPrefs.starAlways)
 const star = (on, attr) => `<button class="star${on ? ' on' : ''}" ${attr} title="${on ? '取消收藏' : '收藏'}">${on ? '★' : '☆'}</button>`
 const readTo = s => S.furthest != null && s <= S.furthest
 
@@ -500,12 +509,104 @@ function onMissed(m) {
   toastAction(what, '补发', () => resend(m.start))
 }
 
+// ---------- 「新」批注：Claude 新留的批注、在任何批注下新写的回复 ----------
+// 新不新由这几样算出来：Claude 最近一次动它的时间（留批注 / 回复）、看过的时间 seenAt（存在服务端批注上）、
+// 功能上线的时刻 newSince（之前的都当看过）。消失条件可叠加，满足任一就不算新：点开看过、下一批主动批注来了、过了 N 分钟。
+const claudeAt = a => {
+  let t = a.author === 'claude' ? a.createdAt : ''
+  for (const r of a.replies) if (r.author === 'claude' && r.at > t) t = r.at
+  return t
+}
+// 最近一批主动批注是什么时候派出的（add_annotation 带了 task_id 的才有 taskAt）
+const latestBatch = () => S.annotations.reduce((m, a) => a.taskAt && a.taskAt > m ? a.taskAt : m, '')
+function isNew(a, batch = latestBatch()) {
+  const nm = S.newMark
+  if (!nm.enabled) return false
+  const t = claudeAt(a)
+  if (!t || t <= S.newSince) return false
+  if (nm.clearOnOpen && a.seenAt && a.seenAt >= t) return false
+  // 这一条之后又派出了新的一批：之前的不算新了（这一批自己的批注、回复都在派出之后，不受影响）
+  if (nm.clearOnBatch && batch && t < batch) return false
+  if (nm.clearAfter && Date.now() - Date.parse(t) > nm.clearMinutes * 60000) return false
+  return true
+}
+const newIds = () => { const b = latestBatch(); return new Set(S.annotations.filter(a => isNew(a, b)).map(a => a.id)) }
+// 书页上那条线：PDF 的划线是 .mo-hl[data-id]，这里用一段样式加柔光（划线什么时候重画都跟得上）；EPUB 在 epub-view.js 画的时候问 isNewAnnotation
+const newStyle = document.head.appendChild(document.createElement('style'))
+let newKey = null
+function syncNewMarks() {
+  const ids = [...newIds()]
+  const key = ids.join(',')
+  if (key === newKey) return false
+  newKey = key
+  newStyle.textContent = ids.length ? `${ids.map(i => `.mo-hl[data-id="${i}"]`).join(',')} { box-shadow: 0 0 0 1.5px var(--new-ring), 0 0 10px 3px var(--new-glow); animation: mo-new-breathe 2.8s ease-in-out 3; }` : ''
+  return true
+}
+// 点开看过（条件 a）：记到服务端批注上，刷新、重开都还在
+function markSeen(a) {
+  if (!a || !S.newMark.clearOnOpen || !isNew(a)) return
+  a.seenAt = new Date().toISOString()
+  api(`${base}/annotations/${a.id}/seen`, { method: 'POST' }).catch(() => {})
+  refreshNewMarks()
+}
+function refreshNewMarks() {
+  if (!syncNewMarks()) return
+  if (!isPdf) viewer?.refreshAnnotations()
+  if (S.tab === 'ann') renderPanel()
+}
+// 「过 N 分钟消失」：每分钟看一眼
+setInterval(() => { if (S.newMark.enabled && S.newMark.clearAfter) refreshNewMarks() }, 60000)
+
+// 卡片展开后的样子（原地展开和「全部展开」共用）：完整原文、讨论、回复入口
+const expandBody = a => {
+  const mine = a.author === 'me'
+  const more = `<button class="link-btn" data-cardmore="${a.id}" title="打开批注面板：改颜色、删除、存为想法">更多…</button>`
+  const replies = a.replies.length ? `<div class="fav-replies">${a.replies.map(r => `<div class="reply">${avatar(r.author)}<div class="md" style="flex:1;min-width:0">${mdp(r.text)}</div></div>`).join('')}</div>` : ''
+  const foot = S.replyOpen.has(a.id)
+    ? `<textarea rows="2" data-replyfor="${a.id}" placeholder="${mine ? '写点想法，或问问 Claude…（Ctrl+Enter 发送）' : '回复 Claude…（Ctrl+Enter 发送）'}">${esc(S.drafts.get(a.id) ?? '')}</textarea><div class="card-actions">${more}<span style="flex:1"></span><button class="btn" data-cardcancel="${a.id}">取消</button><button class="btn primary" data-cardsend="${a.id}">${mine ? '问 Claude' : '回复'}</button></div>`
+    : `<div class="card-actions"><button class="link-btn" data-cardreply="${a.id}">回复</button>${more}<span style="flex:1"></span><button class="link-btn" data-cardfold="${a.id}">收起</button></div>`
+  return `<div class="card-expand">${replies}${foot}</div>`
+}
+
 function renderAnnotations() {
   const list = S.annotations.filter(a => S.annFilter === 'all' || a.author === S.annFilter).sort((a, b) => a.section - b.section)
-  panel.innerHTML = `<div class="chips">${[['all', '全部'], ['me', '我的'], ['claude', 'Claude']].map(([k, l]) => `<button class="chip${S.annFilter === k ? ' on' : ''}" data-filter="${k}">${l}</button>`).join('')}</div>` +
-    (list.length ? list.map(a => `<div class="card" data-ann="${a.id}" data-section="${a.section}"><div class="head">${avatar(a.author)}<span>${esc(where(a.section))}</span>${a.proactive ? '<span title="Claude 主动留下的">· 随读</span>' : ''}<span style="flex:1"></span>${a.replies.length ? `💬 ${a.replies.length}` : ''}${star(a.favoritedAt, `data-favann="${a.id}"`)}</div><div class="quote" style="border-color:${lineColor(a.color)}">${esc(a.quote)}</div>${a.note ? `<div class="md">${mdp(a.note)}</div>` : ''}</div>`).join('')
+  const fresh = newIds()
+  // 重画前记下回复框的焦点和光标，画完放回去（Claude 回复了、别的批注变了都会重画）
+  const focus = document.activeElement?.dataset?.replyfor
+  const caret = focus ? document.activeElement.selectionStart : 0
+  const withReplies = list.filter(a => a.replies.length)
+  const allOpen = withReplies.length > 0 && withReplies.every(a => S.expanded.has(a.id))
+  const toggleAll = withReplies.length ? `<button class="link-btn" data-expandall="${allOpen ? 'fold' : 'open'}" title="${allOpen ? '收起所有批注下的讨论' : '展开所有批注下的讨论'}">${allOpen ? '全部折叠' : '全部展开'}</button>` : ''
+  panel.innerHTML = `<div class="chips">${[['all', '全部'], ['me', '我的'], ['claude', 'Claude']].map(([k, l]) => `<button class="chip${S.annFilter === k ? ' on' : ''}" data-filter="${k}">${l}</button>`).join('')}<span style="flex:1"></span>${toggleAll}</div>` +
+    (list.length ? list.map(a => {
+      const open = S.expanded.has(a.id)
+      const isFresh = fresh.has(a.id)
+      const newTip = a.author === 'claude' && !a.replies.some(r => r.author === 'claude') ? 'Claude 新留的批注' : 'Claude 新写了回复'
+      return `<div class="card${isFresh ? ' is-new' : ''}${open ? ' open' : ''}" data-ann="${a.id}" data-section="${a.section}"><div class="head">${avatar(a.author)}<span>${esc(where(a.section))}</span>${a.proactive ? '<span title="Claude 主动留下的">· 随读</span>' : ''}${isFresh ? `<span class="new-tag" title="${newTip}">新</span>` : ''}<span style="flex:1"></span>${a.replies.length ? `💬 ${a.replies.length}` : ''}${star(a.favoritedAt, `data-favann="${a.id}"`)}</div><div class="quote${open || S.expandAll ? ' full' : ''}" style="border-color:${lineColor(a.color)}">${esc(a.quote)}</div>${a.note ? `<div class="md">${mdp(a.note)}</div>` : ''}${open ? expandBody(a) : ''}</div>`
+    }).join('')
       : '<div class="empty">还没有批注。<br>选中文字就能划线，或者让 Claude 在书上留言。</div>')
+  if (focus) {
+    const ta = panel.querySelector(`[data-replyfor="${focus}"]`)
+    if (ta) { ta.focus(); ta.setSelectionRange(caret, caret) }
+  }
 }
+async function sendCardReply(annId) {
+  const ta = panel.querySelector(`[data-replyfor="${annId}"]`)
+  const text = ta?.value.trim()
+  if (!text) return ta?.focus()
+  S.drafts.delete(annId)
+  S.replyOpen.delete(annId)
+  try {
+    await api(`${base}/annotations/${annId}/replies`, { method: 'POST', body: { text } })
+    toast(S.status.online ? '已发给 Claude' : '已发给 Claude，回终端说一声就行')
+  } catch { S.drafts.set(annId, text); S.replyOpen.add(annId); toast('没发出去，再试一次'); renderPanel() }
+}
+panel.addEventListener('input', e => { const i = e.target.dataset?.replyfor; if (i) S.drafts.set(i, e.target.value) })
+panel.addEventListener('keydown', e => {
+  const i = e.target.dataset?.replyfor
+  if (i && e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); sendCardReply(i) }
+})
+syncNewMarks()
 
 // 收藏：这本书里收藏的批注和伴读消息。点一条跳回原文；按书中位置或收藏时间排
 function renderFavorites() {
@@ -663,6 +764,32 @@ panel.addEventListener('click', async e => {
   const fs = t.closest('[data-favsort]')
   if (fs) { S.favSort = fs.dataset.favsort; return renderPanel() }
   if (t.closest('a[href]')) return
+  const ea = t.closest('[data-expandall]')
+  if (ea) {
+    const list = S.annotations.filter(a => a.replies.length && (S.annFilter === 'all' || a.author === S.annFilter))
+    // 全部展开时没有讨论的卡片也显示完整原文
+    S.expandAll = ea.dataset.expandall === 'open'
+    for (const a of list) {
+      if (ea.dataset.expandall === 'open') S.expanded.add(a.id)
+      else { S.expanded.delete(a.id); S.replyOpen.delete(a.id) }
+    }
+    return renderPanel()
+  }
+  // 展开的卡片里：回复、更多（打开原来的面板）、收起；点在别处（选字、点输入框）不跳页也不收起
+  const cardBtn = t.closest('[data-cardreply],[data-cardmore],[data-cardfold],[data-cardsend],[data-cardcancel]')
+  if (cardBtn) {
+    const d = cardBtn.dataset
+    if (d.cardreply) { S.replyOpen.add(d.cardreply); renderPanel(); return panel.querySelector(`[data-replyfor="${d.cardreply}"]`)?.focus() }
+    if (d.cardcancel) { S.replyOpen.delete(d.cardcancel); S.drafts.delete(d.cardcancel); return renderPanel() }
+    if (d.cardfold) { S.expanded.delete(d.cardfold); S.replyOpen.delete(d.cardfold); return renderPanel() }
+    if (d.cardsend) return sendCardReply(d.cardsend)
+    if (d.cardmore) {
+      const card = cardBtn.closest('[data-ann]')
+      viewer.goTo(Number(card.dataset.section))
+      return setTimeout(() => showPopover(d.cardmore, card.getBoundingClientRect()), 300)
+    }
+  }
+  if (t.closest('.card-expand')) return
   const f = t.closest('[data-filter]')
   if (f) { S.annFilter = f.dataset.filter; return renderPanel() }
   const tv = t.closest('[data-tocview]')
@@ -695,6 +822,15 @@ panel.addEventListener('click', async e => {
   if (loc && loc.dataset.locate !== '') return viewer.locate(Number(loc.dataset.locate), loc.dataset.quote)
   const ann = t.closest('[data-ann]')
   const sec = t.closest('[data-section]')
+  // 设置里选了「原地展开」：「批注」页上有讨论的卡片在卡片里展开 / 收起，展开时照样翻到那一页
+  const ca = ann && S.tab === 'ann' && S.annotations.find(x => x.id === ann.dataset.ann)
+  if (ca && S.sidebarPrefs.cardExpand && ca.replies.length) {
+    if (S.expanded.has(ca.id)) { S.expanded.delete(ca.id); S.replyOpen.delete(ca.id); return renderPanel() }
+    S.expanded.add(ca.id)
+    viewer.goTo(ca.section)
+    markSeen(ca)
+    return renderPanel()
+  }
   if (sec && sec.dataset.section !== '') viewer.goTo(Number(sec.dataset.section))
   if (ann) setTimeout(() => showPopover(ann.dataset.ann, ann.getBoundingClientRect()), 300)
 })
@@ -797,6 +933,7 @@ function showPopover(annId, rect, { compose } = {}) {
   popRect = same && popRect ? popRect : rect
   popId = annId
   hideSelbar()
+  markSeen(a)
   const mine = a.author === 'me'
   const placeholder = popCompose ? '写批注…（Ctrl+Enter 保存）' : mine ? '写点想法，或问问 Claude…' : '回复 Claude…'
   const right = popCompose
@@ -895,13 +1032,21 @@ new EventSource('/api/events').onmessage = async ev => {
   }
   if (e.type === 'annotation' || e.type === 'annotation-deleted') {
     S.annotations = await api(`${base}/annotations`)
+    syncNewMarks()
+    // 只是看过了 / 收藏了：重画就好，不弹提示
+    if (e.quiet) {
+      if (!isPdf) viewer.refreshAnnotations()
+      if (popId === e.item?.id) showPopover(popId, pop.getBoundingClientRect())
+      return setTab(S.tab)
+    }
     S.status = await api('/api/status')
     if (e.item?.proactive) S.companion = await api(`${base}/companion`).catch(() => S.companion)
     clearTimeout(refreshTimer)
     refreshTimer = setTimeout(() => viewer.refreshAnnotations(), 100)
     if (e.type === 'annotation' && popId === e.item.id) showPopover(popId, pop.getBoundingClientRect())
     if (e.item?.author === 'claude' && !e.item.replies.length && Date.now() - Date.parse(e.item.createdAt) < 5000) toast(`Claude 在${where(e.item.section)}留了批注`)
-    else if (e.item?.replies?.at(-1)?.author === 'claude' && popId !== e.item.id) {
+    // 只提示刚写的回复：存 CFI、改颜色等也会推这条更新，那时最后一条回复早就看过提示了
+    else if (e.item?.replies?.at(-1)?.author === 'claude' && popId !== e.item.id && Date.now() - Date.parse(e.item.replies.at(-1).at) < 30000) {
       // 用户没在看这条：可能是段评时 Claude 回在了用户的划线下，给个入口跳过去
       const it = e.item
       const what = it.author === 'me' && !it.note ? '划线' : '批注'
@@ -1171,6 +1316,7 @@ const common = {
   url: `${base}/file`,
   initial: book.progress,
   getAnnotations: () => S.annotations,
+  isNewAnnotation: a => isNew(a),
   getOcrPage: n => S.ocrLayer[n],
   onRelocate: relocate,
   onSelect: showSelbar,

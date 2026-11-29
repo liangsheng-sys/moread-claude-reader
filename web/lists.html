@@ -150,6 +150,16 @@ document.addEventListener('click', async e => {
   if (t.dataset.saveitem) { await send(`${base}/items/${t.dataset.saveitem}`, { title: $('#iTitle').value, author: $('#iAuthor').value, note: $('#iNote').value }, 'PATCH'); editing = null; return load() }
   if (t.dataset.del) { await fetch(`${base}/items/${t.dataset.del}`, { method: 'DELETE' }); return load() }
 })
+// 书名对上书库里的书时自动填作者；换成另一本书时把上一本自动填的作者换掉
+document.addEventListener('input', e => {
+  const t = e.target
+  const authorEl = t.id === 'iTitle' ? $('#iAuthor') : t.name === 'title' && t.form?.id === 'add' ? t.form.querySelector('[name=author]') : null
+  if (!authorEl) return
+  const b = books.find(x => x.title === t.value.trim())
+  const auto = authorEl.dataset.auto ?? (t.id === 'iTitle' ? books.find(x => x.title === t.defaultValue.trim())?.author ?? '' : '')
+  if (b?.author) { if (!authorEl.value.trim() || authorEl.value === auto) { authorEl.value = b.author; authorEl.dataset.auto = b.author } }
+  else if (auto && authorEl.value === auto) { authorEl.value = ''; authorEl.dataset.auto = '' }
+})
 document.addEventListener('submit', async e => {
   e.preventDefault()
   const f = new FormData(e.target)

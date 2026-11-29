@@ -45,7 +45,7 @@ const bookCSS = ({ fontSize, gloss = false, typo = TYPO_DEFAULT }) => {
 `
 }
 
-export async function createEpubViewer({ stage, url, initial, onRelocate, onSelect, onAnnotationClick, getAnnotations, saveCfi, onWordDblClick, onGlossClick, getGlosses = () => null, typeset = 'zh', onHotkey = () => false, keysBlocked = () => false }) {
+export async function createEpubViewer({ stage, url, initial, onRelocate, onSelect, onAnnotationClick, getAnnotations, isNewAnnotation = () => false, saveCfi, onWordDblClick, onGlossClick, getGlosses = () => null, typeset = 'zh', onHotkey = () => false, keysBlocked = () => false }) {
   const view = document.createElement('foliate-view')
   view.className = 'epub-view'
   stage.append(view)
@@ -190,7 +190,14 @@ export async function createEpubViewer({ stage, url, initial, onRelocate, onSele
     if (gl) return draw(drawGloss, { text: gl.gloss })
     const a = byValue.get(annotation.value)
     if (!a) return
-    const style = DRAW[a.style] ?? Overlayer.highlight
+    const base = DRAW[a.style] ?? Overlayer.highlight
+    // Claude 新留的 / 新回复的：外面加一圈柔光（叠加层在 shadow DOM 里，外面的样式进不去，直接写在元素上）
+    const style = isNewAnnotation(a) ? (rects, opts) => {
+      const g = base(rects, opts)
+      g.style.filter = 'drop-shadow(0 0 2px rgba(124, 92, 220, .9)) drop-shadow(0 0 6px rgba(124, 92, 220, .6))'
+      if (a.style === 'highlight') g.style.opacity = '.45'
+      return g
+    } : base
     draw(style, a.style === 'highlight' ? { color: fillColor(a.color).replace(/,\s*[\d.]+\)$/, ', 1)') } : { color: lineColor(a.color), width: a.style === 'wavy' ? 1.5 : 2 })
   })
   view.addEventListener('show-annotation', ({ detail: { value, range } }) => {

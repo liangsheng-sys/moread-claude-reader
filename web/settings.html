@@ -84,6 +84,7 @@ function render() {
   const p = settings.proactive
   const off = !p.chapterAnnotations
   const byChapter = p.annotationMode !== 'pages'
+  const nm = settings.newMark ?? {}
   const theme = moreadTheme.get()
   const pdfDark = (() => { try { return localStorage.getItem('moread.pdfDark') || 'invert' } catch { return 'invert' } })()
   $('#root').innerHTML = `
@@ -144,6 +145,17 @@ function render() {
     ${row('深色主题下的 PDF 页面', '反色（默认）适合纯文字；带图的书选「原样」或「调暗」。', `<select id="pdfDark">${[['invert', '反色（默认）'], ['none', '原样'], ['dim', '调暗']].map(([v, l]) => `<option value="${v}"${pdfDark === v ? ' selected' : ''}>${l}</option>`).join('')}</select>`)}
   </section>
   <section>
+    <h2>批注与收藏</h2>
+    ${row('标出 Claude 新写的', 'Claude 新留的批注、在你的划线下新写的回复：书页上那条线带一圈柔光，侧栏「批注」页的卡片标「新」', sw('newMark.enabled', nm.enabled !== false))}
+    ${row('什么时候不再标出', '可以多选，满足任一条就不再标出', '', { sub: true, off: nm.enabled === false })}
+    ${row('点开看过之后', '在书页上点那条线，或在侧栏点开那张卡片', sw('newMark.clearOnOpen', !!nm.clearOnOpen), { sub2: true, off: nm.enabled === false })}
+    ${row('下一批随读段评来了之后', 'Claude 开始留下一批主动批注时，之前的不再标出', sw('newMark.clearOnBatch', !!nm.clearOnBatch), { sub2: true, off: nm.enabled === false })}
+    ${row('过一段时间之后', '', `<span style="display:inline-flex;gap:12px;align-items:center">${num('newMark.clearMinutes', nm.clearMinutes ?? 30, '分钟')}${sw('newMark.clearAfter', !!nm.clearAfter)}</span>`, { sub2: true, off: nm.enabled === false })}
+    ${nm.enabled !== false && !nm.clearOnOpen && !nm.clearOnBatch && !nm.clearAfter ? '<div class="foot">三条都关着时，标出的会一直留着，直到关掉「标出 Claude 新写的」。</div>' : ''}
+    ${row('点有讨论的批注卡片时', '侧栏「批注」页里；在书页上点划线照旧弹出面板', `<select data-path="sidebar.cardExpand" data-bool><option value="false"${settings.sidebar?.cardExpand ? '' : ' selected'}>弹出面板</option><option value="true"${settings.sidebar?.cardExpand ? ' selected' : ''}>在卡片里原地展开</option></select>`)}
+    ${row('收藏星标常驻', '关着时，没收藏的星标只在鼠标移到那条消息或卡片上时出现；收藏了的一直显示', sw('sidebar.starAlways', !!settings.sidebar?.starAlways))}
+  </section>
+  <section>
     <h2>Claude 记住的事</h2>
     
     ${memories.memories.length ? [...memories.memories].reverse().map(m => `<div class="mem"><span class="tag">${esc(memories.kinds[m.kind] ?? m.kind)}</span><div class="c">${esc(m.content)}<small>${m.bookTitle ? `《${esc(m.bookTitle)}》 · ` : ''}${new Date(m.createdAt).toLocaleDateString('zh-CN')}</small></div><button class="icon-btn" data-delmem="${m.id}" title="删除">×</button></div>`).join('') : '<div class="row"><div class="label muted">还没有。</div></div>'}
@@ -166,7 +178,7 @@ $('#root').addEventListener('change', async e => {
   }
   const path = t.dataset.path
   if (!path) return
-  const value = t.type === 'checkbox' ? t.checked : t.type === 'number' ? Number(t.value) : t.value
+  const value = t.type === 'checkbox' ? t.checked : t.type === 'number' ? Number(t.value) : 'bool' in t.dataset ? t.value === 'true' : t.value
   const patch = {}
   const keys = path.split('.')
   keys.reduce((o, k, i) => (o[k] = i === keys.length - 1 ? value : {}), patch)

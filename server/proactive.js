@@ -154,7 +154,7 @@ export function useAnnotationQuota(taskId, bookId, section) {
   task.used++
   p.annotations++
   commit(p)
-  return { ok: true }
+  return { ok: true, taskAt: task.createdAt }
 }
 
 /** chapter_entry 任务会临时允许 Claude 读到这一章末尾（用户在设置里选了「进入章节时」）。 */

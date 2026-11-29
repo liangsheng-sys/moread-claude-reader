@@ -415,11 +415,14 @@ export function createMcpServer() {
     const squash = t => normalizeChars(t).replace(/\s+/g, '')
     if (!squash(s.text).includes(squash(quote))) return fail(`${sectionName(r.meta, section)}里找不到这段原文，请用 read_book_section 核对后逐字引用。`)
     if (store.listAnnotations(r.id).some(a => a.author === 'claude' && a.section === section && squash(a.quote) === squash(quote))) return fail('你已经在这段原文上留过批注了。')
+    // taskId / taskAt（任务派出的时间）：阅读器据此判断「同一批」主动批注，下一批来了之前的「新」标记就消失
+    let batch = {}
     if (task_id) {
       const q = useAnnotationQuota(task_id, r.id, section)
       if (!q.ok) return fail(q.reason)
+      batch = { taskId: task_id, taskAt: q.taskAt }
     }
-    const item = store.addAnnotation(r.id, { section, quote, note, style, color, author: 'claude', proactive: !!task_id })
+    const item = store.addAnnotation(r.id, { section, quote, note, style, color, author: 'claude', proactive: !!task_id, ...batch })
     store.logExchange({ role: 'claude', kind: 'annotation', bookId: r.id, section, chars: chars(note), proactive: !!task_id })
     return text(`已在${sectionName(r.meta, section)}留下批注（id: ${item.id}）。`)
   })

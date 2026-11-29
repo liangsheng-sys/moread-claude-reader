@@ -191,6 +191,22 @@
   .star { border: 0; background: none; padding: 0 3px; font-size: 15px; line-height: 1; color: var(--ink-3); opacity: .7; cursor: pointer; }
   .star:hover { opacity: 1; color: var(--me); }
   .star.on { color: var(--me); opacity: 1; }
+  /* 设置里没选「常驻」：没收藏的星标只在鼠标移到那条消息 / 卡片上时出现；键盘聚焦、没有悬停的触屏照常显示 */
+  .star-hover .star:not(.on) { opacity: 0; transition: opacity .12s; }
+  .star-hover .card:hover .star, .star-hover .msg:hover .star, .star-hover #popover .star, .star-hover .star:focus-visible { opacity: .7; }
+  .star-hover .card:hover .star:hover, .star-hover .msg:hover .star:hover { opacity: 1; }
+  @media (hover: none) { .star-hover .star:not(.on) { opacity: .5; } }
+  /* 「新」批注：书页上那条线一圈柔光（开头轻轻呼吸三下就停），侧栏卡片左边一道紫边加「新」字 */
+  :root { --new-ring: color-mix(in srgb, var(--accent) 45%, transparent); --new-glow: color-mix(in srgb, var(--accent) 38%, transparent); }
+  @keyframes mo-new-breathe { 50% { box-shadow: 0 0 0 1.5px var(--new-ring), 0 0 16px 5px var(--new-glow); } }
+  @media (prefers-reduced-motion: reduce) { .mo-hl { animation: none !important; } }
+  .card.is-new { border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); box-shadow: inset 3px 0 0 var(--accent); }
+  .new-tag { font-size: 11px; line-height: 16px; padding: 0 6px; border-radius: 8px; background: var(--accent); color: #fff; }
+  /* 批注卡片原地展开：讨论和回复框（「全部展开」也用这个） */
+  .card-expand { cursor: auto; }
+  .card-expand textarea { margin-top: 8px; }
+  .card-actions { display: flex; gap: 10px; align-items: center; margin-top: 6px; }
+  .card-actions .btn { padding: 3px 10px; font-size: 12px; }
   .fav-tag { font-size: 11px; padding: 0 6px; border-radius: 8px; background: var(--accent-soft); color: var(--accent); }
   .fav-replies { margin-top: 6px; padding-top: 6px; border-top: 1px dashed var(--line); display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
   .fav-replies .reply { display: flex; gap: 6px; }

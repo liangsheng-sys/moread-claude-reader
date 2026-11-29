@@ -12,7 +12,7 @@ export function setFavorite(bookId, kind, itemId, on) {
   if (!item) return null
   if (on) { if (!item.favoritedAt) item.favoritedAt = store.now() } else delete item.favoritedAt
   store.save(bookId, isAnn ? 'annotations' : 'messages', list)
-  store.events.emit('change', { type: isAnn ? 'annotation' : 'message-updated', bookId, item })
+  store.events.emit('change', { type: isAnn ? 'annotation' : 'message-updated', bookId, item, quiet: true })
   return item
 }
 

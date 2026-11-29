@@ -59,6 +59,7 @@
 </div>
 <div class="tooltip" id="tip" hidden></div>
 <script type="module">
+import { thumbsHtml } from '/attach.js'
 const $ = s => document.querySelector(s)
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c])
 const id = new URLSearchParams(location.search).get('id')
@@ -110,7 +111,7 @@ async function load() {
     return `/reader.html?${q}`
   }
   const favs = k.favorites.length
-    ? k.favorites.map(f => `<a class="fav" href="${jump(f)}">${f.quote ? `<div class="q">${esc(f.quote.slice(0, 120))}</div>` : ''}${f.text ? `<div class="body">${esc(f.text.replace(/\*\*|^#+ /gm, ''))}</div>` : ''}<div class="meta">${f.type === 'message' ? '伴读消息' : '批注'} · ${f.by === 'claude' ? 'Claude' : '你'}${f.section != null ? ` · ${b.sectionUnit === '页' ? `第 ${f.section} 页` : `第 ${f.section} 节`}` : ''} · 收藏于 ${md(new Date(f.favoritedAt).toLocaleDateString('sv'))}</div></a>`).join('')
+    ? k.favorites.map(f => `<a class="fav" href="${jump(f)}">${f.quote ? `<div class="q">${esc(f.quote.slice(0, 120))}</div>` : ''}${thumbsHtml(f.images, `/api/books/${encodeURIComponent(id)}`)}${f.text ? `<div class="body">${esc(f.text.replace(/\*\*|^#+ /gm, ''))}</div>` : ''}<div class="meta">${f.type === 'message' ? '伴读消息' : '批注'} · ${f.by === 'claude' ? 'Claude' : '你'}${f.section != null ? ` · ${b.sectionUnit === '页' ? `第 ${f.section} 页` : `第 ${f.section} 节`}` : ''} · 收藏于 ${md(new Date(f.favoritedAt).toLocaleDateString('sv'))}</div></a>`).join('')
     : '<div class="empty">还没有收藏。在批注或伴读消息上点 ☆ 收藏，喜欢的话会留在这里。</div>'
 
   $('#root').innerHTML = `

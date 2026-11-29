@@ -3,6 +3,7 @@ import { fillColor, lineColor, swatches } from './anchor.js'
 import { createFiction, kindGroup, setKind, suggestKind } from './fiction.js'
 import { initLang } from './lang.js'
 import { estimate, fmtMinutes } from './eta.js'
+import { attach, thumbsHtml } from './attach.js'
 
 const $ = s => document.querySelector(s)
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c])
@@ -646,7 +647,7 @@ function clearWaiting(rerender = true) {
 }
 function renderChat() {
   panel.innerHTML = S.messages.length
-    ? `<div class="chat">${S.messages.map(m => `<div class="msg ${m.role === 'claude' ? 'claude' : 'me'}">${msgAvatar(m)}<div class="body">${m.persona ? `<div class="who">${esc(m.persona.name)}</div>` : ''}${m.quote ? `<div class="quote" data-locate="${m.section}" data-quote="${esc(m.quote)}" style="cursor:pointer">${esc(m.quote)}</div>` : ''}<div class="md">${mdp(m.text)}</div><time>${fmtTime(m.at)}${m.section != null ? ` · ${esc(where(m.section))}` : ''}</time>${star(m.favoritedAt, `data-favmsg="${m.id}"`)}${waiting.has(m.id) ? '<div class="wait-hint">Claude 正在忙别的，写完就来</div>' : ''}</div></div>`).join('')}</div>`
+    ? `<div class="chat">${S.messages.map(m => `<div class="msg ${m.role === 'claude' ? 'claude' : 'me'}">${msgAvatar(m)}<div class="body">${m.persona ? `<div class="who">${esc(m.persona.name)}</div>` : ''}${m.quote ? `<div class="quote" data-locate="${m.section}" data-quote="${esc(m.quote)}" style="cursor:pointer">${esc(m.quote)}</div>` : ''}${thumbsHtml(m.images, base)}${m.text ? `<div class="md">${mdp(m.text)}</div>` : ''}<time>${fmtTime(m.at)}${m.section != null ? ` · ${esc(where(m.section))}` : ''}</time>${star(m.favoritedAt, `data-favmsg="${m.id}"`)}${waiting.has(m.id) ? '<div class="wait-hint">Claude 正在忙别的，写完就来</div>' : ''}</div></div>`).join('')}</div>`
     : '<div class="empty">这里是你和 Claude 的伴读对话。<br>选中文字点「问 Claude」，或在下面直接留言。</div>'
 }
 
@@ -747,6 +748,8 @@ async function request(text) {
   toast(S.status.online ? '已请 Claude 处理' : '已留言，下次在终端说话时 Claude 会看到')
 }
 
+// 对话里的图加载完才有高度：伴读页保持滚在最底
+panel.addEventListener('load', e => { if (e.target.classList?.contains('att') && S.tab === 'chat') panel.scrollTop = panel.scrollHeight }, true)
 panel.addEventListener('click', async e => {
   const t = e.target
   const pl = t.closest('.pagelink')
@@ -851,11 +854,15 @@ function noteForm() {
   }
 }
 
+const chatAtt = attach({ textarea: $('#chatInput'), strip: $('#chatStrip'), base, toast })
 async function sendChat() {
+  await chatAtt.wait()
   const text = $('#chatInput').value.trim()
-  if (!text) return
+  const images = chatAtt.ready()
+  if (!text && !images.length) return
   $('#chatInput').value = ''
-  await api(`${base}/ask`, { method: 'POST', body: { text, section: S.pos?.section } })
+  chatAtt.clear()
+  await api(`${base}/ask`, { method: 'POST', body: { text, images, section: S.pos?.section } })
 }
 $('#chatSend').onclick = sendChat
 $('#chatInput').addEventListener('keydown', e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) sendChat() })
@@ -903,12 +910,14 @@ selbar.addEventListener('click', async e => {
     await navigator.clipboard.writeText(sel.text).catch(() => {})
     toast('已复制'); hideSelbar()
   } else if (act === 'ask') {
-    selbar.insertAdjacentHTML('beforeend', `<div class="ask"><textarea id="askInput" rows="2" placeholder="想问什么？留空就是「帮我讲讲这段」"></textarea><div style="display:flex;justify-content:flex-end;gap:6px"><button class="btn primary" id="askSend">发给 Claude</button></div></div>`)
+    selbar.insertAdjacentHTML('beforeend', `<div class="ask"><div class="attach-strip" id="askStrip" hidden></div><textarea id="askInput" rows="2" placeholder="想问什么？留空就是「帮我讲讲这段」（可粘贴图片）"></textarea><div style="display:flex;justify-content:flex-end;gap:6px"><button class="btn primary" id="askSend">发给 Claude</button></div></div>`)
     selbar.querySelector('[data-act=ask]').disabled = true
     place(selbar, sel.rect)
     $('#askInput').focus()
+    const askAtt = attach({ textarea: $('#askInput'), strip: $('#askStrip'), base, toast, onChange: () => place(selbar, sel.rect) })
     const send = async () => {
-      await api(`${base}/ask`, { method: 'POST', body: { section: sel.section, quote: sel.text, text: $('#askInput').value.trim() } })
+      await askAtt.wait()
+      await api(`${base}/ask`, { method: 'POST', body: { section: sel.section, quote: sel.text, text: $('#askInput').value.trim(), images: askAtt.ready() } })
       viewer.clearSelection(); hideSelbar()
       if (!$('#side').hidden) setTab('chat')
       toast(S.status.online ? '已发给 Claude' : '已发给 Claude，回终端说一声就行')

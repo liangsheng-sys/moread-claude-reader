@@ -11,6 +11,8 @@ import { getBookSummary, MEMORY_KINDS, recallMemories, saveBookSummary, saveMemo
 import { listOutlines, listTerms, saveOutline, saveTerm } from './knowledge.js'
 import { renderPdfPage } from './render.js'
 import { formatInboxItem } from './inbox.js'
+import fs from 'node:fs'
+import { attachmentFile } from './attachments.js'
 import * as shelf from './shelf.js'
 import { READ_STATUS } from './library.js'
 import { startImport, getJob } from './web-import.js'
@@ -342,6 +344,17 @@ export function createMcpServer() {
     if (!img) return fail('图片读取失败。')
     if (img.mime === 'image/svg+xml') return text(Buffer.from(img.data, 'base64').toString('utf8').slice(0, 6000))
     return { content: [{ type: 'image', data: img.data, mimeType: img.mime }, { type: 'text', text: `${sectionName(r.meta, section)} 第 ${n}/${s.imagePaths.length} 张：${p}` }] }
+  })
+
+  server.registerTool('get_attachment', {
+    description: '用户在阅读器输入框里附的图（消息里写着「附了 N 张图」时用）：按 attachment_id 返回图片，供你直接看图。',
+    inputSchema: { ...bookArg, attachment_id: z.string() },
+  }, async ({ book_id, attachment_id }) => {
+    const r = resolve(book_id)
+    if (r.error) return fail(r.error)
+    const f = attachmentFile(r.id, attachment_id)
+    if (!f) return fail('找不到这张图（检查 attachment_id 和 book_id）。')
+    return { content: [{ type: 'image', data: fs.readFileSync(f.file).toString('base64'), mimeType: f.mime }, { type: 'text', text: `用户附的图 ${attachment_id}：${f.file}` }] }
   })
 
   server.registerTool('view_page', {

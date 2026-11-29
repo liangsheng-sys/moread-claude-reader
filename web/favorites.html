@@ -52,6 +52,7 @@
   <div class="tip">在阅读器里，批注卡片、批注弹窗和伴读消息上的 ☆ 点一下就收藏。点「跳回原文」回到书里的原处。</div>
 </div>
 <script type="module">
+import { thumbsHtml } from '/attach.js'
 import { marked } from '/vendor/marked/marked.esm.js'
 const $ = s => document.querySelector(s)
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c])
@@ -89,6 +90,7 @@ function card(f, q) {
   return `<div class="fav" data-kind="${f.kind}" data-book="${esc(f.bookId)}" data-id="${esc(f.id)}">
     <div class="top"><span class="tag">${isAnn ? '批注' : '对话'}</span><span class="who">${esc(who)}</span>${f.section != null ? `<span>第 ${f.section} ${unit(f)}</span>` : ''}<span class="grow"></span><button class="star" data-unfav title="取消收藏">★</button></div>
     ${f.quote ? `<div class="quote">${hl(f.quote, q)}</div>` : ''}
+    ${isAnn ? '' : thumbsHtml(f.images, `/api/books/${encodeURIComponent(f.bookId)}`)}
     ${body ? `<div class="md">${mark(md(body), q)}</div>` : ''}
     ${f.replies?.length ? `<div class="replies">${f.replies.map(r => `<div class="r"><b>${r.author === 'claude' ? 'Claude' : '我'}</b>：${hl(r.text, q)}</div>`).join('')}</div>` : ''}
     <div class="meta">${group === 'time' ? `<span>《${esc(f.bookTitle)}》</span>` : ''}<span>收藏于 ${new Date(f.favoritedAt).toLocaleDateString('zh-CN')}</span><span style="flex:1"></span><a href="${jumpUrl(f)}">跳回原文</a></div>

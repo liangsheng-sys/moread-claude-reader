@@ -100,8 +100,14 @@ app.get('/api/books/:id', (req, res) => {
   if (!book) return
   const chapters = book.meta ? proactive.chaptersOf(book.meta) : []
   const si = book.meta?.format === 'pdf' ? null : sectionInfo(book.id)
-  res.json({ ...summary(book), sectionChars: si?.sectionChars, cjk: si?.cjk, toc: book.meta?.toc ?? [], tocSource: book.meta?.tocSource ?? 'book', tocUsable: !chapters.fallback, chapters, state: store.getState(book.id) })
+  res.json({ ...summary(book), sectionChars: si?.sectionChars, cjk: si?.cjk, toc: book.meta?.toc ?? [], tocSource: book.meta?.tocSource ?? 'book', tocUsable: !chapters.fallback, chapters, state: readerState(store.getState(book.id)) })
 })
+
+/** 给阅读器的 state：每一段阅读的记录和撤销用的快照阅读器用不到，不发。 */
+function readerState(st) {
+  const { runs, ...rest } = st
+  return st.pastReadings ? { ...rest, pastReadings: st.pastReadings.map(({ saved, ...r }) => r) } : rest
+}
 
 // 扫描版 PDF：本机文字识别（排队、暂停、取透明文字层）
 app.post('/api/books/:id/ocr', (req, res) => {
@@ -131,7 +137,9 @@ app.post('/api/books/:id/progress', (req, res) => {
   if (!book) return
   const { section, fraction, label, tocLabel, cfi, offset, activeSeconds, idleSeconds } = req.body
   let finished = false
-  if (Number.isInteger(section)) {
+  // 开启 / 撤回第 n 遍之后，还开着的旧阅读页会把旧位置写回来（立刻又判读完）：位置不是这一遍的就丢掉，时长照记
+  const stale = Number.isInteger(section) && staleReading(store.getState(book.id), req.body)
+  if (Number.isInteger(section) && !stale) {
     const before = store.getState(book.id)
     const prev = before.progress?.section ?? null
     const prevFurthest = before.furthest
@@ -154,8 +162,15 @@ app.post('/api/books/:id/progress', (req, res) => {
   }
   // 书开着但没在读（切到别的窗口、标签页在后台、长时间没操作）：单独记，不算阅读时长
   if (idleSeconds) store.addIdleTime(book.id, idleSeconds)
-  res.json({ ok: true, finished })
+  res.json({ ok: true, finished, ...(stale && { stale: true }) })
 })
+
+/** 这次进度上报是不是来自别的一遍（旧标签页）。带了 reading / readingSince 就对照；没带（老页面）时只在第 2 遍及以后拒收，第 1 遍照旧。 */
+function staleReading(st, body) {
+  const n = store.readingNo(st), since = store.readingStartedAt(st)
+  if (body.reading == null) return n >= 2
+  return Number(body.reading) !== n || (body.readingSince ?? null) !== since
+}
 
 // 陪读记录：每一段的随读段评状态；没派出去的可以补发，或者不用补了
 app.get('/api/books/:id/companion', (req, res) => {

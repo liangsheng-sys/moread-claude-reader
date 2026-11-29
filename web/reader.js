@@ -68,6 +68,14 @@ function readingOfTime(iso) {
 }
 const readingTag = a => { if (readingNo() < 2 || !a.createdAt) return ''; const n = readingOfTime(a.createdAt); return n < readingNo() ? `<span class="old-tag" title="第 ${n} 遍读的时候留下的">第 ${n} 遍</span>` : '' }
 let switching = false   // 正在开启 / 撤回第 n 遍：不再上报进度，马上重新打开
+// 进度上报带上这一页打开时是第几遍；服务端发现已经换了一遍就丢掉这次上报（返回 stale），这一页重新打开
+const readingStamp = () => ({ reading: readingNo(), readingSince: book.reading?.startedAt ?? null })
+function reopenForReading() {
+  if (switching) return
+  switching = true
+  clearTimeout(progressTimer); clearTimeout(offsetTimer)
+  location.href = `/reader.html?id=${encodeURIComponent(id)}`
+}
 function askReread() {
   const n = readingNo() + 1
   toastActions(book.finished ? `开始第 ${n} 遍：从头读起，目录和随读段评按这一遍重新算，以前的批注照样显示。` : `还没读完。开始第 ${n} 遍会回到开头、章节从头算；这一遍读到哪会记在纪念页，批注都在。`,
@@ -229,7 +237,8 @@ function relocate(p) {
   progressTimer = setTimeout(() => {
     progressTimer = null
     // PDF：发出去时带上此刻的页内位置（停下来之后可能又在这一页里滚过）
-    api(`${base}/progress`, { method: 'POST', body: S.pos.offset != null && S.pos.section === p.section ? { ...p, offset: S.pos.offset } : p }).then(r => {
+    api(`${base}/progress`, { method: 'POST', body: { ...(S.pos.offset != null && S.pos.section === p.section ? { ...p, offset: S.pos.offset } : p), ...readingStamp() } }).then(r => {
+      if (r.stale) return reopenForReading()
       if (r.finished) {
         book.finished = { at: new Date().toISOString(), by: 'auto' }
         renderFinished()
@@ -248,11 +257,11 @@ function onOffset(section, offset) {
   if (!S.pos || S.pos.section !== section || S.pos.offset === offset) return
   S.pos.offset = offset
   renderEta()
-  if (progressTimer) return // 翻页的那次保存还没发，发的时候会带上
+  if (progressTimer || switching) return // 翻页的那次保存还没发，发的时候会带上
   clearTimeout(offsetTimer)
   offsetTimer = setTimeout(() => {
     const { section, fraction, label, tocLabel, cfi, offset } = S.pos
-    api(`${base}/progress`, { method: 'POST', body: { section, fraction, label, tocLabel, cfi, offset } }).catch(() => {})
+    api(`${base}/progress`, { method: 'POST', body: { section, fraction, label, tocLabel, cfi, offset, ...readingStamp() } }).then(r => r.stale && reopenForReading()).catch(() => {})
   }, 1500)
 }
 
@@ -429,6 +438,8 @@ const msgAvatar = m => m.persona ? `<span class="avatar claude persona" title="$
 document.documentElement.classList.toggle('star-hover', !S.sidebarPrefs.starAlways)
 const star = (on, attr) => `<button class="star${on ? ' on' : ''}" ${attr} title="${on ? '取消收藏' : '收藏'}">${on ? '★' : '☆'}</button>`
 const readTo = s => S.furthest != null && s <= S.furthest
+// 用户读到过（以前几遍也算）：大纲可见范围、搜索结果的「未读」用这个，重读时不把读过的内容当成没读
+const knownTo = s => readTo(s) || (book.reading?.knownFurthest != null && s <= book.reading.knownFurthest)
 
 function renderPanel() {
   const keepScroll = panel.scrollTop
@@ -465,7 +476,7 @@ function renderToc() {
     }
     if (!book.toc.length) body += companionByRow().loose.map(missRow).join('')
   } else if (S.tocView === 'outline') {
-    const chapters = book.chapters.filter(c => readTo(c.start))
+    const chapters = book.chapters.filter(c => knownTo(c.start))
     body = chapters.length ? chapters.map(c => {
       const o = S.k.outlines[c.start]
       return `<div class="outline"><div class="outline-title" data-section="${c.start}">${esc(c.title)}<span class="num">${isPdf ? c.start : ''}</span></div>${o
@@ -697,8 +708,8 @@ function renderSearch() {
   panel.innerHTML = `<form id="searchForm" style="display:flex;gap:6px;margin-bottom:12px"><input type="text" id="searchInput" placeholder="在书中查找…（Enter 查找 / 下一处）" value="${esc(q)}"><button class="btn primary">查找</button></form>` +
     (loading ? '<div class="empty">查找中…</div>' : !result ? '<div class="empty">精确查找字词，同时按意思找相关段落。</div>' :
       `<div class="hint" style="margin-bottom:6px">精确匹配 ${result.total} 处${result.total > list.length ? `（列出前 ${list.length} 处）` : ''}${list.length ? ' · Enter / Shift+Enter 在书里逐处跳' : ''}</div>` +
-      list.map((h, i) => `<div class="hit${i === cur ? ' current' : ''}" data-hit="${i}"><span class="num">${esc(where(h.section))}${readTo(h.section) ? '' : ' · 未读'}</span>…${mark(h.context, h.match)}…</div>`).join('') +
-      (result.related.length ? `<div class="hint" style="margin:14px 0 6px">意思相关</div>` + result.related.map(r => `<div class="hit" data-locate="${r.section}" data-quote="${esc(r.text.slice(0, 20))}"><span class="num">${esc(where(r.section))}${readTo(r.section) ? '' : ' · 未读'}</span>${esc(r.text)}…</div>`).join('') : '') +
+      list.map((h, i) => `<div class="hit${i === cur ? ' current' : ''}" data-hit="${i}"><span class="num">${esc(where(h.section))}${knownTo(h.section) ? '' : ' · 未读'}</span>…${mark(h.context, h.match)}…</div>`).join('') +
+      (result.related.length ? `<div class="hint" style="margin:14px 0 6px">意思相关</div>` + result.related.map(r => `<div class="hit" data-locate="${r.section}" data-quote="${esc(r.text.slice(0, 20))}"><span class="num">${esc(where(r.section))}${knownTo(r.section) ? '' : ' · 未读'}</span>${esc(r.text)}…</div>`).join('') : '') +
       `<button class="btn" id="askFind" style="margin-top:14px">没找到？让 Claude 找</button>`)
   const input = $('#searchInput')
   // 查过的词再按 Enter：跳到下一处（Shift+Enter 上一处），像浏览器的查找
@@ -1064,7 +1075,7 @@ new EventSource('/api/events').onmessage = async ev => {
   }
   if (e.bookId !== id) return
   // 在书库 / 纪念页开启或撤回了第 n 遍：这一页的进度已经不对了，重新打开（不然翻一页就把旧进度写回去）
-  if (e.type === 'reading') { if (!switching) { switching = true; location.href = `/reader.html?id=${encodeURIComponent(id)}` } return }
+  if (e.type === 'reading') return reopenForReading()
   if (e.type === 'book') {
     if (e.ocr !== undefined) onOcrStatus(e.ocr)
     return

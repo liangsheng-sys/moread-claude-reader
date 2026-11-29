@@ -77,6 +77,8 @@ function touchRun(state, section, seconds) {
     }
     return
   }
+  // 从哪天起有分段记录（0.14 起）：纪念页「每一段阅读」只给这之前的日子列按小时的粗略时长
+  state.runsSince ??= t
   if (!live(state.lastRun)) {
     archiveRun(state)
     const d = live(state.runDraft) ? state.runDraft : null
@@ -134,8 +136,14 @@ export const UNDO_ACTIVE = 10 * 60    // 且这一遍认真读了不到 10 分�
 /** 能不能撤回刚开启的这一遍。 */
 export function canUndo(state) {
   const r = state?.reading
-  if (!r || r.n < 2 || !pastReadings(state).length) return false
+  if (!r || r.n < 2 || !pastReadings(state).at(-1)?.saved) return false
   return Date.now() - Date.parse(r.startedAt) < UNDO_MS && (r.active ?? 0) < UNDO_ACTIVE
+}
+
+/** 过了撤销窗口，上一遍里存着的撤销用快照就没用了，顺手清掉。 */
+function pruneSaved(state) {
+  const last = pastReadings(state).at(-1)
+  if (last?.saved && !canUndo(state)) delete last.saved
 }
 
 /** 给阅读器 / 书库 / 纪念页的摘要。 */
@@ -153,6 +161,7 @@ export function updateProgress(id, p) {
   const state = getState(id)
   state.progress = { ...p, updatedAt: now() }
   touchRun(state, p.section, null)
+  pruneSaved(state)
   if (state.furthest == null || p.section > state.furthest) state.furthest = p.section
   state.lastOpened = now()
   save(id, 'state', state)
@@ -172,6 +181,7 @@ export function addReadingTime(id, seconds) {
   hours[h] = (hours[h] ?? 0) + secs
   touchRun(state, state.progress?.section ?? null, secs)
   if (state.reading) state.reading.active = (state.reading.active ?? 0) + secs
+  pruneSaved(state)
   save(id, 'state', state)
 }
 

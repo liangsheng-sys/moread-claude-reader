@@ -20,25 +20,41 @@ const roundsOf = id => buildRounds(store.listExchanges().filter(e => e.bookId ==
 
 // ---------- 每一遍的时间窗口 ----------
 // 第 k 遍从它的 startedAt（第 1 遍没有）读到下一遍开始；这一遍读完了就算到读完那一刻（读完后的重翻不并进「花了多久读完」）。
-// 阅读时长只按小时记（readingHours），所以窗口两头按小时切：开始那一小时算新的一遍，读完的那一小时算进读完的一遍。
+// 阅读时长只按小时记（readingHours），所以有多遍时窗口两头按小时切：开始那一小时算新的一遍；
+// 读完和开启下一遍在同一小时，那一小时算读完的那一遍。
+// 只有一遍（没开启过重读）时完全照 0.13 的口径：按天裁剪到读完那天，开读日取第一个读满 60 秒的日子。
 function readingWindows(st) {
   const past = store.pastReadings(st)
   const list = past.map(r => ({ n: r.n, startedAt: r.startedAt, endedAt: r.endedAt, finishedAt: r.finishedAt, current: false }))
   list.push({ n: store.readingNo(st), startedAt: store.readingStartedAt(st), endedAt: null, finishedAt: st.finished ? st.finished.at : null, current: true })
+  if (list.length === 1) {
+    const all = Object.entries(st.readingLog ?? {}).filter(([, s]) => s > 0).sort((a, b) => a[0].localeCompare(b[0]))
+    const firstDay = (all.find(([, s]) => s >= MIN_DAY) ?? all[0])?.[0] ?? null
+    const fin = list[0].finishedAt ? dayOf(list[0].finishedAt) : null
+    // 读完了就算到读完那天（读完后的重翻不并进「花了多久读完」）；手动标记的读完日早于开读日时不裁剪
+    list[0].dayMode = true
+    list[0].dayClip = firstDay && fin && fin >= firstDay ? fin : null
+    return list
+  }
   // 第 1 遍手动标记的读完日早于开读日：不裁剪（0.12 的口径）
   const firstLogged = Object.keys(st.readingLog ?? {}).sort()[0]
   const w1 = list[0]
   if (w1.finishedAt && firstLogged && dayOf(w1.finishedAt) < firstLogged) w1.noClip = true
+  for (let i = 1; i < list.length; i++) {
+    const prev = list[i - 1]
+    if (prev.finishedAt && !prev.noClip && cmp(hourKey(prev.finishedAt), hourKey(list[i].startedAt)) === 0) { prev.endInclusive = true; list[i].startExclusive = true }
+  }
   return list
 }
 const hourKey = iso => { const d = new Date(iso); return [dayOf(d), d.getHours()] }
 const cmp = ([d1, h1], [d2, h2]) => d1 < d2 ? -1 : d1 > d2 ? 1 : h1 - h2
 /** 第 d 天第 h 点这一小时算不算进窗口 w。 */
 function hourIn(w, d, h) {
+  if (w.dayMode) return !w.dayClip || d <= w.dayClip
   const k = [d, h]
-  if (w.startedAt && cmp(k, hourKey(w.startedAt)) < 0) return false
+  if (w.startedAt && cmp(k, hourKey(w.startedAt)) < (w.startExclusive ? 1 : 0)) return false
   if (w.finishedAt && !w.noClip && cmp(k, hourKey(w.finishedAt)) > 0) return false
-  if (w.endedAt && cmp(k, hourKey(w.endedAt)) >= 0) return false
+  if (w.endedAt && cmp(k, hourKey(w.endedAt)) >= (w.endInclusive ? 1 : 0)) return false
   return true
 }
 function daysIn(st, w) {
@@ -47,7 +63,9 @@ function daysIn(st, w) {
     if (!(total > 0)) continue
     const hs = st.readingHours?.[d]
     let secs
-    if (hs) { secs = 0; for (const [h, s] of Object.entries(hs)) if (hourIn(w, d, Number(h))) secs += s }
+    // 整天都在这一遍里（或只有一遍）就用按天的总数：早期的记录按小时的细分不全
+    if (w.dayMode || (hourIn(w, d, 0) && hourIn(w, d, 23))) secs = hourIn(w, d, 12) ? total : 0
+    else if (hs) { secs = 0; for (const [h, s] of Object.entries(hs)) if (hourIn(w, d, Number(h))) secs += s }
     else secs = hourIn(w, d, 12) ? total : 0
     if (secs > 0) out.push([d, secs])
   }
@@ -57,7 +75,7 @@ function timeOf(days, w, today) {
   const readDays = days.filter(([, s]) => s >= MIN_DAY)
   if (!days.length && !(w.current && w.startedAt)) return null
   const firstDay = (readDays[0] ?? days[0])?.[0] ?? dayOf(w.startedAt)
-  const fin = w.finishedAt && !w.noClip ? dayOf(w.finishedAt) : null
+  const fin = w.dayMode ? w.dayClip : w.finishedAt && !w.noClip ? dayOf(w.finishedAt) : null
   const endDay = fin && fin >= firstDay ? fin : w.endedAt ? dayOf(w.endedAt) : today
   const total = days.reduce((n, [, s]) => n + s, 0)
   const longest = readDays.reduce((m, [d, s]) => s > (m?.seconds ?? 0) ? { day: d, seconds: Math.round(s) } : m, null)
@@ -73,6 +91,27 @@ function timeOf(days, w, today) {
 
 // ---------- 每一段阅读（0.14 起有 state.runs；以前只有按小时的时长） ----------
 const ROUGH_MIN = 120   // 没有分段记录的时长不到 2 分钟就不列
+/** 跨过午夜的一段按天拆开：读了多久、开着没读多久按两边各小时的阅读秒数分（没有按小时的记录就按钟点长短分）。 */
+function splitByDay(st, r) {
+  const pieces = []
+  for (let a = r.start; a <= r.lastBeat;) {
+    const d = new Date(a); d.setHours(24, 0, 0, 0)
+    const b = Math.min(r.lastBeat, d.getTime() - 1)
+    pieces.push({ start: a, end: b })
+    a = d.getTime()
+  }
+  if (pieces.length === 1) return [{ ...pieces[0], active: r.active, idle: r.idle ?? 0, last: true }]
+  const weight = pc => {
+    const day = dayOf(pc.start), h0 = new Date(pc.start).getHours(), h1 = new Date(pc.end).getHours()
+    let s = 0
+    for (const [h, v] of Object.entries(st.readingHours?.[day] ?? {})) if (h >= h0 && h <= h1) s += v
+    return s
+  }
+  let ws = pieces.map(weight)
+  if (!ws.some(w => w > 0)) ws = pieces.map(pc => pc.end - pc.start + 1)
+  const sum = ws.reduce((x, y) => x + y, 0)
+  return pieces.map((pc, i) => ({ ...pc, active: r.active * ws[i] / sum, idle: (r.idle ?? 0) * ws[i] / sum, last: i === pieces.length - 1, fromPrevDay: i > 0, toNextDay: i < pieces.length - 1 }))
+}
 /** 按天分组（新的在前）：每段的起止、读了多久、开着没读多久、页码、划线、聊了几轮；同一天两段之间「离开」多久。 */
 function runList(id, st) {
   const runs = store.runsOf(st).slice().sort((a, b) => a.start - b.start)
@@ -81,20 +120,24 @@ function runList(id, st) {
   const inWin = (r, iso) => { const t = Date.parse(iso); return t >= r.start - 1000 && t <= r.lastBeat + 120000 }
   const byDay = new Map()
   const dayEntry = d => byDay.get(d) ?? byDay.set(d, { day: d, items: [], runSeconds: 0 }).get(d)
-  for (const r of runs) {
-    const e = dayEntry(dayOf(r.start))
+  for (const r of runs) for (const pc of splitByDay(st, r)) {
+    const e = dayEntry(dayOf(pc.start))
     e.items.push({
-      type: 'run', start: new Date(r.start).toISOString(), end: new Date(r.lastBeat).toISOString(),
-      active: Math.round(r.active), idle: Math.round(r.idle ?? 0), from: r.from, to: r.to,
-      highlights: mine.filter(a => inWin(r, a.createdAt)).length,
-      rounds: rounds.filter(x => inWin(r, x.at)).length,
+      type: 'run', start: new Date(pc.start).toISOString(), end: new Date(pc.end).toISOString(),
+      active: Math.round(pc.active), idle: Math.round(pc.idle), from: r.from, to: r.to,
+      highlights: mine.filter(a => inWin({ start: pc.start, lastBeat: pc.last ? r.lastBeat : pc.end - 120000 }, a.createdAt)).length,
+      rounds: rounds.filter(x => inWin({ start: pc.start, lastBeat: pc.last ? r.lastBeat : pc.end - 120000 }, x.at)).length,
       reading: store.readingAt(st, r.start),
-      live: st.lastRun?.start === r.start && Date.now() - r.lastBeat <= store.RUN_GAP_MS,
+      live: pc.last && st.lastRun?.start === r.start && Date.now() - r.lastBeat <= store.RUN_GAP_MS,
+      ...(pc.fromPrevDay && { fromPrevDay: true }), ...(pc.toNextDay && { toNextDay: true }),
     })
-    e.runSeconds += r.active
+    e.runSeconds += pc.active
   }
-  // 没有分段记录的日子（0.14 之前）：只给按小时的粗略一行，不编起止时间
+  // 没有分段记录的日子（0.14 之前）：只给按小时的粗略一行，不编起止时间。
+  // 有分段记录以后的日子不列（段的时长按小时比例拆到两天，会有零头，不能当成「没记下的时长」）
+  const segDay = st.runsSince ? dayOf(st.runsSince) : null
   for (const [d, total] of Object.entries(st.readingLog ?? {})) {
+    if (segDay && d > segDay) continue
     const e = byDay.get(d)
     const rest = total - (e?.runSeconds ?? 0)
     if (rest < ROUGH_MIN) continue

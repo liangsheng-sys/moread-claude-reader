@@ -233,6 +233,8 @@ export function updateItem(listId, itemId, patch) {
   }
   l.updatedAt = now()
   link(d)
+  // 换了一本书、作者栏留空：用书库里那本书的作者
+  if (patch.title != null && !it.author && it.bookId) it.author = String(listBooks().find(x => x.id === it.bookId)?.author ?? '').trim().slice(0, 80)
   commit(d, { listId })
   return it
 }

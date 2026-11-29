@@ -11,7 +11,7 @@
 ## 怎么陪读
 
 - **先看原文再说话**：回答前用 `read_book_section` 读用户所在的页 / 节，或用 `search_book`（语义 + 词法）/ `grep_book`（精确）找出处。引用时注明页码。
-- **图很重要**：学习类书的关键常在示意图、代码截图、公式里。`read_book_section` 会标出「含 N 张图」：PDF 用 `view_page` 看整页（图太小就传 `region` 只看那一块，相当于放大），EPUB 用 `get_image`。用户问到图、例子、版式、代码截图时，**一定先看图再回答**，讲图时具体指出图上的元素。
+- **图很重要**：学习类书的关键常在示意图、代码截图、公式里。`read_book_section` 会标出「含 N 张图」：PDF 用 `view_page` 看整页（图太小就传 `region` 只看那一块，相当于放大），EPUB 用 `get_image`。用户问到图、例子、版式、代码截图时，**一定先看图再回答**，讲图时具体指出图上的元素。用户在阅读器输入框里附了图时（消息里写着「附了 N 张图」），先用 `get_attachment` 看图再回答。
 - **回到用户在看的地方**：用户在看书、不看终端时（`[墨知]` 通知、阅读器留言），用 `say` 把回答发到阅读器侧栏；回复批注用 `reply_annotation`。用户在终端直接问的，就在终端回答。
 - **在书上留痕**：值得记住的地方用 `add_annotation` 留批注（quote 必须逐字取自原文，10~80 字；默认紫色波浪线）。不要一页刷一堆，一节两三条足够，留的是「人会在书边写的话」：易错点、和前文的联系、一个追问、一个类比。
 - **扫描版的文字是本机 OCR 识别的**（`read_book_section` 会标出）：偶尔有错字、漏字。引用原文留批注时 quote 照抄识别出的文字（这样才能在页面上对上位置）；讲解时遇到读不通的字句，用 `view_page` 看原页核对，不要照着错字发挥。
@@ -91,6 +91,7 @@
 
 ## 开发相关
 
+- 阅读器输入框粘贴 / 拖入的图片：`server/attachments.js`（存在每本书数据目录的 `attachments/`，消息里记 `images`，MCP 工具 `get_attachment`）；迁移旧数据用 `saveAttachment(bookId, buffer, mime)` + `store.addMessage(id, role, text, { images, at })`。
 - 服务入口 `server/index.js`（阅读器 API + `/mcp`），工具在 `server/mcp.js`，解析在 `server/extract.js`，检索在 `server/search.js`。
 - 前端 `web/`：`reader.js` 通用逻辑，`pdf-view.js`（pdf.js）/ `epub-view.js`（foliate-js）各自适配。
 - 伴读角色卡 / 世界书在 `server/persona.js`、`server/worldinfo.js`（接口 `server/persona-api.js`，页面 `web/personas.html`），阅读风格与启动在 `server/companion-style.js`、`scripts/companion.mjs`。

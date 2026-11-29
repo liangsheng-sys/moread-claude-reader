@@ -18,6 +18,7 @@ import * as knowledge from './knowledge.js'
 import { grep } from './search.js'
 import { exportBookMarkdown } from './export.js'
 import { formatInboxItem } from './inbox.js'
+import { attachmentFile, cleanImages, saveAttachment, MAX_ATTACH_BYTES } from './attachments.js'
 import * as companionStatus from './companion-status.js'
 import { buildId } from './build.js'
 import { cancelOcr, initOcr, ocrLayer, startOcr } from './ocr.js'
@@ -294,10 +295,23 @@ app.post('/api/books/:id/ask', (req, res) => {
   const book = bookOr404(req, res)
   if (!book) return
   const { section, quote, text } = req.body
-  const msg = store.addMessage(book.id, 'user', text || '（请看这段）', { section, quote })
-  store.pushInbox({ bookId: book.id, kind: quote ? 'ask' : 'message', section, quote, text })
-  store.logExchange({ role: 'user', kind: 'chat', source: 'reader', bookId: book.id, chars: chars(text || quote) })
+  const images = cleanImages(book.id, req.body.images)
+  const msg = store.addMessage(book.id, 'user', text || (images.length ? '' : '（请看这段）'), { section, quote, ...(images.length && { images }) })
+  store.pushInbox({ bookId: book.id, kind: quote ? 'ask' : 'message', section, quote, text, ...(images.length && { images }) })
+  store.logExchange({ role: 'user', kind: 'chat', source: 'reader', bookId: book.id, chars: chars(text || quote), ...(images.length && { images: images.length }) })
   res.json(msg)
+})
+// 输入框里粘贴 / 拖入的图：先上传（请求体就是图片原始字节），拿到 id 再随 /ask 一起发
+app.post('/api/books/:id/attachments', express.raw({ type: 'image/*', limit: MAX_ATTACH_BYTES }), (req, res) => {
+  const book = bookOr404(req, res)
+  if (!book) return
+  if (!Buffer.isBuffer(req.body) || !req.body.length) return res.status(400).json({ error: '没有收到图片' })
+  try { res.json(saveAttachment(book.id, req.body, req.headers['content-type'])) } catch (e) { res.status(400).json({ error: e.message }) }
+})
+app.get('/api/books/:id/attachments/:att', (req, res) => {
+  const f = getBook(req.params.id) && attachmentFile(req.params.id, req.params.att)
+  if (!f) return res.status(404).end()
+  res.set({ 'Content-Type': f.mime, 'Cache-Control': 'private, max-age=31536000, immutable' }).sendFile(path.resolve(f.file))
 })
 
 // ---------- 书的知识：学习摘要 / 大纲 / 术语 / 书签 ----------

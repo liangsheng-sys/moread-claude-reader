@@ -18,42 +18,139 @@ const diffDays = (a, b) => Math.round((Date.parse(`${b}T12:00:00`) - Date.parse(
 
 const roundsOf = id => buildRounds(store.listExchanges().filter(e => e.bookId === id))
 
+// ---------- 每一遍的时间窗口 ----------
+// 第 k 遍从它的 startedAt（第 1 遍没有）读到下一遍开始；这一遍读完了就算到读完那一刻（读完后的重翻不并进「花了多久读完」）。
+// 阅读时长只按小时记（readingHours），所以窗口两头按小时切：开始那一小时算新的一遍，读完的那一小时算进读完的一遍。
+function readingWindows(st) {
+  const past = store.pastReadings(st)
+  const list = past.map(r => ({ n: r.n, startedAt: r.startedAt, endedAt: r.endedAt, finishedAt: r.finishedAt, current: false }))
+  list.push({ n: store.readingNo(st), startedAt: store.readingStartedAt(st), endedAt: null, finishedAt: st.finished ? st.finished.at : null, current: true })
+  // 第 1 遍手动标记的读完日早于开读日：不裁剪（0.12 的口径）
+  const firstLogged = Object.keys(st.readingLog ?? {}).sort()[0]
+  const w1 = list[0]
+  if (w1.finishedAt && firstLogged && dayOf(w1.finishedAt) < firstLogged) w1.noClip = true
+  return list
+}
+const hourKey = iso => { const d = new Date(iso); return [dayOf(d), d.getHours()] }
+const cmp = ([d1, h1], [d2, h2]) => d1 < d2 ? -1 : d1 > d2 ? 1 : h1 - h2
+/** 第 d 天第 h 点这一小时算不算进窗口 w。 */
+function hourIn(w, d, h) {
+  const k = [d, h]
+  if (w.startedAt && cmp(k, hourKey(w.startedAt)) < 0) return false
+  if (w.finishedAt && !w.noClip && cmp(k, hourKey(w.finishedAt)) > 0) return false
+  if (w.endedAt && cmp(k, hourKey(w.endedAt)) >= 0) return false
+  return true
+}
+function daysIn(st, w) {
+  const out = []
+  for (const [d, total] of Object.entries(st.readingLog ?? {}).sort((a, b) => a[0].localeCompare(b[0]))) {
+    if (!(total > 0)) continue
+    const hs = st.readingHours?.[d]
+    let secs
+    if (hs) { secs = 0; for (const [h, s] of Object.entries(hs)) if (hourIn(w, d, Number(h))) secs += s }
+    else secs = hourIn(w, d, 12) ? total : 0
+    if (secs > 0) out.push([d, secs])
+  }
+  return out
+}
+function timeOf(days, w, today) {
+  const readDays = days.filter(([, s]) => s >= MIN_DAY)
+  if (!days.length && !(w.current && w.startedAt)) return null
+  const firstDay = (readDays[0] ?? days[0])?.[0] ?? dayOf(w.startedAt)
+  const fin = w.finishedAt && !w.noClip ? dayOf(w.finishedAt) : null
+  const endDay = fin && fin >= firstDay ? fin : w.endedAt ? dayOf(w.endedAt) : today
+  const total = days.reduce((n, [, s]) => n + s, 0)
+  const longest = readDays.reduce((m, [d, s]) => s > (m?.seconds ?? 0) ? { day: d, seconds: Math.round(s) } : m, null)
+  return {
+    firstDay, endDay, finished: !!(fin && fin >= firstDay),
+    spanDays: Math.max(1, diffDays(firstDay, endDay) + 1),
+    readDays: readDays.length,
+    seconds: Math.round(total),
+    avgSeconds: readDays.length ? Math.round(readDays.reduce((n, [, s]) => n + s, 0) / readDays.length) : 0,
+    longest,
+  }
+}
+
+// ---------- 每一段阅读（0.14 起有 state.runs；以前只有按小时的时长） ----------
+const ROUGH_MIN = 120   // 没有分段记录的时长不到 2 分钟就不列
+/** 按天分组（新的在前）：每段的起止、读了多久、开着没读多久、页码、划线、聊了几轮；同一天两段之间「离开」多久。 */
+function runList(id, st) {
+  const runs = store.runsOf(st).slice().sort((a, b) => a.start - b.start)
+  const mine = store.listAnnotations(id).filter(a => a.author === 'me')
+  const rounds = roundsOf(id)
+  const inWin = (r, iso) => { const t = Date.parse(iso); return t >= r.start - 1000 && t <= r.lastBeat + 120000 }
+  const byDay = new Map()
+  const dayEntry = d => byDay.get(d) ?? byDay.set(d, { day: d, items: [], runSeconds: 0 }).get(d)
+  for (const r of runs) {
+    const e = dayEntry(dayOf(r.start))
+    e.items.push({
+      type: 'run', start: new Date(r.start).toISOString(), end: new Date(r.lastBeat).toISOString(),
+      active: Math.round(r.active), idle: Math.round(r.idle ?? 0), from: r.from, to: r.to,
+      highlights: mine.filter(a => inWin(r, a.createdAt)).length,
+      rounds: rounds.filter(x => inWin(r, x.at)).length,
+      reading: store.readingAt(st, r.start),
+      live: st.lastRun?.start === r.start && Date.now() - r.lastBeat <= store.RUN_GAP_MS,
+    })
+    e.runSeconds += r.active
+  }
+  // 没有分段记录的日子（0.14 之前）：只给按小时的粗略一行，不编起止时间
+  for (const [d, total] of Object.entries(st.readingLog ?? {})) {
+    const e = byDay.get(d)
+    const rest = total - (e?.runSeconds ?? 0)
+    if (rest < ROUGH_MIN) continue
+    const hours = []
+    if (!e) for (const [h, s] of Object.entries(st.readingHours?.[d] ?? {}).map(([h, s]) => [Number(h), s]).sort((a, b) => a[0] - b[0])) {
+      if (s < 60) continue
+      const last = hours.at(-1)
+      if (last && last[1] === h - 1) { last[1] = h; last[2] += s } else hours.push([h, h, s])
+    }
+    dayEntry(d).items.push({ type: 'rough', seconds: Math.round(rest), hours: hours.map(([a, b, s]) => ({ from: a, to: b, seconds: Math.round(s) })), partial: !!e, reading: store.readingAt(st, `${d}T12:00:00`) })
+  }
+  const days = [...byDay.values()].sort((a, b) => b.day.localeCompare(a.day))
+  for (const d of days) {
+    const runsOfDay = d.items.filter(x => x.type === 'run')
+    const rough = d.items.filter(x => x.type === 'rough')
+    const items = []
+    runsOfDay.forEach((r, i) => {
+      if (i) items.push({ type: 'gap', seconds: Math.round((Date.parse(r.start) - Date.parse(runsOfDay[i - 1].end)) / 1000) })
+      items.push(r)
+    })
+    // 有分段的那天另有一截没分段的（0.14 装上的那天）：放在最后，只说时长
+    d.items = rough.length && rough[0].partial ? [...items, ...rough] : [...rough, ...items]
+    d.reading = d.items.find(x => x.reading)?.reading ?? 1
+    d.seconds = Math.round(st.readingLog?.[d.day] ?? 0)
+    d.idle = Math.round(st.idleLog?.[d.day] ?? 0)
+    delete d.runSeconds
+  }
+  return days
+}
+
+
 export function keepsake(id) {
   const book = getBook(id)
   if (!book) return null
   const info = bookSummary(book)
   const st = store.getState(id)
   const today = store.today()
-  const finDay = st.finished ? dayOf(st.finished.at) : null
+  const readings = readingWindows(st)
+  const perReading = readings.map(w => ({ w, days: daysIn(st, w) }))
+  const cur = perReading.at(-1)
+  const time = timeOf(cur.days, cur.w, today)
+  const readingsOut = readings.length > 1 ? perReading.map(({ w, days }) => ({ n: w.n, startedAt: w.startedAt, finishedAt: w.finishedAt, current: w.current, time: timeOf(days, w, today) })) : null
 
-  const allDays = Object.entries(st.readingLog ?? {}).filter(([, s]) => s > 0).sort((a, b) => a[0].localeCompare(b[0]))
-  const firstDay = (allDays.find(([, s]) => s >= MIN_DAY) ?? allDays[0])?.[0] ?? null
-  // 读完了就算到读完那天（读完后的重翻不并进「花了多久读完」）；手动标记的读完日早于开读日时不裁剪
-  const clip = firstDay && finDay && finDay >= firstDay ? finDay : null
-  const days = allDays.filter(([d]) => !clip || d <= clip)
-  const readDays = days.filter(([, s]) => s >= MIN_DAY)
-  const endDay = clip ?? today
-  const total = days.reduce((n, [, s]) => n + s, 0)
-  const longest = readDays.reduce((m, [d, s]) => s > (m?.seconds ?? 0) ? { day: d, seconds: Math.round(s) } : m, null)
-  const time = firstDay ? {
-    firstDay, endDay, finished: !!clip,
-    spanDays: diffDays(firstDay, endDay) + 1,
-    readDays: readDays.length,
-    seconds: Math.round(total),
-    avgSeconds: readDays.length ? Math.round(readDays.reduce((n, [, s]) => n + s, 0) / readDays.length) : 0,
-    longest,
-  } : null
-
-  // 柱图：跨度 ≤ 60 天按日，更长按 7 天合并
+  // 柱图：跨度 ≤ 60 天按日，更长按 7 天合并。多遍时把每一遍的日子都画上（读完之后、下一遍之前的重翻不算）
   let chart = null
-  if (time) {
-    const map = new Map(days)
-    const weekly = time.spanDays > 60
+  const allDays = new Map()
+  for (const { days } of perReading) for (const [d, s] of days) allDays.set(d, (allDays.get(d) ?? 0) + s)
+  const firstAll = perReading.map(x => timeOf(x.days, x.w, today)?.firstDay).find(Boolean)
+  if (firstAll && time) {
+    const spanDays = diffDays(firstAll, time.endDay) + 1
+    const weekly = spanDays > 60
     const bars = []
-    for (let i = 0; i < time.spanDays; i += weekly ? 7 : 1) {
+    for (let i = 0; i < spanDays; i += weekly ? 7 : 1) {
       let secs = 0, n = 0
-      const from = addDays(firstDay, i), to = weekly ? addDays(firstDay, Math.min(i + 6, time.spanDays - 1)) : from
-      for (let j = 0; j < (weekly ? 7 : 1) && i + j < time.spanDays; j++) { const s = map.get(addDays(firstDay, i + j)) ?? 0; secs += s; if (s >= MIN_DAY) n++ }
+      const from = addDays(firstAll, i), to = weekly ? addDays(firstAll, Math.min(i + 6, spanDays - 1)) : from
+      for (let j = 0; j < (weekly ? 7 : 1) && i + j < spanDays; j++) { const s = allDays.get(addDays(firstAll, i + j)) ?? 0; secs += s; if (s >= MIN_DAY) n++ }
       bars.push({ from, to, seconds: Math.round(secs), days: n })
     }
     chart = { unit: weekly ? 'week' : 'day', bars }
@@ -61,9 +158,8 @@ export function keepsake(id) {
 
   // 常在什么时段读
   const parts = DAYPARTS.map(([a, b, name]) => ({ name, range: [a, b], seconds: 0 }))
-  for (const [d, hs] of Object.entries(st.readingHours ?? {})) {
-    if (clip && d > clip) continue
-    for (const [h, s] of Object.entries(hs)) parts[DAYPARTS.findIndex(([a, b]) => h >= a && h <= b)].seconds += s
+  for (const { w } of perReading) for (const [d, hs] of Object.entries(st.readingHours ?? {})) {
+    for (const [h, s] of Object.entries(hs)) if (hourIn(w, d, Number(h))) parts[DAYPARTS.findIndex(([a, b]) => h >= a && h <= b)].seconds += s
   }
   const partTotal = parts.reduce((n, p) => n + p.seconds, 0)
   const dayparts = partTotal >= 600 ? parts.map(p => ({ ...p, seconds: Math.round(p.seconds) })) : null
@@ -81,8 +177,10 @@ export function keepsake(id) {
   const summ = getBookSummary(id)
 
   return {
-    book: { id, title: info.title, author: info.author, format: info.format, status: info.readStatus, percent: Math.round((info.progress?.fraction ?? 0) * 100), finished: info.finished, kind: info.kind, sectionUnit: book.meta?.format === 'pdf' ? '页' : '节' },
+    book: { id, title: info.title, author: info.author, format: info.format, status: info.readStatus, percent: Math.round((info.progress?.fraction ?? 0) * 100), finished: info.finished, kind: info.kind, sectionUnit: book.meta?.format === 'pdf' ? '页' : '节', ready: !!book.meta },
     today, time, chart, dayparts,
+    reading: store.readingInfo(st), readings: readingsOut,
+    runs: runList(id, st),
     mine: { highlights: mine.length, annotationsWithNote: mine.filter(a => (a.note ?? '').trim()).length, notes: store.listNotes(id).filter(n => n.author !== 'claude').length },
     claude: { annotations: anns.filter(a => a.author === 'claude').length, notes: store.listNotes(id).filter(n => n.author === 'claude').length, rounds: roundsOf(id).length },
     vocab: lang, characters: people,

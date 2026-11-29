@@ -43,9 +43,10 @@ function tocItemFor(meta, section) {
   return hit?.title ?? null
 }
 
-/** 阅读范围：默认只到读过的最远位置（防剧透 / 跟上用户节奏）。「进入章节时批注」会临时放开到本章末尾。 */
+/** 阅读范围：默认只到读过的最远位置（防剧透 / 跟上用户节奏）。「进入章节时批注」会临时放开到本章末尾。
+ * 重读第 n 遍时按历次读到过的最远处算（用户已经知道的内容不算剧透）。 */
 function scopeOf(id, meta, includeUnread, consent) {
-  const furthest = store.getState(id).furthest
+  const furthest = store.knownFurthest(store.getState(id))
   if (!getSettings().spoilerGuard || furthest == null) return { max: Infinity, furthest }
   // 小说读未读部分要先问过用户（mcp-fiction.js unreadGate）；学习类照旧
   if (includeUnread) { const error = unreadGate(id, consent); return error ? { error, max: furthest, furthest } : { max: Infinity, furthest } }
@@ -53,6 +54,22 @@ function scopeOf(id, meta, includeUnread, consent) {
 }
 
 const chars = s => [...(s ?? '')].length
+
+/** get_reading_progress 里「第几遍」「读完」的说法（和 proactive.js 的 session_end 任务一致）。 */
+export function readingLines(meta, state) {
+  const n = store.readingNo(state)
+  const past = store.pastReadings(state)
+  const day = iso => iso ? iso.slice(0, 10) : null
+  const known = store.knownFurthest(state)
+  const out = {}
+  if (n > 1) {
+    const prev = past.at(-1)
+    out.reading = `第 ${n} 遍（${day(state.reading.startedAt)} 开始）；上一遍${prev?.finishedAt ? `读完于 ${day(prev.finishedAt)}` : `没读完，读到 ${prev?.furthest != null ? sectionName(meta, prev.furthest) : '开头'}`}。旧批注都还在，可以对照上一遍的想法聊`
+    if (known != null && known > (state.furthest ?? -1)) out.known_upto = `以前读到过 ${sectionName(meta, known)}，这之前的内容用户都知道（防剧透按这里算）`
+  }
+  if (state.finished) out.finished = n > 1 ? `第 ${n} 遍已读完（${day(state.finished.at)}）` : `已读完（${day(state.finished.at)}）。之后的翻看只是重翻，不是正式的第 2 遍`
+  return out
+}
 
 export function createMcpServer() {
   const server = new McpServer({ name: 'moread-desk', version: '0.2.0' }, {
@@ -194,7 +211,7 @@ export function createMcpServer() {
       learning_summary: getBookSummary(id) ?? undefined,
       reading_lists: (l => l.length ? l.map(x => `「${x.name}」第 ${x.position}/${x.total} 本${x.next ? `，下一本《${x.next.title}》` : ''}`) : undefined)(shelf.listsWithBook(id)),
       furthest_read: state.furthest != null ? sectionName(meta, state.furthest) : null,
-      finished: state.finished ? `已读完（${state.finished.at.slice(0, 10)}），现在的进度是重读` : undefined,
+      ...readingLines(meta, state),
       selection: selection ? { section: selection.section, text: selection.text, at: selection.at } : null,
       reading_minutes_today: Math.round((state.readingLog[store.today()] ?? 0) / 60),
       reading_days: days.length,
@@ -212,13 +229,17 @@ export function createMcpServer() {
   }, async ({ book_id }) => {
     const r = resolve(book_id)
     if (r.error) return fail(r.error)
-    const furthest = store.getState(r.id).furthest ?? -1
+    const st = store.getState(r.id)
+    const furthest = st.furthest ?? -1
+    const known = store.knownFurthest(st) ?? -1
+    const again = store.readingNo(st) > 1 ? `（这是第 ${store.readingNo(st)} 遍：✓ 是这一遍读过的，「以前读过」是前几遍读到过的）
+` : ''
     const bad = chaptersOf(r.meta).fallback
       ? `\n\n（这本书的目录不可用${r.meta.toc.length ? '（多半是每页一个书签）' : ''}，阅读器只能按每 10 页一段陪读。如果书里印着目录页，可以用 save_toc 重建。）` : ''
     const note = r.meta.tocSource === 'claude' ? '（这是根据书中目录页重建的目录）\n' : ''
     if (!r.meta.toc.length) return text(`这本书没有目录。共 ${r.meta.sectionCount}${r.meta.sectionUnit}。${bad}`)
-    return text(note + r.meta.toc.map(t =>
-      `${'  '.repeat(t.depth)}${t.title}${t.section != null ? ` → ${sectionName(r.meta, t.section)}${t.section <= furthest ? ' ✓' : ''}` : ''}`).join('\n') + bad)
+    return text(again + note + r.meta.toc.map(t =>
+      `${'  '.repeat(t.depth)}${t.title}${t.section != null ? ` → ${sectionName(r.meta, t.section)}${t.section <= furthest ? ' ✓' : t.section <= known ? ' 以前读过' : ''}` : ''}`).join('\n') + bad)
   })
 
   server.registerTool('save_toc', {

@@ -9,7 +9,8 @@ const MIN_SECONDS = 300, MIN_PAGES = 5, MIN_CHARS = 2000
 const clamp = (x, a, b) => Math.max(a, Math.min(b, x))
 
 /**
- * @param b { format, sectionBase, sectionCount, toc, sectionChars?, cjk?, readSeconds, furthest }
+ * @param b { format, sectionBase, sectionCount, toc, sectionChars?, cjk?, readSeconds, furthest, pastFurthest? }
+ *   pastFurthest：以前每一遍读到的最远处（第 n 遍重读时）。readSeconds 是全部遍数的总时长，已读量也要把以前几遍算进去
  * @param pos { section, fraction, offset? }
  * @returns { chapterMin, bookMin, real } | null
  */
@@ -42,11 +43,10 @@ export function estimate(b, pos) {
     defaultRate = 60 / DEFAULT_CHARS_PER_MIN[b.cjk ? 'cjk' : 'other']
   }
   // 已读量：最远读到的位置和当前位置里取大的（EPUB 的最远位置只有节号，取那一节的开头）
+  const unitsTo = sec => { const f = sec - base; return pdf ? f : (() => { let s = 0; for (let k = 0; k < f && k < b.sectionChars.length; k++) s += b.sectionChars[k]; return s })() }
   let readUnits = done
-  if (b.furthest != null) {
-    const f = b.furthest - base
-    readUnits = Math.max(readUnits, pdf ? f : (() => { let s = 0; for (let k = 0; k < f && k < b.sectionChars.length; k++) s += b.sectionChars[k]; return s })())
-  }
+  if (b.furthest != null) readUnits = Math.max(readUnits, unitsTo(b.furthest))
+  for (const f of b.pastFurthest ?? (b.reading?.past ?? []).map(r => r.furthest).filter(x => x != null)) readUnits += Math.max(0, unitsTo(f))
   const enough = (b.readSeconds ?? 0) >= MIN_SECONDS && readUnits >= (pdf ? MIN_PAGES : MIN_CHARS)
   const rate = enough ? clamp(b.readSeconds / readUnits, defaultRate * 0.25, defaultRate * 4) : defaultRate
   const toMin = units => Math.max(0, units) * rate / 60

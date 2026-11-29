@@ -62,6 +62,14 @@
   .recap a { color: var(--accent); }
   .recap .l2 { font-size: 13px; color: var(--ink-2); }
   .menu .hint { font-size: 12px; color: var(--ink-3); }
+  .menu .act.again { color: var(--accent); }
+  .menu .act.again::before { content: '↻ '; color: var(--accent); }
+  .menu .act.again.quiet { color: inherit; }
+  .menu .act.again.quiet::before { color: var(--ink-3); }
+  .menu .confirm { background: var(--accent-soft); border-radius: 8px; padding: 8px 10px; margin: 4px 0; line-height: 1.6; }
+  .menu .confirm .row { display: flex; gap: 6px; justify-content: flex-end; margin-top: 6px; }
+  .shelf-toast { position: fixed; left: 50%; bottom: 28px; transform: translateX(-50%); background: var(--ink); color: var(--paper); padding: 8px 16px; border-radius: 20px; font-size: 13px; z-index: 100; box-shadow: var(--shadow); }
+  .shelf-toast button { border: 0; background: none; color: var(--accent-soft); font-size: 13px; margin-left: 10px; padding: 0; text-decoration: underline; cursor: pointer; }
   .sortsel { margin-left: auto; font: inherit; font-size: 12px; color: var(--ink-2); background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 2px 8px; }
   a.chip { text-decoration: none; }
   .filters .chip.edit { border-style: dashed; }
@@ -138,7 +146,9 @@ const cover = b => `<div class="cover" style="background:linear-gradient(160deg,
 const pct = b => Math.round((b.progress?.fraction ?? 0) * 100)
 // 读完之后重翻：进度条保持满格，文字写「已读完 · 重读到 x%」
 const rereading = b => b.finished && b.progress && Date.parse(b.progress.updatedAt) > Date.parse(b.finished.at) + 60000 && pct(b) < 100
-const readText = b => b.shelved ? `搁置${b.progress ? ` · 读到 ${pct(b)}%` : ''}` : b.finished ? (rereading(b) ? `✓ 已读完 · 重读到 ${pct(b)}%` : '✓ 已读完') : b.progress ? `读到 ${pct(b)}%` : '未开始'
+// 第 n 遍（用户手动开启的正式重读）：「第 2 遍 · 读到 x%」
+const nth = b => (b.reading?.n ?? 1) > 1 ? `第 ${b.reading.n} 遍` : ''
+const readText = b => b.shelved ? `搁置${b.progress ? ` · ${nth(b) ? `${nth(b)} · ` : ''}读到 ${pct(b)}%` : ''}` : b.finished ? (rereading(b) ? `✓ ${nth(b) ? `${nth(b)}` : '已'}读完 · 重翻到 ${pct(b)}%` : `✓ ${nth(b) ? `${nth(b)}` : '已'}读完`) : b.progress ? `${nth(b) ? `${nth(b)} · ` : ''}读到 ${pct(b)}%` : '未开始'
 const etaLine = b => b.eta && !b.finished && !b.shelved && b.eta.bookMin > 0 ? `<div class="muted eta-line" title="${b.eta.real ? '按你读这本书的速度估算' : '读得还不多，先按默认速度估算'}">本章还剩约 ${fmtMinutes(b.eta.chapterMin)}</div>` : ''
 const bar = (b, style = '') => `<div class="bar${b.finished ? ' done' : ''}"${style}><i style="width:${b.finished ? 100 : pct(b)}%"></i></div>`
 const statusText = b => {
@@ -251,6 +261,8 @@ async function openMenu(id, anchor) {
     <h4>阅读状态 · 现在是「${STATUS_LABEL[b.readStatus]}」</h4>
     <button class="act${b.shelved ? ' on' : ''}" data-shelve="${b.shelved ? 0 : 1}" title="暂时不读了，筛选时单独归一类。再翻页会自动回到「在读」">搁置</button>
     <button class="act${b.finished ? ' on' : ''}" data-finish="${b.finished ? 0 : 1}">已读完</button>
+    ${(b.finished || (b.furthest ?? -1) > (b.sectionBase ?? 0) + 2) && (b.status.stage === 'ready' || b.status.stage === 'embedding') ? `<button class="act again${b.finished ? '' : ' quiet'}" data-reread="ask" title="正式开始第 ${(b.reading?.n ?? 1) + 1} 遍：章节进度从头算，旧批注照样显示">${b.finished ? `再读一遍（第 ${(b.reading?.n ?? 1) + 1} 遍）` : `从头再读（第 ${(b.reading?.n ?? 1) + 1} 遍）`}</button><div id="rereadAsk"></div>` : ''}
+    ${b.reading?.canUndo ? `<button class="act again quiet" data-reread="undo" title="刚开启的这一遍还没怎么读，可以撤回到原来的样子">撤回第 ${b.reading.n} 遍</button>` : ''}
     <h4>加入书单</h4>
     ${lists.map(l => { const has = l.items.some(i => i.bookId === id); return `<button class="act${has ? ' on' : ''}" data-list="${l.id}" data-has="${has ? 1 : 0}">${esc(l.name)} <span class="hint">${l.items.length} 本</span></button>` }).join('')}
     <input type="text" id="newList" placeholder="新书单名，回车创建并加入">`
@@ -282,6 +294,7 @@ $('#menu').addEventListener('click', async e => {
   else if (t.dataset.shelve != null) await post(`/api/books/${menuFor}/shelved`, { on: t.dataset.shelve === '1' })
   else if (t.dataset.finish != null) await post(`/api/books/${menuFor}/finished`, { on: t.dataset.finish === '1' })
   else if (t.dataset.kind) await post(`/api/books/${menuFor}/kind`, { kind: t.dataset.kind }, 'PUT')
+  else if (t.dataset.reread) return reread(t.dataset.reread, menuFor)
   else if (t.dataset.list) {
     if (t.dataset.has === '1') {
       const l = (await (await fetch('/api/lists')).json()).find(x => x.id === t.dataset.list)
@@ -301,6 +314,49 @@ $('#menu').addEventListener('keydown', async e => {
   }
   refreshMenu(id)
 })
+// ---------- 再读一遍：页面内确认；开启后的提示条里能撤销 ----------
+function shelfToast(text, actions = []) {
+  document.querySelector('.shelf-toast')?.remove()
+  const el = document.createElement('div')
+  el.className = 'shelf-toast'
+  el.textContent = text
+  for (const [label, fn] of actions) {
+    const b = document.createElement('button')
+    b.textContent = label
+    b.onclick = () => { el.remove(); fn() }
+    el.append(b)
+  }
+  document.body.append(el)
+  setTimeout(() => el.remove(), 12000)
+}
+async function reread(step, id) {
+  const books = (await (await fetch('/api/books')).json()).books
+  const b = books.find(x => x.id === id)
+  if (!b) return
+  const n = (b.reading?.n ?? 1) + 1
+  if (step === 'ask') {
+    $('#rereadAsk').innerHTML = `<div class="confirm">${b.finished
+      ? `开始第 ${n} 遍：从头读起，目录和随读段评按这一遍重新算；以前的批注照样显示，第 ${n - 1} 遍的读完记录留在纪念页。`
+      : `这本书还没读完（读到 ${pct(b)}%）。开始第 ${n} 遍会把进度放回开头，目录和随读段评从头算；第 ${n - 1} 遍读到哪会记在纪念页，以前的批注都在。`}
+      <div class="row"><button class="btn" data-reread="cancel">算了</button><button class="btn primary" data-reread="go">开始第 ${n} 遍</button></div></div>`
+    return
+  }
+  if (step === 'cancel') return ($('#rereadAsk').innerHTML = '')
+  if (step === 'go') {
+    const r = await (await post(`/api/books/${id}/reread`, {})).json()
+    closeMenu()
+    await render()
+    if (r.error) return shelfToast(r.error)
+    return shelfToast(`开始读《${b.title}》第 ${r.n} 遍了`, [['去读', () => { location.href = `/reader.html?id=${id}` }], ['撤销', () => reread('undo', id)]])
+  }
+  if (step === 'undo') {
+    const r = await (await fetch(`/api/books/${id}/reread`, { method: 'DELETE' })).json()
+    if (menuFor) closeMenu()
+    await render()
+    shelfToast(r.error ?? `已撤回，回到第 ${r.n} 遍原来的样子`)
+  }
+}
+
 addEventListener('keydown', e => e.key === 'Escape' && menuFor && closeMenu())
 addEventListener('scroll', () => menuFor && closeMenu(), { passive: true })
 

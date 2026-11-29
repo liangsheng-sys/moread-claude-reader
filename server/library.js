@@ -6,7 +6,7 @@ import { extractBook } from './extract.js'
 import { convertToEpub, needsConvert, CONVERT_FORMATS } from './convert.js'
 import { chunkSections, BookIndex } from './search.js'
 import { embeddingEnabled, embedPassages } from './embed.js'
-import { bookDir, events, flushAll, getState, load, save } from './store.js'
+import { bookDir, events, flushAll, getState, load, readingInfo, save } from './store.js'
 import { bookKind, bookTags, kindChosen, looksLikeFiction, spoilerOk } from './shelf.js'
 import { recordError } from './errors.js'
 import { bookEta } from './eta.js'
@@ -165,7 +165,8 @@ export function listBooks() {
 }
 
 // ---------- 读完 ----------
-// 读到正文结尾就算读完：书末的参考文献、索引、致谢之类不要求翻完。重翻时进度照常记录，但「已读完」不会消失。
+// 读到正文结尾就算读完：书末的参考文献、索引、致谢之类不要求翻完。重翻时进度照常记录，但「已读完」不会消失；
+// 用户手动开启「第 n 遍」（readings.js）后，读完记录归档进上一遍，这一遍读到结尾再标读完。
 const BACK_MATTER = /^\s*(参考文献|参考书目|索引|致谢|鸣谢|注释|译名对照|术语表|出版后记|版权|bibliography|references|index|acknowledg|notes|glossary|about the author|作者简介)/i
 export function endOfBody(meta) {
   if (!meta) return null
@@ -214,7 +215,8 @@ export function summary(book) {
     ocr: m?.format === 'pdf' && m?.scanned ? { engine: m.ocr?.engine ?? null, ...(ocrStatus(book.id) ?? { stage: 'none' }) } : null,
     status: book.status,
     progress: state.progress,
-    furthest: state.furthest,
+    furthest: state.furthest,             // 这一遍读到的最远处
+    reading: readingInfo(state),          // 第几遍、以前每一遍（0.14 起）
     finished: state.finished || null,
     shelved: state.shelved || null,
     readStatus: readStatus(state),

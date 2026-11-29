@@ -35,6 +35,7 @@
 - 任务正文列出了用户这一段自己划的线时，想就某一处说话就用 `reply_annotation` 回在那条划线下（带上列出的 id），不要用 `say` 笼统地说「你刚选中的那段」；`say` 留给不针对某一处的话。用户在设置里选了「在伴读面板里说」时任务不会列出划线，照旧用 `say`。
 - 段评条数照任务里给的范围来：按章节模式下范围是按篇幅算的，长章值得写的多就往上限写。
 - `chapter_entry` 会临时允许读这一章的未读部分，只为提前留批注，不要在 `say` 里剧透后文。
+- 用户手动开启「第 n 遍」重读后，随读段评每章照常派；任务正文会列出以前几遍你在这一章留过的批注，写新的体会，别重复。重读时防剧透按用户以前读到过的最远处算（`get_reading_progress` 的 `reading` / `known_upto`）。
 
 ## 小说
 
@@ -94,6 +95,7 @@
 - 服务入口 `server/index.js`（阅读器 API + `/mcp`），工具在 `server/mcp.js`，解析在 `server/extract.js`，检索在 `server/search.js`。
 - 前端 `web/`：`reader.js` 通用逻辑，`pdf-view.js`（pdf.js）/ `epub-view.js`（foliate-js）各自适配。
 - 伴读角色卡 / 世界书在 `server/persona.js`、`server/worldinfo.js`（接口 `server/persona-api.js`，页面 `web/personas.html`），阅读风格与启动在 `server/companion-style.js`、`scripts/companion.mjs`。
+- 第 n 遍重读的开启 / 撤销在 `server/readings.js`，「这一遍读到哪」（furthest）和「用户读到过哪」（`store.knownFurthest`）的区分见 `server/store.js`「第几遍」。
 - 主动陪读在 `server/proactive.js`，设置 `server/settings.js`，足迹统计 `server/stats.js`，记忆 `server/memory.js`，标签 / 书单 `server/shelf.js`，大纲 / 术语 / 书签 `server/knowledge.js`。
 - 小说：书的类型和「我不怕剧透」在 `server/shelf.js`，人物 / 伏笔 / 剧情摘要和角色卡导出 `server/fiction.js`，接口 `server/fiction-routes.js`，MCP 工具 `server/mcp-fiction.js`，陪读任务正文 `server/fiction-tasks.js`，阅读器「人物」页 `web/fiction.js`。
 - 读外文书：词典 `server/dictionary.js` + `server/mdict.js`（MDX 解析，自己实现）+ `server/lemma.js`，生词本 `server/vocab.js`，Claude 写词条 / 注释 / 翻译 `server/lang-ai.js`，学习语言与设置 `server/lang-settings.js`，接口 `server/lang-routes.js`，MCP 工具 `server/lang-mcp.js`；前端 `web/lang.js`、`web/vocab.html`、`web/lang-settings.js`。

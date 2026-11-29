@@ -1,4 +1,5 @@
 // CC伴读：本地阅读器 + 给 Claude Code 的 MCP 伴读接口。只监听 127.0.0.1。
+import { startReading, undoReading } from './readings.js'
 import fs from 'node:fs'
 import path from 'node:path'
 import express from 'express'
@@ -175,6 +176,24 @@ app.post('/api/books/:id/companion/dismiss', (req, res) => {
 app.post('/api/books/:id/finished', (req, res) => {
   const book = bookOr404(req, res)
   if (book) res.json({ finished: setFinished(book.id, !!req.body.on) })
+})
+
+// 正式的「第 n 遍」：开启 / 刚开启时撤销（server/readings.js）
+app.post('/api/books/:id/reread', (req, res) => {
+  const book = bookOr404(req, res)
+  if (!book) return
+  const r = startReading(book.id)
+  if (r.error) return res.status(400).json(r)
+  try { proactive.onReadingChange(book.id) } catch (e) { recordError('proactive', e, { where: 'onReadingChange', bookId: book.id }) }
+  res.json(r)
+})
+app.delete('/api/books/:id/reread', (req, res) => {
+  const book = bookOr404(req, res)
+  if (!book) return
+  const r = undoReading(book.id)
+  if (r.error) return res.status(400).json(r)
+  try { proactive.onReadingChange(book.id, { removed: r.removed }) } catch (e) { recordError('proactive', e, { where: 'onReadingChange', bookId: book.id }) }
+  res.json(r)
 })
 
 // 搁置 / 取消搁置

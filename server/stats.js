@@ -126,9 +126,10 @@ export function computeStats(periodDays) {
   }
   events.push(...acts.values())
   for (const e of exchanges.filter(e => e.kind === 'chapter_done')) events.push({ type: 'chapter', at: e.at, bookId: e.bookId, title: e.title })
+  for (const e of exchanges.filter(e => e.kind === 'reread_start')) events.push({ type: 'reread', at: e.at, bookId: e.bookId, n: e.n })
   for (const m of listMemories()) events.push({ type: 'memory', at: m.createdAt, bookId: m.bookId, kind: MEMORY_KINDS[m.kind] ?? m.kind, content: m.content })
 
-  const order = ['first', 'session', 'chapter', 'marks', 'milestone', 'memory']
+  const order = ['first', 'reread', 'session', 'chapter', 'marks', 'milestone', 'memory']
   const byDay = new Map()
   for (const e of events) {
     const d = dayOf(e.at)

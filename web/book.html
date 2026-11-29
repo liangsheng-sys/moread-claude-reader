@@ -45,6 +45,13 @@
   details.sum summary { cursor: pointer; font-size: 13px; color: var(--ink-2); }
   details.sum .txt { white-space: pre-wrap; line-height: 1.75; margin-top: 10px; font-size: 14px; }
   .empty { color: var(--ink-3); padding: 14px 0; }
+  .confirm { background: var(--accent-soft); border-radius: var(--radius); padding: 10px 14px; margin-top: 10px; line-height: 1.7; font-size: 13px; max-width: 520px; }
+  .confirm .row { display: flex; gap: 8px; justify-content: flex-end; margin-top: 6px; }
+  .link-btn { border: 0; background: none; color: var(--ink-3); font-size: 12px; text-decoration: underline; padding: 0; cursor: pointer; }
+  .readings .r { display: flex; gap: 10px; align-items: baseline; padding: 6px 0; border-top: 1px solid var(--line); flex-wrap: wrap; }
+  .readings .r:first-of-type { border-top: 0; }
+  .readings .r b { font-weight: 600; min-width: 3.5em; }
+  .readings .r .muted { font-size: 13px; }
   @media (max-width: 520px) { .top { flex-direction: column; } .cover { width: 84px; } .hero { font-size: 16px; } .hero b { font-size: 21px; } }
 </style>
 </head>
@@ -90,13 +97,26 @@ async function load() {
   const r = await fetch(`/api/books/${encodeURIComponent(id)}/keepsake`)
   if (!r.ok) return ($('#root').innerHTML = '<div class="empty">找不到这本书。</div>')
   const k = await r.json()
+  last = k
   const { book: b, time: t, today } = k
   document.title = `${b.title} · 纪念页 · CC伴读`
-  const status = b.status === 'finished' ? `✓ 读完${b.finished ? ` · ${mdy(new Date(b.finished.at).toLocaleDateString('sv'), today)}` : ''}` : `${STATUS[b.status] ?? ''}${b.percent ? ` · 读到 ${b.percent}%` : ''}`
+  const rd = k.reading ?? { n: 1 }
+  const nth = rd.n > 1 ? `第 ${rd.n} 遍 · ` : ''
+  const status = nth + (b.status === 'finished' ? `✓ 读完${b.finished ? ` · ${mdy(new Date(b.finished.at).toLocaleDateString('sv'), today)}` : ''}` : `${STATUS[b.status] ?? ''}${b.percent ? ` · 读到 ${b.percent}%` : ''}`)
+  const lead = rd.n > 1 ? `第 ${rd.n} 遍` : ''
   let hero
   if (!t) hero = '<div class="hero">这本书还没有阅读时长的记录。读几页再回来看看。</div>'
-  else if (t.finished) hero = `<div class="hero">从 <b>${mdy(t.firstDay, today)}</b> 读到 <b>${mdy(t.endDay, today)}</b>，一共跨了 <b>${t.spanDays}</b> 天，其中 <b>${t.readDays}</b> 天翻开过它，总共读了 <b>${dur(t.seconds)}</b>。</div>`
-  else hero = `<div class="hero">从 <b>${mdy(t.firstDay, today)}</b> 开始读，已读 <b>${t.spanDays}</b> 天，其中 <b>${t.readDays}</b> 天翻开过它，已经读了 <b>${dur(t.seconds)}</b>。</div>`
+  else if (rd.n > 1 && !t.seconds) hero = `<div class="hero"><b>${mdy(t.firstDay, today)}</b> 开始读第 <b>${rd.n}</b> 遍，还没读几分钟。</div>`
+  else if (t.finished) hero = `<div class="hero">${lead}从 <b>${mdy(t.firstDay, today)}</b> 读到 <b>${mdy(t.endDay, today)}</b>，一共跨了 <b>${t.spanDays}</b> 天，其中 <b>${t.readDays}</b> 天翻开过它，总共读了 <b>${dur(t.seconds)}</b>。</div>`
+  else hero = `<div class="hero">${lead}从 <b>${mdy(t.firstDay, today)}</b> 开始读，已读 <b>${t.spanDays}</b> 天，其中 <b>${t.readDays}</b> 天翻开过它，已经读了 <b>${dur(t.seconds)}</b>。</div>`
+  // 每一遍花了多久（开启过第 2 遍才有）
+  const readingsPanel = k.readings ? `<div class="panel readings"><h3>每一遍</h3>${[...k.readings].reverse().map(r => {
+    const x = r.time
+    const span = !x ? '没有阅读时长的记录' : r.current && !r.finishedAt ? `${mdy(x.firstDay, today)} 开始 · 进行中 · 已读 ${dur(x.seconds)}${x.readDays ? `，${x.readDays} 天翻开过` : ''}`
+      : `${mdy(x.firstDay, today)} → ${mdy(x.endDay, today)} · 跨 ${x.spanDays} 天，${x.readDays} 天翻开过，共 ${dur(x.seconds)}`
+    const end = r.finishedAt ? '✓ 读完' : r.current ? '' : '没读完就开始了下一遍'
+    return `<div class="r"><b>第 ${r.n} 遍</b><span>${span}</span>${end ? `<span class="muted">${end}</span>` : ''}</div>`
+  }).join('')}</div>` : ''
 
   const mine = [[k.mine.highlights, '处', '你划的线'], [k.mine.annotationsWithNote, '条', '你写了字的批注'], ...(k.mine.notes ? [[k.mine.notes, '篇', '你的笔记']] : [])]
   const theirs = [[k.claude.annotations, '条', 'Claude 的批注'], [k.claude.rounds, '轮', '和 Claude 聊过'], ...(k.claude.notes ? [[k.claude.notes, '篇', 'Claude 的笔记']] : [])]
@@ -115,10 +135,13 @@ async function load() {
 
   $('#root').innerHTML = `
     <div class="top">${cover(b)}<div><h1>${esc(b.title)}</h1>${b.author ? `<div class="muted">${esc(b.author)}</div>` : ''}<span class="badge${b.status === 'finished' ? ' done' : ''}">${esc(status)}</span>
-      <div class="links"><a class="btn primary" href="/reader.html?id=${encodeURIComponent(id)}">${b.status === 'finished' ? '再翻翻这本书' : '打开这本书'}</a><a class="btn" href="/stats.html">去足迹看时间线</a></div></div></div>
+      <div class="links"><a class="btn primary" href="/reader.html?id=${encodeURIComponent(id)}">${b.status === 'finished' ? '再翻翻这本书' : '打开这本书'}</a>${b.ready && b.percent + (b.status === 'finished' ? 100 : 0) > 0 ? `<button class="btn${b.status === 'finished' ? '' : ' quiet'}" id="rereadBtn" title="正式开始第 ${rd.n + 1} 遍：章节进度从头算，旧批注照样显示">↻ ${b.status === 'finished' ? '再读一遍' : '从头再读'}（第 ${rd.n + 1} 遍）</button>` : ''}<a class="btn" href="/stats.html">去足迹看时间线</a></div>
+      ${rd.canUndo ? `<div style="margin-top:8px"><button class="link-btn" id="undoReread" title="刚开启的这一遍还没怎么读，可以撤回到原来的样子">撤回这次重读（回到第 ${rd.n - 1} 遍）</button></div>` : ''}
+      <div id="rereadAsk"></div></div></div>
     ${hero}
-    ${t ? tiles([[t.spanDays, '天', t.finished ? '从开读到读完' : '从开读到今天'], [t.readDays, '天', '实际读书的日子'], [dur(t.seconds).replace(/ /g, ''), '', '总时长'], [dur(t.avgSeconds).replace(/ /g, ''), '', '每个读书日平均'], ...(t.longest ? [[dur(t.longest.seconds).replace(/ /g, ''), '', `最长的一天 · ${md(t.longest.day)}`]] : [])]) : ''}
+    ${t && t.seconds ? tiles([[t.spanDays, '天', `${rd.n > 1 ? '这一遍' : ''}${t.finished ? '从开读到读完' : '从开读到今天'}`], [t.readDays, '天', '实际读书的日子'], [dur(t.seconds).replace(/ /g, ''), '', '总时长'], [dur(t.avgSeconds).replace(/ /g, ''), '', '每个读书日平均'], ...(t.longest ? [[dur(t.longest.seconds).replace(/ /g, ''), '', `最长的一天 · ${md(t.longest.day)}`]] : [])]) : ''}
     ${k.chart ? `<div class="panel"><h3>每${k.chart.unit === 'day' ? '天' : '周'}读了多久</h3>${chart(k.chart, today)}</div>` : ''}
+    ${readingsPanel}
     ${k.dayparts ? `<div class="panel"><h3>常在什么时段读</h3><div class="parts">${k.dayparts.map(p => `<div data-tip="${p.name} · ${dur(p.seconds)}"><div class="bar"><i style="height:${p.seconds ? Math.max(4, p.seconds / maxPart * 100) : 0}%"></i></div>${p.name}</div>`).join('')}</div></div>` : ''}
     <h2>你留下的，和 Claude 留下的</h2>
     ${tiles([...mine, ...theirs, ...extra])}
@@ -126,6 +149,30 @@ async function load() {
     <div class="panel" style="margin-top:0">${favs}</div>
     ${k.summary ? `<h2>陪读摘要</h2><div class="panel" style="margin-top:0"><details class="sum"><summary>Claude 以前写的${b.kind === 'fiction' ? '陪读' : '学习'}摘要 · 更新于 ${md(new Date(k.summary.updatedAt).toLocaleDateString('sv'))}</summary><div class="txt">${esc(k.summary.content)}</div></details></div>` : ''}`
 }
+let last = null
+document.addEventListener('click', async e => {
+  const t = e.target
+  if (t.id === 'rereadBtn') {
+    const n = last.reading.n + 1, fin = last.book.status === 'finished'
+    $('#rereadAsk').innerHTML = `<div class="confirm">${fin
+      ? `开始第 ${n} 遍：从头读起，目录和随读段评按这一遍重新算；以前的批注照样显示，第 ${n - 1} 遍的读完记录留在这里。`
+      : `这本书还没读完（读到 ${last.book.percent}%）。开始第 ${n} 遍会把进度放回开头，目录和随读段评从头算；第 ${n - 1} 遍读到哪会记在这里，以前的批注都在。`}
+      <div class="row"><button class="btn" data-ask="no">算了</button><button class="btn primary" data-ask="go">开始第 ${n} 遍</button></div></div>`
+    return
+  }
+  if (t.dataset.ask === 'no') return ($('#rereadAsk').innerHTML = '')
+  if (t.dataset.ask === 'go') {
+    const r = await (await fetch(`/api/books/${encodeURIComponent(id)}/reread`, { method: 'POST' })).json()
+    if (r.error) return ($('#rereadAsk').innerHTML = `<div class="confirm">${esc(r.error)}</div>`)
+    location.href = `/reader.html?id=${encodeURIComponent(id)}&reread=${r.n}`
+    return
+  }
+  if (t.id === 'undoReread') {
+    const r = await (await fetch(`/api/books/${encodeURIComponent(id)}/reread`, { method: 'DELETE' })).json()
+    if (r.error) return ($('#rereadAsk').innerHTML = `<div class="confirm">${esc(r.error)}</div>`)
+    load()
+  }
+})
 load()
 </script>
 </body>

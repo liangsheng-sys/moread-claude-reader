@@ -678,7 +678,7 @@ function flushResends() {
     // 补不了（目录变了）就不再排队
     if (!res.ok && !res.queued) {
       const p = ledger()
-      delete p.resend?.[`${r.bookId}:${r.start}`]
+      delete p.resend?.[`${rk(r.bookId)}:${r.start}`]
       commit(p)
     }
   }

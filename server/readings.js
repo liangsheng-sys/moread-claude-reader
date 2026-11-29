@@ -5,11 +5,16 @@ import { getBook } from './library.js'
 import * as store from './store.js'
 
 const { canUndo } = store
+// 撤销时原样放回的字段。原来没有的字段（undefined）记进 absent，撤销时删掉，不变成 null / false
+const SAVED_KEYS = ['finished', 'shelved', 'progress', 'furthest', 'chapterActive', 'reading']
+// 开启这一遍之后写进足迹的系统记录：撤销时一起删掉
+const SYSTEM_KINDS = new Set(['reread_start', 'chapter_done', 'book_done'])
 
 export function startReading(id) {
   const book = getBook(id)
   if (!book?.meta) return { error: '这本书还没解析好' }
   const st = store.getState(id)
+  if (!st.progress && st.furthest == null) return { error: '这本书还没读过，直接打开读就好' }
   const n = store.readingNo(st)
   const at = store.now()
   const past = (st.pastReadings = store.pastReadings(st))
@@ -18,7 +23,7 @@ export function startReading(id) {
     finishedAt: st.finished ? st.finished.at : null, finishedBy: st.finished ? st.finished.by : undefined,
     furthest: st.furthest ?? null,
     // 撤销时原样放回
-    saved: { finished: st.finished ?? null, shelved: st.shelved ?? null, progress: st.progress ?? null, furthest: st.furthest ?? null, chapterActive: st.chapterActive ?? null, reading: st.reading ?? null },
+    saved: { ...Object.fromEntries(SAVED_KEYS.filter(k => st[k] !== undefined).map(k => [k, st[k]])), absent: SAVED_KEYS.filter(k => st[k] === undefined) },
   })
   const base = book.meta.sectionBase ?? 0
   st.reading = { n: n + 1, startedAt: at, active: 0 }
@@ -39,20 +44,17 @@ export function undoReading(id) {
   if (!canUndo(st)) return { error: '这一遍已经读了一阵子，不能撤回了' }
   const n = st.reading.n
   const prev = st.pastReadings.pop()
-  const s = prev.saved ?? {}
-  st.finished = s.finished ?? false
-  st.shelved = s.shelved ?? null
-  st.progress = s.progress ?? st.progress
-  st.furthest = s.furthest ?? st.furthest
-  if (s.chapterActive) st.chapterActive = s.chapterActive
-  else delete st.chapterActive
-  if (s.reading) st.reading = s.reading
-  else delete st.reading
+  const s = prev.saved ?? { absent: [] }
+  const since = Date.parse(st.reading.startedAt)
+  for (const k of SAVED_KEYS) {
+    if (k in s) st[k] = s[k]
+    else if (s.absent?.includes(k)) delete st[k]
+  }
   if (!st.pastReadings.length) delete st.pastReadings
   store.save(id, 'state', st)
   const ex = store.listExchanges()
-  const i = ex.findLastIndex(e => e.kind === 'reread_start' && e.bookId === id && e.n === n)
-  if (i >= 0) { ex.splice(i, 1); store.save(null, 'exchanges', ex) }
+  const keep = ex.filter(e => !(e.bookId === id && e.role === 'system' && SYSTEM_KINDS.has(e.kind) && Date.parse(e.at) >= since - 1000))
+  if (keep.length !== ex.length) { ex.splice(0, ex.length, ...keep); store.save(null, 'exchanges', ex) }
   store.events.emit('change', { type: 'reading', bookId: id, n: prev.n, undone: true })
   return { ok: true, n: prev.n, removed: n }
 }

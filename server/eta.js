@@ -1,7 +1,7 @@
 // 书库卡片用的剩余时间：EPUB 要每节字数，从 sections.json 读一次后缓存在内存里。
 import fs from 'node:fs'
 import path from 'node:path'
-import { bookDir } from './store.js'
+import { bookDir, pastReadings } from './store.js'
 import { estimate } from '../web/eta.js'
 
 const cache = new Map() // id -> { mtime, sectionChars, cjk }
@@ -31,6 +31,7 @@ export function bookEta(id, meta, state, format) {
     format, sectionBase: meta.sectionBase, sectionCount: meta.sectionCount, toc: meta.toc,
     sectionChars: info?.sectionChars, cjk: info?.cjk,
     readSeconds: Object.values(state.readingLog ?? {}).reduce((a, b) => a + b, 0), furthest: state.furthest,
+    pastFurthest: pastReadings(state).map(r => r.furthest).filter(x => x != null),
   }, state.progress)
 }
 export { sectionInfo as _sectionInfo }

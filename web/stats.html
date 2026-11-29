@@ -160,6 +160,7 @@ function timeline(days, titles, today) {
       case 'session': return `<div class="ev">${t}<span class="ic">💬</span><span>${e.bookId ? `一起读${book(e.bookId)}` : '聊了聊'}，交流 ${e.rounds} 轮${e.firstMeeting ? ' · 第一次一起读这本' : ''}<span class="muted">${e.sources.includes('terminal') ? ' · 终端' : ''}${e.sources.includes('reader') ? ' · 阅读器' : ''}</span></span></div>`
       case 'chapter': return `<div class="ev">${t}<span class="ic">✓</span><span>读完${book(e.bookId)}${e.title ? `「${esc(e.title)}」` : '一章'}</span></div>`
       case 'marks': return `<div class="ev">${t}<span class="ic">✎</span><span>Claude 在${book(e.bookId)}留下${[e.annotations && `${e.annotations} 条批注`, e.notes && `${e.notes} 篇笔记`].filter(Boolean).join('、')}${e.proactive ? `<span class="muted">（其中 ${e.proactive} 条是随读时主动留的）</span>` : ''}</span></div>`
+      case 'reread': return `<div class="ev">${t}<span class="ic">↻</span><span>开始读第 ${e.n} 遍${book(e.bookId)}</span></div>`
       case 'milestone': return `<div class="ev">${t}<span class="ic">★</span><span>第 ${e.count} 轮交流</span></div>`
       case 'memory': return `<div class="ev">${t}<span class="ic">◇</span><span>Claude 记住了：${esc(e.content)}<span class="muted"> · ${esc(e.kind)}</span></span></div>`
     }

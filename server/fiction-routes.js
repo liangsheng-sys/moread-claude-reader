@@ -7,10 +7,10 @@ import * as fiction from './fiction.js'
 import { getSettings } from './settings.js'
 import { importPersonaCard } from './persona.js'
 
-/** 读者能看到的范围：读过的最远位置；这本书「不怕剧透」或关掉了全局防剧透时不限。 */
+/** 读者能看到的范围：读过的最远位置（重读时按历次读到过的最远处）；这本书「不怕剧透」或关掉了全局防剧透时不限。 */
 export function visibleUpto(bookId) {
   if (shelf.spoilerOk(bookId) || !getSettings().spoilerGuard) return Infinity
-  return store.getState(bookId).furthest ?? -1
+  return store.knownFurthest(store.getState(bookId)) ?? -1
 }
 
 /** 「第 N 页 / 节」在目录里对应哪一章，导出角色卡时写明资料截至哪里。 */

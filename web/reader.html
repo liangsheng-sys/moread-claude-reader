@@ -201,6 +201,7 @@
   @keyframes mo-new-breathe { 50% { box-shadow: 0 0 0 1.5px var(--new-ring), 0 0 16px 5px var(--new-glow); } }
   @media (prefers-reduced-motion: reduce) { .mo-hl { animation: none !important; } }
   .card.is-new { border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); box-shadow: inset 3px 0 0 var(--accent); }
+  .old-tag { font-size: 11px; line-height: 16px; padding: 0 6px; border-radius: 8px; border: 1px solid var(--line); color: var(--ink-3); }
   .new-tag { font-size: 11px; line-height: 16px; padding: 0 6px; border-radius: 8px; background: var(--accent); color: #fff; }
   /* 批注卡片原地展开：讨论和回复框（「全部展开」也用这个） */
   .card-expand { cursor: auto; }
@@ -254,7 +255,8 @@
   </div>
   <div class="panel" id="panel"></div>
   <div class="composer" id="composer" hidden>
-    <textarea id="chatInput" rows="2" placeholder="和 Claude 说点什么…（Ctrl+Enter 发送）"></textarea>
+    <div class="attach-strip" id="chatStrip" hidden></div>
+    <textarea id="chatInput" rows="2" placeholder="和 Claude 说点什么…（Ctrl+Enter 发送；可粘贴图片）"></textarea>
     <div class="row"><span class="hint" id="chatHint"></span><span style="flex:1"></span><button class="btn primary" id="chatSend">发送</button></div>
   </div>
 </aside>

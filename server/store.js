@@ -58,7 +58,9 @@ export const today = () => {
 
 export const getState = id => load(id, 'state', { progress: null, furthest: null, readingLog: {}, lastOpened: null })
 
-// 「一段阅读」：相邻两次动作间隔不超过 RUN_GAP_MS 就算同一段，记在 state.lastRun（开始 / 最后一次心跳 / 读了多久 / 页码范围）。
+// 「一段阅读」：相邻两次动作间隔不超过 RUN_GAP_MS 就算同一段，记在 state.lastRun（开始 / 最后一次心跳 / 读了多久 / 页码范围 / 开着没读多久）。
+// 新的一段开始时，旧的 lastRun 追加进 state.runs（0.14 起；纪念页「每一段阅读」用），lastRun 仍是最近一段（合上书的小结用）。
+// idle：这一段里「开着没读」的秒数。没读的秒数先记在 idlePending，等这一段里又读了才并进 idle，段尾的空等算「离开」不算进这一段。
 // 翻页先到、心跳后到，所以只翻页没有读秒时先记在 runDraft，有了读秒再升成 lastRun，免得看一眼就把上一段小结盖掉。老数据没有这两个字段，读取处都要容错。
 export const RUN_GAP_MS = 10 * 60000
 function touchRun(state, section, seconds) {
@@ -75,7 +77,10 @@ function touchRun(state, section, seconds) {
     }
     return
   }
+  // 从哪天起有分段记录（0.14 起）：纪念页「每一段阅读」只给这之前的日子列按小时的粗略时长
+  state.runsSince ??= t
   if (!live(state.lastRun)) {
+    archiveRun(state)
     const d = live(state.runDraft) ? state.runDraft : null
     const s = state.progress?.section ?? 0
     state.lastRun = { start: d?.start ?? t, lastBeat: t, active: 0, from: d?.from ?? s, to: d?.to ?? s }
@@ -83,9 +88,72 @@ function touchRun(state, section, seconds) {
   }
   state.lastRun.active += seconds
   state.lastRun.lastBeat = t
+  if (state.lastRun.idlePending) { state.lastRun.idle = (state.lastRun.idle ?? 0) + state.lastRun.idlePending; delete state.lastRun.idlePending }
   if (section != null) {
     state.lastRun.from = Math.min(state.lastRun.from, section)
     state.lastRun.to = Math.max(state.lastRun.to, section)
+  }
+}
+
+const MAX_RUNS = 3000
+function archiveRun(state) {
+  const r = state.lastRun
+  if (!r || !(r.active > 0)) return
+  const { idlePending, ...run } = r
+  const runs = (state.runs ??= [])
+  if (runs.some(x => x.start === run.start)) return
+  runs.push(run)
+  if (runs.length > MAX_RUNS) runs.splice(0, runs.length - MAX_RUNS)
+}
+/** 全部有记录的阅读段（0.14 起），最后一段可能还在进行。 */
+export const runsOf = state => [...(state.runs ?? []), ...(state.lastRun && state.lastRun.active > 0 && !(state.runs ?? []).some(x => x.start === state.lastRun.start) ? [state.lastRun] : [])]
+
+// ---------- 第几遍（0.14 起） ----------
+// state.reading = { n, startedAt, active }：当前是第几遍、什么时候开始、这一遍认真读了多少秒（撤销判断用）；没有＝第 1 遍。
+// state.pastReadings = [{ n, startedAt, endedAt, finishedAt, furthest, … }]：以前的每一遍，endedAt 是下一遍开始的时间。
+// 两种「读到哪」：furthest 是这一遍读到的最远处（目录 ✓、段评、读完判断、剩余时间）；
+// knownFurthest 是用户读到过的最远处（历次取最大，防剧透范围用）。
+export const readingNo = state => state?.reading?.n ?? 1
+export const pastReadings = state => Array.isArray(state?.pastReadings) ? state.pastReadings : []
+export const readingStartedAt = state => state?.reading?.startedAt ?? null
+export function knownFurthest(state) {
+  const all = [state?.furthest, ...pastReadings(state).map(r => r.furthest)].filter(x => x != null)
+  return all.length ? Math.max(...all) : null
+}
+/** 某个时刻属于第几遍（按每一遍的开始时间推算）。 */
+export function readingAt(state, at) {
+  const t = typeof at === 'number' ? at : Date.parse(at)
+  let n = 1
+  for (const r of pastReadings(state)) if (r.endedAt && t >= Date.parse(r.endedAt)) n = Math.max(n, r.n + 1)
+  return n
+}
+/** 这个时刻在不在当前这一遍里。 */
+export const inCurrentReading = (state, at) => { const s = readingStartedAt(state); return !s || Date.parse(at) >= Date.parse(s) }
+
+export const UNDO_MS = 30 * 60000     // 开启后半小时内
+export const UNDO_ACTIVE = 10 * 60    // 且这一遍认真读了不到 10 分钟，才能撤销
+
+/** 能不能撤回刚开启的这一遍。 */
+export function canUndo(state) {
+  const r = state?.reading
+  if (!r || r.n < 2 || !pastReadings(state).at(-1)?.saved) return false
+  return Date.now() - Date.parse(r.startedAt) < UNDO_MS && (r.active ?? 0) < UNDO_ACTIVE
+}
+
+/** 过了撤销窗口，上一遍里存着的撤销用快照就没用了，顺手清掉。 */
+function pruneSaved(state) {
+  const last = pastReadings(state).at(-1)
+  if (last?.saved && !canUndo(state)) delete last.saved
+}
+
+/** 给阅读器 / 书库 / 纪念页的摘要。 */
+export function readingInfo(state) {
+  return {
+    n: readingNo(state),
+    startedAt: readingStartedAt(state),
+    past: pastReadings(state).map(({ n, startedAt, endedAt, finishedAt, furthest }) => ({ n, startedAt, endedAt, finishedAt, furthest })),
+    knownFurthest: knownFurthest(state),
+    canUndo: canUndo(state),
   }
 }
 
@@ -93,6 +161,7 @@ export function updateProgress(id, p) {
   const state = getState(id)
   state.progress = { ...p, updatedAt: now() }
   touchRun(state, p.section, null)
+  pruneSaved(state)
   if (state.furthest == null || p.section > state.furthest) state.furthest = p.section
   state.lastOpened = now()
   save(id, 'state', state)
@@ -111,6 +180,8 @@ export function addReadingTime(id, seconds) {
   const h = new Date().getHours()
   hours[h] = (hours[h] ?? 0) + secs
   touchRun(state, state.progress?.section ?? null, secs)
+  if (state.reading) state.reading.active = (state.reading.active ?? 0) + secs
+  pruneSaved(state)
   save(id, 'state', state)
 }
 
@@ -118,7 +189,9 @@ export function addIdleTime(id, seconds) {
   const state = getState(id)
   const key = today()
   state.idleLog ??= {}
-  state.idleLog[key] = (state.idleLog[key] ?? 0) + Math.max(0, Math.min(seconds, 120))
+  const secs = Math.max(0, Math.min(seconds, 120))
+  state.idleLog[key] = (state.idleLog[key] ?? 0) + secs
+  if (state.lastRun && Date.now() - state.lastRun.lastBeat <= RUN_GAP_MS) state.lastRun.idlePending = (state.lastRun.idlePending ?? 0) + secs
   save(id, 'state', state)
 }
 

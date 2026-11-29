@@ -196,6 +196,24 @@ function emit(type, bookId, { section, content, task, ttl = EVENT_TTL_MS }) {
   return true
 }
 
+// 第 n 遍（n ≥ 2）重读时，陪读记录（done / missed / resend / dismissed）的键用「书~n」，和以前几遍分开：
+// 每章照常派段评，第 1 遍的键不变，老数据照旧。
+const rk = bookId => { const n = store.readingNo(store.getState(bookId)); return n > 1 ? `${bookId}~${n}` : bookId }
+/** 这一遍开始之后的批注（第 1 遍＝全部）。 */
+const thisReading = (bookId, list) => { const st = store.getState(bookId); return list.filter(a => store.inCurrentReading(st, a.createdAt)) }
+
+/** 开启 / 撤销第 n 遍后：排队的补发作废；撤销时把那一遍留下的陪读记录也清掉。 */
+export function onReadingChange(bookId, { removed } = {}) {
+  const p = ledger()
+  const mine = k => k.startsWith(`${bookId}:`) || k.startsWith(`${bookId}~`)
+  for (const k of Object.keys(p.resend ?? {})) if (mine(k)) delete p.resend[k]
+  if (removed) for (const m of ['done', 'missed', 'dismissed']) for (const k of Object.keys(p[m] ?? {})) if (k.startsWith(`${bookId}~${removed}:`)) delete p[m][k]
+  commit(p)
+  const r = rt.get(bookId)
+  if (r) { r.section = null; r.sectionActive = 0; r.endDwell = 0 }
+  store.events.emit('change', { type: 'companion', bookId })
+}
+
 const once = (key, fn) => {
   const p = ledger()
   if (p.done[key]) return
@@ -215,7 +233,7 @@ const QUIET = '这是阅读器自动派来的陪读任务，用户在看书、�
 /** 这一段里用户自己划的线：列给 Claude，想对哪条说话就回在那条下面（设置里可改回在伴读面板里说）。 */
 function highlightLines(bookId, ch, unit) {
   if (getSettings().proactive.remarkOnHighlights === 'chat') return []
-  const mine = store.listAnnotations(bookId).filter(a => a.author === 'me' && a.section >= ch.start && a.section <= ch.end)
+  const mine = thisReading(bookId, store.listAnnotations(bookId)).filter(a => a.author === 'me' && a.section >= ch.start && a.section <= ch.end)
   if (!mine.length) return []
   const cut = (s, n) => (s.length > n ? `${s.slice(0, n)}…` : s)
   return [
@@ -223,6 +241,21 @@ function highlightLines(bookId, ch, unit) {
     ...mine.slice(-8).map(a => `- id ${a.id}，第 ${a.section} ${unit}：「${cut(a.quote, 40)}」${a.note ? `，用户写了：${cut(a.note, 60)}` : ''}`),
     '想就其中某一处跟用户说话时，用 reply_annotation 回在那条划线下面（一两句话；不必每条都回，没话说就不回），不要用 say 笼统地说「你刚选中的那段」。say 只留给不针对某一处划线的话。',
   ]
+}
+
+/** 第 n 遍重读：告诉 Claude 上一遍（以前几遍）在这一章留过什么，请写新的体会。 */
+function rereadLines(bookId, ch, unit) {
+  const st = store.getState(bookId)
+  const n = store.readingNo(st)
+  if (n < 2) return []
+  const cut = (s, k) => (s.length > k ? `${s.slice(0, k)}…` : s)
+  const old = store.listAnnotations(bookId).filter(a => a.section >= ch.start && a.section <= ch.end && !store.inCurrentReading(st, a.createdAt))
+  const theirs = old.filter(a => a.author === 'claude'), mine = old.filter(a => a.author === 'me')
+  const lines = [`这是用户第 ${n} 遍读这本书。以前几遍的批注都还显示在书上。`]
+  if (theirs.length) lines.push(`以前你在这里留过 ${theirs.length} 条批注${theirs.length > 6 ? '（下面是其中 6 条）' : ''}：`, ...theirs.slice(0, 6).map(a => `- 第 ${a.section} ${unit}（第 ${store.readingAt(st, a.createdAt)} 遍）：「${cut(a.quote ?? '', 30)}」${a.note ? `：${cut(a.note, 50)}` : ''}`))
+  if (mine.length) lines.push(`用户以前在这里划过 ${mine.length} 处线${mine.some(a => a.note) ? '，写过的想法比如：' + mine.filter(a => a.note).slice(0, 3).map(a => `「${cut(a.note, 40)}」`).join('、') : ''}。`)
+  lines.push('请写新的体会：换个角度、联系后面读到的内容（用户以前读到过的范围都可以联系）、或者对照用户上一遍的想法说说现在怎么看；不要重复上面已经写过的话，也不要在同一句原文上再留一条。没有新的可说就少写。')
+  return lines
 }
 
 function chapterTask(type, bookId, meta, ch, extra = '') {
@@ -247,6 +280,7 @@ function chapterTask(type, bookId, meta, ch, extra = '') {
   if (s.outlineOnChapter && type === 'chapter_complete') lines.push('用 save_chapter_outline 写这一章的大纲（3~6 个要点，每点附一句逐字原文作为依据）。')
   if (type === 'chapter_complete') lines.push('最后可以用 say 说一句简短的话（可选，比如一个值得想想的问题）。')
   }
+  lines.push(...rereadLines(bookId, ch, unit))
   lines.push(...highlightLines(bookId, ch, unit))
   lines.push(QUIET)
   return { section: ch.start, content: lines.join('\n'), task: n > 0 ? { start: ch.start, end: ch.end, max: n, unit } : null }
@@ -271,7 +305,7 @@ export function onProgress(bookId, prevSection, section) {
   const newCh = unitAt(meta, section)
   if (oldCh && newCh && newCh.start > oldCh.start) maybeComplete(bookId, meta, oldCh)
   if (s.chapterAnnotations && timingOf(bookId) === 'entry' && newCh && newCh.start !== oldCh?.start && section > prevSection && !store.getState(bookId).finished) {
-    once(`${bookId}:entry:${newCh.start}`, () => {
+    once(`${rk(bookId)}:entry:${newCh.start}`, () => {
       const t = chapterTask('chapter_entry', bookId, meta, newCh)
       const ok = emit('chapter_entry', bookId, t)
       if (ok) permits.set(bookId, { upto: newCh.end, until: Date.now() + 30 * 60000 })
@@ -300,7 +334,7 @@ function minActiveSeconds(bookId, meta, ch) {
 function noteMissed(bookId, ch, reason, extra = {}) {
   const p = ledger()
   p.missed ??= {}
-  const key = `${bookId}:${ch.start}`
+  const key = `${rk(bookId)}:${ch.start}`
   const was = p.missed[key]?.reason
   p.missed[key] = { bookId, start: ch.start, end: ch.end, title: ch.title, reason, ...extra, at: store.now() }
   commit(p)
@@ -310,8 +344,9 @@ function noteMissed(bookId, ch, reason, extra = {}) {
 }
 function clearMissed(bookId, ch) {
   const p = ledger()
-  if (!p.missed?.[`${bookId}:${ch.start}`]) return
-  delete p.missed[`${bookId}:${ch.start}`]
+  const key = `${rk(bookId)}:${ch.start}`
+  if (!p.missed?.[key]) return
+  delete p.missed[key]
   commit(p)
   store.events.emit('change', { type: 'companion', bookId })
 }
@@ -327,19 +362,20 @@ function maybeComplete(bookId, meta, ch, { fromDwell = false } = {}) {
   if (furthest < ch.end) return
   const need = minActiveSeconds(bookId, meta, ch)
   if (active < need) {
-    if (!fromDwell && s.chapterAnnotations && timingOf(bookId) === 'after' && !ledger().done[`${bookId}:complete:${ch.start}`] && !store.getState(bookId).finished)
+    if (!fromDwell && s.chapterAnnotations && timingOf(bookId) === 'after' && !ledger().done[`${rk(bookId)}:complete:${ch.start}`] && !store.getState(bookId).finished)
       noteMissed(bookId, ch, 'quick', { active, need })
     return
   }
   // 读完一章本身就是足迹，不管 Claude 在不在线都记下
-  once(`${bookId}:chapterdone:${ch.start}`, () => store.logExchange({ role: 'system', kind: 'chapter_done', bookId, title: ch.title, section: ch.start }))
+  once(`${rk(bookId)}:chapterdone:${ch.start}`, () => store.logExchange({ role: 'system', kind: 'chapter_done', bookId, title: ch.title, section: ch.start }))
   if (!s.chapterAnnotations || timingOf(bookId) !== 'after') return
   // 读完整本书之后的重翻不再派段评（重建目录后章节起点变了，也不会对旧章重复留言）
   const fin = store.getState(bookId).finished
   if (fin && Date.now() - Date.parse(fin.at) > 60000) return
-  once(`${bookId}:complete:${ch.start}`, () => {
+  once(`${rk(bookId)}:complete:${ch.start}`, () => {
     // 改过分段方式（每段页数、按章节 / 按页数）后，新的段起点可能落在已经评过的页里：Claude 在这一段已有随读批注就不再派
-    if (store.listAnnotations(bookId).some(a => a.author === 'claude' && a.proactive && a.section >= ch.start && a.section <= ch.end)) { clearMissed(bookId, ch); return true }
+    // （重读时只看这一遍开始之后的批注）
+    if (thisReading(bookId, store.listAnnotations(bookId)).some(a => a.author === 'claude' && a.proactive && a.section >= ch.start && a.section <= ch.end)) { clearMissed(bookId, ch); return true }
     const offline = !channelOnline()
     const capped = ledger().events >= s.dailyEventMax
     const ok = emit('chapter_complete', bookId, chapterTask('chapter_complete', bookId, meta, ch, `，认真读了约 ${Math.max(1, Math.round(active / MIN))} 分钟`))
@@ -401,7 +437,7 @@ export function onHeartbeat(bookId, seconds) {
   }
 
   if (s.stuck && r.sectionActive >= s.stuckMinutes * MIN) {
-    once(`${bookId}:stuck:${section}`, () => emit('stuck', bookId, {
+    once(`${rk(bookId)}:stuck:${section}`, () => emit('stuck', bookId, {
       section,
       content: [`[主动陪读·停留较久] 用户在《${meta.title}》第 ${section} ${unit}已经停留了约 ${Math.round(r.sectionActive / MIN)} 分钟（期间一直在操作）。可能卡住了，也可能在认真做练习。`,
         isFiction(bookId) ? fictionStuckLine : '先 read_book_section 看这一页（有图就看图），然后用 say 轻轻问一句要不要帮忙，可以点出这页最可能卡人的地方。不要直接长篇讲解。', QUIET].join('\n'),
@@ -436,6 +472,14 @@ function endSession(bookId, r, { summarize = true } = {}) {
   if (summarize) maybeSummarize(bookId)
 }
 
+/** session_end 里「第几遍」的说法（和 mcp.js 的 get_reading_progress 一致）。 */
+function readingNote(bookId) {
+  const st = store.getState(bookId)
+  const n = store.readingNo(st)
+  if (n > 1) { const prev = store.pastReadings(st).at(-1); return `这是用户第 ${n} 遍读这本书（上一遍${prev?.finishedAt ? `读完于 ${prev.finishedAt.slice(0, 10)}` : '没读完'}），摘要里可以写写这一遍和上一遍的不同。` }
+  return st.finished ? '这本书用户之前已经读完了，这段只是重翻（不是正式的第 2 遍）。' : ''
+}
+
 /** 读完时：这本书在哪些书单里、下一本是什么 */
 function nextInLists(bookId) {
   const lists = listsWithBook(bookId)
@@ -454,14 +498,13 @@ function maybeSummarize(bookId, { force = false, justFinished = false } = {}) {
   if (!force && q.active < s.sessionMinMinutes * MIN && !(old && q.active >= 5 * MIN)) return false
   const unit = meta.format === 'pdf' ? '页' : '节'
   const summary = store.load(bookId, 'summary', null)
-  const finished = store.getState(bookId).finished
   const late = Date.now() - Date.parse(q.endedAt) > 30 * 60000
   const fic = isFiction(bookId)
   const ok = emit('session_end', bookId, {
     section: q.to,
     ttl: SUMMARY_TTL_MS,
     content: [
-      `[主动陪读·一段阅读结束] 用户${q.pieces > 1 ? `最近 ${q.pieces} 次` : '刚才'}一共读了约 ${Math.max(1, Math.round(q.active / MIN))} 分钟，《${meta.title}》第 ${q.from}–${q.to} ${unit}${late ? `（读完于 ${new Date(q.endedAt).toLocaleString('zh-CN')}，当时你不在线，现在补做）` : ''}${justFinished ? '。用户刚刚读完了整本书！' : `，已经离开。${finished ? '这本书用户之前已经读完了，这是重读。' : ''}`}`,
+      `[主动陪读·一段阅读结束] 用户${q.pieces > 1 ? `最近 ${q.pieces} 次` : '刚才'}一共读了约 ${Math.max(1, Math.round(q.active / MIN))} 分钟，《${meta.title}》第 ${q.from}–${q.to} ${unit}${late ? `（读完于 ${new Date(q.endedAt).toLocaleString('zh-CN')}，当时你不在线，现在补做）` : ''}${justFinished ? '。用户刚刚读完了整本书！' : `，已经离开。${readingNote(bookId)}`}`,
       summary ? `上一版${fic ? '陪读' : '学习'}摘要（读到第 ${summary.upto ?? '?'} ${unit}时写的）：\n${summary.content}` : `这本书还没有${fic ? '陪读' : '学习'}摘要。`,
       ...(fic ? fictionSessionLines({ justFinished }) : [
       '请静默整理：用 save_book_summary 在上一版的基础上更新，不要只写这一段：保留仍然成立的旧内容（尤其是用户的兴趣、困惑和还没聊完的话头），把这段读到的、聊到的并进去，已经解决的疑问挪到「已掌握」。可以先 list_annotations（author: me）和伴读对话看看这段用户写了什么、问了什么。',
@@ -544,10 +587,11 @@ export function companionStatus(bookId) {
   const state = store.getState(bookId)
   const furthest = state.furthest ?? -1
   const units = unitsOf(meta)
-  const anns = store.listAnnotations(bookId).filter(a => a.author === 'claude' && a.proactive)
-  const complete = doneStarts(p, bookId, 'complete')
-  const entry = doneStarts(p, bookId, 'entry')
-  const chapterdone = doneStarts(p, bookId, 'chapterdone')
+  const anns = thisReading(bookId, store.listAnnotations(bookId)).filter(a => a.author === 'claude' && a.proactive)
+  const key0 = rk(bookId)
+  const complete = doneStarts(p, key0, 'complete')
+  const entry = doneStarts(p, key0, 'entry')
+  const chapterdone = doneStarts(p, key0, 'chapterdone')
   const unitStarts = new Set(units.map(u => u.start))
   const keyed = [...new Set([...complete.keys(), ...chapterdone.keys()])]
   const matching = keyed.filter(k => unitStarts.has(k)).sort((a, b) => a - b)
@@ -559,7 +603,7 @@ export function companionStatus(bookId) {
   const ca = state.chapterActive ?? {}
   const sameSplit = span.length > 0 && span.filter(u => ca[u.start] != null).length >= span.length * 0.8
   const out = units.map(u => {
-    const key = `${bookId}:${u.start}`
+    const key = `${key0}:${u.start}`
     const count = anns.filter(a => a.section >= u.start && a.section <= u.end).length
     const base = { start: u.start, end: u.end, title: u.title, count }
     if (complete.has(u.start) || entry.has(u.start)) return { ...base, state: 'done' }
@@ -591,7 +635,7 @@ export function resendUnit(bookId, start) {
   if (furthest < ch.end) return { ok: false, error: '这一段还没读完' }
   const s = getSettings().proactive
   const p = ledger()
-  const key = `${bookId}:${start}`
+  const key = `${rk(bookId)}:${start}`
   if (!channelOnline()) {
     ;(p.resend ??= {})[key] = { bookId, start, at: store.now() }
     commit(p)
@@ -606,7 +650,7 @@ export function resendUnit(bookId, start) {
   const t = chapterTask('chapter_complete', bookId, meta, ch, '，这一段之前没派出去，用户刚点了补发')
   if (!emit('chapter_complete', bookId, t)) return { ok: false, reason: channelOnline() ? 'quota' : 'offline' }
   const p2 = ledger()
-  p2.done[`${bookId}:complete:${start}`] = store.now()
+  p2.done[`${rk(bookId)}:complete:${start}`] = store.now()
   if (p2.resend) delete p2.resend[key]
   if (p2.dismissed) delete p2.dismissed[key]
   if (p2.missed) delete p2.missed[key]
@@ -618,7 +662,7 @@ export function resendUnit(bookId, start) {
 /** 不用补了：从问题列表里拿掉（也取消排队的补发）。 */
 export function dismissUnit(bookId, start) {
   const p = ledger()
-  const key = `${bookId}:${start}`
+  const key = `${rk(bookId)}:${start}`
   ;(p.dismissed ??= {})[key] = store.now()
   if (p.resend) delete p.resend[key]
   if (p.missed) delete p.missed[key]
@@ -634,7 +678,7 @@ function flushResends() {
     // 补不了（目录变了）就不再排队
     if (!res.ok && !res.queued) {
       const p = ledger()
-      delete p.resend?.[`${r.bookId}:${r.start}`]
+      delete p.resend?.[`${rk(r.bookId)}:${r.start}`]
       commit(p)
     }
   }
@@ -647,7 +691,7 @@ export function companionIssues(bookIds) {
   const missed = [], queued = []
   for (const id of bookIds) {
     // 只看有过陪读记录的书，免得为了推断把每本书都过一遍
-    const has = k => k.startsWith(`${id}:`)
+    const has = k => k.startsWith(`${rk(id)}:`)
     if (!Object.keys(p.done).some(has) && !Object.keys(p.missed ?? {}).some(has) && !Object.keys(p.resend ?? {}).some(has)) continue
     const st = companionStatus(id)
     if (!st) continue

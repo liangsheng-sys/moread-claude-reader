@@ -1,10 +1,12 @@
 // 把阅读器发给 Claude 的消息整理成文字。伴读监听（/api/inbox/pending）和 get_questions 共用，
 // 保证 Claude 不管从哪条路收到，都能看到同样的上下文：是谁的批注、上面写了什么、之前聊过什么，
 // 以及用户在这一页自己写下的想法 / 练习答案。
+import path from 'node:path'
 import { getBook } from './library.js'
 import * as store from './store.js'
 import { getList, isFiction, READ_STATUS_LABEL, spoilerOk } from './shelf.js'
 import { formatLangItem } from './lang-ai.js'
+import { attachmentFile } from './attachments.js'
 
 const who = a => a === 'claude' ? '你' : '用户'
 const indent = s => s.replace(/\n/g, '\n  ')
@@ -42,7 +44,12 @@ export function formatInboxItem(i) {
   } else {
     lines.push(i.kind === 'ask' ? `在${where}选中了一段问你：` : `在${where}给你留言：`)
     if (i.quote) lines.push(`> ${i.quote.replace(/\n/g, '\n> ')}`)
-    lines.push(i.text || '（没写问题，请讲讲这段）')
+    lines.push(i.text || (i.images?.length ? '（只发了图，没写字）' : '（没写问题，请讲讲这段）'))
+    if (i.images?.length && i.bookId) {
+      lines.push(`（附了 ${i.images.length} 张图。先看图再回答：用 get_attachment 工具，attachment_id 取 ${i.images.map(im => im.id).join(' / ')}，book_id=${i.bookId}；也可以直接读这些文件：`)
+      for (const im of i.images) { const f = attachmentFile(i.bookId, im.id); if (f) lines.push(`  ${path.resolve(f.file)}`) }
+      lines.push('）')
+    }
     // 用户在这一页自己写的批注常常就是他的想法或练习答案
     const here = annotations.filter(a => a.author === 'me' && a.section === i.section && a.note)
     if (here.length) lines.push('', '用户在这一页写过的批注：', ...here.map(a => `- 「${a.quote.slice(0, 40)}」：${indent(a.note)}`))

@@ -1,4 +1,5 @@
 // CC伴读：本地阅读器 + 给 Claude Code 的 MCP 伴读接口。只监听 127.0.0.1。
+import { startReading, undoReading } from './readings.js'
 import fs from 'node:fs'
 import path from 'node:path'
 import express from 'express'
@@ -18,6 +19,7 @@ import * as knowledge from './knowledge.js'
 import { grep } from './search.js'
 import { exportBookMarkdown } from './export.js'
 import { formatInboxItem } from './inbox.js'
+import { attachmentFile, cleanImages, saveAttachment, MAX_ATTACH_BYTES } from './attachments.js'
 import * as companionStatus from './companion-status.js'
 import { buildId } from './build.js'
 import { cancelOcr, initOcr, ocrLayer, startOcr } from './ocr.js'
@@ -98,8 +100,14 @@ app.get('/api/books/:id', (req, res) => {
   if (!book) return
   const chapters = book.meta ? proactive.chaptersOf(book.meta) : []
   const si = book.meta?.format === 'pdf' ? null : sectionInfo(book.id)
-  res.json({ ...summary(book), sectionChars: si?.sectionChars, cjk: si?.cjk, toc: book.meta?.toc ?? [], tocSource: book.meta?.tocSource ?? 'book', tocUsable: !chapters.fallback, chapters, state: store.getState(book.id) })
+  res.json({ ...summary(book), sectionChars: si?.sectionChars, cjk: si?.cjk, toc: book.meta?.toc ?? [], tocSource: book.meta?.tocSource ?? 'book', tocUsable: !chapters.fallback, chapters, state: readerState(store.getState(book.id)) })
 })
+
+/** 给阅读器的 state：每一段阅读的记录和撤销用的快照阅读器用不到，不发。 */
+function readerState(st) {
+  const { runs, ...rest } = st
+  return st.pastReadings ? { ...rest, pastReadings: st.pastReadings.map(({ saved, ...r }) => r) } : rest
+}
 
 // 扫描版 PDF：本机文字识别（排队、暂停、取透明文字层）
 app.post('/api/books/:id/ocr', (req, res) => {
@@ -129,7 +137,9 @@ app.post('/api/books/:id/progress', (req, res) => {
   if (!book) return
   const { section, fraction, label, tocLabel, cfi, offset, activeSeconds, idleSeconds } = req.body
   let finished = false
-  if (Number.isInteger(section)) {
+  // 开启 / 撤回第 n 遍之后，还开着的旧阅读页会把旧位置写回来（立刻又判读完）：位置不是这一遍的就丢掉，时长照记
+  const stale = Number.isInteger(section) && staleReading(store.getState(book.id), req.body)
+  if (Number.isInteger(section) && !stale) {
     const before = store.getState(book.id)
     const prev = before.progress?.section ?? null
     const prevFurthest = before.furthest
@@ -152,8 +162,15 @@ app.post('/api/books/:id/progress', (req, res) => {
   }
   // 书开着但没在读（切到别的窗口、标签页在后台、长时间没操作）：单独记，不算阅读时长
   if (idleSeconds) store.addIdleTime(book.id, idleSeconds)
-  res.json({ ok: true, finished })
+  res.json({ ok: true, finished, ...(stale && { stale: true }) })
 })
+
+/** 这次进度上报是不是来自别的一遍（旧标签页）。带了 reading / readingSince 就对照；没带（老页面）时只在第 2 遍及以后拒收，第 1 遍照旧。 */
+function staleReading(st, body) {
+  const n = store.readingNo(st), since = store.readingStartedAt(st)
+  if (body.reading == null) return n >= 2
+  return Number(body.reading) !== n || (body.readingSince ?? null) !== since
+}
 
 // 陪读记录：每一段的随读段评状态；没派出去的可以补发，或者不用补了
 app.get('/api/books/:id/companion', (req, res) => {
@@ -175,6 +192,24 @@ app.post('/api/books/:id/companion/dismiss', (req, res) => {
 app.post('/api/books/:id/finished', (req, res) => {
   const book = bookOr404(req, res)
   if (book) res.json({ finished: setFinished(book.id, !!req.body.on) })
+})
+
+// 正式的「第 n 遍」：开启 / 刚开启时撤销（server/readings.js）
+app.post('/api/books/:id/reread', (req, res) => {
+  const book = bookOr404(req, res)
+  if (!book) return
+  const r = startReading(book.id)
+  if (r.error) return res.status(400).json(r)
+  try { proactive.onReadingChange(book.id) } catch (e) { recordError('proactive', e, { where: 'onReadingChange', bookId: book.id }) }
+  res.json(r)
+})
+app.delete('/api/books/:id/reread', (req, res) => {
+  const book = bookOr404(req, res)
+  if (!book) return
+  const r = undoReading(book.id)
+  if (r.error) return res.status(400).json(r)
+  try { proactive.onReadingChange(book.id, { removed: r.removed }) } catch (e) { recordError('proactive', e, { where: 'onReadingChange', bookId: book.id }) }
+  res.json(r)
 })
 
 // 搁置 / 取消搁置
@@ -294,10 +329,23 @@ app.post('/api/books/:id/ask', (req, res) => {
   const book = bookOr404(req, res)
   if (!book) return
   const { section, quote, text } = req.body
-  const msg = store.addMessage(book.id, 'user', text || '（请看这段）', { section, quote })
-  store.pushInbox({ bookId: book.id, kind: quote ? 'ask' : 'message', section, quote, text })
-  store.logExchange({ role: 'user', kind: 'chat', source: 'reader', bookId: book.id, chars: chars(text || quote) })
+  const images = cleanImages(book.id, req.body.images)
+  const msg = store.addMessage(book.id, 'user', text || (images.length ? '' : '（请看这段）'), { section, quote, ...(images.length && { images }) })
+  store.pushInbox({ bookId: book.id, kind: quote ? 'ask' : 'message', section, quote, text, ...(images.length && { images }) })
+  store.logExchange({ role: 'user', kind: 'chat', source: 'reader', bookId: book.id, chars: chars(text || quote), ...(images.length && { images: images.length }) })
   res.json(msg)
+})
+// 输入框里粘贴 / 拖入的图：先上传（请求体就是图片原始字节），拿到 id 再随 /ask 一起发
+app.post('/api/books/:id/attachments', express.raw({ type: 'image/*', limit: MAX_ATTACH_BYTES }), (req, res) => {
+  const book = bookOr404(req, res)
+  if (!book) return
+  if (!Buffer.isBuffer(req.body) || !req.body.length) return res.status(400).json({ error: '没有收到图片' })
+  try { res.json(saveAttachment(book.id, req.body, req.headers['content-type'])) } catch (e) { res.status(400).json({ error: e.message }) }
+})
+app.get('/api/books/:id/attachments/:att', (req, res) => {
+  const f = getBook(req.params.id) && attachmentFile(req.params.id, req.params.att)
+  if (!f) return res.status(404).end()
+  res.set({ 'Content-Type': f.mime, 'Cache-Control': 'private, max-age=31536000, immutable' }).sendFile(path.resolve(f.file))
 })
 
 // ---------- 书的知识：学习摘要 / 大纲 / 术语 / 书签 ----------

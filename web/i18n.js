@@ -10,7 +10,7 @@
 // 语言选择存 localStorage（moread.lang：auto 或具体语言），auto 按浏览器语言；解析出的语言报给服务端，服务端的提示文字和 Claude 的回复语言跟着它。
 ;(() => {
   const SUPPORTED = ['zh-CN', 'zh-TW', 'en', 'ja', 'ko']
-  const NAMES = { 'zh-CN': '简体中文', 'zh-TW': '繁體中文', en: 'English', ja: '日本語', ko: '한국어' }
+  const NAMES = { 'zh-CN': '简体中文', 'zh-TW': '繁體中文', en: 'English', ja: '日本語', ko: '한국어' }   // i18n-ignore 各语言的自称
   const match = l => {
     l = String(l ?? '').toLowerCase()
     if (l.startsWith('zh')) return /tw|hk|mo|hant/.test(l) ? 'zh-TW' : 'zh-CN'
@@ -63,7 +63,7 @@
   const SKIP = new Set(['SCRIPT', 'STYLE', 'TEXTAREA', 'CODE', 'PRE'])
   const swap = text => {
     const key = text.trim()
-    if (!key || !/[㐀-鿿]/.test(key)) return null
+    if (!key || !/[㐀-鿿]/.test(key)) return null   // i18n-ignore
     const v = dict()[key]
     return typeof v === 'string' && v ? text.replace(key, v) : null
   }

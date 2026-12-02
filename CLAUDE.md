@@ -95,7 +95,7 @@
 - 阅读器输入框粘贴 / 拖入的图片：`server/attachments.js`（存在每本书数据目录的 `attachments/`，消息和批注讨论（annotation.replies）里记 `images`，MCP 工具 `get_attachment`；回复框贴图复用 `web/attach.js` 的 `attach().bind()`）；迁移旧数据用 `saveAttachment(bookId, buffer, mime)` + `store.addMessage(id, role, text, { images, at })`。
 - 服务入口 `server/index.js`（阅读器 API + `/mcp`），工具在 `server/mcp.js`，解析在 `server/extract.js`，检索在 `server/search.js`。
 - 前端 `web/`：`reader.js` 通用逻辑，`pdf-view.js`（pdf.js）/ `epub-view.js`（foliate-js）各自适配。
-- 伴读角色卡 / 世界书在 `server/persona.js`、`server/worldinfo.js`（接口 `server/persona-api.js`，页面 `web/personas.html`），阅读风格与启动在 `server/companion-style.js`、`scripts/companion.mjs`。
+- 伴读角色卡 / 世界书在 `server/persona.js`、`server/worldinfo.js`（接口 `server/persona-api.js`，页面 `web/personas.html`），阅读风格与启动在 `server/companion-style.js`、`scripts/companion.mjs`。`companion.mjs` 同时是守护进程：按设置设 `CLAUDE_CODE_AUTO_COMPACT_WINDOW`，换书时（判定在 `server/companion-context.js`）等空闲后压缩（`claude -p --resume <id> "/compact …"`）或换新会话并重启；测试可用 `MOREAD_TEST_CLAUDE` 换掉 claude，自检 `scripts/test-companion-context.mjs`。
 - 第 n 遍重读的开启 / 撤销在 `server/readings.js`，「这一遍读到哪」（furthest）和「用户读到过哪」（`store.knownFurthest`）的区分见 `server/store.js`「第几遍」。
 - 主动陪读在 `server/proactive.js`，设置 `server/settings.js`，足迹统计 `server/stats.js`，记忆 `server/memory.js`，标签 / 书单 `server/shelf.js`，大纲 / 术语 / 书签 `server/knowledge.js`。
 - 小说：书的类型和「我不怕剧透」在 `server/shelf.js`，人物 / 伏笔 / 剧情摘要和角色卡导出 `server/fiction.js`，接口 `server/fiction-routes.js`，MCP 工具 `server/mcp-fiction.js`，陪读任务正文 `server/fiction-tasks.js`，阅读器「人物」页 `web/fiction.js`。

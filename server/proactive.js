@@ -6,6 +6,7 @@ import { fictionChapterLines, fictionSessionLines, fictionStuckLine, fictionWelc
 import { getBook } from './library.js'
 import { getSettings } from './settings.js'
 import * as store from './store.js'
+import { inGrace, channelConnected } from './companion-context.js'
 
 const EVENT_TTL_MS = 20 * 60000   // 事件 20 分钟内没送达就作废，过时的「你卡住了吗」没有意义
 const SUMMARY_TTL_MS = 12 * 3600000 // 整理学习摘要不怕晚：半天内送达都有用
@@ -18,11 +19,13 @@ let channelClients = 0
 export function setChannelClient(delta) {
   const was = channelClients > 0
   channelClients = Math.max(0, channelClients + delta)
+  if (delta > 0) channelConnected()
   store.events.emit('change', { type: 'status', channel: channelClients > 0 })
   // Claude 重新上线：补做离线期间攒下的学习摘要
   if (!was && channelClients > 0) setTimeout(() => { flushPendingSummaries(); flushResends() }, 3000)
 }
-export const channelOnline = () => channelClients > 0
+// 换书后伴读正在重启（companion-context.js）的那一小会儿也算在线：任务照常进收件箱，新会话连上后补发
+export const channelOnline = () => channelClients > 0 || inGrace()
 
 // ---------- 章节划分 ----------
 

@@ -338,7 +338,8 @@ function renderStatus() {
   $('#presence').title = online
     ? `${S.status.model ? `伴读用的模型：${S.status.model}。` : ''}伴读模式已连接：提问会实时送达，Claude 也会主动陪读。今日主动批注 ${S.status.annotations}/${S.status.annotationMax}`
     : '用「和Claude一起读.bat」启动后，提问会实时送达，Claude 也会主动陪读'
-  $('#chatHint').textContent = online ? 'Claude 在线，会实时收到' : 'Claude 不在伴读模式：下次在终端说话时才会看到'
+  $('#chatHint').textContent = busy?.kind === 'context' ? '换书了，Claude 正在整理上下文，现在发的消息等它回来就送到'
+    : online ? 'Claude 在线，会实时收到' : 'Claude 不在伴读模式：下次在终端说话时才会看到'
 }
 
 const THEMES = [['system', '◐', '跟随系统'], ['light', '☀', '浅色'], ['sepia', '●', '米黄'], ['green', '●', '豆沙绿'], ['dark', '☾', '深色']]

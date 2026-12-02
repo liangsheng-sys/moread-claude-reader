@@ -10,7 +10,10 @@ export const DEFAULTS = {
   // 伴读角色（SillyTavern 角色卡，见 server/persona.js）：current 为角色 id；userName 替换卡里的 {{user}}；greeting 伴读开始时发开场白
   persona: { current: null, userName: '', greeting: true },
   // 阅读器顶栏在「Claude 在线」旁显示伴读会话用的模型
-  companion: { showModel: true },
+  // compactWindow：伴读会话按多大的上下文窗口算自动压缩（scripts/companion.mjs 设 CLAUDE_CODE_AUTO_COMPACT_WINDOW），0 = 不限（0.15 及以前：
+  //   按模型的整个窗口，100 万窗口要快塞满才压缩）。只影响伴读会话
+  // onBookSwitch：伴读换到另一本书时 'none' 不处理（0.15 及以前）| 'compact' 压缩上下文 | 'new' 开新会话（server/companion-context.js）
+  companion: { showModel: true, compactWindow: 200000, onBookSwitch: 'none' },
   // 世界书：按关键词把设定条目附在消息后面（终端走 hook，伴读走收件箱）
   worldInfo: { enabled: true, scanDepth: 4, budgetChars: 1500, caseSensitive: false, matchWholeWords: false },
   proactive: {
@@ -66,6 +69,9 @@ export const DEFAULTS = {
   },
 }
 
+// 伴读会话的自动压缩窗口可选值（0 = 不限）。Claude Code 最小只认 10 万
+export const COMPACT_WINDOWS = [100000, 150000, 200000, 300000, 0]
+
 // 自选荧光笔色：[{ hex: '#rrggbb', name }]，最多 8 个
 const cleanColors = list => (Array.isArray(list) ? list : [])
   .filter(c => /^#[0-9a-f]{6}$/i.test(c?.hex ?? '')).slice(0, 8)
@@ -107,6 +113,12 @@ export function updateSettings(patch) {
   if (next.newMark && 'clearMinutes' in next.newMark) next.newMark.clearMinutes = clamp(next.newMark.clearMinutes, 1, 1440, DEFAULTS.newMark.clearMinutes)
   if (next.persona && 'userName' in next.persona) next.persona.userName = String(next.persona.userName ?? '').trim().slice(0, 20)
   if (next.library && 'listOrder' in next.library && !['recent', 'manual'].includes(next.library.listOrder)) next.library.listOrder = DEFAULTS.library.listOrder
+  if (next.companion) {
+    const c = next.companion
+    if ('compactWindow' in c && !COMPACT_WINDOWS.includes(Number(c.compactWindow))) c.compactWindow = DEFAULTS.companion.compactWindow
+    if ('compactWindow' in c) c.compactWindow = Number(c.compactWindow)
+    if ('onBookSwitch' in c && !['none', 'compact', 'new'].includes(c.onBookSwitch)) c.onBookSwitch = DEFAULTS.companion.onBookSwitch
+  }
   if ('highlightColors' in next) next.highlightColors = cleanColors(next.highlightColors)
   save(null, 'settings', next)
   return getSettings()

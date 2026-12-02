@@ -223,6 +223,37 @@ export function createMcpServer() {
     })
   })
 
+  // 接上前情：伴读刚开始（尤其是换书后自动开的新会话）时一次拿到这本书的学习摘要、最近的批注和最近几条伴读对话，
+  // 不用把整本书的批注全列出来
+  server.registerTool('get_recent_context', {
+    description: '接上前情：这本书的学习摘要、最近的划线和批注（用户的和你的，含讨论）、伴读面板里最近几条对话。伴读开始时、换书后重新开始时先调用它，心里有数就好，不必向用户复述。',
+    inputSchema: { ...bookArg, annotations: z.number().int().min(0).max(30).optional().describe('最近几条批注，默认 8'), messages: z.number().int().min(0).max(30).optional().describe('最近几条对话，默认 10') },
+  }, async ({ book_id, annotations = 8, messages = 10 }) => {
+    const r = resolve(book_id)
+    if (r.error) return fail(r.error)
+    const { id, meta } = r
+    const state = store.getState(id)
+    const upto = store.knownFurthest(state)
+    const clip = (t, n) => { t = String(t ?? ''); return t.length > n ? t.slice(0, n) + '…' : t }
+    // 只给读到过的地方的批注（「进入章节时」可能提前留在后面），防剧透
+    const anns = store.listAnnotations(id).filter(a => upto == null || a.section <= upto)
+      .map(a => ({ a, at: Math.max(Date.parse(a.createdAt) || 0, ...a.replies.map(x => Date.parse(x.at ?? x.createdAt) || 0)) }))
+      .sort((x, y) => y.at - x.at).slice(0, annotations).map(({ a }) => ({
+        id: a.id, where: sectionName(meta, a.section), by: a.author === 'claude' ? '你' : '用户', quote: clip(a.quote, 120), note: a.note ? clip(a.note, 300) : undefined,
+        replies: a.replies.length ? a.replies.slice(-4).map(x => `${x.author === 'claude' ? '你' : '用户'}：${clip(x.text, 300)}`) : undefined,
+      }))
+    const msgs = store.listMessages(id).slice(-messages).map(m => ({
+      by: m.role === 'claude' ? '你' : m.role === 'user' ? '用户' : m.role, at: m.at, where: m.section != null ? sectionName(meta, m.section) : undefined, text: clip(m.text, 600),
+    }))
+    return text({
+      book_id: id, title: meta.title, book_type: shelf.isFiction(id) ? 'fiction' : 'study',
+      current: state.progress ? sectionName(meta, state.progress.section) : null,
+      learning_summary: getBookSummary(id) ?? '（还没有）',
+      recent_annotations: anns.length ? anns : '（还没有）',
+      recent_messages: msgs.length ? msgs : '（还没有）',
+    })
+  })
+
   server.registerTool('list_chapters', {
     description: '列出目录，并标出用户已读 / 未读。',
     inputSchema: { ...bookArg },

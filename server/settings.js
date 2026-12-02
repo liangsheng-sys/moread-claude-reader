@@ -53,6 +53,8 @@ export const DEFAULTS = {
   // 侧栏：cardExpand 点有回复的批注卡片时在卡片里原地展开（false = 弹出面板，0.12 及以前）；
   // starAlways 收藏星标常驻（false = 鼠标移到那条消息 / 卡片上才显示，已收藏的一直显示）
   sidebar: { cardExpand: false, starAlways: false },
+  // 随读段评的「一批」（同一个 taskId）：sidebarDivider 侧栏批注列表里每批第一条上方加分隔线；markOnPage 书页上这一批第一条的划线顶部加一条细线
+  annotationBatch: { sidebarDivider: true, markOnPage: false },
   // showContinue：书库页顶部显示最近在读的几本（「继续阅读」卡片）
   // 书库页的书单：listOrder 'recent' 最近读过的书所在的书单在前、读完的在后 | 'manual' 按书单页的顺序（0.8 及以前）
   library: { listOrder: 'recent', hideFinishedLists: false, showContinue: true },

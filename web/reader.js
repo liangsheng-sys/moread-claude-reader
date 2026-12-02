@@ -159,6 +159,7 @@ const S = {
   newMark: settingsRes.settings.newMark ?? { enabled: false },
   newSince: settingsRes.newMarkSince ?? new Date().toISOString(),
   sidebarPrefs: settingsRes.settings.sidebar ?? {},
+  batchPrefs: settingsRes.settings.annotationBatch ?? { sidebarDivider: true, markOnPage: false },
   expanded: new Set(),   // 侧栏「批注」页里展开了讨论的卡片
   replyOpen: new Set(),  // 展开的卡片里打开了回复框的
   drafts: new Map(),     // 卡片回复框里写了一半的字
@@ -606,6 +607,22 @@ function refreshNewMarks() {
 // 「过 N 分钟消失」：每分钟看一眼
 setInterval(() => { if (S.newMark.enabled && S.newMark.clearAfter) refreshNewMarks() }, 60000)
 
+// 随读段评的「一批」= 同一个 taskId。每批的「第一条」= 按侧栏排序（章节顺序，同章按留下的先后）这一批最先出现的那条；没有 taskId 的旧批注不参与
+const BATCH_TYPE = { chapter_complete: '读完一章', chapter_entry: '进入一章' }
+function batchFirsts() {
+  const out = new Map()
+  for (const a of [...S.annotations].sort((x, y) => x.section - y.section)) {
+    if (a.taskId && !out.has(a.taskId)) out.set(a.taskId, a)
+  }
+  return out
+}
+const batchLabel = a => {
+  const d = a.taskAt ? new Date(a.taskAt) : null
+  const when = d && !isNaN(d) ? ` · ${d.getMonth() + 1}/${d.getDate()} ${d.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false })}` : ''
+  return (BATCH_TYPE[a.taskType] ? `随读段评（${BATCH_TYPE[a.taskType]}）` : 'Claude 随读') + when
+}
+const isBatchFirst = a => !!a.taskId && S.batchPrefs.markOnPage && batchFirsts().get(a.taskId)?.id === a.id
+
 // 卡片展开后的样子（原地展开和「全部展开」共用）：完整原文、讨论、回复入口
 const expandBody = a => {
   const mine = a.author === 'me'
@@ -620,6 +637,7 @@ const expandBody = a => {
 function renderAnnotations() {
   const list = S.annotations.filter(a => S.annFilter === 'all' || a.author === S.annFilter).sort((a, b) => a.section - b.section)
   const fresh = newIds()
+  const firsts = S.batchPrefs.sidebarDivider !== false ? new Set([...batchFirsts().values()].map(a => a.id)) : new Set()
   // 重画前记下回复框的焦点和光标，画完放回去（Claude 回复了、别的批注变了都会重画）
   const focus = document.activeElement?.dataset?.replyfor
   const caret = focus ? document.activeElement.selectionStart : 0
@@ -631,7 +649,8 @@ function renderAnnotations() {
       const open = S.expanded.has(a.id)
       const isFresh = fresh.has(a.id)
       const newTip = a.author === 'claude' && !a.replies.some(r => r.author === 'claude') ? 'Claude 新留的批注' : 'Claude 新写了回复'
-      return `<div class="card${isFresh ? ' is-new' : ''}${open ? ' open' : ''}" data-ann="${a.id}" data-section="${a.section}"><div class="head">${avatar(a.author)}<span>${esc(where(a.section))}</span>${a.proactive ? '<span title="Claude 主动留下的">· 随读</span>' : ''}${readingTag(a)}${isFresh ? `<span class="new-tag" title="${newTip}">新</span>` : ''}<span style="flex:1"></span>${a.replies.length ? `💬 ${a.replies.length}` : ''}${star(a.favoritedAt, `data-favann="${a.id}"`)}</div><div class="quote${open || S.expandAll ? ' full' : ''}" style="border-color:${lineColor(a.color)}">${esc(a.quote)}</div>${a.note ? `<div class="md">${mdp(a.note)}</div>` : ''}${open ? expandBody(a) : ''}</div>`
+      const divider = firsts.has(a.id) ? `<div class="batch-divider" title="这一批批注是 Claude 同一次随读写的"><span>${esc(batchLabel(a))}</span></div>` : ''
+      return divider + `<div class="card${isFresh ? ' is-new' : ''}${open ? ' open' : ''}" data-ann="${a.id}" data-section="${a.section}"><div class="head">${avatar(a.author)}<span>${esc(where(a.section))}</span>${a.proactive ? '<span title="Claude 主动留下的">· 随读</span>' : ''}${readingTag(a)}${isFresh ? `<span class="new-tag" title="${newTip}">新</span>` : ''}<span style="flex:1"></span>${a.replies.length ? `💬 ${a.replies.length}` : ''}${star(a.favoritedAt, `data-favann="${a.id}"`)}</div><div class="quote${open || S.expandAll ? ' full' : ''}" style="border-color:${lineColor(a.color)}">${esc(a.quote)}</div>${a.note ? `<div class="md">${mdp(a.note)}</div>` : ''}${open ? expandBody(a) : ''}</div>`
     }).join('')
       : '<div class="empty">还没有批注。<br>选中文字就能划线，或者让 Claude 在书上留言。</div>')
   if (focus) {
@@ -1377,6 +1396,7 @@ const common = {
   initial: book.progress,
   getAnnotations: () => S.annotations,
   isNewAnnotation: a => isNew(a),
+  isBatchFirst,
   getOcrPage: n => S.ocrLayer[n],
   onRelocate: relocate,
   onSelect: showSelbar,

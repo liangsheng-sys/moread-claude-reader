@@ -3,7 +3,7 @@ import { findQuote, mergeRects, fillColor, lineColor } from './anchor.js'
 
 const wave = color => `url("data:image/svg+xml,${encodeURIComponent(`<svg xmlns='http://www.w3.org/2000/svg' width='8' height='4'><path d='M0 3 Q2 0 4 3 T8 3' fill='none' stroke='${color}' stroke-width='1.4'/></svg>`)}") repeat-x left bottom`
 
-export async function createPdfViewer({ stage, url, initial, onRelocate, onSelect, onAnnotationClick, getAnnotations, getOcrPage = () => null, onWordDblClick, onOffset, keysBlocked = () => false }) {
+export async function createPdfViewer({ stage, url, initial, onRelocate, onSelect, onAnnotationClick, getAnnotations, isBatchFirst = () => false, getOcrPage = () => null, onWordDblClick, onOffset, keysBlocked = () => false }) {
   const pdfjsLib = await import('/vendor/pdfjs/build/pdf.mjs')
   pdfjsLib.GlobalWorkerOptions.workerSrc = '/vendor/pdfjs/build/pdf.worker.mjs'
   globalThis.pdfjsLib = pdfjsLib
@@ -136,6 +136,16 @@ export async function createPdfViewer({ stage, url, initial, onRelocate, onSelec
         else if (a.style === 'underline') el.style.borderBottom = `2px solid ${lineColor(a.color)}`
         else el.style.background = wave(lineColor(a.color))
         layer.append(el)
+      }
+      if (isBatchFirst(a)) {
+        const rs = mergeRects(range.getClientRects())
+        const r0 = rs.reduce((m, r) => r.top < m.top || (r.top === m.top && r.left < m.left) ? r : m, rs[0])
+        if (r0) {
+          const ln = document.createElement('div')
+          ln.className = 'mo-batch-line'
+          Object.assign(ln.style, { left: `${r0.left - base.left}px`, top: `${r0.top - base.top - 3}px`, width: `${r0.right - r0.left}px`, background: lineColor(a.color) })
+          layer.append(ln)
+        }
       }
     }
   }

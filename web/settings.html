@@ -153,6 +153,8 @@ function render() {
     ${row('过一段时间之后', '', `<span style="display:inline-flex;gap:12px;align-items:center">${num('newMark.clearMinutes', nm.clearMinutes ?? 30, '分钟')}${sw('newMark.clearAfter', !!nm.clearAfter)}</span>`, { sub2: true, off: nm.enabled === false })}
     ${nm.enabled !== false && !nm.clearOnOpen && !nm.clearOnBatch && !nm.clearAfter ? '<div class="foot">三条都关着时，标出的会一直留着，直到关掉「标出 Claude 新写的」。</div>' : ''}
     ${row('点有讨论的批注卡片时', '侧栏「批注」页里；在书页上点划线照旧弹出面板', `<select data-path="sidebar.cardExpand" data-bool><option value="false"${settings.sidebar?.cardExpand ? '' : ' selected'}>弹出面板</option><option value="true"${settings.sidebar?.cardExpand ? ' selected' : ''}>在卡片里原地展开</option></select>`)}
+    ${row('侧栏按批分隔', '随读段评每一批的第一条批注上方加一条分隔线，标明是 Claude 哪一次写的', sw('annotationBatch.sidebarDivider', settings.annotationBatch?.sidebarDivider !== false))}
+    ${row('书页上标出每批第一条', '每一批随读段评里排最前的那条划线，顶部加一条细线，读到这里就知道后面是 Claude 这一批新写的', sw('annotationBatch.markOnPage', !!settings.annotationBatch?.markOnPage))}
     ${row('收藏星标常驻', '关着时，没收藏的星标只在鼠标移到那条消息或卡片上时出现；收藏了的一直显示', sw('sidebar.starAlways', !!settings.sidebar?.starAlways))}
   </section>
   <section>

@@ -1,0 +1,66 @@
+// 启动前检查依赖（三个 .bat 在启动阅读器 / 伴读之前先跑它）：Node 版本够不够、npm 依赖装没装、装的是不是 package.json 要的那一套。
+// 缺了或对不上就自动 npm install，免得用户自己开终端。下载压缩包、clone 完忘了 npm install、手动 git pull 后依赖变了，都在这里补上。
+// 只用 Node 内置模块（这时依赖可能还没装）。退出码非 0 = 没装好，.bat 会停下让用户看提示。
+import { spawnSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import fs from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
+const nm = path.join(root, 'node_modules')
+// 装好之后记下依赖的指纹；下次指纹不同（package.json 的依赖或 lock 变了）就重装
+const STAMP = path.join(nm, '.moread-deps')
+
+const readJson = f => { try { return JSON.parse(fs.readFileSync(f, 'utf8')) } catch { return null } }
+
+/** 依赖指纹：只看依赖字段和 lock 的包列表，版本号变了不算（和 server/updater.js 的判断一致） */
+export function depsFingerprint() {
+  const pkg = readJson(path.join(root, 'package.json')) ?? {}
+  const lock = readJson(path.join(root, 'package-lock.json')) ?? {}
+  const packages = { ...lock.packages }
+  if (packages['']) packages[''] = { ...packages[''], version: undefined, name: undefined }
+  const pick = ['dependencies', 'devDependencies', 'optionalDependencies', 'overrides'].map(k => pkg[k])
+  return createHash('sha1').update(JSON.stringify([pick, packages])).digest('hex').slice(0, 16)
+}
+
+export const writeStamp = () => { try { fs.writeFileSync(STAMP, depsFingerprint()) } catch {} }
+
+/** 还缺哪些直接依赖（node_modules 里没有它的 package.json） */
+function missingDeps() {
+  const pkg = readJson(path.join(root, 'package.json')) ?? {}
+  return Object.keys(pkg.dependencies ?? {}).filter(name => !fs.existsSync(path.join(nm, ...name.split('/'), 'package.json')))
+}
+
+/** 返回 'ok' | 'installed'；装不上抛错 */
+export function ensureDeps({ log = console.log } = {}) {
+  const missing = missingDeps()
+  let stamp = null
+  try { stamp = fs.readFileSync(STAMP, 'utf8').trim() } catch {}
+  if (!missing.length) {
+    // 0.18 以前装的没有指纹：依赖都在就当它是对的，补上指纹，不逼所有人重装一遍
+    if (!stamp) { writeStamp(); return 'ok' }
+    if (stamp === depsFingerprint()) return 'ok'
+  }
+  log(missing.length && missing.length === Object.keys(readJson(path.join(root, 'package.json'))?.dependencies ?? {}).length
+    ? '第一次运行，正在安装 CC伴读 需要的组件（npm install，需要联网，大约一两分钟）…'
+    : '组件有更新，正在重新安装（npm install，需要联网，大约一两分钟）…')
+  const r = spawnSync('npm install --no-audit --no-fund', { cwd: root, shell: true, stdio: 'inherit', windowsHide: true })
+  if (r.status !== 0) throw new Error(`npm install 没有成功（退出码 ${r.status ?? r.error?.code}）`)
+  writeStamp()
+  log('组件装好了。')
+  return 'installed'
+}
+
+const [major] = process.versions.node.split('.').map(Number)
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  if (major < 18) {
+    console.error(`CC伴读 需要 Node.js 18 或更高，这台电脑上是 ${process.versions.node}。到 https://nodejs.org 下载 LTS 版安装后再试。`)
+    process.exit(1)
+  }
+  try { ensureDeps() } catch (e) {
+    console.error(`\n${e.message}`)
+    console.error('多半是网络问题：检查网络后重新双击即可，会接着装。还不行就把上面的输出发给开发者。')
+    process.exit(1)
+  }
+}

@@ -11,6 +11,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { root } from './config.js'
 import { dataDir, ensureServer, stopServer, alive, updateLock } from './launcher.js'
+import { writeStamp } from '../scripts/ensure-deps.mjs'
 
 export const REPO_URL = 'https://github.com/liangsheng-sys/moread-claude-reader'
 const CHECK_FILE = path.join(dataDir, 'update-check.json')
@@ -149,7 +150,7 @@ export async function apply({ log = console.log } = {}) {
     result.error = why
     try {
       await git(['reset', '--keep', prev])
-      if (npmRan) { log('把依赖也装回更新前的样子…'); await npmInstall(log) }
+      if (npmRan) { log('把依赖也装回更新前的样子…'); await npmInstall(log); writeStamp() }
       result.rolledBack = true
       log(`已退回 ${result.from}`)
     } catch (e) {
@@ -168,7 +169,7 @@ export async function apply({ log = console.log } = {}) {
     if (await depsChanged(prev, 'HEAD')) {
       log('依赖有变化，正在安装（需要联网，可能要一两分钟）…')
       npmRan = true
-      await npmInstall(log)
+      await npmInstall(log); writeStamp()
     }
     result.ok = true
     result.wasRunning = wasRunning

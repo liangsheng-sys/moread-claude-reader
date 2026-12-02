@@ -232,9 +232,13 @@ function renderUpdate() {
     ${notes ? `<div class="upd-notes">${notes}</div>` : ''}
     ${i.canUpdate ? row(`更新到 ${esc(i.remoteVersion)}`, '大约一分钟。阅读器会短暂断开，更新完自动刷新；书、批注、设置都不受影响。出了问题会自动退回现在的版本' + (i.companionOnline ? '。<b>伴读正在运行</b>：更新完要关掉伴读窗口、重新双击「和Claude一起读」，Claude 才会用上新版本' : ''), `<button class="btn primary" data-upd="apply"${upd.busy ? ' disabled' : ''}>${upd.busy === 'apply' ? '正在更新…' : '更新'}</button>`) : ''}
     ${i.reason && (i.available || i.kind !== 'git') ? `<div class="upd-msg err">${esc(i.reason)}${i.kind === 'download' ? `<br><a href="${esc(i.repoUrl)}" target="_blank" rel="noopener">${esc(i.repoUrl)}</a>` : ''}</div>` : ''}
+    ${upd.lnk && !upd.lnk.error ? row('快捷方式', `桌面：${upd.lnk.desktop ? '已有' : '没有'} · 开始菜单：${upd.lnk.startmenu ? '已有' : '没有'}。「CC伴读」打开阅读器，「和Claude一起读」启动伴读；程序文件夹挪了位置后点一下重新创建即可`, `<button class="btn" data-upd="lnk"${upd.busy ? ' disabled' : ''}>${upd.busy === 'lnk' ? '正在创建…' : upd.lnk.desktop && upd.lnk.startmenu ? '重新创建' : '创建'}</button>`) : ''}
     ${i.kind === 'git' ? row('自动检查更新', '每天最多一次，在后台问 GitHub 有没有新版本；有的话顶栏「设置」旁出现一个小圆点。只提示，不会自己更新。也可以双击程序文件夹里的「更新.bat」来更新', `<label class="switch"><input type="checkbox" data-updauto${settings.update?.autoCheck !== false ? ' checked' : ''}><span></span></label>`) : ''}`
 }
-const loadUpdate = async () => { upd.info = await (await fetch('/api/update')).json(); renderUpdate() }
+const loadUpdate = async () => {
+  ;[upd.info, upd.lnk] = await Promise.all([fetch('/api/update').then(r => r.json()), fetch('/api/shortcuts').then(r => r.json()).catch(() => null)])
+  renderUpdate()
+}
 const sleepMs = ms => new Promise(r => setTimeout(r, ms))
 async function waitForRestart() {
   // 更新程序先停掉服务、换代码，再用新代码拉起；服务回来（build 变了，或更新失败后旧服务回来）就刷新页面
@@ -255,6 +259,14 @@ $('#update').addEventListener('click', async e => {
   upd.msg = null
   upd.busy = act
   renderUpdate()
+  if (act === 'lnk') {
+    const res = await fetch('/api/shortcuts', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })
+    const body = await res.json()
+    upd.busy = ''
+    if (res.ok) upd.lnk = body
+    upd.msg = res.ok ? { html: '已在桌面和开始菜单创建快捷方式。' } : { err: true, html: `创建快捷方式失败：${esc(body.error)}` }
+    return renderUpdate()
+  }
   if (act === 'check') {
     upd.info = await (await fetch('/api/update/check', { method: 'POST' })).json()
     upd.busy = ''

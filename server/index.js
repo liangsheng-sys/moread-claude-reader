@@ -30,11 +30,13 @@ import { createLangRouter } from './lang-routes.js'
 import { errorReport, initErrors, listErrors, makeRedactor, recordError } from './errors.js'
 import { fictionRouter } from './fiction-routes.js'
 import { ocrOrderRouter } from './ocr-order.js'
+import { ocrSetupRouter } from './ocr-setup.js'
 import { favoritesRouter } from './favorites.js'
 import { initPersonas } from './persona.js'
 import { mountPersonaRoutes, worldInfoFor, isCompanionSession } from './persona-api.js'
 import { sectionInfo } from './eta.js'
 import * as updater from './updater.js'
+import { createShortcuts, shortcutStatus } from '../scripts/shortcuts.mjs'
 import { marked } from 'marked'
 
 const config = loadConfig()
@@ -230,6 +232,7 @@ app.put('/api/books/:id/tags', (req, res) => {
 
 // 小说：书的类型、「我不怕剧透」、人物 / 伏笔 / 剧情摘要、导出角色卡（server/fiction-routes.js）
 app.use(fictionRouter)
+app.use(ocrSetupRouter)   // 识别组件检测 / 一键安装（server/ocr-setup.js）
 app.use(ocrOrderRouter)   // 扫描页阅读顺序：手动调整 / 请 Claude 整理（server/ocr-order.js）
 // 收藏批注 / 伴读消息（server/favorites.js）
 app.use(favoritesRouter())
@@ -582,6 +585,12 @@ app.post('/api/update/apply', async (req, res) => {
   if (!info.canUpdate) return res.status(409).json({ error: info.reason ?? '已经是最新版本' })
   updater.launchApply()   // 另一个进程会把本服务停掉，换好代码再拉起
   res.json({ ok: true, from: info.version, to: info.remoteVersion })
+})
+
+// 桌面 / 开始菜单快捷方式（scripts/shortcuts.mjs），设置页「版本与更新」里的按钮
+app.get('/api/shortcuts', async (req, res) => { try { res.json(await shortcutStatus()) } catch (e) { res.json({ error: e.message }) } })
+app.post('/api/shortcuts', async (req, res) => {
+  try { res.json({ made: await createShortcuts({ desktop: req.body?.desktop !== false, startmenu: req.body?.startmenu !== false }), ...await shortcutStatus() }) } catch (e) { res.status(500).json({ error: e.message }) }
 })
 
 app.post('/api/shutdown', (req, res) => {

@@ -61,7 +61,7 @@ function Install-MoReadClaudeReader {
     # 装依赖：0.18 起用 scripts\ensure-deps.mjs（缺什么补什么，记下依赖指纹），老版本直接 npm install。在安装目录里调用
     function Install-Deps {
         Say '正在安装依赖（npm install，要下载一些文件，可能要一两分钟）...'
-        if (Test-Path -LiteralPath 'scripts\ensure-deps.mjs') { & node scripts\ensure-deps.mjs } else { & npm install --no-audit --no-fund }
+        if (Test-Path -LiteralPath 'scripts\ensure-deps.mjs') { & node scripts\ensure-deps.mjs | Out-Host } else { & npm install --no-audit --no-fund | Out-Host }
         if ($LASTEXITCODE -ne 0) {
             Fail '安装依赖（npm install）失败，多半是网络问题。' '重新粘贴那一行安装命令即可，会接着装（已下载的部分不会重来）。'
             return $false

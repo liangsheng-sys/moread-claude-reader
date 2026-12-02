@@ -119,7 +119,16 @@ function npmInstall(log) {
   })
 }
 
-const depsChanged = async (from, to) => (await git(['diff', '--name-only', from, to])).split('\n').some(f => f === 'package.json' || f === 'package-lock.json')
+// 依赖有没有变：只比 package.json 的依赖字段和 package-lock 的包列表。每次发版都会改版本号，那不用重装
+async function depsSignature(rev) {
+  const show = f => git(['show', `${rev}:${f}`]).then(JSON.parse).catch(() => ({}))
+  const [pkg, lock] = await Promise.all([show('package.json'), show('package-lock.json')])
+  const packages = { ...lock.packages }
+  if (packages['']) packages[''] = { ...packages[''], version: undefined, name: undefined }
+  const pick = ['dependencies', 'devDependencies', 'optionalDependencies', 'peerDependencies', 'overrides'].map(k => pkg[k])
+  return JSON.stringify([pick, packages])
+}
+const depsChanged = async (from, to) => await depsSignature(from) !== await depsSignature(to)
 
 /**
  * 更新到远程分支的最新版本。log(line) 输出进度。返回写进 update-result.json 的结果：

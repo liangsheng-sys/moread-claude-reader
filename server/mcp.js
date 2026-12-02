@@ -454,7 +454,7 @@ export function createMcpServer() {
     if (task_id) {
       const q = useAnnotationQuota(task_id, r.id, section)
       if (!q.ok) return fail(q.reason)
-      batch = { taskId: task_id, taskAt: q.taskAt }
+      batch = { taskId: task_id, taskAt: q.taskAt, ...(q.taskType && { taskType: q.taskType }) }
     }
     const item = store.addAnnotation(r.id, { section, quote, note, style, color, author: 'claude', proactive: !!task_id, ...batch })
     store.logExchange({ role: 'claude', kind: 'annotation', bookId: r.id, section, chars: chars(note), proactive: !!task_id })

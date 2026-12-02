@@ -14,10 +14,11 @@ import { recordError } from './errors.js'
 import { createHash } from 'node:crypto'
 import { layerLines, layoutPage, ocrPageText } from './ocr-layout.js'
 import { bookDir, events, getState } from './store.js'
+import { resolvePython } from './ocr-setup.js'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 export const OCR_ENGINE = 'RapidOCR'
-let python = 'python'
+let python = ''   // config 里的 ocr.python；空则用一键安装记下的路径，再退回 PATH 上的 python
 const jobs = new Map()   // id -> { stage: 'queued' | 'running', done, total, child? }
 const queue = []
 let working = false
@@ -79,7 +80,7 @@ export function ocrStatus(id) {
 const notify = id => events.emit('change', { type: 'book', bookId: id, ocr: ocrStatus(id) })
 
 export function initOcr(cfg = {}) {
-  python = cfg.python || 'python'
+  python = cfg.python || ''
   // 接着跑上次没跑完的
   for (const dir of fs.existsSync(bookDir('')) ? fs.readdirSync(bookDir('')) : []) {
     const data = loadOcr(dir)
@@ -150,14 +151,15 @@ async function runBook(id) {
 
   const t0 = Date.now()
   console.log(`[识别] 开始《${book.meta.title}》${todo.length} 页`)
-  const child = spawn(python, [path.join(root, 'scripts/ocr.py'), book.file, todo.join(',')], { windowsHide: true, env: { ...process.env, PYTHONIOENCODING: 'utf-8' } })
+  const py = resolvePython(python)
+  const child = spawn(py.cmd, [...py.args, path.join(root, 'scripts/ocr.py'), book.file, todo.join(',')], { windowsHide: true, env: { ...process.env, PYTHONIOENCODING: 'utf-8' } })
   job.child = child
   // 让出 CPU：用户一边读书，识别在后台慢慢跑
   try { os.setPriority(child.pid, os.constants.priority.PRIORITY_BELOW_NORMAL) } catch {}
   let stderr = ''
   child.stderr.on('data', d => { stderr = (stderr + d).slice(-2000) })
   const exited = new Promise((res, rej) => {
-    child.on('error', e => rej(new Error(e.code === 'ENOENT' ? `找不到 Python（${python}）` : e.message)))
+    child.on('error', e => rej(new Error(e.code === 'ENOENT' ? `找不到 Python（${py.cmd}）` : e.message)))
     child.on('close', code => res(code))
   })
   let sinceApply = 0, applied = 0, lastNotify = 0

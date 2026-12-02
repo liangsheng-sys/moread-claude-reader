@@ -1,4 +1,7 @@
 {
+  "enabledMcpjsonServers": [
+    "moread"
+  ],
   "hooks": {
     "UserPromptSubmit": [
       {
@@ -88,7 +91,8 @@
       "mcp__moread__list_vocabulary",
       "mcp__moread__save_vocabulary",
       "WebSearch",
-      "WebFetch"
+      "WebFetch",
+      "Bash(node scripts/watch.mjs)"
     ]
   }
 }

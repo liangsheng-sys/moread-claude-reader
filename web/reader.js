@@ -1186,6 +1186,7 @@ new EventSource('/api/events').onmessage = async ev => {
 
 // ---------- 扫描版：本机文字识别 ----------
 
+let ocrSetup = null, setupTimer = null, setupAuto = false
 const ocrHint = '文字由本机的 RapidOCR 从扫描页识别，不联网、不上传；可能有个别错字。'
 function renderOcr() {
   const o = book.ocr
@@ -1197,6 +1198,7 @@ function renderOcr() {
   const orderBtn = '<button class="icon-btn" data-ocr="order" hidden title="这一页的文字顺序乱了（图上的字、图注、分栏插进正文）？自己理顺，或请 Claude 整理">本页文字顺序</button>'
   if (stage === 'done') el.innerHTML = `<span class="ocr-tag" title="${ocrHint}">本机识别文字</span>${orderBtn}`
   else if (stage === 'running' || stage === 'queued') el.innerHTML = `<span class="ocr-tag" title="${ocrHint}识别完的页已经可以选中、划线和查找。">${stage === 'queued' ? '排队识别' : `本机识别中 ${o.done}/${o.total}`}</span><button class="icon-btn" data-ocr="stop">暂停</button>`
+  else if (ocrSetup && !ocrSetup.ready) el.innerHTML = `${o.done ? `<span class="ocr-tag" title="${ocrHint}">已识别 ${o.done}/${book.sectionCount} 页</span>` : '<span class="ocr-tag off" title="扫描版：页面只是图片，不能选中文字或查找">扫描版</span>'}<button class="icon-btn" data-ocr="setup" title="要先装好本机的文字识别组件，才能把扫描页转成文字">${ocrSetup.installing && !ocrSetup.installing.finished ? '正在安装识别组件…' : '安装文字识别组件'}</button>`
   else el.innerHTML = `${o.done ? `<span class="ocr-tag" title="${ocrHint}">已识别 ${o.done}/${book.sectionCount} 页</span>` : '<span class="ocr-tag off" title="扫描版：页面只是图片，不能选中文字或查找">扫描版</span>'}<button class="icon-btn" data-ocr="start" title="用本机的文字识别把扫描页转成文字（不联网、不上传）。之后能查找、划线，Claude 也能直接读文字。">${o.done ? '继续识别' : '识别文字（OCR）'}</button>${o.done ? orderBtn : ''}`
   syncOrderBtn()
 }
@@ -1222,6 +1224,7 @@ $('#ocr').onclick = async e => {
   const act = e.target.closest('[data-ocr]')?.dataset.ocr
   if (!act) return
   if (act === 'order') return openOrderEditor()
+  if (act === 'setup') return toggleSetupPanel()
   e.target.disabled = true
   const res = await fetch(`${base}/ocr`, { method: act === 'start' ? 'POST' : 'DELETE' })
   if (!res.ok) toast((await res.json().catch(() => ({}))).error ?? '操作失败')
@@ -1241,6 +1244,52 @@ async function onOcrStatus(o) {
   }
 }
 ocrFetched = Object.keys(S.ocrLayer).length
+
+// ---------- 识别组件（Python + RapidOCR）缺失时的一键安装（server/ocr-setup.js） ----------
+async function loadOcrSetup(fresh) {
+  try { ocrSetup = await (await fetch(`/api/ocr/setup${fresh ? '?fresh=1' : ''}`)).json() } catch { return }
+  renderOcr()
+  renderSetupPanel()
+  const inst = ocrSetup.installing
+  if (inst && !inst.finished) { clearTimeout(setupTimer); setupTimer = setTimeout(() => loadOcrSetup(), 1500) }
+  else if (inst?.stage === 'done' && setupAuto) {
+    // 装好了：接着识别当前这本
+    setupAuto = false
+    $('#ocrSetup')?.remove()
+    const res = await fetch(`${base}/ocr`, { method: 'POST' })
+    toast(res.ok ? '识别组件装好了，开始识别文字' : '识别组件装好了，点「识别文字」开始')
+  }
+}
+function toggleSetupPanel() {
+  if ($('#ocrSetup')) return $('#ocrSetup').remove()
+  const el = document.createElement('div')
+  el.id = 'ocrSetup'
+  el.onclick = async e => {
+    const act = e.target.closest('[data-s]')?.dataset.s
+    if (act === 'close') return el.remove()
+    if (act !== 'install') return
+    setupAuto = true
+    await fetch('/api/ocr/setup/install', { method: 'POST' })
+    loadOcrSetup()
+  }
+  document.body.append(el)
+  renderSetupPanel()
+  loadOcrSetup(true)
+}
+const SETUP_STAGES = { check: '检查环境', python: '正在安装 Python（需要联网，几分钟）', locate: '查找刚装好的 Python', pip: '正在下载并安装识别组件（需要联网，几分钟）', verify: '检查安装结果' }
+function renderSetupPanel() {
+  const el = $('#ocrSetup')
+  if (!el || !ocrSetup) return
+  const inst = ocrSetup.installing, cmd = esc(ocrSetup.manual ?? 'pip install rapidocr onnxruntime pypdfium2')
+  const lines = inst?.lines?.length ? `<pre class="log">${esc(inst.lines.slice(-3).join('\n'))}</pre>` : ''
+  let body
+  if (ocrSetup.ready && inst?.stage !== 'done') body = '<p>识别组件已经装好了。</p>'
+  else if (inst && !inst.finished) body = `<p class="stage"><span class="spin"></span>${SETUP_STAGES[inst.stage] ?? '处理中'}</p>${lines}<p class="muted">可以先关掉这个窗口继续读，装好后会提示。</p>`
+  else if (inst?.stage === 'failed') body = `<p class="err">没装成：${esc(inst.error)}</p>${lines}<p class="muted">也可以自己在命令行运行：<code>${cmd}</code></p><p class="row"><button class="btn primary" data-s="install">再试一次</button></p>`
+  else body = `<p>扫描版要先装上本机的文字识别组件（RapidOCR），之后识别全程在本机，不联网、不上传。</p><p class="muted">${ocrSetup.python ? `已找到 Python ${esc(ocrSetup.python.version)}，还缺 ${esc(ocrSetup.missing.join('、'))}。` : '这台电脑还没有 Python，会先装 Python（约 30 MB）。'}需要联网，大约下载 150 MB，几分钟。</p><p class="row"><button class="btn primary" data-s="install">安装文字识别组件</button></p><p class="muted">想自己装：<code>${cmd}</code></p>`
+  el.innerHTML = `<div class="hd"><b>安装文字识别组件</b><button class="icon-btn" data-s="close" title="关闭">✕</button></div>${body}`
+}
+if (book.ocr && book.ocr.stage !== 'done' && isPdf) loadOcrSetup()
 
 // ---------- 返回原处：程序性跳转（目录、查找、批注、书签、跳页……）前记下当前位置 ----------
 

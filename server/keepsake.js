@@ -211,7 +211,7 @@ export function keepsake(id) {
   const mine = anns.filter(a => a.author === 'me')
   const msgs = store.listMessages(id)
   const fav = [
-    ...anns.filter(a => a.favoritedAt).map(a => ({ type: 'annotation', id: a.id, by: a.author, quote: a.quote ?? '', text: a.note ?? '', section: a.section, quoteForJump: a.quote ?? '', favoritedAt: a.favoritedAt })),
+    ...anns.filter(a => a.favoritedAt).map(a => ({ type: 'annotation', id: a.id, by: a.author, quote: a.quote ?? '', text: a.note ?? '', section: a.section, quoteForJump: a.quote ?? '', favoritedAt: a.favoritedAt, images: a.replies.flatMap(r => r.images ?? []).slice(0, 4) })),
     ...msgs.filter(m => m.favoritedAt).map(m => ({ type: 'message', id: m.id, by: m.role === 'claude' ? 'claude' : 'me', quote: m.quote ?? '', text: m.text ?? '', section: m.section ?? null, quoteForJump: m.quote ?? '', favoritedAt: m.favoritedAt, images: m.images ?? [] })),
   ].sort((a, b) => b.favoritedAt.localeCompare(a.favoritedAt))
 

@@ -449,6 +449,7 @@ function renderPanel() {
     lang: () => { lang.renderLangPanel(panel); lang.bindLangPanel(panel) },
   }[S.tab] ?? renderToc
   render()
+  if (S.tab === 'ann') for (const id of S.replyOpen) cardAtt(id)
   if (S.tab === 'chat') panel.scrollTop = panel.scrollHeight
   else if (S.tab !== 'toc' || S.tocView !== 'toc') panel.scrollTop = keepScroll
 }
@@ -606,13 +607,28 @@ function refreshNewMarks() {
 // 「过 N 分钟消失」：每分钟看一眼
 setInterval(() => { if (S.newMark.enabled && S.newMark.clearAfter) refreshNewMarks() }, 60000)
 
+// 讨论里的一条回复（文字 + 附图缩略图）
+const replyRow = r => `<div class="reply">${avatar(r.author)}<div style="flex:1;min-width:0">${r.text ? `<div class="md">${mdp(r.text)}</div>` : ''}${thumbsHtml(r.images, base)}</div></div>`
+// 批注回复框的贴图：每个输入框一份，输入框重画后接回同一份
+const replyAtts = new Map()
+function replyAtt(key, ta, strip) {
+  let a = replyAtts.get(key)
+  if (a) a.bind(ta, strip)
+  else replyAtts.set(key, a = attach({ textarea: ta, strip, base, toast }))
+  return a
+}
+const cardAtt = annId => {
+  const ta = panel.querySelector(`[data-replyfor="${annId}"]`)
+  return ta && replyAtt('card:' + annId, ta, panel.querySelector(`[data-replystrip="${annId}"]`))
+}
+
 // 卡片展开后的样子（原地展开和「全部展开」共用）：完整原文、讨论、回复入口
 const expandBody = a => {
   const mine = a.author === 'me'
   const more = `<button class="link-btn" data-cardmore="${a.id}" title="打开批注面板：改颜色、删除、存为想法">更多…</button>`
-  const replies = a.replies.length ? `<div class="fav-replies">${a.replies.map(r => `<div class="reply">${avatar(r.author)}<div class="md" style="flex:1;min-width:0">${mdp(r.text)}</div></div>`).join('')}</div>` : ''
+  const replies = a.replies.length ? `<div class="fav-replies">${a.replies.map(replyRow).join('')}</div>` : ''
   const foot = S.replyOpen.has(a.id)
-    ? `<textarea rows="2" data-replyfor="${a.id}" placeholder="${mine ? '写点想法，或问问 Claude…（Ctrl+Enter 发送）' : '回复 Claude…（Ctrl+Enter 发送）'}">${esc(S.drafts.get(a.id) ?? '')}</textarea><div class="card-actions">${more}<span style="flex:1"></span><button class="btn" data-cardcancel="${a.id}">取消</button><button class="btn primary" data-cardsend="${a.id}">${mine ? '问 Claude' : '回复'}</button></div>`
+    ? `<div class="attach-strip" data-replystrip="${a.id}" hidden></div><textarea rows="2" data-replyfor="${a.id}" placeholder="${mine ? '写点想法，或问问 Claude…（Ctrl+Enter 发送，可粘贴图片）' : '回复 Claude…（Ctrl+Enter 发送，可粘贴图片）'}">${esc(S.drafts.get(a.id) ?? '')}</textarea><div class="card-actions">${more}<span style="flex:1"></span><button class="btn" data-cardcancel="${a.id}">取消</button><button class="btn primary" data-cardsend="${a.id}">${mine ? '问 Claude' : '回复'}</button></div>`
     : `<div class="card-actions"><button class="link-btn" data-cardreply="${a.id}">回复</button>${more}<span style="flex:1"></span><button class="link-btn" data-cardfold="${a.id}">收起</button></div>`
   return `<div class="card-expand">${replies}${foot}</div>`
 }
@@ -641,12 +657,16 @@ function renderAnnotations() {
 }
 async function sendCardReply(annId) {
   const ta = panel.querySelector(`[data-replyfor="${annId}"]`)
+  const att = cardAtt(annId)
+  await att?.wait()
   const text = ta?.value.trim()
-  if (!text) return ta?.focus()
+  const images = att?.ready() ?? []
+  if (!text && !images.length) return ta?.focus()
   S.drafts.delete(annId)
   S.replyOpen.delete(annId)
   try {
-    await api(`${base}/annotations/${annId}/replies`, { method: 'POST', body: { text } })
+    await api(`${base}/annotations/${annId}/replies`, { method: 'POST', body: { text, images } })
+    att?.clear(); replyAtts.delete('card:' + annId)
     toast(S.status.online ? '已发给 Claude' : '已发给 Claude，回终端说一声就行')
   } catch { S.drafts.set(annId, text); S.replyOpen.add(annId); toast('没发出去，再试一次'); renderPanel() }
 }
@@ -670,7 +690,7 @@ function renderFavorites() {
   panel.innerHTML = sorts + (items.length ? items.map(({ kind, item: x, section }) => {
     const pos = section != null ? `<span>${esc(where(section))}</span>` : ''
     if (kind === 'ann') {
-      return `<div class="card" data-ann="${x.id}" data-section="${x.section}"><div class="head"><span class="fav-tag">批注</span>${avatar(x.author)}${pos}<span style="flex:1"></span>${star(true, `data-favann="${x.id}"`)}</div><div class="quote" style="border-color:${lineColor(x.color)}">${esc(x.quote)}</div>${x.note ? `<div class="md">${mdp(x.note)}</div>` : ''}${x.replies.length ? `<div class="fav-replies">${x.replies.map(r => `<div class="reply">${avatar(r.author)}<div class="md" style="flex:1;min-width:0">${mdp(r.text)}</div></div>`).join('')}</div>` : ''}</div>`
+      return `<div class="card" data-ann="${x.id}" data-section="${x.section}"><div class="head"><span class="fav-tag">批注</span>${avatar(x.author)}${pos}<span style="flex:1"></span>${star(true, `data-favann="${x.id}"`)}</div><div class="quote" style="border-color:${lineColor(x.color)}">${esc(x.quote)}</div>${x.note ? `<div class="md">${mdp(x.note)}</div>` : ''}${x.replies.length ? `<div class="fav-replies">${x.replies.map(replyRow).join('')}</div>` : ''}</div>`
     }
     const jump = section != null ? (x.quote ? `data-locate="${section}" data-quote="${esc(x.quote)}"` : `data-section="${section}"`) : 'style="cursor:default"'
     return `<div class="card" ${jump}><div class="head"><span class="fav-tag">对话</span>${msgAvatar(x)}${pos}<span style="flex:1"></span>${star(true, `data-favmsg="${x.id}"`)}</div>${x.quote ? `<div class="quote">${esc(x.quote)}</div>` : ''}<div class="md">${mdp(x.text)}</div></div>`
@@ -993,18 +1013,19 @@ function showPopover(annId, rect, { compose } = {}) {
   hideSelbar()
   markSeen(a)
   const mine = a.author === 'me'
-  const placeholder = popCompose ? '写批注…（Ctrl+Enter 保存）' : mine ? '写点想法，或问问 Claude…' : '回复 Claude…'
+  const placeholder = popCompose ? '写批注…（Ctrl+Enter 保存）' : mine ? '写点想法，或问问 Claude…' : '回复 Claude…（可粘贴图片）'
   const right = popCompose
     ? '<button class="btn" data-reply>问 Claude</button><button class="btn primary" data-savenote>保存</button>'
     : `${mine ? '<button class="btn" data-savenote>存为想法</button>' : ''}<button class="btn primary" data-reply>${mine ? '问 Claude' : '回复'}</button>`
   pop.innerHTML = `<div class="head" style="display:flex;gap:8px;align-items:center;font-size:12px;color:var(--ink-3)">${avatar(a.author)}<span class="who">${whoName(a.author)}</span><span>${esc(where(a.section))} · ${fmtTime(a.createdAt)}</span>${readingTag(a)}<span style="flex:1"></span>${star(a.favoritedAt, 'data-favpop')}</div>
     <div class="quote full" style="border-color:${lineColor(a.color)}">${esc(a.quote)}</div>
     ${a.note ? `<div class="md">${mdp(a.note)}</div>` : ''}
-    <div class="replies">${a.replies.map(r => `<div class="reply">${avatar(r.author)}<div class="md" style="flex:1">${mdp(r.text)}</div></div>`).join('')}</div>
-    <textarea id="replyInput" rows="${popCompose ? 3 : 2}" style="margin-top:10px" placeholder="${placeholder}"></textarea>
+    <div class="replies">${a.replies.map(replyRow).join('')}</div>
+    <div class="attach-strip" id="replyStrip" style="margin-top:10px" hidden></div><textarea id="replyInput" rows="${popCompose ? 3 : 2}" style="margin-top:10px" placeholder="${placeholder}"></textarea>
     <div class="actions">${mine ? `${swatches(S.colors).map(c => `<button class="sw" data-recolor="${c.id}" title="${esc(c.title)}" style="width:16px;height:16px;border-radius:50%;border:0;background:${fillColor(c.id).replace(/,\s*[\d.]+\)$/, ', .9)')}"></button>`).join('')}<button class="icon-btn" data-del>删除</button>` : ''}<span style="flex:1"></span>${right}</div>`
   const input = $('#replyInput')
   input.value = draft
+  if (!popCompose) replyAtt('pop:' + annId, input, $('#replyStrip'))
   input.addEventListener('keydown', e => {
     if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); pop.querySelector(popCompose ? '[data-savenote]' : '[data-reply]')?.click() }
   })
@@ -1050,15 +1071,18 @@ pop.addEventListener('click', async e => {
     await api(`${base}/annotations/${a.id}`, { method: 'PATCH', body: { note: a.note ? `${a.note}\n\n${text}` : text } })
     if (compose) hidePopover()
   }
-  if (e.target.closest('[data-reply]') && text) {
+  const patt = replyAtts.get('pop:' + a.id)
+  if (e.target.closest('[data-reply]') && (text || patt?.ready().length)) {
     popCompose = false
     $('#replyInput').value = ''
-    await api(`${base}/annotations/${a.id}/replies`, { method: 'POST', body: { text } })
+    const images = patt?.ready() ?? []
+    patt?.clear(); replyAtts.delete('pop:' + a.id)
+    await api(`${base}/annotations/${a.id}/replies`, { method: 'POST', body: { text, images } })
     toast(S.status.online ? '已发给 Claude' : '已发给 Claude，回终端说一声就行')
   }
 })
 document.addEventListener('mousedown', e => {
-  if (!pop.hidden && !pop.contains(e.target)) hidePopover()
+  if (!pop.hidden && !pop.contains(e.target) && !e.target.closest('#imgBox')) hidePopover()
   if (!selbar.hidden && !selbar.contains(e.target)) hideSelbar()
 })
 document.addEventListener('keydown', e => { if (e.key === 'Escape') { hidePopover(); hideSelbar() } })

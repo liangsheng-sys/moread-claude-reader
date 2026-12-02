@@ -33,19 +33,20 @@ async function prepare(file) {
  * 返回 { ready(): 已传好的 images 元数据, pending(): 还在传的张数, clear() }；onChange 在增减时调用。
  */
 export function attach({ textarea, strip, base, toast, onChange = () => {} }) {
+  const hooked = new WeakSet()
   const items = [] // { meta?, url, error? , promise }
   const draw = () => {
     strip.hidden = !items.length
     strip.innerHTML = items.map((it, i) => `<span class="th${it.meta ? '' : ' busy'}"><img src="${it.url}" alt="">${it.meta ? '' : '<i>…</i>'}<button type="button" data-rmimg="${i}" title="去掉">×</button></span>`).join('')
     onChange()
   }
-  strip.addEventListener('click', e => {
+  const onStripClick = e => {
     const b = e.target.closest('[data-rmimg]')
     if (!b) return
     const [it] = items.splice(+b.dataset.rmimg, 1)
     URL.revokeObjectURL(it.url)
     draw()
-  })
+  }
   async function add(files) {
     for (const file of files) {
       if (items.length >= MAX_IMAGES) { toast?.(`一条消息最多 ${MAX_IMAGES} 张图`); break }
@@ -69,16 +70,27 @@ export function attach({ textarea, strip, base, toast, onChange = () => {} }) {
     }
   }
   const imgs = list => [...(list ?? [])].filter(f => f.type.startsWith('image/'))
-  textarea.addEventListener('paste', e => {
-    const files = imgs(e.clipboardData?.files)
-    if (files.length) { e.preventDefault(); add(files) }
-  })
-  textarea.addEventListener('dragover', e => { if ([...(e.dataTransfer?.types ?? [])].includes('Files')) e.preventDefault() })
-  textarea.addEventListener('drop', e => {
-    const files = imgs(e.dataTransfer?.files)
-    if (files.length) { e.preventDefault(); add(files) }
-  })
+  // 输入框会被重画（侧栏刷新、弹窗重开）：bind 把已选的图接到新的输入框和缩略图容器上
+  function bind(ta, st) {
+    strip = st
+    if (!hooked.has(ta)) {
+      hooked.add(ta)
+      ta.addEventListener('paste', e => {
+        const files = imgs(e.clipboardData?.files)
+        if (files.length) { e.preventDefault(); add(files) }
+      })
+      ta.addEventListener('dragover', e => { if ([...(e.dataTransfer?.types ?? [])].includes('Files')) e.preventDefault() })
+      ta.addEventListener('drop', e => {
+        const files = imgs(e.dataTransfer?.files)
+        if (files.length) { e.preventDefault(); add(files) }
+      })
+    }
+    if (!hooked.has(st)) { hooked.add(st); st.addEventListener('click', onStripClick) }
+    draw()
+  }
+  bind(textarea, strip)
   return {
+    bind,
     ready: () => items.filter(i => i.meta).map(i => i.meta),
     count: () => items.length,
     pending: () => items.filter(i => !i.meta).length,

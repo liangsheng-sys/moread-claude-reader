@@ -92,7 +92,7 @@
 
 ## 开发相关
 
-- 阅读器输入框粘贴 / 拖入的图片：`server/attachments.js`（存在每本书数据目录的 `attachments/`，消息里记 `images`，MCP 工具 `get_attachment`）；迁移旧数据用 `saveAttachment(bookId, buffer, mime)` + `store.addMessage(id, role, text, { images, at })`。
+- 阅读器输入框粘贴 / 拖入的图片：`server/attachments.js`（存在每本书数据目录的 `attachments/`，消息和批注讨论（annotation.replies）里记 `images`，MCP 工具 `get_attachment`；回复框贴图复用 `web/attach.js` 的 `attach().bind()`）；迁移旧数据用 `saveAttachment(bookId, buffer, mime)` + `store.addMessage(id, role, text, { images, at })`。
 - 服务入口 `server/index.js`（阅读器 API + `/mcp`），工具在 `server/mcp.js`，解析在 `server/extract.js`，检索在 `server/search.js`。
 - 前端 `web/`：`reader.js` 通用逻辑，`pdf-view.js`（pdf.js）/ `epub-view.js`（foliate-js）各自适配。
 - 伴读角色卡 / 世界书在 `server/persona.js`、`server/worldinfo.js`（接口 `server/persona-api.js`，页面 `web/personas.html`），阅读风格与启动在 `server/companion-style.js`、`scripts/companion.mjs`。

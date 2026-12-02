@@ -23,6 +23,13 @@ function formatListItem(i) {
   return lines.join('\n')
 }
 
+function pushImages(lines, i) {
+  if (!i.images?.length || !i.bookId) return
+  lines.push(`（附了 ${i.images.length} 张图。先看图再回答：用 get_attachment 工具，attachment_id 取 ${i.images.map(im => im.id).join(' / ')}，book_id=${i.bookId}；也可以直接读这些文件：`)
+  for (const im of i.images) { const f = attachmentFile(i.bookId, im.id); if (f) lines.push(`  ${path.resolve(f.file)}`) }
+  lines.push('）')
+}
+
 export function formatInboxItem(i) {
   if (i.kind === 'list') return formatListItem(i)
   if (i.kind === 'dict' || i.kind === 'gloss' || i.kind === 'translate') return formatLangItem(i)
@@ -39,17 +46,14 @@ export function formatInboxItem(i) {
     if (a?.note) lines.push(`批注内容（${who(a.author)}写的）：${indent(a.note)}`)
     // 之前的讨论（最后一条就是这次的回复，单独列出）
     const earlier = (a?.replies ?? []).slice(0, -1).slice(-6)
-    if (earlier.length) lines.push('之前的讨论：', ...earlier.map(r => `- ${who(r.author)}：${indent(r.text)}`))
-    lines.push(`这次的回复：${i.text}`)
+    if (earlier.length) lines.push('之前的讨论：', ...earlier.map(r => `- ${who(r.author)}：${indent(r.text)}${r.images?.length ? `（附了 ${r.images.length} 张图，attachment_id：${r.images.map(im => im.id).join(' / ')}）` : ''}`))
+    lines.push(`这次的回复：${i.text || (i.images?.length ? '（只发了图，没写字）' : '')}`)
+    pushImages(lines, i)
   } else {
     lines.push(i.kind === 'ask' ? `在${where}选中了一段问你：` : `在${where}给你留言：`)
     if (i.quote) lines.push(`> ${i.quote.replace(/\n/g, '\n> ')}`)
     lines.push(i.text || (i.images?.length ? '（只发了图，没写字）' : '（没写问题，请讲讲这段）'))
-    if (i.images?.length && i.bookId) {
-      lines.push(`（附了 ${i.images.length} 张图。先看图再回答：用 get_attachment 工具，attachment_id 取 ${i.images.map(im => im.id).join(' / ')}，book_id=${i.bookId}；也可以直接读这些文件：`)
-      for (const im of i.images) { const f = attachmentFile(i.bookId, im.id); if (f) lines.push(`  ${path.resolve(f.file)}`) }
-      lines.push('）')
-    }
+    pushImages(lines, i)
     // 用户在这一页自己写的批注常常就是他的想法或练习答案
     const here = annotations.filter(a => a.author === 'me' && a.section === i.section && a.note)
     if (here.length) lines.push('', '用户在这一页写过的批注：', ...here.map(a => `- 「${a.quote.slice(0, 40)}」：${indent(a.note)}`))

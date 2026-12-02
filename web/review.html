@@ -64,6 +64,7 @@
 <script type="module">
 import { marked } from '/vendor/marked/marked.esm.js'
 import { lineColor } from '/anchor.js'
+import { thumbsHtml } from '/attach.js'
 const $ = s => document.querySelector(s)
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c])
 const toast = text => { const el = document.createElement('div'); el.className = 'toast'; el.textContent = text; document.body.append(el); setTimeout(() => el.remove(), 3000) }
@@ -93,7 +94,7 @@ function render() {
   for (const x of list) { if (!groups.has(x.bookId)) groups.set(x.bookId, []); groups.get(x.bookId).push(x) }
   $('#list').innerHTML = [...groups].map(([bookId, items]) => `<div class="group"><h2>${esc(books[bookId]?.title ?? '已移除的书')}<small>${items.length} 条</small></h2>${
     items.sort((a, b) => isAnn ? a.section - b.section : b.updatedAt.localeCompare(a.updatedAt)).map(x => isAnn
-      ? `<label class="item"><input type="checkbox" data-pick="${key(bookId, x.id)}"${picked.has(key(bookId, x.id)) ? ' checked' : ''}><div><div class="quote" style="border-color:${lineColor(x.color)}">${esc(x.quote)}</div>${x.note ? `<div class="note">${x.author === 'claude' ? 'Claude：' : ''}${esc(x.note)}</div>` : ''}${x.replies?.length ? `<div class="note">💬 ${x.replies.length} 条讨论</div>` : ''}<div class="meta"><span>${x.author === 'claude' ? 'Claude' : '我'}</span><span>第 ${x.section} ${unit(bookId)}</span><span>${date(x.createdAt)}</span><a href="/reader.html?id=${bookId}&section=${x.section}&quote=${encodeURIComponent(x.quote.slice(0, 40))}">在书中查看 →</a></div></div></label>`
+      ? `<label class="item"><input type="checkbox" data-pick="${key(bookId, x.id)}"${picked.has(key(bookId, x.id)) ? ' checked' : ''}><div><div class="quote" style="border-color:${lineColor(x.color)}">${esc(x.quote)}</div>${x.note ? `<div class="note">${x.author === 'claude' ? 'Claude：' : ''}${esc(x.note)}</div>` : ''}${x.replies?.length ? `<div class="note">💬 ${x.replies.length} 条讨论</div>${x.replies.map(r => thumbsHtml(r.images, `/api/books/${encodeURIComponent(bookId)}`)).join('')}` : ''}<div class="meta"><span>${x.author === 'claude' ? 'Claude' : '我'}</span><span>第 ${x.section} ${unit(bookId)}</span><span>${date(x.createdAt)}</span><a href="/reader.html?id=${bookId}&section=${x.section}&quote=${encodeURIComponent(x.quote.slice(0, 40))}">在书中查看 →</a></div></div></label>`
       : `<div class="item" style="grid-template-columns:1fr"><div><b>${esc(x.title || '无题')}</b><div class="md">${marked.parse(esc(x.content))}</div><div class="meta"><span>${x.author === 'claude' ? 'Claude' : '我'}</span><span>${date(x.updatedAt)}</span><a href="/reader.html?id=${bookId}">打开这本书 →</a></div></div></div>`
     ).join('')}</div>`).join('')
   renderBar()
@@ -134,7 +135,7 @@ $('#exportBtn').onclick = () => {
       if (isAnn) {
         out.push(`> ${x.quote}`, '', `— 第 ${x.section} ${unit(bookId)} · ${x.author === 'claude' ? 'Claude' : '我'}`)
         if (x.note) out.push('', x.note)
-        for (const r of x.replies ?? []) out.push('', `- **${r.author === 'claude' ? 'Claude' : '我'}**：${r.text}`)
+        for (const r of x.replies ?? []) out.push('', `- **${r.author === 'claude' ? 'Claude' : '我'}**：${r.text}${r.images?.length ? `（附 ${r.images.length} 张图）` : ''}`)
       } else out.push(`### ${x.title || '无题'}`, '', x.content)
       out.push('')
     }

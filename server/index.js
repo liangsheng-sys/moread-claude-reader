@@ -438,7 +438,7 @@ app.get('/api/review', (req, res) => {
     for (const a of store.listAnnotations(b.id)) annotations.push({ ...a, bookId: b.id })
     for (const n of store.listNotes(b.id)) notes.push({ ...n, bookId: b.id })
   }
-  res.json({ books: books.map(b => ({ id: b.id, title: b.title, format: b.format })), annotations, notes })
+  res.json({ books: books.map(b => ({ id: b.id, title: b.title, author: b.author, format: b.format })), annotations, notes })
 })
 // 回顾页：把选中的划线交给 Claude（点评、串联、写总结）
 app.post('/api/review/ask', (req, res) => {

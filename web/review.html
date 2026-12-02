@@ -13,6 +13,18 @@
   .filters select, .filters input { font: inherit; color: inherit; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 5px 8px; }
   .filters input { width: 200px; }
   .filters select { max-width: 280px; }
+  .bookpick { position: relative; }
+  .bookpick input { width: 220px; }
+  .bookpick .menu { position: absolute; z-index: 20; left: 0; top: calc(100% + 4px); width: 320px; max-width: 90vw; max-height: 320px; overflow-y: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 6px 20px rgba(0,0,0,.12); padding: 4px; }
+  .bookpick .opt { padding: 6px 8px; border-radius: 6px; cursor: pointer; font-size: 13px; }
+  .bookpick .opt small { color: var(--ink-3); margin-left: 6px; }
+  .bookpick .opt.on { background: var(--hover, rgba(128,128,128,.14)); }
+  .bookpick .none { padding: 8px; color: var(--ink-3); font-size: 13px; }
+  .tgl { background: none; border: 0; padding: 0; font: inherit; font-size: 13px; color: var(--accent); cursor: pointer; margin-top: 4px; }
+  .tgl:hover { text-decoration: underline; }
+  .replies { margin-top: 6px; padding-top: 6px; border-top: 1px dashed var(--line); display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
+  .replies .who { font-size: 12px; color: var(--ink-3); }
+  .replies .md > :first-child { margin-top: 0; } .replies .md > :last-child { margin-bottom: 0; }
   .item input[type=checkbox] { align-self: start; outline: none; }
   .group h2 { font: 600 16px var(--serif); margin: 26px 0 8px; display: flex; gap: 8px; align-items: baseline; }
   .group h2 small { font: 12px var(--sans); color: var(--ink-3); }
@@ -39,7 +51,10 @@
     <nav class="topnav" id="topnav"></nav>
   </div>
   <div class="filters">
-    <select id="fBook"><option value="">全部书</option></select>
+    <div class="bookpick" id="bookPick">
+      <input type="text" id="fBookText" placeholder="全部书（输入书名 / 作者筛选）" autocomplete="off" title="选一本书；输入书名或作者（支持拼音首字母）筛选">
+      <div class="menu" id="bookMenu" hidden></div>
+    </div>
     <select id="fKind">
       <option value="ann">划线与批注</option>
       <option value="notes">笔记</option>
@@ -51,6 +66,7 @@
     </select>
     <input type="text" id="fText" placeholder="搜索原文或批注…">
     <span style="flex:1"></span>
+    <button class="btn" id="toggleAll" hidden></button>
     <button class="btn" id="exportBtn">导出为 Markdown</button>
   </div>
   <div id="list"><div class="empty">加载中…</div></div>
@@ -64,6 +80,7 @@
 <script type="module">
 import { marked } from '/vendor/marked/marked.esm.js'
 import { lineColor } from '/anchor.js'
+import { pinyinInitials } from '/pinyin.js'
 const $ = s => document.querySelector(s)
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c])
 const toast = text => { const el = document.createElement('div'); el.className = 'toast'; el.textContent = text; document.body.append(el); setTimeout(() => el.remove(), 3000) }
@@ -72,15 +89,51 @@ const date = iso => new Date(iso).toLocaleDateString('zh-CN', { month: 'numeric'
 const data = await (await fetch('/api/review')).json()
 const books = Object.fromEntries(data.books.map(b => [b.id, b]))
 const unit = id => books[id]?.format === 'pdf' ? '页' : '节'
-$('#fBook').innerHTML += data.books.map(b => `<option value="${b.id}">${esc(b.title)}</option>`).join('')
+const open = new Set() // 展开了讨论的划线
+let bookSel = '' // 选中的书 id，空 = 全部书
+const bookKey = b => (b.title + ' ' + (b.author ?? '')).toLowerCase() + ' ' + pinyinInitials(b.title) + ' ' + pinyinInitials(b.author)
+const bookIdx = data.books.map(b => ({ b, k: bookKey(b) }))
+let menuItems = [], menuPos = 0
+function drawMenu(q) {
+  q = q.trim().toLowerCase()
+  menuItems = [{ id: '', title: '全部书' }, ...bookIdx.filter(x => !q || x.k.includes(q)).map(x => x.b)]
+  if (menuPos >= menuItems.length) menuPos = menuItems.length - 1
+  $('#bookMenu').innerHTML = menuItems.map((b, i) => `<div class="opt${i === menuPos ? ' on' : ''}" data-i="${i}">${esc(b.title)}${b.author ? `<small>${esc(b.author)}</small>` : ''}</div>`).join('') +
+    (menuItems.length === 1 && q ? '<div class="none">没有匹配的书</div>' : '')
+  $('#bookMenu').querySelector('.on')?.scrollIntoView({ block: 'nearest' })
+}
+function openMenu(q = '') {
+  menuPos = 0; drawMenu(q) // 先算出候选
+  menuPos = q.trim() ? (menuItems.length > 1 ? 1 : 0) : Math.max(0, menuItems.findIndex(b => b.id === bookSel))
+  drawMenu(q); $('#bookMenu').hidden = false
+}
+function closeMenu() { $('#bookMenu').hidden = true; $('#fBookText').value = bookSel ? (books[bookSel]?.title ?? '') : '' }
+function pickBook(id) { bookSel = id; closeMenu(); $('#fBookText').blur(); render() }
+$('#fBookText').onfocus = e => { e.target.select(); openMenu() }
+$('#fBookText').oninput = e => openMenu(e.target.value)
+$('#fBookText').onkeydown = e => {
+  if ($('#bookMenu').hidden && ['ArrowDown', 'ArrowUp'].includes(e.key)) return openMenu()
+  if (e.key === 'ArrowDown') { menuPos = (menuPos + 1) % menuItems.length; drawMenu(e.target.value); e.preventDefault() }
+  else if (e.key === 'ArrowUp') { menuPos = (menuPos - 1 + menuItems.length) % menuItems.length; drawMenu(e.target.value); e.preventDefault() }
+  else if (e.key === 'Enter') { if (!$('#bookMenu').hidden && menuItems[menuPos]) pickBook(menuItems[menuPos].id); e.preventDefault() }
+  else if (e.key === 'Escape') { closeMenu(); e.target.blur() }
+}
+$('#bookMenu').onmousedown = e => { const o = e.target.closest('.opt'); if (o) { e.preventDefault(); pickBook(menuItems[+o.dataset.i].id) } }
+$('#fBookText').onblur = closeMenu
 const picked = new Set()
 const key = (bookId, id) => `${bookId}|${id}`
 
 function filtered() {
-  const book = $('#fBook').value, who = $('#fWho').value, q = $('#fText').value.trim().toLowerCase()
+  const book = bookSel, who = $('#fWho').value, q = $('#fText').value.trim().toLowerCase()
   const src = $('#fKind').value === 'ann' ? data.annotations : data.notes
   return src.filter(x => (!book || x.bookId === book) && (!who || x.author === who) &&
     (!q || [x.quote, x.note, x.title, x.content, ...(x.replies ?? []).map(r => r.text)].some(s => s?.toLowerCase().includes(q))))
+}
+
+function discuss(x) {
+  const isOpen = open.has(key(x.bookId, x.id))
+  return `<button type="button" class="tgl" data-tgl="${key(x.bookId, x.id)}">💬 ${x.replies.length} 条讨论 ${isOpen ? '▾ 收起' : '▸ 展开'}</button>` +
+    (isOpen ? `<div class="replies">${x.replies.map(r => `<div><div class="who">${r.author === 'claude' ? 'Claude' : '我'}</div><div class="md">${marked.parse(esc(r.text))}</div></div>`).join('')}</div>` : '')
 }
 
 function render() {
@@ -88,12 +141,18 @@ function render() {
   const isAnn = $('#fKind').value === 'ann'
   $('#count').textContent = `${list.length} 条`
   $('#fWho').disabled = false
+  const withReplies = isAnn ? list.filter(x => x.replies?.length) : []
+  const allOpen = withReplies.length > 0 && withReplies.every(x => open.has(key(x.bookId, x.id)))
+  $('#toggleAll').hidden = !withReplies.length
+  $('#toggleAll').textContent = allOpen ? '全部折叠' : '全部展开'
+  $('#toggleAll').dataset.mode = allOpen ? 'fold' : 'open'
+  $('#toggleAll').title = allOpen ? '收起所有划线下的讨论' : '展开所有划线下的讨论'
   if (!list.length) { $('#list').innerHTML = '<div class="empty">没有符合条件的内容。</div>'; return renderBar() }
   const groups = new Map()
   for (const x of list) { if (!groups.has(x.bookId)) groups.set(x.bookId, []); groups.get(x.bookId).push(x) }
   $('#list').innerHTML = [...groups].map(([bookId, items]) => `<div class="group"><h2>${esc(books[bookId]?.title ?? '已移除的书')}<small>${items.length} 条</small></h2>${
     items.sort((a, b) => isAnn ? a.section - b.section : b.updatedAt.localeCompare(a.updatedAt)).map(x => isAnn
-      ? `<label class="item"><input type="checkbox" data-pick="${key(bookId, x.id)}"${picked.has(key(bookId, x.id)) ? ' checked' : ''}><div><div class="quote" style="border-color:${lineColor(x.color)}">${esc(x.quote)}</div>${x.note ? `<div class="note">${x.author === 'claude' ? 'Claude：' : ''}${esc(x.note)}</div>` : ''}${x.replies?.length ? `<div class="note">💬 ${x.replies.length} 条讨论</div>` : ''}<div class="meta"><span>${x.author === 'claude' ? 'Claude' : '我'}</span><span>第 ${x.section} ${unit(bookId)}</span><span>${date(x.createdAt)}</span><a href="/reader.html?id=${bookId}&section=${x.section}&quote=${encodeURIComponent(x.quote.slice(0, 40))}">在书中查看 →</a></div></div></label>`
+      ? `<label class="item"><input type="checkbox" data-pick="${key(bookId, x.id)}"${picked.has(key(bookId, x.id)) ? ' checked' : ''}><div><div class="quote" style="border-color:${lineColor(x.color)}">${esc(x.quote)}</div>${x.note ? `<div class="note">${x.author === 'claude' ? 'Claude：' : ''}${esc(x.note)}</div>` : ''}${x.replies?.length ? discuss(x) : ''}<div class="meta"><span>${x.author === 'claude' ? 'Claude' : '我'}</span><span>第 ${x.section} ${unit(bookId)}</span><span>${date(x.createdAt)}</span><a href="/reader.html?id=${bookId}&section=${x.section}&quote=${encodeURIComponent(x.quote.slice(0, 40))}">在书中查看 →</a></div></div></label>`
       : `<div class="item" style="grid-template-columns:1fr"><div><b>${esc(x.title || '无题')}</b><div class="md">${marked.parse(esc(x.content))}</div><div class="meta"><span>${x.author === 'claude' ? 'Claude' : '我'}</span><span>${date(x.updatedAt)}</span><a href="/reader.html?id=${bookId}">打开这本书 →</a></div></div></div>`
     ).join('')}</div>`).join('')
   renderBar()
@@ -104,8 +163,18 @@ function renderBar() {
   $('#picked').textContent = `已选 ${picked.size} 条`
 }
 
-for (const id of ['#fBook', '#fKind', '#fWho']) $(id).onchange = render
+for (const id of ['#fKind', '#fWho']) $(id).onchange = render
 $('#fText').oninput = render
+$('#list').addEventListener('click', e => {
+  const t = e.target.closest('[data-tgl]')
+  if (t) { e.preventDefault(); const k = t.dataset.tgl; open.has(k) ? open.delete(k) : open.add(k); render(); return }
+  if (e.target.closest('.replies')) e.preventDefault() // 读讨论时不要误勾选这条划线
+})
+$('#toggleAll').onclick = e => {
+  const fold = e.target.dataset.mode === 'fold'
+  for (const x of filtered()) if (x.replies?.length) fold ? open.delete(key(x.bookId, x.id)) : open.add(key(x.bookId, x.id))
+  render()
+}
 $('#list').addEventListener('change', e => {
   const k = e.target.dataset.pick
   if (!k) return

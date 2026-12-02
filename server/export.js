@@ -41,7 +41,7 @@ export function exportBookMarkdown(book) {
     for (const a of anns) {
       out.push(`**${where(a.section)}** · ${who(a.author)}`, '', quote(a.quote), '')
       if (a.note) out.push(a.note, '')
-      for (const r of a.replies) out.push(`- ${who(r.author)}：${r.text.replace(/\n/g, ' ')}`)
+      for (const r of a.replies) out.push(`- ${who(r.author)}：${r.text.replace(/\n/g, ' ')}${r.images?.length ? `（附 ${r.images.length} 张图）` : ''}`)
       if (a.replies.length) out.push('')
     }
   }

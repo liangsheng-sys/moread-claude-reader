@@ -81,6 +81,7 @@
 import { marked } from '/vendor/marked/marked.esm.js'
 import { lineColor } from '/anchor.js'
 import { pinyinInitials } from '/pinyin.js'
+import { thumbsHtml } from '/attach.js'
 const $ = s => document.querySelector(s)
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c])
 const toast = text => { const el = document.createElement('div'); el.className = 'toast'; el.textContent = text; document.body.append(el); setTimeout(() => el.remove(), 3000) }
@@ -133,7 +134,7 @@ function filtered() {
 function discuss(x) {
   const isOpen = open.has(key(x.bookId, x.id))
   return `<button type="button" class="tgl" data-tgl="${key(x.bookId, x.id)}">💬 ${x.replies.length} 条讨论 ${isOpen ? '▾ 收起' : '▸ 展开'}</button>` +
-    (isOpen ? `<div class="replies">${x.replies.map(r => `<div><div class="who">${r.author === 'claude' ? 'Claude' : '我'}</div><div class="md">${marked.parse(esc(r.text))}</div></div>`).join('')}</div>` : '')
+    (isOpen ? `<div class="replies">${x.replies.map(r => `<div><div class="who">${r.author === 'claude' ? 'Claude' : '我'}</div>${r.text ? `<div class="md">${marked.parse(esc(r.text))}</div>` : ''}${thumbsHtml(r.images, `/api/books/${encodeURIComponent(x.bookId)}`)}</div>`).join('')}</div>` : '')
 }
 
 function render() {
@@ -203,7 +204,7 @@ $('#exportBtn').onclick = () => {
       if (isAnn) {
         out.push(`> ${x.quote}`, '', `— 第 ${x.section} ${unit(bookId)} · ${x.author === 'claude' ? 'Claude' : '我'}`)
         if (x.note) out.push('', x.note)
-        for (const r of x.replies ?? []) out.push('', `- **${r.author === 'claude' ? 'Claude' : '我'}**：${r.text}`)
+        for (const r of x.replies ?? []) out.push('', `- **${r.author === 'claude' ? 'Claude' : '我'}**：${r.text}${r.images?.length ? `（附 ${r.images.length} 张图）` : ''}`)
       } else out.push(`### ${x.title || '无题'}`, '', x.content)
       out.push('')
     }

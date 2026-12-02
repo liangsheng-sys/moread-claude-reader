@@ -304,10 +304,13 @@ app.post('/api/books/:id/annotations/:ann/restore', (req, res) => {
 app.post('/api/books/:id/annotations/:ann/replies', (req, res) => {
   const book = bookOr404(req, res)
   if (!book) return
-  const item = store.replyAnnotation(book.id, req.params.ann, 'me', req.body.text)
+  const text = req.body.text ?? ''
+  const images = cleanImages(book.id, req.body.images)
+  if (!text.trim() && !images.length) return res.status(400).json({ error: '没有内容' })
+  const item = store.replyAnnotation(book.id, req.params.ann, 'me', text, { images })
   if (!item) return res.status(404).end()
-  store.pushInbox({ bookId: book.id, kind: 'reply', section: item.section, quote: item.quote, text: req.body.text, annotationId: item.id })
-  store.logExchange({ role: 'user', kind: 'chat', source: 'reader', bookId: book.id, chars: chars(req.body.text) })
+  store.pushInbox({ bookId: book.id, kind: 'reply', section: item.section, quote: item.quote, text, annotationId: item.id, ...(images.length && { images }) })
+  store.logExchange({ role: 'user', kind: 'chat', source: 'reader', bookId: book.id, chars: chars(text), ...(images.length && { images: images.length }) })
   res.json(item)
 })
 

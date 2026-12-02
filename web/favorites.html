@@ -92,7 +92,7 @@ function card(f, q) {
     ${f.quote ? `<div class="quote">${hl(f.quote, q)}</div>` : ''}
     ${isAnn ? '' : thumbsHtml(f.images, `/api/books/${encodeURIComponent(f.bookId)}`)}
     ${body ? `<div class="md">${mark(md(body), q)}</div>` : ''}
-    ${f.replies?.length ? `<div class="replies">${f.replies.map(r => `<div class="r"><b>${r.author === 'claude' ? 'Claude' : '我'}</b>：${hl(r.text, q)}</div>`).join('')}</div>` : ''}
+    ${f.replies?.length ? `<div class="replies">${f.replies.map(r => `<div class="r"><b>${r.author === 'claude' ? 'Claude' : '我'}</b>${r.text ? '：' + hl(r.text, q) : ''}${thumbsHtml(r.images, `/api/books/${encodeURIComponent(f.bookId)}`)}</div>`).join('')}</div>` : ''}
     <div class="meta">${group === 'time' ? `<span>《${esc(f.bookTitle)}》</span>` : ''}<span>收藏于 ${new Date(f.favoritedAt).toLocaleDateString('zh-CN')}</span><span style="flex:1"></span><a href="${jumpUrl(f)}">跳回原文</a></div>
   </div>`
 }

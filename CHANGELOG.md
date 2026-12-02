@@ -2,6 +2,30 @@
 
 版本号规则：`主版本.功能版本.修复版本`。加了新功能升中间一位，只修 bug 升最后一位。
 
+## 0.18.0 · 2026-12-02
+
+安装尽量省事：一行命令装好，或者让 Claude Code 帮你装；以后双击就能用，缺什么自动补。
+
+**一行命令安装**
+- 在 PowerShell 里粘贴 `irm https://raw.githubusercontent.com/liangsheng-sys/moread-claude-reader/main/scripts/install.ps1 | iex`：缺 git / Node.js 时用 winget 装上 → 问装在哪、书放在哪（回车用默认）→ 下载、装依赖 → 建快捷方式 → 打开阅读器。中途断网就再粘贴一次，会接着装；已经装过的会改为检查更新。
+- 也可以在 Claude Code 里说「按 …/docs/install-with-claude.md 帮我安装 CC伴读」，Claude 先问清楚再替你跑安装脚本。
+
+**双击就能用，缺什么自动补**
+- 三个 `.bat` 启动前先检查：没有 Node.js 时说明原因，可以一键用 winget 安装；依赖没装、或更新后依赖变了，自动 `npm install`。下载压缩包、clone 完忘了 `npm install`、手动 `git pull` 之后，都不用再自己开终端。
+- 依赖装好后在 `node_modules/.moread-deps` 记下指纹（只看依赖，版本号变了不算）；以前装好的不会被逼着重装一遍。
+
+**桌面和开始菜单快捷方式**
+- 「CC伴读」（打开阅读器）、「和Claude一起读」（开始伴读），开始菜单里另有「更新 CC伴读」。图标是阅读器的紫色「墨」字。
+- 一行安装会自动建；手动装的到设置页「版本与更新」点「创建」。程序文件夹挪了位置后点「重新创建」即可。
+
+**扫描版 PDF：文字识别组件一键安装**
+- 打开扫描版 PDF、本机还没有识别组件时，顶栏「识别文字」变成「安装文字识别组件」。点开说明会装什么、大概多大；没有 Python 时先用 winget 装 Python，再 `pip install rapidocr onnxruntime pypdfium2`，进度显示在卡片里，可以关掉卡片接着读。装好后自动开始识别这本书。
+- 新装的 Python 当前进程找不到时，会自己去找 python.exe 并记在 `data/ocr-python.json`。`config.local.json` 里写了 `ocr.python` 的，仍以你写的为准。
+- 已经装好的（比如原来就能识别的）不受影响，不会出现安装按钮。
+
+**第一次伴读少问几次**
+- 项目设置里预先允许 `moread` MCP 服务器和监听命令 `node scripts/watch.mjs`。第一次只需在 Claude Code 问「是否信任这个文件夹」时选信任（这一步 Claude Code 不允许跳过）。
+
 ## 0.17.0 · 2026-12-02
 
 一键更新。以前更新要自己开终端 `git pull`、看依赖变没变、再重启阅读器；现在点一下就好。只支持 `git clone` 装的。

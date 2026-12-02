@@ -42,30 +42,49 @@
 ## 环境要求
 
 - **Windows**（目前只在 Windows 10/11 上测试过；启动脚本是 `.bat`，见[已知限制](#已知限制)）
-- [Node.js](https://nodejs.org/) 18 或更高
-- [Claude Code](https://docs.claude.com/claude-code)，已登录且版本支持 Monitor 工具
+- [Claude Code](https://docs.claude.com/claude-code)，已登录且版本支持 Monitor 工具（伴读要用；只用阅读器不需要）
 - 一个现代浏览器（Chrome / Edge）
-- 可选：Python 3 + `pip install rapidocr onnxruntime pypdfium2`（扫描版 PDF 文字识别）
+- git 和 [Node.js](https://nodejs.org/) 18 或更高：没有的话下面的一键安装会用 winget 帮你装
+- 可选：扫描版 PDF 文字识别要 Python 3 和几个组件，打开扫描书时阅读器里点一下就能装好
 
 ## 安装
+
+三种方法任选一种，都会装到同一个样子：
+
+**① 一行命令（推荐）**：打开 PowerShell（开始菜单搜「PowerShell」），粘贴回车：
+
+```powershell
+irm https://raw.githubusercontent.com/liangsheng-sys/moread-claude-reader/main/scripts/install.ps1 | iex
+```
+
+它会：缺 git / Node.js 时用 winget 装上 → 问你装在哪、书放在哪（都可以直接回车用默认）→ 下载程序、安装依赖 → 在桌面和开始菜单建「CC伴读」「和Claude一起读」两个快捷方式 → 打开阅读器。中途断了（多半是网络）就再粘贴一次，会接着装。
+
+**② 让 Claude Code 帮你装**：在 Claude Code 里说：
+
+> 按 https://raw.githubusercontent.com/liangsheng-sys/moread-claude-reader/main/docs/install-with-claude.md 帮我安装 CC伴读
+
+Claude 会先问你装在哪、书放在哪，讲清楚要做什么，再替你跑上面那个安装脚本。
+
+**③ 手动**：
 
 ```bash
 git clone https://github.com/liangsheng-sys/moread-claude-reader.git
 cd moread-claude-reader
-npm install
 ```
 
-第一次启动会下载语义检索模型（约 118MB，存到 `%USERPROFILE%\.cache\moread-desk`）。下载中断可运行 `npm run fetch-model` 续传；国内网络可先设 `HF_ENDPOINT=https://hf-mirror.com`。
+然后双击 `启动阅读器.bat`：第一次会自动 `npm install`（没装 Node.js 会提示并可用 winget 装）。想要桌面快捷方式，到阅读器「设置」页最下面点「创建」，或运行 `node scripts/shortcuts.mjs`。下载压缩包解压也一样能用，只是不能一键更新。
+
+第一次打开书时会在后台下载语义检索模型（约 118MB，存到 `%USERPROFILE%\.cache\moread-desk`），下载完之前「按意思找」不可用，其他功能照常。下载中断可运行 `npm run fetch-model` 续传；国内网络可先设 `HF_ENDPOINT=https://hf-mirror.com`。
 
 ## 使用
 
 1. 把书（PDF、EPUB、TXT、Markdown、MOBI、AZW3、FB2、CBZ）放进仓库里的 `书库` 文件夹（可以有子文件夹，子文件夹就是分类）。里面自带一本示例书《Git 图解入门》（PDF 和 EPUB 各一份，内容是生成的示例文字），可以先拿它试试。想把书库放在别处，见[配置](#配置)。
-2. 双击 **`启动阅读器.bat`**，浏览器会打开书库。第一次会在后台解析书、建索引。
+2. 双击桌面上的 **「CC伴读」**（或程序文件夹里的 `启动阅读器.bat`），浏览器会打开书库。第一次会在后台解析书、建索引。
 3. 打开 Claude：
-   - **伴读模式（推荐）**：双击 **`和Claude一起读.bat`**。它会以 `/companion` 启动 Claude Code，Claude 挂上监听后，阅读器里的提问和主动陪读任务都会实时到达，回答显示在阅读器侧栏。
+   - **伴读模式（推荐）**：双击桌面上的 **「和Claude一起读」**（即 `和Claude一起读.bat`）。它会以 `/companion` 启动 Claude Code，Claude 挂上监听后，阅读器里的提问和主动陪读任务都会实时到达，回答显示在阅读器侧栏。
      装了 Windows Terminal（`wt`）时会自动在它的新窗口里打开；想留在原来的黑窗口，在 `config.local.json` 写 `"terminal": "console"`。
    - **普通模式**：在本目录运行 `claude`。Claude 只在你在终端说话时响应，但同样知道你读到哪。
-   - 第一次会询问是否启用本项目的 `moread` MCP 服务器、是否允许运行 `node scripts/watch.mjs`，都选允许。
+   - 第一次 Claude Code 会问是否信任这个文件夹，选信任。项目设置里已预先允许 `moread` MCP 服务器和监听命令 `node scripts/watch.mjs`，一般不用再一个个确认。
 4. 监听意外停了，在终端输入 `/companion` 即可恢复，期间的消息不会丢。
 
 也可以用 Claude App 的 Remote Control 连上这个会话，在手机上看 Claude 的回复。

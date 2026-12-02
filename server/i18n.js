@@ -51,7 +51,7 @@ export function replyLang() {
 export function replyLangLine() {
   const l = replyLang()
   if (l === 'zh-CN') return ''
-  return `[回复语言] 用户希望你用 ${LANG_NAMES[l]}（${l}）和他交流：say、批注、批注回复、笔记、学习摘要等一切写给用户看的文字都用 ${LANG_NAMES[l]} 写；引用书中原文时照原文，不翻译。这里的说明是中文，但请不要用中文回复用户。`
+  return `[回复语言] 用户希望你用 ${LANG_NAMES[l]}（${l}）交流：say、批注、批注回复、笔记、学习摘要等一切写给用户看的文字都用 ${LANG_NAMES[l]} 写；引用书中原文时照原文，不翻译。这里的说明是中文，但请不要用中文回复用户。`
 }
 
 export const i18nRouter = express.Router()

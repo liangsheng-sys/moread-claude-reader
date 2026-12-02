@@ -124,10 +124,12 @@ function render() {
     ${row('小说也在「进入章节时」批注', 'Claude 要先读完这一章你还没读的部分，批注和说话时可能不小心透露后面的情节。关着时，小说一律读完一章后再批注', sw('fiction.allowEntry', !!settings.fiction?.allowEntry), { dim: p.timing !== 'entry' })}
   </section>
   <section>
-    <h2>伴读风格与角色</h2>
-    <div class="desc">在「和Claude一起读」启动伴读时生效，改了之后下次启动伴读才用上；不影响你在终端里开发、或在别的目录用 Claude Code。</div>
+    <h2>伴读</h2>
+    <div class="desc">只对「和Claude一起读」启动的伴读生效，不影响你在终端里开发、或在别的目录用 Claude Code。阅读风格、角色和对话长度改了之后，下次启动伴读才用上。</div>
     ${row('阅读风格', esc((styles.styles.find(s => s.id === settings.companionStyle)?.description) ?? '和以前一样：不加阅读风格，语气照 CLAUDE.md 里写的'), `<select data-path="companionStyle">${styles.styles.map(s => `<option value="${s.id}"${s.id === settings.companionStyle ? ' selected' : ''}>${s.custom ? '我的 · ' : ''}${esc(s.label)}</option>`).join('')}<option value="${styles.none}"${settings.companionStyle === styles.none ? ' selected' : ''}>不使用（和以前一样）</option></select> <a class="btn" href="/styles.html">管理语气</a>`)}
     ${row('伴读角色', (() => { const p = personas.personas.find(p => p.id === personas.current); return p ? `用角色卡「${esc(p.nickname || p.name)}」的口吻陪读` : '不用角色卡，就是 Claude' })() + '；可导入 SillyTavern 角色卡和世界书', '<a class="btn" href="/personas.html">管理角色和世界书</a>')}
+    ${row('对话多长时自动压缩', '伴读开得越久，Claude 记着的对话越长，越占用量，也容易扯回早先的话题。到这个长度就把前面的对话压缩成摘要接着聊。token 是 Claude 算长度的单位，一个汉字约 1~2 个', `<select data-path="companion.compactWindow">${[[100000, '10 万 token（最省）'], [150000, '15 万 token'], [200000, '20 万 token（推荐）'], [300000, '30 万 token'], [0, '不限（和以前一样，快塞满才压缩）']].map(([v, l]) => `<option value="${v}"${Number(settings.companion?.compactWindow ?? 200000) === v ? ' selected' : ''}>${l}</option>`).join('')}</select>`)}
+    ${row('换到另一本书时', '换了一本书并读了两分钟左右才算，点开看一眼不算。「压缩」把之前的对话缩成摘要；「开新会话」从头开始，靠这本书的学习摘要、批注和最近的对话接上前情。等 Claude 手上没事时才整理，伴读会重启半分钟左右，这期间发的消息不会丢', `<select data-path="companion.onBookSwitch">${[['none', '不处理（和以前一样）'], ['compact', '压缩之前的对话'], ['new', '开一个新会话']].map(([v, l]) => `<option value="${v}"${(settings.companion?.onBookSwitch ?? 'none') === v ? ' selected' : ''}>${l}</option>`).join('')}</select>`)}
     ${row('显示伴读使用的模型', '阅读器顶栏「Claude 在线」旁边显示这次伴读用的模型，比如「Opus 5.5」', sw('companion.showModel', settings.companion?.showModel !== false))}
   </section>
   <section>

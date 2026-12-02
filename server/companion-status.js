@@ -7,6 +7,7 @@ const BUSY_TIMEOUT = 10 * 60000
 let model = null
 let busy = []          // [{ kind, label, user, at }]，已交给 Claude 但这一轮还没结束的
 let timer = null
+let changedAt = 0     // 最近一次忙闲变化（换书时整理上下文要等安静一会儿，见 companion-context.js）
 
 const EVENT_LABEL = {
   chapter_complete: '正在写段评', chapter_entry: '正在写段评', stuck: '正在看你卡在哪',
@@ -16,7 +17,7 @@ const KIND_LABEL = {
   ask: '正在回答你的问题', message: '正在回答你的问题', reply: '正在回复你的批注', list: '正在整理书单',
   dict: '正在查词', gloss: '正在标注生词', translate: '正在翻译',
 }
-const push = () => events.emit('change', { type: 'status' })
+const push = () => { changedAt = Date.now(); events.emit('change', { type: 'status' }) }
 
 function arm() {
   clearTimeout(timer)
@@ -40,6 +41,9 @@ export function clearBusy() {
   if (!busy.length) return
   busy = []; arm(); push()
 }
+
+export const isBusy = () => busy.length > 0
+export const lastChange = () => changedAt
 
 export function setModel(m) {
   m = typeof m === 'string' ? m.trim().slice(0, 80) : ''

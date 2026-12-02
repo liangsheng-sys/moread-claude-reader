@@ -28,6 +28,7 @@ import { startImport, getJob, parseBookmarks, extractUrls } from './web-import.j
 import { createLangRouter } from './lang-routes.js'
 import { errorReport, initErrors, listErrors, makeRedactor, recordError } from './errors.js'
 import { fictionRouter } from './fiction-routes.js'
+import { ocrOrderRouter } from './ocr-order.js'
 import { favoritesRouter } from './favorites.js'
 import { initPersonas } from './persona.js'
 import { mountPersonaRoutes, worldInfoFor, isCompanionSession } from './persona-api.js'
@@ -225,6 +226,7 @@ app.put('/api/books/:id/tags', (req, res) => {
 
 // 小说：书的类型、「我不怕剧透」、人物 / 伏笔 / 剧情摘要、导出角色卡（server/fiction-routes.js）
 app.use(fictionRouter)
+app.use(ocrOrderRouter)   // 扫描页阅读顺序：手动调整 / 请 Claude 整理（server/ocr-order.js）
 // 收藏批注 / 伴读消息（server/favorites.js）
 app.use(favoritesRouter())
 

@@ -230,6 +230,7 @@ function relocate(p) {
   hideSelbar()
   hidePopover()
   renderBookmarkButton()
+  syncOrderBtn()
   noteMoveForBack()
   // 停留 1.5 秒才算「读到这里」，快速翻过的页不计入已读范围
   clearTimeout(progressTimer)
@@ -665,7 +666,7 @@ function renderAnnotations() {
       const isFresh = fresh.has(a.id)
       const newTip = a.author === 'claude' && !a.replies.some(r => r.author === 'claude') ? 'Claude 新留的批注' : 'Claude 新写了回复'
       const divider = firsts.has(a.id) ? `<div class="batch-divider" title="这一批批注是 Claude 同一次随读写的"><span>${esc(batchLabel(a))}</span></div>` : ''
-      return divider + `<div class="card${isFresh ? ' is-new' : ''}${open ? ' open' : ''}" data-ann="${a.id}" data-section="${a.section}"><div class="head">${avatar(a.author)}<span>${esc(where(a.section))}</span>${a.proactive ? '<span title="Claude 主动留下的">· 随读</span>' : ''}${readingTag(a)}${isFresh ? `<span class="new-tag" title="${newTip}">新</span>` : ''}<span style="flex:1"></span>${a.replies.length ? `💬 ${a.replies.length}` : ''}${star(a.favoritedAt, `data-favann="${a.id}"`)}</div><div class="quote${open || S.expandAll ? ' full' : ''}" style="border-color:${lineColor(a.color)}">${esc(a.quote)}</div>${a.note ? `<div class="md">${mdp(a.note)}</div>` : ''}${open ? expandBody(a) : ''}</div>`
+      return divider + `<div class="card${isFresh ? ' is-new' : ''}${open ? ' open' : ''}" data-ann="${a.id}" data-section="${a.section}"><div class="head">${avatar(a.author)}<span>${esc(where(a.section))}</span>${a.proactive ? '<span title="Claude 主动留下的">· 随读</span>' : ''}${readingTag(a)}${isFresh ? `<span class="new-tag" title="${newTip}">新</span>` : ''}<span style="flex:1"></span>${a.replies.length ? `💬 ${a.replies.length}` : ''}${star(a.favoritedAt, `data-favann="${a.id}"`)}</div><div class="quote${open || S.expandAll ? ' full' : ''}" style="border-color:${lineColor(a.color)}">${esc(a.quote)}</div>${a.ocrUnmatched ? `<div class="hint" title="${esc(a.ocrQuote ?? a.quote)}">这一页的文字顺序调整过，这条划线在页面上对不上了，内容都还在</div>` : ''}${a.note ? `<div class="md">${mdp(a.note)}</div>` : ''}${open ? expandBody(a) : ''}</div>`
     }).join('')
       : '<div class="empty">还没有批注。<br>选中文字就能划线，或者让 Claude 在书上留言。</div>')
   if (focus) {
@@ -1191,13 +1192,35 @@ function renderOcr() {
   el.hidden = !o
   if (!o) return
   const stage = o.stage
-  if (stage === 'done') el.innerHTML = `<span class="ocr-tag" title="${ocrHint}">本机识别文字</span>`
+  // 当前页是识别出的文字时，可以调整这一页的文字顺序（web/ocr-order.js）
+  const orderBtn = '<button class="icon-btn" data-ocr="order" hidden title="这一页的文字顺序乱了（图上的字、图注、分栏插进正文）？自己理顺，或请 Claude 整理">本页文字顺序</button>'
+  if (stage === 'done') el.innerHTML = `<span class="ocr-tag" title="${ocrHint}">本机识别文字</span>${orderBtn}`
   else if (stage === 'running' || stage === 'queued') el.innerHTML = `<span class="ocr-tag" title="${ocrHint}识别完的页已经可以选中、划线和查找。">${stage === 'queued' ? '排队识别' : `本机识别中 ${o.done}/${o.total}`}</span><button class="icon-btn" data-ocr="stop">暂停</button>`
-  else el.innerHTML = `${o.done ? `<span class="ocr-tag" title="${ocrHint}">已识别 ${o.done}/${book.sectionCount} 页</span>` : '<span class="ocr-tag off" title="扫描版：页面只是图片，不能选中文字或查找">扫描版</span>'}<button class="icon-btn" data-ocr="start" title="用本机的文字识别把扫描页转成文字（不联网、不上传）。之后能查找、划线，Claude 也能直接读文字。">${o.done ? '继续识别' : '识别文字（OCR）'}</button>`
+  else el.innerHTML = `${o.done ? `<span class="ocr-tag" title="${ocrHint}">已识别 ${o.done}/${book.sectionCount} 页</span>` : '<span class="ocr-tag off" title="扫描版：页面只是图片，不能选中文字或查找">扫描版</span>'}<button class="icon-btn" data-ocr="start" title="用本机的文字识别把扫描页转成文字（不联网、不上传）。之后能查找、划线，Claude 也能直接读文字。">${o.done ? '继续识别' : '识别文字（OCR）'}</button>${o.done ? orderBtn : ''}`
+  syncOrderBtn()
+}
+// 只在本机识别出文字的页上出现（普通文字层 PDF、还没识别的页都没有）
+function syncOrderBtn() {
+  const b = document.querySelector('[data-ocr="order"]')
+  if (b) b.hidden = !isPdf || !S.ocrLayer?.[S.pos?.section]?.length
+}
+let orderEditor = null
+async function openOrderEditor() {
+  orderEditor ??= (await import('./ocr-order.js')).createOcrOrderEditor({
+    api, base, esc, toast, getViewer: () => viewer,
+    afterSave: async () => {
+      S.ocrLayer = await api(`${base}/ocr`)
+      S.annotations = await api(`${base}/annotations`)
+      viewer?.refreshOcr?.()
+      setTab(S.tab)
+    },
+  })
+  orderEditor.open(S.pos.section)
 }
 $('#ocr').onclick = async e => {
   const act = e.target.closest('[data-ocr]')?.dataset.ocr
   if (!act) return
+  if (act === 'order') return openOrderEditor()
   e.target.disabled = true
   const res = await fetch(`${base}/ocr`, { method: act === 'start' ? 'POST' : 'DELETE' })
   if (!res.ok) toast((await res.json().catch(() => ({}))).error ?? '操作失败')
@@ -1212,6 +1235,7 @@ async function onOcrStatus(o) {
     ocrFetched = done
     S.ocrLayer = await api(`${base}/ocr`)
     viewer?.refreshOcr?.()
+    syncOrderBtn()
     if (o?.stage === 'done') toast('文字识别完成：现在可以查找、划线，Claude 也能直接读这本书了')
   }
 }

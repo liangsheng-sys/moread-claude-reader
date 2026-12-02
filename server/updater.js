@@ -22,10 +22,10 @@ const GENERATED = ['package-lock.json']
 const readJson = (f, d = null) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')) } catch { return d } }
 const writeJson = (f, v) => { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, JSON.stringify(v, null, 2)) }
 
-function git(args, { timeout = 20000 } = {}) {
+function git(args, { timeout = 20000, raw = false } = {}) {
   return new Promise((resolve, reject) => {
     execFile('git', ['-c', 'core.quotepath=false', ...args], { cwd: root, timeout, windowsHide: true, maxBuffer: 8 << 20, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } }, (err, stdout, stderr) => {
-      if (!err) return resolve(String(stdout).trim())
+      if (!err) return resolve(raw ? String(stdout) : String(stdout).trim())
       const msg = String(stderr ?? '').trim()
       if (msg) err.message = msg
       reject(err)
@@ -76,7 +76,7 @@ export async function inspect() {
   if (!info.upstream) return { ...info, reason: `分支 ${info.branch} 没有对应的远程分支，不知道去哪儿取新版本。` }
   const [ahead, behind] = (await git(['rev-list', '--left-right', '--count', 'HEAD...@{u}'])).split(/\s+/).map(Number)
   Object.assign(info, { ahead, behind })
-  info.dirty = (await git(['status', '--porcelain', '--untracked-files=no'])).split('\n').filter(Boolean)
+  info.dirty = (await git(['status', '--porcelain', '--untracked-files=no'], { raw: true })).split('\n').filter(Boolean)
     .map(l => l.slice(3).replace(/^"|"$/g, '')).filter(f => !GENERATED.includes(f))
   if (!behind) return { ...info, upToDate: true }
   info.remoteVersion = versionOf(await git(['show', '@{u}:package.json']).catch(() => '')) ?? version

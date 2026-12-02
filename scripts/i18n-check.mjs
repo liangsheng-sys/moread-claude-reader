@@ -35,6 +35,8 @@ function htmlParts(text) {
   const walk = n => {
     if (n.nodeType === 1) {
       if (['script', 'style', 'textarea', 'code', 'pre'].includes(n.rawTagName?.toLowerCase()) || n.hasAttribute?.('data-no-i18n')) return
+      const ctxKey = n.getAttribute?.('data-i18n')
+      if (ctxKey) { keys.push(ctxKey); return }   // 带语境的键，元素里的文字不再单独收
       for (const a of ['title', 'placeholder', 'aria-label', 'alt']) { const v = n.getAttribute?.(a)?.trim(); if (v && CJK.test(v) && !v.includes('${')) keys.push(v) }
     } else if (n.nodeType === 3) {
       const v = n.rawText.trim()

@@ -972,7 +972,7 @@ function showSelbar(sel) {
   selPost = setTimeout(() => api(`${base}/selection`, { method: 'POST', body: sel ? { section: sel.section, text: sel.text } : {} }).catch(() => {}), 400)
   if (!sel) return hideSelbar()
   hidePopover()
-  selbar.innerHTML = `<div class="row">${swatches(S.colors).map(c => `<button class="sw" data-color="${c.id}" title="${esc(c.title)}" style="background:${fillColor(c.id).replace(/,\s*[\d.]+\)$/, ', .9)')}"></button>`).join('')}<span class="sep"></span><button class="icon-btn" data-act="wavy">${T('波浪线')}</button><button class="icon-btn" data-act="note" title="${esc(T('划线并写批注'))}">${T('笔记')}</button>${lang?.buttons(sel) ?? ''}<button class="icon-btn" data-act="ask">${T('问 Claude')}</button><button class="icon-btn" data-act="copy">${T('复制')}</button></div>`
+  selbar.innerHTML = `<div class="row">${swatches(S.colors).map(c => `<button class="sw" data-color="${c.id}" title="${esc(c.title)}" style="background:${fillColor(c.id).replace(/,\s*[\d.]+\)$/, ', .9)')}"></button>`).join('')}<span class="sep"></span><button class="icon-btn" data-act="wavy">${T('波浪线')}</button><button class="icon-btn" data-act="note" title="${esc(T('划线并写批注'))}">${T('笔记〔划线并写批注〕')}</button>${lang?.buttons(sel) ?? ''}<button class="icon-btn" data-act="ask">${T('问 Claude')}</button><button class="icon-btn" data-act="copy">${T('复制')}</button></div>`
   place(selbar, sel.rect)
 }
 function hideSelbar() { selbar.hidden = true }

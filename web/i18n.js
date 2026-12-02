@@ -26,10 +26,12 @@
   const dict = () => window.MOREAD_DICT ?? {}
 
   /** 翻译。s 是简体中文原文；vars 填 {占位符}；词典里的值为对象时按 vars.n 选单复数 */
+  // 同一个词在不同地方要译成不同的话时，键后面加〔语境〕：T('笔记〔划线并写批注〕')。中文界面和没有译文时去掉〔…〕显示
+  const bare = s => s.replace(/〔[^〕]*〕$/, '')
   window.T = (s, vars) => {
-    let v = lang === 'zh-CN' ? s : dict()[s]
+    let v = lang === 'zh-CN' ? bare(s) : dict()[s]
     if (v && typeof v === 'object') v = v[plural.select(Number(vars?.n ?? 0))] ?? v.other
-    if (typeof v !== 'string' || !v) v = s
+    if (typeof v !== 'string' || !v) v = bare(s)
     return vars ? v.replace(/\{(\w+)\}/g, (m, k) => (k in vars ? vars[k] : m)) : v
   }
 
@@ -73,6 +75,9 @@
     })
     for (let n = walker.currentNode; n; n = walker.nextNode()) {
       if (n.nodeType === 3) { const v = swap(n.nodeValue); if (v != null) n.nodeValue = v; continue }
+      // <button data-i18n="目录〔页签〕">目录</button>：用指定的键（带语境）翻这个元素的文字
+      const key = n.getAttribute?.('data-i18n')
+      if (key) { const v = dict()[key]; if (typeof v === 'string' && v) n.textContent = v; }
       for (const a of ATTRS) if (n.hasAttribute?.(a)) { const v = swap(n.getAttribute(a)); if (v != null) n.setAttribute(a, v) }
     }
   }

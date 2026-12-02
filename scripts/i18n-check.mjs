@@ -100,7 +100,8 @@ function collect() {
   return { keys, bad, unwrappedWeb }
 }
 
-const placeholders = s => [...String(typeof s === 'object' ? Object.values(s ?? {}).join(' ') : s ?? '').matchAll(/\{(\w+)\}/g)].map(m => m[1]).sort().join(',')
+// 占位符集合（单复数对象各形式取并集：one 里可以不写 {n}）
+const placeholders = s => [...new Set([...String(typeof s === "object" ? Object.values(s ?? {}).join(" ") : s ?? "").matchAll(/{(w+)}/g)].map(m => m[1]))].sort().join(",")
 const dictFile = l => path.join(root, 'web', 'locales', `${l}.json`)
 const readDict = l => { try { return JSON.parse(fs.readFileSync(dictFile(l), 'utf8')) } catch { return {} } }
 const empty = v => v == null || v === '' || (typeof v === 'object' && !Object.values(v).some(Boolean))

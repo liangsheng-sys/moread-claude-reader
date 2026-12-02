@@ -336,7 +336,7 @@ function renderStatus() {
   if (!busy || !online) clearWaiting()
   $('#presence').title = online
     ? `${S.status.model ? T('伴读用的模型：{model}。', { model: S.status.model }) : ''}${T('伴读模式已连接：提问会实时送达，Claude 也会主动陪读。今日主动批注 {n}/{max}', { n: S.status.annotations, max: S.status.annotationMax })}`
-    : T('用「和Claude一起读.bat」启动后，提问会实时送达，Claude 也会主动陪读')
+    : T('用「和Claude一起读」启动后，提问会实时送达，Claude 也会主动陪读')
   $('#chatHint').textContent = busy?.kind === 'context' ? T('换书了，Claude 正在整理上下文，现在发的消息等它回来就送到')
     : online ? T('Claude 在线，会实时收到') : T('Claude 不在伴读模式：下次在终端说话时才会看到')
 }

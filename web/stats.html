@@ -182,7 +182,7 @@ async function load() {
     ? `<div class="hero">${f.peakDaypart
       ? T('认识 Claude 的第<b>{days}</b>天。{period}一起读了<b>{books}</b>本书、交流<b>{rounds}</b>轮，最常在<b>{part}</b>聊书。', { days: f.daysKnown, period: pname, books: f.books, rounds: f.rounds, part: T(f.peakDaypart) })
       : T('认识 Claude 的第<b>{days}</b>天。{period}一起读了<b>{books}</b>本书、交流<b>{rounds}</b>轮。', { days: f.daysKnown, period: pname, books: f.books, rounds: f.rounds })}</div>`
-    : `<div class="hero">${T('还没有和 Claude 一起读过书。用「和Claude一起读.bat」打开，读的时候问它就好。')}</div>`
+    : `<div class="hero">${T('还没有和 Claude 一起读过书。用「和Claude一起读」打开，读的时候问它就好。')}</div>`
   const [rv, ru] = durTile(r.seconds), [tv, tu] = durTile(f.readingSeconds)
   $('#root').innerHTML = `
     <h2>${T('陪伴足迹')}</h2>

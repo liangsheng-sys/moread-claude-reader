@@ -29,7 +29,7 @@ const findPending = pred => requests().find(r => !r.done && Date.now() - Date.pa
 const finish = id => { const l = requests(); const r = l.find(x => x.id === id); if (r) { r.done = true; store.save(null, 'lang-requests', l) } return r }
 export const getRequest = id => requests().find(r => r.id === id) ?? null
 
-const offlineReply = () => ({ offline: true, message: T('伴读没开：请先运行「和Claude一起读.bat」，Claude 在线时才能写词条、注释和翻译。') })
+const offlineReply = () => ({ offline: true, message: T('伴读没开：请先运行「和Claude一起读」，Claude 在线时才能写词条、注释和翻译。') })
 
 // ---------- AI 词条 ----------
 

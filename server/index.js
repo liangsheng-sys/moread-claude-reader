@@ -36,7 +36,7 @@ import { initPersonas } from './persona.js'
 import { mountPersonaRoutes, worldInfoFor, isCompanionSession } from './persona-api.js'
 import { sectionInfo } from './eta.js'
 import * as updater from './updater.js'
-import { i18nRouter, replyLangLine, T } from './i18n.js'
+import { i18nRouter, replyLangLine, T, uiLang } from './i18n.js'
 import { createShortcuts, shortcutStatus } from '../scripts/shortcuts.mjs'
 import { marked } from 'marked'
 
@@ -608,9 +608,9 @@ app.post('/api/update/apply', async (req, res) => {
 })
 
 // 桌面 / 开始菜单快捷方式（scripts/shortcuts.mjs），设置页「版本与更新」里的按钮
-app.get('/api/shortcuts', async (req, res) => { try { res.json(await shortcutStatus()) } catch (e) { res.json({ error: e.message }) } })
+app.get('/api/shortcuts', async (req, res) => { try { res.json(await shortcutStatus(uiLang())) } catch (e) { res.json({ error: e.message }) } })
 app.post('/api/shortcuts', async (req, res) => {
-  try { res.json({ made: await createShortcuts({ desktop: req.body?.desktop !== false, startmenu: req.body?.startmenu !== false }), ...await shortcutStatus() }) } catch (e) { res.status(500).json({ error: e.message }) }
+  try { res.json({ made: await createShortcuts({ desktop: req.body?.desktop !== false, startmenu: req.body?.startmenu !== false, lang: uiLang() }), ...await shortcutStatus(uiLang()) }) } catch (e) { res.status(500).json({ error: e.message }) }
 })
 
 app.post('/api/shutdown', (req, res) => {

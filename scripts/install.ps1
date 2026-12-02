@@ -182,7 +182,9 @@ function Install-MoReadClaudeReader {
         if ($env:MOREAD_INSTALL_NOSHORTCUTS -eq '1') {
             Say '（NOSHORTCUTS 测试模式，不建快捷方式）' 'DarkGray'
         } elseif (Test-Path -LiteralPath 'scripts\shortcuts.mjs') {
-            & node scripts\shortcuts.mjs --desktop --startmenu
+            # 快捷方式名按系统界面语言（中文系统叫「和Claude一起读」，英文系统叫「Read with Claude」……）
+            $uiCulture = try { (Get-UICulture).Name } catch { 'zh-CN' }
+            & node scripts\shortcuts.mjs --desktop --startmenu --lang $uiCulture
             if ($LASTEXITCODE -ne 0) { Say '快捷方式没建成功，不影响使用，可以直接双击安装文件夹里的 .bat。' 'Yellow' }
         }
 

@@ -126,7 +126,7 @@ function render() {
   <section>
     <h2>伴读风格与角色</h2>
     <div class="desc">在「和Claude一起读」启动伴读时生效，改了之后下次启动伴读才用上；不影响你在终端里开发、或在别的目录用 Claude Code。</div>
-    ${row('阅读风格', esc((styles.styles.find(s => s.id === settings.companionStyle)?.description) ?? '和以前一样：不加阅读风格，语气照 CLAUDE.md 里写的'), `<select data-path="companionStyle">${styles.styles.map(s => `<option value="${s.id}"${s.id === settings.companionStyle ? ' selected' : ''}>${esc(s.label)}</option>`).join('')}<option value="${styles.none}"${settings.companionStyle === styles.none ? ' selected' : ''}>不使用（和以前一样）</option></select>`)}
+    ${row('阅读风格', esc((styles.styles.find(s => s.id === settings.companionStyle)?.description) ?? '和以前一样：不加阅读风格，语气照 CLAUDE.md 里写的'), `<select data-path="companionStyle">${styles.styles.map(s => `<option value="${s.id}"${s.id === settings.companionStyle ? ' selected' : ''}>${s.custom ? '我的 · ' : ''}${esc(s.label)}</option>`).join('')}<option value="${styles.none}"${settings.companionStyle === styles.none ? ' selected' : ''}>不使用（和以前一样）</option></select> <a class="btn" href="/styles.html">管理语气</a>`)}
     ${row('伴读角色', (() => { const p = personas.personas.find(p => p.id === personas.current); return p ? `用角色卡「${esc(p.nickname || p.name)}」的口吻陪读` : '不用角色卡，就是 Claude' })() + '；可导入 SillyTavern 角色卡和世界书', '<a class="btn" href="/personas.html">管理角色和世界书</a>')}
     ${row('显示伴读使用的模型', '阅读器顶栏「Claude 在线」旁边显示这次伴读用的模型，比如「Opus 5.5」', sw('companion.showModel', settings.companion?.showModel !== false))}
   </section>

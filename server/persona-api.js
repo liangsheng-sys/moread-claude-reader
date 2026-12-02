@@ -4,7 +4,7 @@ import fs from 'node:fs'
 import { getSettings, updateSettings } from './settings.js'
 import { channelOnline } from './proactive.js'
 import { root } from './config.js'
-import { listStyles, NO_STYLE } from './companion-style.js'
+import { listStyles, allStyles, createUserStyle, updateUserStyle, deleteUserStyle, NO_STYLE, LIMITS } from './companion-style.js'
 import { matchWorldInfo, formatWorldInfo } from './worldinfo.js'
 import * as persona from './persona.js'
 
@@ -64,7 +64,23 @@ export function mountPersonaRoutes(app) {
   const raw = express.raw({ type: () => true, limit: '30mb' })
   const fail = (res, e, code = 400) => res.status(code).json({ error: e.message ?? String(e) })
 
-  app.get('/api/styles', (req, res) => res.json({ none: NO_STYLE, styles: listStyles(root).map(({ body, ...s }) => s) }))
+  app.get('/api/styles', (req, res) => res.json({ none: NO_STYLE, limits: LIMITS, styles: allStyles(root).map(({ body, ...s }) => s) }))
+  // 带正文（查看全文 / 编辑 / 复制一份）
+  app.get('/api/styles/:id', (req, res) => {
+    const s = allStyles(root).find(s => s.id === req.params.id)
+    s ? res.json(s) : res.status(404).json({ error: '没有这个语气' })
+  })
+  // 新建 / 编辑 / 删除只针对用户自己的语气，自带的改不了
+  app.post('/api/styles', (req, res) => { try { res.json(createUserStyle(root, req.body ?? {})) } catch (e) { fail(res, e) } })
+  app.put('/api/styles/:id', (req, res) => {
+    try { const s = updateUserStyle(root, req.params.id, req.body ?? {}); s ? res.json(s) : res.status(404).json({ error: '没有这个语气（自带的语气不能直接改，请先复制一份）' }) }
+    catch (e) { fail(res, e) }
+  })
+  app.delete('/api/styles/:id', (req, res) => {
+    const ok = deleteUserStyle(root, req.params.id)
+    if (ok && getSettings().companionStyle === req.params.id) updateSettings({ companionStyle: NO_STYLE })
+    res.json({ ok })
+  })
 
   app.get('/api/personas', (req, res) => {
     const s = getSettings()

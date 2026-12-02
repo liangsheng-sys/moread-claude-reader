@@ -199,6 +199,8 @@ async function switchBook() {
     }
   } catch (e) {
     say(`整理上下文时出错：${e.message}，照旧接着聊。`)
+    // 还没动 claude 就出错了：旧会话还在，马上恢复投递（不然要等 HOLD_MS 才自己恢复）
+    if (!child.restarting) await api('/api/companion/context/end', { ok: false }).catch(() => {})
   } finally {
     if (child.restarting) {
       // 压缩：--resume 同一个会话；开新会话：新的 --session-id。阅读风格 / 角色（--settings）每次都要重新带上

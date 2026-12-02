@@ -11,7 +11,8 @@ import { spawn } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { applyOcrText, getBook } from './library.js'
 import { recordError } from './errors.js'
-import { layerLines, ocrPageText } from './ocr-layout.js'
+import { createHash } from 'node:crypto'
+import { layerLines, layoutPage, ocrPageText } from './ocr-layout.js'
 import { bookDir, events, getState } from './store.js'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
@@ -30,12 +31,40 @@ const saveOcr = (id, data) => fs.writeFileSync(ocrPath(id), JSON.stringify(data)
 // 一页的识别结果 → 正文（与 PDF 文字层同样的分段规则）。多栏、图文混排的页按栏 / 块排阅读顺序，见 ocr-layout.js
 export { ocrPageText }
 
-/** 给阅读器画透明文字层用：{ 页码: [{ t, b }] }，行序与正文一致（选中的文字、划线引文都按这个顺序） */
+// ---------- 手动阅读顺序（阅读器「调整这一页的文字顺序」）：data/books/<id>/ocr-order.json ----------
+// { pages: { 页码: { blocks: [[行下标…]…], aside: [行下标…], sig, by: 'me' | 'claude', at } } }
+// 行下标指 ocr.json 这一页 lines 的下标。sig 是这一页识别结果的指纹：页面重新识别过（行变了）就对不上，
+// 这时手动顺序不再生效（文件里先留着，编辑界面会提示），这一页退回自动顺序。排序规则（OCR_LAYOUT）升级不影响手动顺序。
+const orderPath = id => path.join(bookDir(id), 'ocr-order.json')
+export function loadOrders(id) {
+  try { const d = JSON.parse(fs.readFileSync(orderPath(id), 'utf8')); return { pages: {}, ...d } } catch { return { pages: {} } }
+}
+export function saveOrders(id, data) {
+  const file = orderPath(id)
+  if (!Object.keys(data.pages).length) return fs.rmSync(file, { force: true })
+  fs.writeFileSync(file + '.tmp', JSON.stringify(data, null, 1))
+  fs.renameSync(file + '.tmp', file)
+}
+export const pageSig = raw => createHash('sha1').update(JSON.stringify((raw ?? []).map(l => [l.t, l.b]))).digest('hex').slice(0, 16)
+/** 这一页生效的手动顺序；没有或已经对不上（重新识别过）返回 null。 */
+export function manualFor(orders, page, raw) {
+  const m = orders?.pages?.[page]
+  return m && raw && m.sig === pageSig(raw) ? m : null
+}
+
+/** 给阅读器画透明文字层用：{ 页码: [{ t, b, x? }] }，行序与正文一致（选中的文字、划线引文都按这个顺序）；
+ *  x: 1 是手动标为「不是正文」的行，排在最后，仍能选中，但不在正文里。 */
 export function ocrLayer(id) {
   const data = loadOcr(id)
   if (!data) return {}
+  const orders = loadOrders(id)
   const out = {}
-  for (const [n, lines] of Object.entries(data.pages)) out[n] = layerLines(lines).map(({ t, b }) => ({ t, b }))
+  for (const [n, lines] of Object.entries(data.pages)) {
+    const manual = manualFor(orders, n, lines)
+    if (!manual) { out[n] = layerLines(lines).map(({ t, b }) => ({ t, b })); continue }
+    const r = layoutPage(lines, manual)
+    out[n] = [...r.lines.map(({ t, b }) => ({ t, b })), ...r.aside.map(({ t, b }) => ({ t, b, x: 1 }))]
+  }
   return out
 }
 

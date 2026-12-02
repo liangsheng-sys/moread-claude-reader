@@ -1,7 +1,7 @@
 // 扫描页 OCR 阅读顺序的自检。node scripts/test-ocr-layout.mjs
 // 版式取自一本真书的图文混排页（右栏正文、左边图上散落英文装饰字、左下图注），文字换成了占位字。
 import assert from 'node:assert/strict'
-import { layoutPage, remapQuote, OCR_LAYOUT } from '../server/ocr-layout.js'
+import { autoBlocks, layoutPage, remapForOrder, remapQuote, OCR_LAYOUT } from '../server/ocr-layout.js'
 
 const L = (t, x0, y0, x1, y1, s = 0.99) => ({ t, b: [x0, y0, x1, y1], s })
 
@@ -65,6 +65,30 @@ assert.ok(s1.text.startsWith('12\n第一章 标题\n第0行'), s1.text)
 // ---- 目录：页码一列和标题一列逐行对齐，按行读 ----
 const toc = Array.from({ length: 8 }, (_, i) => [L(String(100 + i * 7), 0.12, 0.2 + i * 0.05, 0.17, 0.22 + i * 0.05), L(`第${i}节 标题`, 0.25, 0.2 + i * 0.05, 0.6, 0.22 + i * 0.05)]).flat()
 assert.equal(layoutPage(toc).lines.map(l => l.t).join('|'), toc.map(l => l.t).join('|'))
+
+// ---- 手动顺序：右栏正文在前、图注在后，图上的装饰字不算正文 ----
+const blocks = autoBlocks(mixed)
+assert.equal(blocks.flat().length, mixed.filter(l => l.s >= 0.5).length)
+const has = (b, t) => b.some(i => mixed[i].t.includes(t))
+const body = blocks.find(b => has(b, '甲一'))
+const caption = blocks.find(b => has(b, '图注标题'))
+const manual = { blocks: [body, caption], aside: blocks.filter(b => b !== body && b !== caption).flat() }
+const m = layoutPage(mixed, manual)
+assert.ok(m.text.startsWith('甲一甲一'), m.text)
+assert.ok(m.text.trimEnd().endsWith('图注第二行图注第二行图注'), m.text)
+assert.ok(!/UNIFORM|SPIRAL/.test(m.text), m.text)
+assert.deepEqual(m.aside.map(l => l.t).sort(), ['COMMUNICATION', 'CROWDFUNDING', 'K', 'OUTER', 'SPIRAL', 'UNIFORM'])
+assert.equal(m.lines.map(l => l.t).join(''), m.text.replace(/\s/g, ''))
+// 划线跟着换：原样还在 / 跨块被拆开 / 只剩零星几个字
+const auto = layoutPage(mixed)
+assert.equal(remapForOrder(auto, m, '甲五甲五甲五').status, 'same')
+assert.equal(remapForOrder(auto, m, 'UNIFORM').status, 'same')                 // 装饰字留在文字层末尾，还能对上
+const cross = remapForOrder(auto, m, '丁四丁四丁四丁四丁四丁四丁')
+assert.equal(cross.status, 'same')
+const cut = remapForOrder({ lines: [...m.lines.slice(-3), ...m.lines.slice(0, -3)], aside: [] }, m, '图注第二行图注甲一甲一')
+assert.equal(cut.status, 'shortened')
+assert.equal(cut.quote, '图注第二行图注')
+assert.equal(remapForOrder(auto, m, '不在这一页').status, 'absent')
 
 assert.equal(OCR_LAYOUT, 2)
 console.log('ok')

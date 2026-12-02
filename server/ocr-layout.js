@@ -122,10 +122,14 @@ function tableLike(cols) {
   return aligned.some((a, i) => a && short[i]) && aligned.filter(Boolean).length >= 2
 }
 
-/** 一页的识别结果 → { lines: 按阅读顺序排好的行, text: 正文 }。 */
-export function layoutPage(raw) {
+/**
+ * 一页的识别结果 → { lines: 按阅读顺序排好的行, text: 正文, aside: 不算正文的行 }。
+ * manual：用户（或 Claude 建议、用户确认）手动排的顺序，见 manualLayout；有就以它为准。
+ */
+export function layoutPage(raw, manual = null) {
+  if (manual) return manualLayout(raw, manual)
   const sorted = usableLines(raw).sort(byRow)
-  if (!sorted.length) return { lines: [], text: '' }
+  if (!sorted.length) return { lines: [], text: '', aside: [] }
   const { blocks, owner } = buildBlocks(sorted)
   // 有没有块被插队：某块的行在 y 序里断开后又接上
   const seen = new Set()
@@ -134,11 +138,11 @@ export function layoutPage(raw) {
     if (i && owner[i] !== owner[i - 1] && seen.has(owner[i])) cut = true
     seen.add(owner[i])
   }
-  if (!cut) return { lines: sorted, text: legacyText(sorted) }
+  if (!cut) return { lines: sorted, text: legacyText(sorted), aside: [] }
 
   const groups = xyCut(blocks)
   const lines = groups.flatMap(g => g.length === 1 ? g[0].lines : g.flatMap(b => b.lines).sort(byRow))
-  if (lines.every((l, i) => l === sorted[i])) return { lines: sorted, text: legacyText(sorted) }
+  if (lines.every((l, i) => l === sorted[i])) return { lines: sorted, text: legacyText(sorted), aside: [] }
   // 行距取各块内部的（多栏交错时整页算会乱）
   // 左右边界：块里长行够多（一栏正文）就用这一块自己的，零星几行的图注、标签沿用整页的（和以前一样各自成段）
   const pagePitch = pitchOf(blocks.flatMap(b => gapsOf(b.lines)))
@@ -148,10 +152,57 @@ export function layoutPage(raw) {
     const b = g[0]
     return joinOcr(b.lines, pitchOf(gapsOf(b.lines)) ?? pagePitch, marginsOf(b.lines, (b.x1 - b.x0) * 0.5) ?? page)
   })
-  return { lines, text: tidy(parts.join('\n')) }
+  return { lines, text: tidy(parts.join('\n')), aside: [] }
 }
 
-export const ocrPageText = raw => layoutPage(raw).text
+// ---------- 手动顺序（阅读器里「调整这一页的文字顺序」，存在 ocr-order.json，见 server/ocr-order.js） ----------
+// 行用它在 ocr.json 这一页里的下标指代（低置信度的行也占下标，但不参与排版）。
+
+/** 编辑界面用：这一页能参与排版的行（带下标）和自动排出的块（按自动顺序，每块是行下标）。 */
+export function autoBlocks(raw) {
+  const index = new Map((raw ?? []).map((l, i) => [l, i]))
+  const sorted = usableLines(raw).sort(byRow)
+  if (!sorted.length) return []
+  const { lines } = layoutPage(raw)
+  const pos = new Map(lines.map((l, i) => [l, i]))
+  return buildBlocks(sorted).blocks
+    .map(B => [...B.lines].sort((a, b) => pos.get(a) - pos.get(b)))
+    .sort((a, b) => pos.get(a[0]) - pos.get(b[0]))
+    .map(ls => ls.map(l => index.get(l)))
+}
+
+const span = ls => [Math.min(...ls.map(l => l.b[0])), Math.max(...ls.map(l => l.b[2]))]
+// 后一块接在前一段的同一栏正下方（一栏被图、图注隔成两块之类）：并在一起拼，跨块的句子不被硬断成两段
+function continues(run, block) {
+  const last = run.at(-1), first = block[0]
+  const [a0, a1] = span(run), [b0, b1] = span(block)
+  if (overlap(a0, a1, b0, b1) < 0.5 * Math.min(a1 - a0, b1 - b0)) return false
+  if (first.b[1] < last.b[3] - 0.5 * height(first)) return false
+  return first.b[1] - last.b[3] < 6 * median(run.map(height))
+}
+
+/** manual: { blocks: [[行下标…]…], aside: [行下标…] } → { lines, text, aside }。块按给定顺序，块内行序不变。 */
+export function manualLayout(raw, manual) {
+  const pick = ids => (ids ?? []).map(i => raw?.[i]).filter(l => l && l.s >= MIN_SCORE && l.t.trim())
+  const blocks = (manual.blocks ?? []).map(pick).filter(b => b.length)
+  const aside = pick(manual.aside)
+  const lines = blocks.flat()
+  if (!lines.length) return { lines, text: '', aside }
+  const runs = []
+  for (const b of blocks) {
+    if (runs.length && continues(runs.at(-1), b)) runs.at(-1).push(...b)
+    else runs.push([...b])
+  }
+  const pagePitch = pitchOf(blocks.flatMap(gapsOf))
+  const page = pageMargins(lines)
+  const parts = runs.map(r => {
+    const [x0, x1] = span(r)
+    return joinOcr(r, pitchOf(gapsOf(r)) ?? pagePitch, marginsOf(r, (x1 - x0) * 0.5) ?? page)
+  })
+  return { lines, text: tidy(parts.join('\n')), aside }
+}
+
+export const ocrPageText = (raw, manual = null) => layoutPage(raw, manual).text
 
 /** 某一版排序下，文字层上的行序（阅读器按这个顺序叠 span，选中的文字、划线的引文都按它）。 */
 export function layerLines(raw, version = OCR_LAYOUT) {
@@ -178,6 +229,40 @@ function flatten(lines) {
   return { flat, src, index }
 }
 
+// 正文里第 from~to 个（不算空白的）字，保留西文之间的空格；正文与文字层逐字一致（tidy 只动空白和兼容字符）
+function sliceText(text, flat, from, to) {
+  const textAt = []
+  for (let i = 0; i < text.length; i++) if (!/\s/.test(text[i])) textAt.push(i)
+  if (textAt.length !== flat.length) return flat.slice(from, to + 1)
+  return text.slice(textAt[from], textAt[to] + 1)
+}
+
+/**
+ * 一段引文从旧行序搬到新行序：旧行序里这段字各自来自哪一行的第几个字，在新行序里落在哪。
+ * 返回 { runs: [[起, 止]…]（新正文里连续的几段，长的在前）, total: 引文字数 }；旧行序里找不到返回 null。
+ */
+function mapQuote(beforeLines, now, q) {
+  const before = flatten(beforeLines)
+  const at = before.flat.indexOf(q)
+  if (at < 0) return null
+  const pos = []
+  for (let k = at; k < at + q.length; k++) {
+    const [l, i] = before.src[k]
+    const p = now.index.get(l)?.[i]
+    if (p != null) pos.push(p)
+  }
+  pos.sort((a, b) => a - b)
+  const runs = []
+  let start = 0
+  for (let k = 1; k <= pos.length; k++) {
+    if (k < pos.length && pos[k] === pos[k - 1] + 1) continue
+    runs.push([pos[start], pos[k - 1]])
+    start = k
+  }
+  runs.sort((a, b) => (b[1] - b[0]) - (a[1] - a[0]))
+  return { runs, total: q.length }
+}
+
 /**
  * 旧版文字层上划的线，换到新顺序下应该引哪段原文。
  * 旧引文在新顺序里本来就找得到 → null（不用改）；旧引文覆盖的字在新顺序里散成几段时，取最长的连续一段
@@ -189,27 +274,34 @@ export function remapQuote(raw, quote, fromVersion) {
   const { lines, text } = layoutPage(raw)
   const now = flatten(lines)
   if (now.flat.includes(q)) return null
-  const before = flatten(layerLines(raw, fromVersion))
-  const at = before.flat.indexOf(q)
-  if (at < 0) return null
-  const pos = []
-  for (let k = at; k < at + q.length; k++) {
-    const [l, i] = before.src[k]
-    const p = now.index.get(l)?.[i]
-    if (p != null) pos.push(p)
-  }
-  pos.sort((a, b) => a - b)
-  let best = [0, 0], start = 0
-  for (let k = 1; k <= pos.length; k++) {
-    if (k < pos.length && pos[k] === pos[k - 1] + 1) continue
-    if (k - start > best[1] - best[0]) best = [start, k]
-    start = k
-  }
-  if (best[1] - best[0] < 2) return null
-  const from = pos[best[0]], to = pos[best[1] - 1]
-  // 从正文里截，保留西文之间的空格；正文与文字层逐字一致（tidy 只动空白和兼容字符）
-  const textAt = []
-  for (let i = 0; i < text.length; i++) if (!/\s/.test(text[i])) textAt.push(i)
-  if (textAt.length !== now.flat.length) return now.flat.slice(from, to + 1)
-  return text.slice(textAt[from], textAt[to] + 1)
+  const m = mapQuote(layerLines(raw, fromVersion), now, q)
+  const best = m?.runs[0]
+  if (!best || best[1] - best[0] + 1 < 2) return null
+  return sliceText(text, now.flat, best[0], best[1])
+}
+
+/**
+ * 手动调整一页的阅读顺序后，这一页上的一条划线怎么办。before / after：layoutPage 的结果（调整前 / 后）。
+ * 文字层 = 正文行 + 不算正文的行（排在最后）。返回 { status, quote? }：
+ *   same      新文字层里原样找得到，不用改
+ *   moved     引文的字在新正文里还是连着的一段（多半是去掉了标为「不是正文」的字）→ quote 换成这一段
+ *   shortened 引文跨了被拆开的块：取新正文里最长的连续一段（至少一半的字）→ quote 换成这一段
+ *   lost      对不上：原样保留，阅读器里标出来
+ *   absent    调整前就对不上（引文不在这一页的识别文字里），不动
+ */
+export function remapForOrder(before, after, quote) {
+  const q = normalizeChars(quote ?? '').replace(/\s+/g, '')
+  if (q.length < 2) return { status: 'absent' }
+  if (flatten([...after.lines, ...after.aside]).flat.includes(q)) return { status: 'same' }
+  const now = flatten(after.lines)
+  const m = mapQuote([...before.lines, ...before.aside], now, q)
+  if (!m) return { status: 'absent' }
+  const best = m.runs[0]
+  const len = best ? best[1] - best[0] + 1 : 0
+  if (len < 2) return { status: 'lost' }
+  // 跨段的引文不带换行：中文之间直接接上，西文之间留一个空格（和阅读器里选中文字时一样）
+  const out = sliceText(after.text, now.flat, best[0], best[1])
+    .replace(/(.)\s*\n\s*(.)/gu, (_, a, b) => /[\p{Script=Han}　-〿＀-￯]/u.test(a + b) ? a + b : `${a} ${b}`)
+  if (m.runs.length === 1) return { status: 'moved', quote: out }
+  return len >= m.total * 0.5 ? { status: 'shortened', quote: out } : { status: 'lost' }
 }

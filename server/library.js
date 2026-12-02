@@ -10,7 +10,7 @@ import { bookDir, events, flushAll, getState, load, readingInfo, save } from './
 import { bookKind, bookTags, kindChosen, looksLikeFiction, spoilerOk } from './shelf.js'
 import { recordError } from './errors.js'
 import { bookEta } from './eta.js'
-import { loadOcr, ocrPageText, ocrStatus, OCR_ENGINE } from './ocr.js'
+import { loadOcr, loadOrders, manualFor, ocrPageText, ocrStatus, OCR_ENGINE } from './ocr.js'
 import { OCR_LAYOUT, remapQuote } from './ocr-layout.js'
 
 const EXTRACT_VERSION = 2
@@ -302,7 +302,7 @@ async function processBook(book) {
     if (needsConvert(book.file)) data.sourceFormat = CONVERT_FORMATS[path.extname(book.file).toLowerCase()]
     // 重新解析时把之前本机识别的文字并回去
     const ocr = loadOcr(book.id)
-    if (ocr) mergeOcr(data.sections, ocr)
+    if (ocr) mergeOcr(data.sections, ocr, loadOrders(book.id))
     if (ocr) migrateOcrAnnotations(book.id, ocr, prev?.ocr?.layout ?? 1)
     const chunks = chunkSections(data.sections)
     fs.writeFileSync(path.join(dir, 'sections.json'), JSON.stringify(data.sections))
@@ -334,6 +334,9 @@ async function processBook(book) {
       setStatus(book, { ...meta.status, vectorError: e.message })
       return
     }
+    // 算向量期间正文被改过（比如调整了某页的阅读顺序）：这批向量配不上新分块，重来一遍
+    const nowChunks = JSON.parse(fs.readFileSync(path.join(dir, 'chunks.json'), 'utf8'))
+    if (nowChunks.length !== chunks.length || nowChunks.some((c, i) => c.text !== chunks[i].text)) { enqueue(book.id); return }
     const dim = vectors[0].length
     const buf = new Float32Array(vectors.length * dim)
     vectors.forEach((v, i) => buf.set(v, i * dim))
@@ -346,10 +349,11 @@ async function processBook(book) {
   }
 }
 
-function mergeOcr(sections, ocr) {
+// orders：这本书的手动阅读顺序（ocr-order.json），有的页按手动顺序出正文
+function mergeOcr(sections, ocr, orders) {
   for (const s of sections) {
     const lines = ocr.pages[s.index]
-    if (lines && (s.ocr || (s.text ?? '').trim().length < 20)) { s.text = ocrPageText(lines); s.ocr = true }
+    if (lines && (s.ocr || (s.text ?? '').trim().length < 20)) { s.text = ocrPageText(lines, manualFor(orders, s.index, lines)); s.ocr = true }
   }
 }
 const ocrMeta = ocr => ({ engine: OCR_ENGINE, local: true, layout: OCR_LAYOUT, pages: Object.keys(ocr.pages).length, complete: !!ocr.complete, updatedAt: new Date().toISOString() })
@@ -367,7 +371,7 @@ function upgradeOcrLayout(book) {
     }
     migrateOcrAnnotations(book.id, ocr, book.meta.ocr.layout ?? 1)
     const before = sections.map(s => s.text)
-    mergeOcr(sections, ocr)
+    mergeOcr(sections, ocr, loadOrders(book.id))
     if (sections.some((s, i) => s.text !== before[i])) {
       console.log(`[识别] 《${book.meta.title}》按新的阅读顺序重排识别文字`)
       return applyOcrText(book.id, ocr, { complete: !!ocr.complete })
@@ -380,10 +384,12 @@ function upgradeOcrLayout(book) {
 function migrateOcrAnnotations(id, ocr, from) {
   if (from === OCR_LAYOUT) return
   const list = load(id, 'annotations', [])
+  const orders = loadOrders(id)
   let n = 0
   for (const a of list) {
     const lines = ocr.pages[a.section]
-    if (!lines || !a.quote) continue
+    // 手动排过顺序的页不受排序规则升级影响
+    if (!lines || !a.quote || manualFor(orders, a.section, lines)) continue
     const quote = remapQuote(lines, a.quote, from)
     if (quote == null) continue
     a.ocrQuote ??= a.quote
@@ -406,7 +412,7 @@ export function applyOcrText(id, ocr, { complete }) {
   if (!book?.meta) return
   const dir = bookDir(id)
   const sections = JSON.parse(fs.readFileSync(path.join(dir, 'sections.json'), 'utf8'))
-  mergeOcr(sections, ocr)
+  mergeOcr(sections, ocr, loadOrders(id))
   const chunks = chunkSections(sections)
   const meta = book.meta
   // 先作废旧向量、记下「向量没建」，再写正文和分块：中途被关掉，下次启动也不会拿旧向量配新分块
@@ -422,6 +428,74 @@ export function applyOcrText(id, ocr, { complete }) {
   loaded.delete(id)
   setStatus(book, meta.status)
   if (complete) enqueue(id)
+}
+
+/**
+ * 改了某几页的手动阅读顺序之后：重排正文、分块，向量只给变了的块重算（其余沿用，不必整本重建）。
+ * 正文和分块立刻写好；新向量算好前检索暂时只走词法。算向量失败就排队整本重建。
+ */
+export function refreshOcrText(id) {
+  const book = books.get(id)
+  const ocr = loadOcr(id)
+  if (!book?.meta || !ocr) return
+  const dir = bookDir(id)
+  const meta = book.meta
+  const vfile = path.join(dir, 'vectors.bin')
+  // 旧向量按「页 + 块文字」记下，新分块里文字没变的直接拿来用
+  let old = null
+  if (embeddingEnabled() && meta.status?.vectors && meta.status.dim && fs.existsSync(vfile)) {
+    try {
+      const oldChunks = JSON.parse(fs.readFileSync(path.join(dir, 'chunks.json'), 'utf8'))
+      const raw = fs.readFileSync(vfile)
+      const all = new Float32Array(raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength))
+      const dim = meta.status.dim
+      if (all.length === oldChunks.length * dim) {
+        old = { dim, map: new Map() }
+        oldChunks.forEach((c, i) => {
+          const k = `${c.section}\u0000${c.text}`
+          if (!old.map.has(k)) old.map.set(k, [])
+          old.map.get(k).push(all.subarray(i * dim, (i + 1) * dim))
+        })
+      }
+    } catch { old = null }
+  }
+  if (!old) return applyOcrText(id, ocr, { complete: !!ocr.complete })
+
+  const sections = JSON.parse(fs.readFileSync(path.join(dir, 'sections.json'), 'utf8'))
+  mergeOcr(sections, ocr, loadOrders(id))
+  const chunks = chunkSections(sections)
+  fs.rmSync(vfile, { force: true })
+  meta.status = { stage: 'ready', vectors: false }
+  fs.writeFileSync(path.join(dir, 'meta.json'), JSON.stringify(meta))
+  fs.writeFileSync(path.join(dir, 'sections.json'), JSON.stringify(sections))
+  const chunksJson = JSON.stringify(chunks)
+  fs.writeFileSync(path.join(dir, 'chunks.json'), chunksJson)
+  meta.chunkCount = chunks.length
+  fs.writeFileSync(path.join(dir, 'meta.json'), JSON.stringify(meta))
+  loaded.delete(id)
+  setStatus(book, meta.status)
+
+  const vecs = chunks.map(c => old.map.get(`${c.section}\u0000${c.text}`)?.shift() ?? null)
+  const missing = vecs.map((v, i) => v ? -1 : i).filter(i => i >= 0)
+  ;(async () => {
+    const fresh = missing.length ? await embedPassages(missing.map(i => chunks[i].text)) : []
+    missing.forEach((i, k) => { vecs[i] = fresh[k] })
+    // 这期间正文又被改过（又调了一页、识别又并进来了）：这一批作废，以最新的那次为准
+    if (fs.readFileSync(path.join(dir, 'chunks.json'), 'utf8') !== chunksJson) return
+    if (vecs.some(v => v?.length !== old.dim)) throw new Error('向量维度不一致')
+    const buf = new Float32Array(vecs.length * old.dim)
+    vecs.forEach((v, i) => buf.set(v, i * old.dim))
+    fs.writeFileSync(vfile, Buffer.from(buf.buffer))
+    meta.status = { stage: 'ready', vectors: true, dim: old.dim }
+    fs.writeFileSync(path.join(dir, 'meta.json'), JSON.stringify(meta))
+    loaded.delete(id)
+    setStatus(book, meta.status)
+    console.log(`[识别] 《${meta.title}》调整了阅读顺序，重算 ${missing.length} 块向量`)
+  })().catch(e => {
+    console.error(`[识别] 《${meta.title}》局部重算向量失败，排队整本重建：${e.message}`)
+    recordError('embed', e, { where: 'ocr-order', bookId: id })
+    enqueue(id)
+  })
 }
 
 /** 加载正文与检索索引（解析完成后才可用）。 */

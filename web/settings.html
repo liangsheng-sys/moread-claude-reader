@@ -52,6 +52,13 @@
   .saved { font-size: 12px; color: var(--ok); }
   input[type=color] { width: 32px; height: 24px; padding: 0; border: 1px solid var(--line); border-radius: 6px; background: none; cursor: pointer; }
   input[type=text] { font: inherit; color: inherit; background: var(--paper); border: 1px solid var(--line); border-radius: 6px; padding: 3px 6px; }
+  .upd-notes { max-height: 320px; overflow: auto; background: var(--paper); border: 1px solid var(--line); border-radius: 8px; padding: 4px 14px; margin: 0 0 12px; font-size: 13px; line-height: 1.6; }
+  .upd-notes h3 { font: 600 13px var(--serif); margin: 10px 0 4px; }
+  .upd-notes ul { padding-left: 20px; margin: 4px 0; }
+  .upd-notes p { margin: 6px 0; }
+  .upd-msg { font-size: 13px; padding: 8px 12px; border-radius: 8px; margin: 0 0 12px; background: var(--accent-soft); }
+  .upd-msg.err { background: color-mix(in srgb, #e03131 12%, transparent); }
+  .btn[disabled] { opacity: .55; cursor: default; }
 </style>
 </head>
 <body>
@@ -64,6 +71,7 @@
   </div>
   <div id="root"></div>
   <div id="langRoot"></div>
+  <section id="update"><h2>版本与更新</h2><div class="row"><div class="label muted">正在读取…</div></div></section>
 </div>
 <script type="module" src="/lang-settings.js"></script>
 <script type="module">
@@ -206,6 +214,68 @@ $('#root').addEventListener('click', async e => {
   render()
 })
 render()
+
+// ---------- 版本与更新（server/updater.js） ----------
+const upd = { info: null, busy: '', msg: null }
+const fmtTime = t => t ? new Date(t).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : ''
+function renderUpdate() {
+  const i = upd.info
+  if (!i) return
+  const r = i.lastResult
+  const latest = i.available ? `GitHub 上有新版本 <b>${esc(i.remoteVersion)}</b>` : i.kind === 'git' && i.upstream ? (i.ahead ? `已是最新（本地比 GitHub 上还新 ${i.ahead} 个提交）` : '已是最新版本') : ''
+  const checked = i.checkedAt ? `${fmtTime(i.checkedAt)} 检查过` : '还没检查过'
+  const notes = i.available ? (i.notes?.length ? i.notes.map(n => `<h3>${esc(n.title)}</h3>${n.html}`).join('') : `<h3>新的改动</h3><ul>${(i.commits ?? []).map(c => `<li>${esc(c)}</li>`).join('')}</ul>`) : ''
+  const recent = r && Date.now() - r.finishedAt < 24 * 3600e3
+  $('#update').innerHTML = `<h2>版本与更新</h2>
+    ${upd.msg ? `<div class="upd-msg${upd.msg.err ? ' err' : ''}">${upd.msg.html}</div>` : recent && !upd.busy ? `<div class="upd-msg${r.ok ? '' : ' err'}">${r.ok ? `${fmtTime(r.finishedAt)} 已从 ${esc(r.from)} 更新到 ${esc(r.to)}。` : `${fmtTime(r.finishedAt)} 更新到 ${esc(r.to)} 没有成功：${esc(r.error)}${r.rolledBack ? `<br>已经退回原来的版本 ${esc(r.from)}，可以照常使用。` : ''}`}</div>` : ''}
+    ${row(`当前版本 ${esc(i.version)}`, [latest, checked, i.fetchError ? `联网检查失败：${esc(i.fetchError)}` : ''].filter(Boolean).join(' · '), i.kind === 'git' ? `<button class="btn" data-upd="check"${upd.busy ? ' disabled' : ''}>${upd.busy === 'check' ? '正在检查…' : '检查更新'}</button>` : '')}
+    ${notes ? `<div class="upd-notes">${notes}</div>` : ''}
+    ${i.canUpdate ? row(`更新到 ${esc(i.remoteVersion)}`, '大约一分钟。阅读器会短暂断开，更新完自动刷新；书、批注、设置都不受影响。出了问题会自动退回现在的版本' + (i.companionOnline ? '。<b>伴读正在运行</b>：更新完要关掉伴读窗口、重新双击「和Claude一起读」，Claude 才会用上新版本' : ''), `<button class="btn primary" data-upd="apply"${upd.busy ? ' disabled' : ''}>${upd.busy === 'apply' ? '正在更新…' : '更新'}</button>`) : ''}
+    ${i.reason && (i.available || i.kind !== 'git') ? `<div class="upd-msg err">${esc(i.reason)}${i.kind === 'download' ? `<br><a href="${esc(i.repoUrl)}" target="_blank" rel="noopener">${esc(i.repoUrl)}</a>` : ''}</div>` : ''}
+    ${i.kind === 'git' ? row('自动检查更新', '每天最多一次，在后台问 GitHub 有没有新版本；有的话顶栏「设置」旁出现一个小圆点。只提示，不会自己更新。也可以双击程序文件夹里的「更新.bat」来更新', `<label class="switch"><input type="checkbox" data-updauto${settings.update?.autoCheck !== false ? ' checked' : ''}><span></span></label>`) : ''}`
+}
+const loadUpdate = async () => { upd.info = await (await fetch('/api/update')).json(); renderUpdate() }
+const sleepMs = ms => new Promise(r => setTimeout(r, ms))
+async function waitForRestart() {
+  // 更新程序先停掉服务、换代码，再用新代码拉起；服务回来（build 变了，或更新失败后旧服务回来）就刷新页面
+  for (let n = 0; n < 600; n++) {
+    await sleepMs(1500)
+    try {
+      const { lastResult } = await (await fetch('/api/update', { cache: 'no-store' })).json()
+      if (lastResult?.finishedAt > upd.startedAt) { location.hash = 'update'; return location.reload() }
+    } catch {}   // 服务正停着
+  }
+  upd.busy = ''
+  upd.msg = { err: true, html: '等了很久还没更新完。可以看看程序文件夹里的 data/update.log，或者双击「更新.bat」再试。' }
+  renderUpdate()
+}
+$('#update').addEventListener('click', async e => {
+  const act = e.target.closest('[data-upd]')?.dataset.upd
+  if (!act || upd.busy) return
+  upd.msg = null
+  upd.busy = act
+  renderUpdate()
+  if (act === 'check') {
+    upd.info = await (await fetch('/api/update/check', { method: 'POST' })).json()
+    upd.busy = ''
+    if (!upd.info.available && !upd.info.fetchError && upd.info.kind === 'git') upd.msg = { html: '已经是最新版本。' }
+    document.dispatchEvent(new Event('moread:update-badge'))
+    return renderUpdate()
+  }
+  upd.startedAt = Date.now()
+  const res = await fetch('/api/update/apply', { method: 'POST' })
+  const body = await res.json()
+  if (!res.ok) { upd.busy = ''; upd.msg = { err: true, html: esc(body.error) }; return renderUpdate() }
+  upd.msg = { html: `正在从 ${esc(body.from)} 更新到 ${esc(body.to)}…阅读器会短暂断开，好了这一页会自动刷新。` }
+  renderUpdate()
+  waitForRestart()
+})
+$('#update').addEventListener('change', async e => {
+  if (!('updauto' in e.target.dataset)) return
+  ;({ settings, quota } = await post({ update: { autoCheck: e.target.checked } }))
+  flash()
+})
+loadUpdate().then(() => { if (location.hash === '#update') $('#update').scrollIntoView() })
 </script>
 </body>
 </html>

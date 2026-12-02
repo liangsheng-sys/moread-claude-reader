@@ -61,6 +61,8 @@ export const DEFAULTS = {
   // showContinue：书库页顶部显示最近在读的几本（「继续阅读」卡片）
   // 书库页的书单：listOrder 'recent' 最近读过的书所在的书单在前、读完的在后 | 'manual' 按书单页的顺序（0.8 及以前）
   library: { listOrder: 'recent', hideFinishedLists: false, showContinue: true },
+  // 一键更新：autoCheck 每天最多一次在后台 git fetch，有新版本时顶栏「设置」旁出现小圆点（只提示，不自动更新）
+  update: { autoCheck: true },
   // 小说（书的类型设为小说时）：读完一章整理人物 / 伏笔 / 剧情摘要，代替术语和大纲
   fiction: {
     chapterNotes: true,

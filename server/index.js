@@ -34,6 +34,8 @@ import { favoritesRouter } from './favorites.js'
 import { initPersonas } from './persona.js'
 import { mountPersonaRoutes, worldInfoFor, isCompanionSession } from './persona-api.js'
 import { sectionInfo } from './eta.js'
+import * as updater from './updater.js'
+import { marked } from 'marked'
 
 const config = loadConfig()
 // 调试：MOREAD_DATA_DIR 指向一份数据副本、MOREAD_PORT 换个端口，不碰真实的阅读记录。
@@ -559,6 +561,29 @@ app.post('/api/errors', (req, res) => {
   res.json({ ok: true })
 })
 // 启动器发现代码更新过时请旧服务退出（先把没写盘的数据写完）
+// ---------- 一键更新（server/updater.js；git clone 的安装才能用） ----------
+
+const updatePayload = async info => ({
+  ...info,
+  ...updater.lastCheck(), ...(info.checkedAt && { checkedAt: info.checkedAt, fetchError: info.fetchError }),
+  notes: (info.notes ?? []).map(n => ({ ...n, html: marked.parse(n.body) })),
+  lastResult: updater.lastResult(),
+  companionOnline: proactive.channelOnline(),
+})
+// 各页面顶栏「设置」旁的小圆点：只看缓存，不联网
+app.get('/api/update/badge', async (req, res) => {
+  const info = await updater.cachedInspect()
+  res.json({ available: !!info.available, version: info.remoteVersion ?? null })
+})
+app.get('/api/update', async (req, res) => { updater.forget(); res.json(await updatePayload(await updater.cachedInspect())) })
+app.post('/api/update/check', async (req, res) => { const info = await updater.check(); updater.forget(); res.json(await updatePayload(info)) })
+app.post('/api/update/apply', async (req, res) => {
+  const info = await updater.inspect()
+  if (!info.canUpdate) return res.status(409).json({ error: info.reason ?? '已经是最新版本' })
+  updater.launchApply()   // 另一个进程会把本服务停掉，换好代码再拉起
+  res.json({ ok: true, from: info.version, to: info.remoteVersion })
+})
+
 app.post('/api/shutdown', (req, res) => {
   res.json({ ok: true })
   setTimeout(() => { flushAll(); process.exit(0) }, 100)
@@ -692,6 +717,8 @@ initOcr(config.ocr)
 setInterval(() => { try { scan() } catch (e) { console.error(e); recordError('library', e, { where: 'scan' }) } }, 30000)
 for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => { flushAll(); process.exit(0) })
 process.on('exit', flushAll)
+
+updater.startAutoCheck(() => getSettings().update?.autoCheck !== false)
 
 app.listen(config.port, '127.0.0.1', () => {
   console.log(`CC伴读已启动：http://127.0.0.1:${config.port}`)

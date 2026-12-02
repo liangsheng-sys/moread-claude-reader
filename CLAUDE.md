@@ -100,6 +100,7 @@
 - 主动陪读在 `server/proactive.js`，设置 `server/settings.js`，足迹统计 `server/stats.js`，记忆 `server/memory.js`，标签 / 书单 `server/shelf.js`，大纲 / 术语 / 书签 `server/knowledge.js`。
 - 小说：书的类型和「我不怕剧透」在 `server/shelf.js`，人物 / 伏笔 / 剧情摘要和角色卡导出 `server/fiction.js`，接口 `server/fiction-routes.js`，MCP 工具 `server/mcp-fiction.js`，陪读任务正文 `server/fiction-tasks.js`，阅读器「人物」页 `web/fiction.js`。
 - 读外文书：词典 `server/dictionary.js` + `server/mdict.js`（MDX 解析，自己实现）+ `server/lemma.js`，生词本 `server/vocab.js`，Claude 写词条 / 注释 / 翻译 `server/lang-ai.js`，学习语言与设置 `server/lang-settings.js`，接口 `server/lang-routes.js`，MCP 工具 `server/lang-mcp.js`；前端 `web/lang.js`、`web/vocab.html`、`web/lang-settings.js`。
+- 扫描版 PDF：本机识别 `server/ocr.js`（排队、文字层），阅读顺序 `server/ocr-layout.js`；用户手动调整某页的文字顺序 / 请 Claude 整理在 `server/ocr-order.js`（存 `ocr-order.json`，Claude 走独立的一次性 `claude -p --safe-mode`，可在 `config.local.json` 的 `ocrOrder` 里改 `command` / `model` / `timeoutSec`），前端 `web/ocr-order.js`。
 - 配置：`config.json` 是随仓库发布的默认值，本机覆盖写在 `config.local.json`（不入库，只写想改的项）。读取统一走 `server/config.js`。
 - 调试时用 `MOREAD_DATA_DIR=<数据副本目录> MOREAD_PORT=18848 node server/index.js` 启动（需要换书库再加 `MOREAD_LIBRARY_DIR`），别动自己真实的 `data/`。**一定要换端口**：伴读监听会在 8848 上的服务停掉后立刻用真实数据重新拉起，测试请求会打进真实记录。
 - 调试伴读启动脚本用 `node scripts/companion.mjs --dry-run`（只生成文件、打印命令）。别在 worktree 或测试环境里真的启动伴读：伴读会话会连到 8848 上用户正在用的服务（0.8.0 起启动器不会再停掉别的目录启动的服务，但消息、批注会进真实记录）。

@@ -13,7 +13,10 @@ export const DEFAULTS = {
   // compactWindow：伴读会话按多大的上下文窗口算自动压缩（scripts/companion.mjs 设 CLAUDE_CODE_AUTO_COMPACT_WINDOW），0 = 不限（0.15 及以前：
   //   按模型的整个窗口，100 万窗口要快塞满才压缩）。只影响伴读会话
   // onBookSwitch：伴读换到另一本书时 'none' 不处理（0.15 及以前）| 'compact' 压缩上下文 | 'new' 开新会话（server/companion-context.js）
-  companion: { showModel: true, compactWindow: 200000, onBookSwitch: 'none' },
+  // replyLang：Claude 对用户说话用的语言，'ui' = 跟界面语言（server/i18n.js）
+  companion: { showModel: true, compactWindow: 200000, onBookSwitch: 'none', replyLang: 'ui' },
+  // 界面语言：由前端（web/i18n.js）解析后报上来，服务端的提示文字和 Claude 的回复语言用它
+  ui: { lang: 'zh-CN' },
   // 世界书：按关键词把设定条目附在消息后面（终端走 hook，伴读走收件箱）
   worldInfo: { enabled: true, scanDepth: 4, budgetChars: 1500, caseSensitive: false, matchWholeWords: false },
   proactive: {
@@ -120,6 +123,7 @@ export function updateSettings(patch) {
     if ('compactWindow' in c && !COMPACT_WINDOWS.includes(Number(c.compactWindow))) c.compactWindow = DEFAULTS.companion.compactWindow
     if ('compactWindow' in c) c.compactWindow = Number(c.compactWindow)
     if ('onBookSwitch' in c && !['none', 'compact', 'new'].includes(c.onBookSwitch)) c.onBookSwitch = DEFAULTS.companion.onBookSwitch
+    if ('replyLang' in c && !['ui', 'zh-CN', 'zh-TW', 'en', 'ja', 'ko'].includes(c.replyLang)) c.replyLang = 'ui'
   }
   if ('highlightColors' in next) next.highlightColors = cleanColors(next.highlightColors)
   save(null, 'settings', next)

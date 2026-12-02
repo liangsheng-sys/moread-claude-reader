@@ -36,6 +36,7 @@ import { initPersonas } from './persona.js'
 import { mountPersonaRoutes, worldInfoFor, isCompanionSession } from './persona-api.js'
 import { sectionInfo } from './eta.js'
 import * as updater from './updater.js'
+import { i18nRouter, replyLangLine } from './i18n.js'
 import { createShortcuts, shortcutStatus } from '../scripts/shortcuts.mjs'
 import { marked } from 'marked'
 
@@ -232,6 +233,7 @@ app.put('/api/books/:id/tags', (req, res) => {
 
 // 小说：书的类型、「我不怕剧透」、人物 / 伏笔 / 剧情摘要、导出角色卡（server/fiction-routes.js）
 app.use(fictionRouter)
+app.use(i18nRouter)   // 界面语言：/locales/<语言>.js、/api/ui-lang（server/i18n.js）
 app.use(ocrSetupRouter)   // 识别组件检测 / 一键安装（server/ocr-setup.js）
 app.use(ocrOrderRouter)   // 扫描页阅读顺序：手动调整 / 请 Claude 整理（server/ocr-order.js）
 // 收藏批注 / 伴读消息（server/favorites.js）
@@ -632,6 +634,7 @@ app.all('/api/context', (req, res) => {
     const wi = worldInfoFor([String(req.body.prompt), sel?.bookId === id && Date.now() - Date.parse(sel.at) < 30 * 60000 ? sel.text : '', ...recent], { companion: isCompanionSession(req.body.session_id) })
     if (wi) lines.push(wi)
   }
+  if (lines.length && replyLangLine()) lines.push(replyLangLine())
   const promptChars = Number(req.body?.promptChars ?? 0)
   // 伴读会话的终端里说了话：这一轮结束（Stop）之前不去重启它，也说明会话里已经有这本书的内容了
   if (req.method === 'POST' && promptChars > 0 && isCompanionSession(req.body?.session_id)) companionContext.noteWork({ terminal: true })

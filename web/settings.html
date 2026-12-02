@@ -6,6 +6,7 @@
 <title>CC伴读 · 设置</title>
 <link rel="icon" href="/favicon.svg">
 <script src="/theme.js"></script>
+<script src="/i18n.js"></script>
 <link rel="stylesheet" href="/style.css">
 <script type="module" src="/nav.js"></script>
 <style>
@@ -95,7 +96,13 @@ function render() {
   const nm = settings.newMark ?? {}
   const theme = moreadTheme.get()
   const pdfDark = (() => { try { return localStorage.getItem('moread.pdfDark') || 'invert' } catch { return 'invert' } })()
+  const langOpts = (cur, first) => [first, ...moreadLang.supported.map(l => [l, moreadLang.names[l]])].map(([v, l]) => `<option value="${v}"${cur === v ? ' selected' : ''}>${l}</option>`).join('')
   $('#root').innerHTML = `
+  <section>
+    <h2>${T('语言')} · Language</h2>
+    ${row(T('界面语言'), T('「跟随系统」按浏览器的语言选；没有的语言用英文'), `<select id="uiLang">${langOpts(moreadLang.get(), ['auto', T('跟随系统')])}</select>`)}
+    ${row(T('Claude 和你说话用的语言'), T('伴读时 Claude 的回答、批注、笔记用这种语言写；书里的原文照原样引用。改了之后下一条消息就生效'), `<select data-path="companion.replyLang">${langOpts(settings.companion?.replyLang ?? 'ui', ['ui', T('和界面语言一样')])}</select>`)}
+  </section>
   <section>
     <h2>主动陪读</h2>
     <div class="desc">仅伴读模式下生效，会占用 Claude 订阅用量。</div>
@@ -181,6 +188,7 @@ $('#root').addEventListener('change', async e => {
   const t = e.target
   if (t.id === 'pdfDark') { try { localStorage.setItem('moread.pdfDark', t.value) } catch {} return flash() }
   if (t.id === 'theme') { moreadTheme.set(t.value); return flash() }
+  if (t.id === 'uiLang') return moreadLang.set(t.value)
   if (t.dataset.color != null || t.dataset.colorname != null) {
     const list = structuredClone(settings.highlightColors ?? [])
     const i = Number(t.dataset.color ?? t.dataset.colorname)

@@ -3,7 +3,7 @@ import { findQuote, mergeRects, fillColor, lineColor } from './anchor.js'
 
 const wave = color => `url("data:image/svg+xml,${encodeURIComponent(`<svg xmlns='http://www.w3.org/2000/svg' width='8' height='4'><path d='M0 3 Q2 0 4 3 T8 3' fill='none' stroke='${color}' stroke-width='1.4'/></svg>`)}") repeat-x left bottom`
 
-export async function createPdfViewer({ stage, url, initial, onRelocate, onSelect, onAnnotationClick, getAnnotations, getOcrPage = () => null, onWordDblClick, onOffset, keysBlocked = () => false }) {
+export async function createPdfViewer({ stage, url, initial, onRelocate, onSelect, onAnnotationClick, getAnnotations, isBatchFirst = () => false, getOcrPage = () => null, onWordDblClick, onOffset, keysBlocked = () => false }) {
   const pdfjsLib = await import('/vendor/pdfjs/build/pdf.mjs')
   pdfjsLib.GlobalWorkerOptions.workerSrc = '/vendor/pdfjs/build/pdf.worker.mjs'
   globalThis.pdfjsLib = pdfjsLib
@@ -83,7 +83,8 @@ export async function createPdfViewer({ stage, url, initial, onRelocate, onSelec
     clearTimeout(offsetTimer)
     offsetTimer = setTimeout(() => onOffset?.(viewer.currentPageNumber, offsetIn(viewer.currentPageNumber)), 400)
   }, { passive: true })
-  eventBus.on('textlayerrendered', ({ pageNumber }) => { addOcrLayer(pageNumber); draw(pageNumber) })
+  const renderHooks = new Set()
+  eventBus.on('textlayerrendered', ({ pageNumber }) => { addOcrLayer(pageNumber); draw(pageNumber); renderHooks.forEach(f => f(pageNumber)) })
 
   // ---- 扫描页：把本机识别出的文字按行框叠成透明文字，和真文字层一样能选中、划线 ----
   function addOcrLayer(pageNumber) {
@@ -95,12 +96,13 @@ export async function createPdfViewer({ stage, url, initial, onRelocate, onSelec
     const { width: W, height: H } = textLayer.getBoundingClientRect()
     if (!W || !H) return
     const spans = []
-    for (const { t, b: [x0, y0, x1, y1] } of lines) {
+    // x：手动标为「不是正文」的行（排在最后，仍能选中复制）
+    for (const { t, x, b: [x0, y0, x1, y1] } of lines) {
       // 识别框四周比字形多留了一圈白边（约框高的 0.15）：左右各收进框高的 0.12、字号取框高的 0.8 居中，
       // 选区和划线才贴住原字，不会整行往外胖一圈
       const bh = (y1 - y0) * H, pad = Math.min(bh * 0.12, (x1 - x0) * W * 0.25)
       const span = document.createElement('span')
-      span.className = 'mo-ocr'
+      span.className = x ? 'mo-ocr mo-ocr-aside' : 'mo-ocr'
       span.textContent = t
       Object.assign(span.style, { left: `${(x0 + pad / W) * 100}%`, top: `${(y0 + (y1 - y0) * 0.1) * 100}%`, fontSize: `${bh * 0.8}px` })
       const br = document.createElement('br')
@@ -136,6 +138,16 @@ export async function createPdfViewer({ stage, url, initial, onRelocate, onSelec
         else if (a.style === 'underline') el.style.borderBottom = `2px solid ${lineColor(a.color)}`
         else el.style.background = wave(lineColor(a.color))
         layer.append(el)
+      }
+      if (isBatchFirst(a)) {
+        const rs = mergeRects(range.getClientRects())
+        const r0 = rs.reduce((m, r) => r.top < m.top || (r.top === m.top && r.left < m.left) ? r : m, rs[0])
+        if (r0) {
+          const ln = document.createElement('div')
+          ln.className = 'mo-batch-line'
+          Object.assign(ln.style, { left: `${r0.left - base.left}px`, top: `${r0.top - base.top - 3}px`, width: `${r0.right - r0.left}px`, background: lineColor(a.color) })
+          layer.append(ln)
+        }
       }
     }
   }
@@ -289,6 +301,10 @@ export async function createPdfViewer({ stage, url, initial, onRelocate, onSelec
     },
     total,
     refreshAnnotations: redrawAll,
+    // 扫描页文字顺序编辑（web/ocr-order.js）：在页面上叠一层框；pdf.js 重画页面（缩放等）后要重新叠
+    pageDiv: n => viewer.getPageView(n - 1)?.div ?? null,
+    onPageRendered: f => { renderHooks.add(f); return () => renderHooks.delete(f) },
+    currentPage: () => viewer.currentPageNumber,
     refreshOcr: () => {
       for (let i = 1; i <= total; i++) if (viewer.getPageView(i - 1)?.div?.querySelector('.textLayer')) { addOcrLayer(i); draw(i) }
     },

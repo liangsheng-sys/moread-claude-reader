@@ -368,7 +368,7 @@ export function createMcpServer() {
   })
 
   server.registerTool('get_attachment', {
-    description: '用户在阅读器输入框里附的图（消息里写着「附了 N 张图」时用）：按 attachment_id 返回图片，供你直接看图。',
+    description: '用户在阅读器里附的图（伴读消息、批注讨论里写着「附了 N 张图」时用）：按 book_id + attachment_id 返回图片，供你直接看图。',
     inputSchema: { ...bookArg, attachment_id: z.string() },
   }, async ({ book_id, attachment_id }) => {
     const r = resolve(book_id)
@@ -425,7 +425,7 @@ export function createMcpServer() {
     return text(list.map(a => ({
       id: a.id, where: sectionName(r.meta, a.section), by: a.author === 'claude' ? '你' : '用户',
       quote: a.quote, note: a.note || undefined, style: a.style, favorite: a.favoritedAt ? true : undefined,
-      replies: a.replies.length ? a.replies.map(x => `${x.author === 'claude' ? '你' : '用户'}：${x.text}`) : undefined,
+      replies: a.replies.length ? a.replies.map(x => `${x.author === 'claude' ? '你' : '用户'}：${x.text}${x.images?.length ? `（附了 ${x.images.length} 张图，用 get_attachment 看，attachment_id：${x.images.map(im => im.id).join(' / ')}）` : ''}`) : undefined,
     })))
   })
 
@@ -454,7 +454,7 @@ export function createMcpServer() {
     if (task_id) {
       const q = useAnnotationQuota(task_id, r.id, section)
       if (!q.ok) return fail(q.reason)
-      batch = { taskId: task_id, taskAt: q.taskAt }
+      batch = { taskId: task_id, taskAt: q.taskAt, ...(q.taskType && { taskType: q.taskType }) }
     }
     const item = store.addAnnotation(r.id, { section, quote, note, style, color, author: 'claude', proactive: !!task_id, ...batch })
     store.logExchange({ role: 'claude', kind: 'annotation', bookId: r.id, section, chars: chars(note), proactive: !!task_id })

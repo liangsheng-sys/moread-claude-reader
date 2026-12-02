@@ -45,7 +45,7 @@ const bookCSS = ({ fontSize, gloss = false, typo = TYPO_DEFAULT }) => {
 `
 }
 
-export async function createEpubViewer({ stage, url, initial, onRelocate, onSelect, onAnnotationClick, getAnnotations, isNewAnnotation = () => false, saveCfi, onWordDblClick, onGlossClick, getGlosses = () => null, typeset = 'zh', onHotkey = () => false, keysBlocked = () => false }) {
+export async function createEpubViewer({ stage, url, initial, onRelocate, onSelect, onAnnotationClick, getAnnotations, isNewAnnotation = () => false, isBatchFirst = () => false, saveCfi, onWordDblClick, onGlossClick, getGlosses = () => null, typeset = 'zh', onHotkey = () => false, keysBlocked = () => false }) {
   const view = document.createElement('foliate-view')
   view.className = 'epub-view'
   stage.append(view)
@@ -192,8 +192,20 @@ export async function createEpubViewer({ stage, url, initial, onRelocate, onSele
     if (!a) return
     const base = DRAW[a.style] ?? Overlayer.highlight
     // Claude 新留的 / 新回复的：外面加一圈柔光（叠加层在 shadow DOM 里，外面的样式进不去，直接写在元素上）
-    const style = isNewAnnotation(a) ? (rects, opts) => {
+    const first = isBatchFirst(a)
+    const style = (isNewAnnotation(a) || first) ? (rects, opts) => {
       const g = base(rects, opts)
+      if (first) {
+        // 这一批随读段评的第一条：第一行划线的顶部加一条细线
+        const r = [...rects].sort((p, q) => p.top - q.top || p.left - q.left)[0]
+        if (r) {
+          const ln = document.createElementNS('http://www.w3.org/2000/svg', 'rect')
+          ln.setAttribute('x', r.left); ln.setAttribute('y', r.top - 3); ln.setAttribute('width', r.width); ln.setAttribute('height', 2)
+          ln.setAttribute('rx', 1); ln.setAttribute('fill', lineColor(a.color)); ln.setAttribute('opacity', '.9')
+          g.append(ln)
+        }
+      }
+      if (!isNewAnnotation(a)) return g
       g.style.filter = 'drop-shadow(0 0 2px rgba(124, 92, 220, .9)) drop-shadow(0 0 6px rgba(124, 92, 220, .6))'
       if (a.style === 'highlight') g.style.opacity = '.45'
       return g

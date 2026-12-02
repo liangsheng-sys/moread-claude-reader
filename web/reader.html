@@ -31,6 +31,7 @@
   :root[data-mode="sepia"] .pdfViewer .page, :root[data-mode="green"] .pdfViewer .page { background-color: var(--pdf-tint) !important; }
   :root[data-mode="sepia"] .pdfViewer .canvasWrapper canvas, :root[data-mode="green"] .pdfViewer .canvasWrapper canvas { mix-blend-mode: multiply; }
   .mo-hl { position: absolute; border-radius: 2px; }
+  .mo-batch-line { position: absolute; height: 2px; border-radius: 1px; opacity: .9; }
   .epub-view { position: absolute; inset: 0; }
   /* 翻页热区：平时淡淡露出箭头，提示这里能点；只占页边，不压正文，拖选文字时也不挡 */
   .nav-zone { position: absolute; top: 0; bottom: 0; width: 36px; z-index: 2; display: flex; align-items: center; justify-content: center; opacity: .3; transition: opacity .2s; border: 0; background: none; font-size: 22px; color: var(--ink-3); }
@@ -202,6 +203,9 @@
   @media (prefers-reduced-motion: reduce) { .mo-hl { animation: none !important; } }
   .card.is-new { border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); box-shadow: inset 3px 0 0 var(--accent); }
   .old-tag { font-size: 11px; line-height: 16px; padding: 0 6px; border-radius: 8px; border: 1px solid var(--line); color: var(--ink-3); }
+  .batch-divider { display: flex; align-items: center; gap: 8px; margin: 14px 0 8px; font-size: 11px; color: var(--muted, #888); }
+  .batch-divider::before, .batch-divider::after { content: ''; flex: 1; border-top: 1px solid var(--line); }
+  .batch-divider span { flex: none; max-width: 80%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .new-tag { font-size: 11px; line-height: 16px; padding: 0 6px; border-radius: 8px; background: var(--accent); color: #fff; }
   /* 批注卡片原地展开：讨论和回复框（「全部展开」也用这个） */
   .card-expand { cursor: auto; }

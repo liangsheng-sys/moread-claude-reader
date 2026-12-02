@@ -45,6 +45,72 @@ export function listStyles(root) {
   }).sort((a, b) => (order.indexOf(a.id) + 1 || 99) - (order.indexOf(b.id) + 1 || 99) || a.id.localeCompare(b.id))
 }
 
+// ---------- 用户自己的语气 ----------
+// 存成 .claude/output-styles/my-<随机>.local.md（.gitignore 已有 *.local.md，不入库，升级也不会冲掉）。
+// id＝my-xxxx（文件名，不含扩展名），frontmatter 的 name＝「我的·<名称>」，不会和自带的重名；persona.local.md 不以 my- 开头，不会混进来。
+export const USER_PREFIX = 'my-'
+export const USER_NAME_PREFIX = '我的·'
+export const LIMITS = { label: 30, description: 100, body: 20000 }
+const USER_ID_RE = /^my-[a-z0-9]{4,16}$/
+
+/** 用户的语气：[{ id, name, label, description, body, custom: true }]，新的在前。 */
+export function listUserStyles(root) {
+  const dir = path.join(root, STYLE_DIR)
+  let files = []
+  try { files = fs.readdirSync(dir).filter(f => /^my-[a-z0-9]{4,16}\.local\.md$/.test(f)) } catch { return [] }
+  return files.map(f => {
+    const full = path.join(dir, f)
+    const { meta, body } = parseFrontmatter(fs.readFileSync(full, 'utf8'))
+    const id = f.replace(/\.local\.md$/, '')
+    const name = meta.name || USER_NAME_PREFIX + id
+    return { id, name, label: name.replace(USER_NAME_PREFIX, ''), description: meta.description ?? '', body: body.trim(), custom: true, mtime: fs.statSync(full).mtimeMs }
+  }).sort((a, b) => b.mtime - a.mtime).map(({ mtime, ...s }) => s)
+}
+
+/** 自带 + 用户自己的。 */
+export const allStyles = root => [...listStyles(root), ...listUserStyles(root)]
+
+function cleanInput({ label, description, body }, root, selfId) {
+  label = String(label ?? '').replace(/\s+/g, ' ').trim()
+  description = String(description ?? '').replace(/\s+/g, ' ').trim()
+  body = String(body ?? '').replace(/\r\n/g, '\n').trim()
+  if (!label) throw new Error('请给这个语气起个名字')
+  if (label.length > LIMITS.label) throw new Error(`名字最多 ${LIMITS.label} 个字`)
+  if (/[\x00-\x1f]/.test(label)) throw new Error('名字里有不能用的字符')
+  if (description.length > LIMITS.description) throw new Error(`一句说明最多 ${LIMITS.description} 个字`)
+  if (!body) throw new Error('提示词正文不能是空的')
+  if (body.length > LIMITS.body) throw new Error(`提示词正文最多 ${LIMITS.body} 个字`)
+  if (allStyles(root).some(s => s.id !== selfId && s.label === label)) throw new Error('已经有同名的语气了，换个名字')
+  return { label, description, body }
+}
+
+function writeUserStyle(root, id, { label, description, body }) {
+  const dir = path.join(root, STYLE_DIR)
+  fs.mkdirSync(dir, { recursive: true })
+  fs.writeFileSync(path.join(dir, `${id}.local.md`), ['---', `name: ${yamlStr(USER_NAME_PREFIX + label)}`, `description: ${yamlStr(description)}`, '---', '', body, ''].join('\n'))
+  return listUserStyles(root).find(s => s.id === id)
+}
+
+export function createUserStyle(root, input) {
+  const v = cleanInput(input, root, null)
+  let id
+  do { id = USER_PREFIX + Math.random().toString(36).slice(2, 8).padEnd(6, '0') } while (fs.existsSync(path.join(root, STYLE_DIR, `${id}.local.md`)))
+  return writeUserStyle(root, id, v)
+}
+
+export function updateUserStyle(root, id, input) {
+  if (!USER_ID_RE.test(id) || !listUserStyles(root).some(s => s.id === id)) return null
+  return writeUserStyle(root, id, cleanInput(input, root, id))
+}
+
+export function deleteUserStyle(root, id) {
+  if (!USER_ID_RE.test(id)) return false
+  const f = path.join(root, STYLE_DIR, `${id}.local.md`)
+  if (!fs.existsSync(f)) return false
+  fs.rmSync(f)
+  return true
+}
+
 const section = (title, text) => text ? `## ${title}\n\n${text}\n` : ''
 
 /** 角色段落：以角色身份陪读，但陪读规则、防剧透照旧。 */
@@ -103,7 +169,7 @@ export function buildPersonaStyle(base, persona, opts = {}) {
 export function prepareLaunch({ root, settings }) {
   const notes = []
   const styleId = settings.companionStyle ?? DEFAULT_STYLE
-  const styles = listStyles(root)
+  const styles = allStyles(root)
   let base = null
   if (styleId !== NO_STYLE) {
     base = styles.find(s => s.id === styleId) ?? null

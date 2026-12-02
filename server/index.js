@@ -28,6 +28,7 @@ import { startImport, getJob, parseBookmarks, extractUrls } from './web-import.j
 import { createLangRouter } from './lang-routes.js'
 import { errorReport, initErrors, listErrors, makeRedactor, recordError } from './errors.js'
 import { fictionRouter } from './fiction-routes.js'
+import { ocrOrderRouter } from './ocr-order.js'
 import { favoritesRouter } from './favorites.js'
 import { initPersonas } from './persona.js'
 import { mountPersonaRoutes, worldInfoFor, isCompanionSession } from './persona-api.js'
@@ -225,6 +226,7 @@ app.put('/api/books/:id/tags', (req, res) => {
 
 // 小说：书的类型、「我不怕剧透」、人物 / 伏笔 / 剧情摘要、导出角色卡（server/fiction-routes.js）
 app.use(fictionRouter)
+app.use(ocrOrderRouter)   // 扫描页阅读顺序：手动调整 / 请 Claude 整理（server/ocr-order.js）
 // 收藏批注 / 伴读消息（server/favorites.js）
 app.use(favoritesRouter())
 
@@ -304,10 +306,13 @@ app.post('/api/books/:id/annotations/:ann/restore', (req, res) => {
 app.post('/api/books/:id/annotations/:ann/replies', (req, res) => {
   const book = bookOr404(req, res)
   if (!book) return
-  const item = store.replyAnnotation(book.id, req.params.ann, 'me', req.body.text)
+  const text = req.body.text ?? ''
+  const images = cleanImages(book.id, req.body.images)
+  if (!text.trim() && !images.length) return res.status(400).json({ error: '没有内容' })
+  const item = store.replyAnnotation(book.id, req.params.ann, 'me', text, { images })
   if (!item) return res.status(404).end()
-  store.pushInbox({ bookId: book.id, kind: 'reply', section: item.section, quote: item.quote, text: req.body.text, annotationId: item.id })
-  store.logExchange({ role: 'user', kind: 'chat', source: 'reader', bookId: book.id, chars: chars(req.body.text) })
+  store.pushInbox({ bookId: book.id, kind: 'reply', section: item.section, quote: item.quote, text, annotationId: item.id, ...(images.length && { images }) })
+  store.logExchange({ role: 'user', kind: 'chat', source: 'reader', bookId: book.id, chars: chars(text), ...(images.length && { images: images.length }) })
   res.json(item)
 })
 
@@ -438,7 +443,7 @@ app.get('/api/review', (req, res) => {
     for (const a of store.listAnnotations(b.id)) annotations.push({ ...a, bookId: b.id })
     for (const n of store.listNotes(b.id)) notes.push({ ...n, bookId: b.id })
   }
-  res.json({ books: books.map(b => ({ id: b.id, title: b.title, format: b.format })), annotations, notes })
+  res.json({ books: books.map(b => ({ id: b.id, title: b.title, author: b.author, format: b.format })), annotations, notes })
 })
 // 回顾页：把选中的划线交给 Claude（点评、串联、写总结）
 app.post('/api/review/ask', (req, res) => {

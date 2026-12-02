@@ -6,6 +6,7 @@
 <title>CC伴读</title>
 <link rel="icon" href="/favicon.svg">
 <script src="/theme.js"></script>
+<script src="/i18n.js"></script>
 <link rel="stylesheet" href="/style.css">
 <style>
   body { display: grid; grid-template-rows: auto 1fr; grid-template-columns: 1fr auto; height: 100vh; overflow: hidden; }
@@ -93,8 +94,8 @@
 
   aside { width: 360px; border-left: 1px solid var(--line); background: var(--surface); display: flex; flex-direction: column; min-height: 0; }
   aside[hidden] { display: none; }
-  .tabs { display: flex; border-bottom: 1px solid var(--line); }
-  .tabs button { flex: 1; min-width: 0; border: 0; background: none; padding: 10px 0; color: var(--ink-3); border-bottom: 2px solid transparent; position: relative; }
+  .tabs { display: flex; border-bottom: 1px solid var(--line); overflow-x: auto; scrollbar-width: none; }   /* 译文长时横向滚动，不重叠 */
+  .tabs button { flex: 1 0 auto; white-space: nowrap; border: 0; background: none; padding: 10px 7px; color: var(--ink-3); border-bottom: 2px solid transparent; position: relative; }
   .tabs button.on { color: var(--ink); border-bottom-color: var(--accent); font-weight: 600; }
   .tabs .dot { position: absolute; top: 8px; margin-left: 2px; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
   .panel { flex: 1; overflow-y: auto; padding: 12px 14px; min-height: 0; }
@@ -196,6 +197,7 @@
   .card.summary { border-color: var(--accent-soft); }
   .tabs button { font-size: 13px; }
   @media (max-width: 420px) { .tabs button { font-size: 12px; } }
+  html:lang(en) .tabs button { padding: 10px 4px; font-size: 12px; }   /* 英文页签字长 */
   /* 收藏星标：未收藏时淡淡的，收藏后金色 */
   .star { border: 0; background: none; padding: 0 3px; font-size: 15px; line-height: 1; color: var(--ink-3); opacity: .7; cursor: pointer; }
   .star:hover { opacity: 1; color: var(--me); }
@@ -236,8 +238,8 @@
 <header>
   <div id="progressBar"><i></i></div>
   <a class="icon-btn" href="/" title="返回书库">← 书库</a>
-  <span class="title" id="title"></span>
-  <span class="where" id="where"></span>
+  <span class="title" id="title" data-no-i18n></span>
+  <span class="where" id="where" data-no-i18n></span>
   <span class="eta" id="eta" hidden></span>
   <span class="ocr" id="ocr" hidden></span>
   <button class="icon-btn" id="finished"></button>
@@ -257,15 +259,15 @@
 </main>
 <aside id="side">
   <div class="tabs" id="tabs">
-    <button data-tab="toc">目录</button>
-    <button data-tab="ann">批注</button>
-    <button data-tab="fav">收藏</button>
-    <button data-tab="notes">笔记</button>
-    <button data-tab="chat">伴读</button>
-    <button data-tab="search">查找</button>
-    <button data-tab="lang">外语</button>
+    <button data-tab="toc" data-i18n="目录〔页签〕">目录</button>
+    <button data-tab="ann" data-i18n="批注〔页签〕">批注</button>
+    <button data-tab="fav" data-i18n="收藏〔页签〕">收藏</button>
+    <button data-tab="notes" data-i18n="笔记〔页签〕">笔记</button>
+    <button data-tab="chat" data-i18n="伴读〔页签〕">伴读</button>
+    <button data-tab="search" data-i18n="查找〔页签〕">查找</button>
+    <button data-tab="lang" data-i18n="外语〔页签〕">外语</button>
   </div>
-  <div class="panel" id="panel"></div>
+  <div class="panel" id="panel" data-no-i18n></div>
   <div class="composer" id="composer" hidden>
     <div class="attach-strip" id="chatStrip" hidden></div>
     <textarea id="chatInput" rows="2" placeholder="和 Claude 说点什么…（Ctrl+Enter 发送；可粘贴图片）"></textarea>
@@ -274,7 +276,7 @@
 </aside>
 <div id="displayMenu" hidden></div>
 <div id="selbar" hidden></div>
-<div id="popover" hidden></div>
+<div id="popover" hidden data-no-i18n></div>
 <script type="module" src="/reader.js"></script>
 </body>
 </html>

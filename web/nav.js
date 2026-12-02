@@ -1,5 +1,5 @@
 // 各页面共用的顶部导航：<nav class="topnav" id="topnav"></nav>
-const LINKS = [['/', '书库'], ['/lists.html', '书单'], ['/review.html', '回顾'], ['/vocab.html', '生词本'], ['/favorites.html', '收藏'], ['/stats.html', '足迹'], ['/settings.html', '设置']]
+const LINKS = [['/', T('书库')], ['/lists.html', T('书单')], ['/review.html', T('回顾')], ['/vocab.html', T('生词本')], ['/favorites.html', T('收藏')], ['/stats.html', T('足迹')], ['/settings.html', T('设置')]]
 const el = document.getElementById('topnav')
 if (el) {
   const here = location.pathname === '/index.html' ? '/' : location.pathname
@@ -15,7 +15,7 @@ async function updateBadge() {
     a.querySelector('.upd-dot')?.remove()
     if (!available) return
     a.insertAdjacentHTML('beforeend', '<span class="upd-dot" style="display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--accent);margin-left:4px;vertical-align:super"></span>')
-    a.title = `有新版本 ${version}，到设置页底部更新`
+    a.title = T('有新版本 {version}，到设置页底部更新', { version })
     if (location.pathname !== '/settings.html') a.href = '/settings.html#update'
   } catch {}
 }

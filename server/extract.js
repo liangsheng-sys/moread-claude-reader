@@ -6,6 +6,7 @@ import path from 'node:path'
 import { createRequire } from 'node:module'
 import { unzipSync, strFromU8 } from 'fflate'
 import { parse as parseHtml } from 'node-html-parser'
+import { T } from './i18n.js'
 
 const require = createRequire(import.meta.url)
 const pdfjsRoot = path.dirname(require.resolve('pdfjs-dist/package.json'))
@@ -137,7 +138,7 @@ async function extractEpub(filePath) {
   }
   const container = parseHtml(read('META-INF/container.xml') ?? '')
   const opfPath = container.querySelector('rootfile')?.getAttribute('full-path')
-  if (!opfPath) throw new Error('EPUB 缺少 container.xml / OPF')
+  if (!opfPath) throw new Error(T('EPUB 缺少 container.xml / OPF'))
   const opfDir = path.posix.dirname(opfPath)
   const resolve = (base, href) => path.posix.normalize(path.posix.join(base === '.' ? '' : base, href.split('#')[0]))
   const opf = parseHtml(read(opfPath) ?? '')

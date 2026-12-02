@@ -12,6 +12,7 @@
   --radius: 10px;
   --serif: "Songti SC", "Noto Serif SC", "Source Han Serif SC", SimSun, serif;
   --sans: system-ui, "PingFang SC", "Microsoft YaHei", sans-serif;
+  --title-spacing: .05em;
   --hl-yellow: rgba(250, 210, 60, .38);
   --hl-green: rgba(110, 200, 120, .35);
   --hl-blue: rgba(90, 160, 240, .33);
@@ -86,8 +87,30 @@ textarea:focus, input:focus { outline: 2px solid var(--accent-soft); border-colo
 .topnav a.on { color: var(--ink); font-weight: 600; background: var(--accent-soft); }
 .page { max-width: 1080px; margin: 0 auto; padding: 28px 24px 64px; }
 .page-head { display: flex; align-items: baseline; gap: 16px; flex-wrap: wrap; margin-bottom: 18px; }
-.page-head h1 { font: 600 24px var(--serif); margin: 0; letter-spacing: .05em; }
+.page-head h1 { font: 600 24px var(--serif); margin: 0; letter-spacing: var(--title-spacing); }
 .chip { border: 1px solid var(--line); background: none; border-radius: 14px; padding: 2px 10px; font-size: 12px; color: var(--ink-2); }
 .chip.on { background: var(--ink); color: var(--paper); border-color: var(--ink); }
 .tooltip { position: fixed; z-index: 90; pointer-events: none; background: var(--ink); color: var(--paper); font-size: 12px; padding: 4px 8px; border-radius: 6px; white-space: nowrap; }
 a.btn { text-decoration: none; color: inherit; display: inline-block; }
+
+/* 各语言的界面字体（web/i18n.js 设置 <html lang>）。都用系统自带字体，不额外下载。
+   书的正文字体由阅读器排版设置决定，这里只管界面。 */
+html:lang(zh-TW) {
+  --serif: "Songti TC", "Noto Serif TC", "Source Han Serif TC", PMingLiU, serif;
+  --sans: system-ui, "PingFang TC", "Microsoft JhengHei", sans-serif;
+}
+html:lang(ja) {
+  --serif: "Hiragino Mincho ProN", "Yu Mincho", "Noto Serif JP", "MS Mincho", serif;
+  --sans: system-ui, "Hiragino Sans", "Yu Gothic UI", Meiryo, sans-serif;
+  --title-spacing: .03em;
+}
+html:lang(ko) {
+  --serif: "AppleMyungjo", "Noto Serif KR", Batang, serif;
+  --sans: system-ui, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
+  --title-spacing: 0;
+}
+html:lang(en) {
+  --serif: Georgia, "Times New Roman", "Noto Serif", serif;
+  --sans: system-ui, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --title-spacing: 0;
+}

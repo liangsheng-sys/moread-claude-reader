@@ -1,5 +1,5 @@
 // 桌面 / 开始菜单快捷方式：「CC伴读」（启动阅读器）、「和Claude一起读」，开始菜单里另有「更新 CC伴读」。
-// 用法：node scripts/shortcuts.mjs [--desktop] [--startmenu]（都不写 = 两处都建）。一行安装（scripts/install.ps1）和设置页按钮都调它。
+// 用法：node scripts/shortcuts.mjs [--desktop] [--startmenu] [--lang <语言代码>]（都不写 = 两处都建，名字按语言）。一行安装（scripts/install.ps1）和设置页按钮都调它。
 // 只用 Node 内置模块；.lnk 由 PowerShell 的 WScript.Shell 生成，脚本走 -EncodedCommand，中文路径不会被代码页弄乱。
 import { execFile } from 'node:child_process'
 import fs from 'node:fs'
@@ -8,14 +8,37 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const ICON = path.join(root, 'web', 'icon.ico')
-const MENU_DIR = 'CC伴读'
 
+// 快捷方式名跟界面语言走（界面里提到它们时用的是同样的名字，见 web/locales）。.bat 文件名不变。
 // WindowStyle：1 普通，7 最小化（启动阅读器那个黑窗口只闪三秒，最小化不打扰）
-const ITEMS = [
-  { name: 'CC伴读', target: '启动阅读器.bat', style: 7, desc: '打开 CC伴读 阅读器', where: ['desktop', 'startmenu'] },
-  { name: '和Claude一起读', target: '和Claude一起读.bat', style: 1, desc: '启动 Claude Code 伴读', where: ['desktop', 'startmenu'] },
-  { name: '更新 CC伴读', target: '更新.bat', style: 1, desc: '检查并安装 CC伴读 的新版本', where: ['startmenu'] },
-]
+const NAMES = {
+  'zh-CN': { reader: 'CC伴读', companion: '和Claude一起读', update: '更新 CC伴读', menu: 'CC伴读' },
+  'zh-TW': { reader: 'CC伴讀', companion: '和Claude一起讀', update: '更新 CC伴讀', menu: 'CC伴讀' },
+  en: { reader: 'CC Reader', companion: 'Read with Claude', update: 'Update CC Reader', menu: 'CC Reader' },
+  ja: { reader: 'CC Reader', companion: 'Claude と一緒に読む', update: 'CC Reader を更新', menu: 'CC Reader' },
+  ko: { reader: 'CC Reader', companion: 'Claude와 함께 읽기', update: 'CC Reader 업데이트', menu: 'CC Reader' },
+}
+const DESC = {
+  'zh-CN': ['打开 CC伴读 阅读器', '启动 Claude Code 伴读', '检查并安装 CC伴读 的新版本'],
+  'zh-TW': ['開啟 CC伴讀 閱讀器', '啟動 Claude Code 伴讀', '檢查並安裝 CC伴讀 的新版本'],
+  en: ['Open the CC Reader', 'Start reading with Claude Code', 'Check for and install CC Reader updates'],
+  ja: ['CC Reader を開く', 'Claude Code と一緒に読む', 'CC Reader の新しいバージョンを確認してインストール'],
+  ko: ['CC Reader 열기', 'Claude Code와 함께 읽기 시작', 'CC Reader 새 버전 확인 및 설치'],
+}
+/** 语言代码（zh-CN、zh-Hant-TW、en-US、ja-JP…）→ 支持的界面语言，和 web/i18n.js 的规则一样 */
+export function pickLang(l) {
+  l = String(l ?? '').toLowerCase()
+  if (l.startsWith('zh')) return /tw|hk|mo|hant/.test(l) ? 'zh-TW' : 'zh-CN'
+  return ['en', 'ja', 'ko'].find(s => l.startsWith(s)) ?? 'en'
+}
+const items = lang => {
+  const n = NAMES[lang] ?? NAMES.en, d = DESC[lang] ?? DESC.en
+  return [
+    { key: 'reader', name: n.reader, target: '启动阅读器.bat', style: 7, desc: d[0], where: ['desktop', 'startmenu'] },
+    { key: 'companion', name: n.companion, target: '和Claude一起读.bat', style: 1, desc: d[1], where: ['desktop', 'startmenu'] },
+    { key: 'update', name: n.update, target: '更新.bat', style: 1, desc: d[2], where: ['startmenu'] },
+  ]
+}
 
 const q = s => `'${String(s).replace(/'/g, "''")}'`
 
@@ -35,30 +58,51 @@ async function specialFolders() {
   if (process.platform !== 'win32') throw new Error('快捷方式只支持 Windows')
   // 测试用：MOREAD_SHORTCUT_DIR 把「桌面」「开始菜单」换成这个目录下的两个子目录，不碰真的桌面
   const t = process.env.MOREAD_SHORTCUT_DIR
-  if (t) return { desktop: path.join(t, 'desktop'), startmenu: path.join(t, 'startmenu', MENU_DIR) }
-  folders ??= JSON.parse(await powershell(`@{ desktop = [Environment]::GetFolderPath('Desktop'); startmenu = Join-Path ([Environment]::GetFolderPath('Programs')) ${q(MENU_DIR)} } | ConvertTo-Json -Compress`))
+  if (t) return { desktop: path.join(t, 'desktop'), programs: path.join(t, 'startmenu') }
+  folders ??= JSON.parse(await powershell(`@{ desktop = [Environment]::GetFolderPath('Desktop'); programs = [Environment]::GetFolderPath('Programs') } | ConvertTo-Json -Compress`))
   return folders
+}
+// 开始菜单里的文件夹也按语言起名
+const dirOf = (f, where, lang) => where === 'desktop' ? f.desktop : path.join(f.programs, (NAMES[lang] ?? NAMES.en).menu)
+
+// 换了语言重建时，删掉别的语言名字的旧快捷方式（只删我们自己建的那几个名字），开始菜单里空了的旧文件夹也删掉
+function removeOtherLangs(f, lang) {
+  for (const [l, n] of Object.entries(NAMES)) {
+    if (l === lang) continue
+    for (const it of items(l)) {
+      for (const where of it.where) {
+        const dir = dirOf(f, where, l)
+        const own = items(lang).find(x => x.key === it.key)
+        if (dir === dirOf(f, where, lang) && own.name === it.name) continue
+        try { fs.rmSync(path.join(dir, `${it.name}.lnk`), { force: true }) } catch {}
+      }
+    }
+    const menu = dirOf(f, 'startmenu', l)
+    if (menu !== dirOf(f, 'startmenu', lang)) { try { if (!fs.readdirSync(menu).length) fs.rmdirSync(menu) } catch {} }
+  }
 }
 
 const lnkPath = (dir, item) => path.join(dir, `${item.name}.lnk`)
 
-/** 现状：{ desktop: bool, startmenu: bool }（该处的快捷方式都在 = true） */
-export async function shortcutStatus() {
+/** 现状：{ desktop: bool, startmenu: bool }（这种语言名字的快捷方式都在 = true） */
+export async function shortcutStatus(lang = 'zh-CN') {
   const f = await specialFolders()
-  const has = where => ITEMS.filter(i => i.where.includes(where)).every(i => fs.existsSync(lnkPath(f[where], i)))
+  const has = where => items(lang).filter(i => i.where.includes(where)).every(i => fs.existsSync(lnkPath(dirOf(f, where, lang), i)))
   return { desktop: has('desktop'), startmenu: has('startmenu') }
 }
 
 /** 建（或覆盖重建，比如程序文件夹挪了位置）快捷方式；返回建好的 .lnk 路径 */
-export async function createShortcuts({ desktop = true, startmenu = true } = {}) {
+export async function createShortcuts({ desktop = true, startmenu = true, lang = 'zh-CN' } = {}) {
   const f = await specialFolders()
+  removeOtherLangs(f, lang)
   const made = []
   const lines = ['$sh = New-Object -ComObject WScript.Shell']
   for (const where of ['desktop', 'startmenu']) {
     if (!(where === 'desktop' ? desktop : startmenu)) continue
-    lines.push(`New-Item -ItemType Directory -Force -Path ${q(f[where])} | Out-Null`)
-    for (const item of ITEMS.filter(i => i.where.includes(where))) {
-      const lnk = lnkPath(f[where], item)
+    const dir = dirOf(f, where, lang)
+    lines.push(`New-Item -ItemType Directory -Force -Path ${q(dir)} | Out-Null`)
+    for (const item of items(lang).filter(i => i.where.includes(where))) {
+      const lnk = lnkPath(dir, item)
       lines.push(`$s = $sh.CreateShortcut(${q(lnk)})`, `$s.TargetPath = ${q(path.join(root, item.target))}`, `$s.WorkingDirectory = ${q(root)}`,
         `$s.WindowStyle = ${item.style}`, `$s.Description = ${q(item.desc)}`, ...(fs.existsSync(ICON) ? [`$s.IconLocation = ${q(ICON + ',0')}`] : []), '$s.Save()')
       made.push(lnk)
@@ -71,8 +115,11 @@ export async function createShortcuts({ desktop = true, startmenu = true } = {})
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const args = process.argv.slice(2)
   const both = !args.includes('--desktop') && !args.includes('--startmenu')
+  // --lang <语言代码>：安装脚本传系统界面语言（如 zh-CN、en-US）；不传按 zh-CN
+  const li = args.indexOf('--lang')
+  const lang = pickLang(li >= 0 ? args[li + 1] : 'zh-CN')
   try {
-    const made = await createShortcuts({ desktop: both || args.includes('--desktop'), startmenu: both || args.includes('--startmenu') })
+    const made = await createShortcuts({ desktop: both || args.includes('--desktop'), startmenu: both || args.includes('--startmenu'), lang })
     for (const m of made) console.log(`已创建快捷方式：${m}`)
   } catch (e) {
     console.error(`创建快捷方式失败：${e.message}`)

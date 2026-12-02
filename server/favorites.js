@@ -3,6 +3,7 @@
 import express from 'express'
 import * as store from './store.js'
 import { getBook, listBooks } from './library.js'
+import { T } from './i18n.js'
 
 /** 给批注 / 消息打上或取消收藏。找不到返回 null。 */
 export function setFavorite(bookId, kind, itemId, on) {
@@ -30,9 +31,9 @@ export function listFavorites() {
 export function favoritesRouter() {
   const r = express.Router()
   const toggle = kind => (req, res) => {
-    if (!getBook(req.params.id)) return res.status(404).json({ error: '书籍不存在' })
+    if (!getBook(req.params.id)) return res.status(404).json({ error: T('书籍不存在') })
     const item = setFavorite(req.params.id, kind, req.params[kind === 'annotation' ? 'ann' : 'msg'], !!req.body?.on)
-    item ? res.json(item) : res.status(404).json({ error: '找不到这一条' })
+    item ? res.json(item) : res.status(404).json({ error: T('找不到这一条') })
   }
   r.post('/api/books/:id/annotations/:ann/favorite', toggle('annotation'))
   r.post('/api/books/:id/messages/:msg/favorite', toggle('message'))

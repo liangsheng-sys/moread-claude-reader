@@ -24,7 +24,7 @@ async function prepare(file) {
     if (type === 'image/jpeg') { ctx.globalCompositeOperation = 'destination-over'; ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, w, h) }
     out = await blob(type, q)
   }
-  if (!out) throw new Error('图片处理失败')
+  if (!out) throw new Error(T('图片处理失败'))
   return out
 }
 
@@ -37,7 +37,7 @@ export function attach({ textarea, strip, base, toast, onChange = () => {} }) {
   const items = [] // { meta?, url, error? , promise }
   const draw = () => {
     strip.hidden = !items.length
-    strip.innerHTML = items.map((it, i) => `<span class="th${it.meta ? '' : ' busy'}"><img src="${it.url}" alt="">${it.meta ? '' : '<i>…</i>'}<button type="button" data-rmimg="${i}" title="去掉">×</button></span>`).join('')
+    strip.innerHTML = items.map((it, i) => `<span class="th${it.meta ? '' : ' busy'}"><img src="${it.url}" alt="">${it.meta ? '' : '<i>…</i>'}<button type="button" data-rmimg="${i}" title="${T('去掉')}">×</button></span>`).join('')
     onChange()
   }
   const onStripClick = e => {
@@ -49,7 +49,7 @@ export function attach({ textarea, strip, base, toast, onChange = () => {} }) {
   }
   async function add(files) {
     for (const file of files) {
-      if (items.length >= MAX_IMAGES) { toast?.(`一条消息最多 ${MAX_IMAGES} 张图`); break }
+      if (items.length >= MAX_IMAGES) { toast?.(T('一条消息最多 {n} 张图', { n: MAX_IMAGES })); break }
       const it = { url: URL.createObjectURL(file) }
       items.push(it)
       draw()
@@ -60,7 +60,7 @@ export function attach({ textarea, strip, base, toast, onChange = () => {} }) {
           if (!res.ok) throw new Error(res.status)
           it.meta = await res.json()
         } catch {
-          toast?.('这张图没传上去')
+          toast?.(T('这张图没传上去'))
           const i = items.indexOf(it)
           if (i >= 0) items.splice(i, 1)
           URL.revokeObjectURL(it.url)
@@ -103,7 +103,7 @@ export function attach({ textarea, strip, base, toast, onChange = () => {} }) {
 // 有宽高就先占好位置，图片载入时不顶动对话列表
 const thumbSize = im => { if (!(im.width > 0 && im.height > 0)) return ''; const s = Math.min(1, 120 / Math.max(im.width, im.height)); return ` width="${Math.round(im.width * s)}" height="${Math.round(im.height * s)}"` }
 export const thumbsHtml = (images, base) => images?.length
-  ? `<div class="att-row">${images.map(im => `<img class="att" src="${attUrl(base, im.id)}" data-bigimg="${attUrl(base, im.id)}"${thumbSize(im)} alt="附图">`).join('')}</div>`
+  ? `<div class="att-row">${images.map(im => `<img class="att" src="${attUrl(base, im.id)}" data-bigimg="${attUrl(base, im.id)}"${thumbSize(im)} alt="${T('附图')}">`).join('')}</div>`
   : ''
 
 let box
@@ -112,7 +112,7 @@ export function showBig(src) {
     box = document.createElement('div')
     box.id = 'imgBox'
     box.hidden = true
-    box.innerHTML = '<img alt=""><button type="button" title="关闭（Esc）">×</button>'
+    box.innerHTML = '<img alt=""><button type="button" title="' + T('关闭（Esc）') + '">×</button>'
     box.addEventListener('click', () => { box.hidden = true })
     document.body.append(box)
     document.addEventListener('keydown', e => {

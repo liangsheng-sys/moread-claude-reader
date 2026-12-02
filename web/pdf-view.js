@@ -61,7 +61,7 @@ export async function createPdfViewer({ stage, url, initial, onRelocate, onSelec
   eventBus.on('scalechanging', ({ scale, presetValue }) => {
     store(scaleKey, presetValue ?? String(scale))
   })
-  const report = n => onRelocate({ section: n, fraction: total > 1 ? (n - 1) / (total - 1) : 1, label: `第 ${n} / ${total} 页`, offset: offsetIn(n) })
+  const report = n => onRelocate({ section: n, fraction: total > 1 ? (n - 1) / (total - 1) : 1, label: T('第 {n} / {total} 页', { n, total }), offset: offsetIn(n) })
   eventBus.on('pagechanging', ({ pageNumber }) => report(pageNumber))
 
   // ---- 页内位置：视口中线落在当前页的哪儿（0＝页顶，1＝页底），用来精确恢复进度、返回原处。
@@ -270,10 +270,10 @@ export async function createPdfViewer({ stage, url, initial, onRelocate, onSelec
   return {
     // 阅读器「Aa」菜单里的显示选项
     displayGroups: () => [
-      { key: 'spread', value: spreadName(), options: [['single', '单页'], ['odd', '双页'], ['even', '双页（封面单独）']] },
-      { key: 'scale', value: preset(viewer.currentScaleValue), options: [['page-width', '适合宽度'], ['page-fit', '适合整页'], ['page-actual', '实际大小']] },
-      { key: 'pdfDark', title: '深色主题下的页面', value: darkMode(), options: [['invert', '反色（默认）'], ['none', '原样（带图的书）'], ['dim', '调暗']] },
-      { key: 'flip', title: '翻页键', value: flip, options: [['screen', '按屏（默认）'], ['page', '按页']] },
+      { key: 'spread', value: spreadName(), options: [['single', T('单页')], ['odd', T('双页')], ['even', T('双页（封面单独）')]] },
+      { key: 'scale', value: preset(viewer.currentScaleValue), options: [['page-width', T('适合宽度')], ['page-fit', T('适合整页')], ['page-actual', T('实际大小')]] },
+      { key: 'pdfDark', title: T('深色主题下的页面'), value: darkMode(), options: [['invert', T('反色（默认）')], ['none', T('原样（带图的书）')], ['dim', T('调暗')]] },
+      { key: 'flip', title: T('翻页键'), value: flip, options: [['screen', T('按屏（默认）')], ['page', T('按页')]] },
     ],
     setDisplay: (key, value) => {
       touched = true

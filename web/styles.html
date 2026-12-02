@@ -6,6 +6,7 @@
 <title>CC伴读 · 伴读语气</title>
 <link rel="icon" href="/favicon.svg">
 <script src="/theme.js"></script>
+<script src="/i18n.js"></script>
 <link rel="stylesheet" href="/style.css">
 <script type="module" src="/nav.js"></script>
 <style>
@@ -54,12 +55,12 @@ async function load() {
   render()
 }
 
-const item = s => `<div class="st"><div class="c"><b>${esc(s.label)}</b>${s.id === settings.companionStyle ? '<span class="badge">当前使用</span>' : ''}<small>${esc(s.description || '（没有说明）')}</small></div>
+const item = s => `<div class="st"><div class="c" data-no-i18n><b>${esc(s.label)}</b>${s.id === settings.companionStyle ? `<span class="badge">${T('当前使用')}</span>` : ''}<small>${s.description ? esc(s.description) : T('（没有说明）')}</small></div>
   <div class="acts">
-    <button class="btn" data-use="${s.id}"${s.id === settings.companionStyle ? ' disabled' : ''}>设为当前</button>
-    <button class="btn" data-view="${s.id}">查看全文</button>
-    <button class="btn" data-copy="${s.id}">${s.custom ? '复制一份' : '复制一份来改'}</button>
-    ${s.custom ? `<button class="btn" data-edit="${s.id}">编辑</button>${confirmDel === s.id ? `<button class="btn" data-del2="${s.id}">确定删除</button>` : `<button class="btn" data-del="${s.id}">删除</button>`}` : ''}
+    <button class="btn" data-use="${s.id}"${s.id === settings.companionStyle ? ' disabled' : ''}>${T('设为当前')}</button>
+    <button class="btn" data-view="${s.id}">${T('查看全文')}</button>
+    <button class="btn" data-copy="${s.id}">${s.custom ? T('复制一份') : T('复制一份来改')}</button>
+    ${s.custom ? `<button class="btn" data-edit="${s.id}">${T('编辑')}</button>${confirmDel === s.id ? `<button class="btn" data-del2="${s.id}">${T('确定删除')}</button>` : `<button class="btn" data-del="${s.id}">${T('删除')}</button>`}` : ''}
   </div></div>`
 
 function render() {
@@ -68,26 +69,26 @@ function render() {
   $('#root').innerHTML = `
   ${notice ? `<div class="note">${esc(notice)}</div>` : ''}
   ${edit ? `<section class="form">
-    <h2>${edit.id ? '编辑语气' : '新建语气'}</h2>
-    <div class="desc">语气就是一段给 Claude 的提示词：告诉 ta 陪你读书时怎么说话。陪读的做法和防剧透不会受影响。</div>
-    <label>名称（最多 ${L.label} 个字）</label><input type="text" id="fLabel" maxlength="${L.label}" value="${esc(edit.label)}">
-    <label>一句说明（可不填，最多 ${L.description} 个字）</label><input type="text" id="fDesc" maxlength="${L.description}" value="${esc(edit.description)}">
-    <label>提示词正文（最多 ${L.body} 个字）</label>
+    <h2>${edit.id ? T('编辑语气') : T('新建语气')}</h2>
+    <div class="desc">${T('语气就是一段给 Claude 的提示词：告诉 ta 陪你读书时怎么说话。陪读的做法和防剧透不会受影响。')}</div>
+    <label>${T('名称（最多 {n} 个字）', { n: L.label })}</label><input type="text" id="fLabel" maxlength="${L.label}" value="${esc(edit.label)}">
+    <label>${T('一句说明（可不填，最多 {n} 个字）', { n: L.description })}</label><input type="text" id="fDesc" maxlength="${L.description}" value="${esc(edit.description)}">
+    <label>${T('提示词正文（最多 {n} 个字）', { n: L.body })}</label>
     <textarea id="fBody" maxlength="${L.body}">${esc(edit.body)}</textarea>
-    ${edit.id ? '' : `<div class="bar"><span style="font-size:12px;color:var(--ink-3)">用现成的风格当起步：</span><select id="fTpl"><option value="">（不换）</option>${styles.styles.map(s => `<option value="${s.id}">${s.custom ? '我的 · ' : ''}${esc(s.label)}</option>`).join('')}</select></div>`}
+    ${edit.id ? '' : `<div class="bar"><span style="font-size:12px;color:var(--ink-3)">${T('用现成的风格当起步：')}</span><select id="fTpl"><option value="">${T('（不换）')}</option>${styles.styles.map(s => `<option value="${s.id}">${s.custom ? T('我的 · ') : ''}${esc(s.label)}</option>`).join('')}</select></div>`}
     ${err ? `<div class="err">${esc(err)}</div>` : ''}
-    <div class="note">改了语气，要重新启动伴读（在「和Claude一起读」里重开）才会生效：正在进行的伴读会话不受影响。</div>
-    <div class="bar"><button class="btn" data-save>保存</button><button class="btn" data-cancel>取消</button></div>
+    <div class="note">${T('改了语气，要重新启动伴读（在「和Claude一起读」里重开）才会生效：正在进行的伴读会话不受影响。')}</div>
+    <div class="bar"><button class="btn" data-save>${T('保存')}</button><button class="btn" data-cancel>${T('取消')}</button></div>
   </section>` : ''}
-  ${view ? `<section><h2>${esc(view.label)}${view.custom ? '' : '<span class="badge">自带</span>'}<button class="btn" data-closeview>关闭</button></h2>
-    <div class="desc">${esc(view.description)}${view.custom ? '' : '<br>自带的语气不能直接改（升级时会更新），想改请点「复制一份来改」。'}</div><pre class="full">${esc(view.body)}</pre></section>` : ''}
+  ${view ? `<section><h2><span data-no-i18n>${esc(view.label)}</span>${view.custom ? '' : `<span class="badge">${T('自带')}</span>`}<button class="btn" data-closeview>${T('关闭')}</button></h2>
+    <div class="desc"><span data-no-i18n>${esc(view.description)}</span>${view.custom ? '' : `<br>${T('自带的语气不能直接改（升级时会更新），想改请点「复制一份来改」。')}`}</div><pre class="full" data-no-i18n>${esc(view.body)}</pre></section>` : ''}
   <section>
-    <h2>我的语气 <button class="btn" data-new>新建语气</button></h2>
-    <div class="desc">自己写的语气存在本机（不会上传、升级也不会被覆盖）。在<a href="/settings.html">设置</a>的「阅读风格」里选中它，下次启动伴读时生效；选了伴读角色卡时，会先用这个语气再加上角色。</div>
-    ${mine.length ? mine.map(item).join('') : '<div class="st"><div class="c"><small>还没有。点「新建语气」，或在下面的自带语气上点「复制一份来改」。</small></div></div>'}
+    <h2>${T('我的语气')} <button class="btn" data-new>${T('新建语气')}</button></h2>
+    <div class="desc">${T('自己写的语气存在本机（不会上传、升级也不会被覆盖）。在<a href="/settings.html">设置</a>的「阅读风格」里选中它，下次启动伴读时生效；选了伴读角色卡时，会先用这个语气再加上角色。')}</div>
+    ${mine.length ? mine.map(item).join('') : `<div class="st"><div class="c"><small>${T('还没有。点「新建语气」，或在下面的自带语气上点「复制一份来改」。')}</small></div></div>`}
   </section>
   <section>
-    <h2>自带的语气</h2>
+    <h2>${T('自带的语气')}</h2>
     ${builtin.map(item).join('')}
   </section>`
 }
@@ -96,7 +97,7 @@ async function start(srcId) {
   err = ''; notice = ''; view = null
   if (srcId) {
     const s = await json('/api/styles/' + srcId)
-    edit = { id: null, label: s.custom ? s.label + '（副本）' : s.label + '（我的）', description: s.description, body: s.body }
+    edit = { id: null, label: s.custom ? T('{name}（副本）', { name: s.label }) : T('{name}（我的）', { name: s.label }), description: s.description, body: s.body }
   } else edit = { id: null, label: '', description: '', body: '' }
   render(); $('#fLabel')?.focus(); scrollTo(0, 0)
 }
@@ -110,7 +111,7 @@ document.addEventListener('input', e => {
 document.addEventListener('change', async e => {
   if (e.target.id !== 'fTpl' || !e.target.value) return
   const s = await json('/api/styles/' + e.target.value)
-  if (!edit.body.trim() || confirm('用「' + s.label + '」的全文替换现在的正文？')) edit.body = s.body
+  if (!edit.body.trim() || confirm(T('用「{name}」的全文替换现在的正文？', { name: s.label }))) edit.body = s.body
   if (!edit.description) edit.description = s.description
   render()
 })
@@ -132,16 +133,16 @@ document.addEventListener('click', async e => {
       try {
         const body = { label: edit.label, description: edit.description, body: edit.body }
         const s = edit.id ? await send('/api/styles/' + edit.id, body, 'PUT') : await send('/api/styles', body, 'POST')
-        notice = `已保存「${s.label}」。要用它：在设置的「阅读风格」里选中，或点「设为当前」；改动在重新启动伴读后生效。`
+        notice = T('已保存「{name}」。要用它：在设置的「阅读风格」里选中，或点「设为当前」；改动在重新启动伴读后生效。', { name: s.label })
         edit = null; err = ''
         await load()
       } catch (x) { err = x.message; render() }
       return
     }
-    if (d.use) { await send('/api/settings', { companionStyle: d.use }, 'POST'); notice = '已设为当前语气，下次启动伴读时生效。'; return load() }
+    if (d.use) { await send('/api/settings', { companionStyle: d.use }, 'POST'); notice = T('已设为当前语气，下次启动伴读时生效。'); return load() }
     if (d.del) { confirmDel = d.del; return render() }
-    if (d.del2) { await json('/api/styles/' + d.del2, { method: 'DELETE' }); confirmDel = null; notice = '已删除。'; return load() }
-  } catch (x) { notice = '出错了：' + x.message; render() }
+    if (d.del2) { await json('/api/styles/' + d.del2, { method: 'DELETE' }); confirmDel = null; notice = T('已删除。'); return load() }
+  } catch (x) { notice = T('出错了：{error}', { error: x.message }); render() }
 })
 load()
 </script>

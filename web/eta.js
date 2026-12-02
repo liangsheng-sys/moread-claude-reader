@@ -55,9 +55,9 @@ export function estimate(b, pos) {
 
 /** 分钟数 → 「不到 1 分钟」「12 分钟」「1 小时 20 分钟」 */
 export function fmtMinutes(min) {
-  if (min < 1) return '不到 1 分钟'
+  if (min < 1) return T('不到 1 分钟')
   const m = Math.round(min)
-  if (m < 60) return `${m} 分钟`
+  if (m < 60) return T('{m} 分钟', { m })
   const h = Math.floor(m / 60), r = m % 60
-  return r ? `${h} 小时 ${r} 分钟` : `${h} 小时`
+  return r ? T('{h} 小时 {r} 分钟', { h, r }) : T('{h} 小时', { h })
 }

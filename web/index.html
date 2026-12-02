@@ -6,6 +6,7 @@
 <title>CC伴读 · 书库</title>
 <link rel="icon" href="/favicon.svg">
 <script src="/theme.js"></script>
+<script src="/i18n.js"></script>
 <link rel="stylesheet" href="/style.css">
 <script type="module" src="/nav.js"></script>
 <style>
@@ -147,37 +148,38 @@ const pct = b => Math.round((b.progress?.fraction ?? 0) * 100)
 // 读完之后重翻：进度条保持满格，文字写「已读完 · 重读到 x%」
 const rereading = b => b.finished && b.progress && Date.parse(b.progress.updatedAt) > Date.parse(b.finished.at) + 60000 && pct(b) < 100
 // 第 n 遍（用户手动开启的正式重读）：「第 2 遍 · 读到 x%」
-const nth = b => (b.reading?.n ?? 1) > 1 ? `第 ${b.reading.n} 遍` : ''
-const readText = b => b.shelved ? `搁置${b.progress ? ` · ${nth(b) ? `${nth(b)} · ` : ''}读到 ${pct(b)}%` : ''}` : b.finished ? (rereading(b) ? `✓ ${nth(b) ? `${nth(b)}` : '已'}读完 · 重翻到 ${pct(b)}%` : `✓ ${nth(b) ? `${nth(b)}` : '已'}读完`) : b.progress ? `${nth(b) ? `${nth(b)} · ` : ''}读到 ${pct(b)}%` : '未开始'
-const etaLine = b => b.eta && !b.finished && !b.shelved && b.eta.bookMin > 0 ? `<div class="muted eta-line" title="${b.eta.real ? '按你读这本书的速度估算' : '读得还不多，先按默认速度估算'}">本章还剩约 ${fmtMinutes(b.eta.chapterMin)}</div>` : ''
+const nth = b => (b.reading?.n ?? 1) > 1 ? T('第 {n} 遍', { n: b.reading.n }) : ''
+const doneText = b => (b.reading?.n ?? 1) > 1 ? T('第 {n} 遍读完', { n: b.reading.n }) : T('已读完')
+const readText = b => b.shelved ? T('搁置') + (b.progress ? ' · ' + (nth(b) ? `${nth(b)} · ` : '') + T('读到 {n}%', { n: pct(b) }) : '') : b.finished ? (rereading(b) ? `✓ ${doneText(b)} · ${T('重翻到 {n}%', { n: pct(b) })}` : `✓ ${doneText(b)}`) : b.progress ? (nth(b) ? `${nth(b)} · ` : '') + T('读到 {n}%', { n: pct(b) }) : T('未开始')
+const etaLine = b => b.eta && !b.finished && !b.shelved && b.eta.bookMin > 0 ? `<div class="muted eta-line" title="${b.eta.real ? T('按你读这本书的速度估算') : T('读得还不多，先按默认速度估算')}">${T('本章还剩约 {time}', { time: fmtMinutes(b.eta.chapterMin) })}</div>` : ''
 const bar = (b, style = '') => `<div class="bar${b.finished ? ' done' : ''}"${style}><i style="width:${b.finished ? 100 : pct(b)}%"></i></div>`
 const statusText = b => {
   const s = b.status
-  if (s.stage === 'queued') return '等待解析'
-  if (s.stage === 'extracting') return '解析中…'
-  if (s.stage === 'embedding') return `建立语义索引 ${s.done}/${s.total}`
-  if (s.stage === 'error') return '解析失败：' + s.error
+  if (s.stage === 'queued') return T('等待解析')
+  if (s.stage === 'extracting') return T('解析中…')
+  if (s.stage === 'embedding') return T('建立语义索引 {done}/{total}', { done: s.done, total: s.total })
+  if (s.stage === 'error') return T('解析失败：{error}', { error: s.error })
   const read = readText(b)
   const o = b.ocr
   if (!o) return read
-  if (o.stage === 'queued') return '排队等待识别文字'
-  if (o.stage === 'running') return `本机识别文字 ${o.done}/${o.total} 页`
-  if (o.stage === 'paused') return `已识别 ${o.done}/${b.sectionCount} 页 · 已暂停`
-  if (o.stage === 'error') return `识别失败：${o.error ?? ''}`
-  if (o.stage === 'done') return `${read} · 文字由本机识别`
-  return b.progress ? `${read} · 扫描版，无文字层` : '扫描版 · 无文字层'
+  if (o.stage === 'queued') return T('排队等待识别文字')
+  if (o.stage === 'running') return T('本机识别文字 {done}/{total} 页', { done: o.done, total: o.total })
+  if (o.stage === 'paused') return T('已识别 {done}/{total} 页 · 已暂停', { done: o.done, total: b.sectionCount })
+  if (o.stage === 'error') return T('识别失败：{error}', { error: o.error ?? '' })
+  if (o.stage === 'done') return `${read} · ${T('文字由本机识别')}`
+  return b.progress ? `${read} · ${T('扫描版，无文字层')}` : T('扫描版 · 无文字层')
 }
 // 扫描版的识别按钮：文字识别全程在本机运行，不上传
 const ocrButton = b => {
   const st = b.ocr?.stage
   if (!st || st === 'done' || b.status.stage !== 'ready' && b.status.stage !== 'embedding') return ''
-  const [act, label] = { none: ['start', '识别文字'], paused: ['start', '继续识别'], error: ['start', '重试识别'], queued: ['stop', '取消'], running: ['stop', '暂停'] }[st]
-  return `<button class="ocr-btn" data-ocr="${act}" data-book="${b.id}" title="用本机的文字识别（RapidOCR）把扫描页转成文字，之后能查找、划线，Claude 也能直接读。不联网、不上传。">${label}</button>`
+  const [act, label] = { none: ['start', T('识别文字')], paused: ['start', T('继续识别')], error: ['start', T('重试识别')], queued: ['stop', T('取消')], running: ['stop', T('暂停')] }[st]
+  return `<button class="ocr-btn" data-ocr="${act}" data-book="${b.id}" title="${T('用本机的文字识别（RapidOCR）把扫描页转成文字，之后能查找、划线，Claude 也能直接读。不联网、不上传。')}">${label}</button>`
 }
 
 // ---------- 筛选：阅读状态 + 分类 / 标签（记在本机，下次打开还在） ----------
-const STATUS = [['all', '全部'], ['reading', '在读'], ['unread', '未读'], ['finished', '读完'], ['shelved', '搁置']]
-const STATUS_LABEL = { unread: '未读', reading: '在读', finished: '读完', shelved: '搁置' }
+const STATUS = [['all', T('全部')], ['reading', T('在读')], ['unread', T('未读')], ['finished', T('读完')], ['shelved', T('搁置')]]
+const STATUS_LABEL = { unread: T('未读'), reading: T('在读'), finished: T('读完'), shelved: T('搁置') }
 let filter = { status: 'all', tag: null, list: null }
 let sort = 'recent'
 try { sort = localStorage.getItem('moread.libSort') || 'recent' } catch {}
@@ -203,9 +205,9 @@ const textMatch = (title, author) => {
 const match = b => (filter.status === 'all' || b.readStatus === filter.status)
   && (!filter.tag || (filter.tag.startsWith('cat:') ? b.category === filter.tag.slice(4) : b.tags.includes(filter.tag.slice(4))))
   && textMatch(b.title, b.author)
-const tagLine = b => (b.category || b.tags.length || b.kind === 'fiction') ? `<div class="tags">${[b.kind === 'fiction' && '小说', b.category && '📁 ' + esc(b.category), ...b.tags.map(t => '#' + esc(t))].filter(Boolean).join(' ')}</div>` : ''
+const tagLine = b => (b.category || b.tags.length || b.kind === 'fiction') ? `<div class="tags" data-no-i18n>${[b.kind === 'fiction' && T('小说'), b.category && '📁 ' + esc(b.category), ...b.tags.map(t => '#' + esc(t))].filter(Boolean).join(' ')}</div>` : ''
 // ---------- 排序 ----------
-const SORTS = [['recent', '最近阅读'], ['added', '加入书库时间'], ['title', '书名'], ['author', '作者'], ['progress', '阅读进度'], ['time', '阅读时长'], ['list', '书单顺序']]
+const SORTS = [['recent', T('最近阅读')], ['added', T('加入书库时间')], ['title', T('书名')], ['author', T('作者')], ['progress', T('阅读进度')], ['time', T('阅读时长')], ['list', T('书单顺序')]]
 const zh = (a, b) => String(a).localeCompare(String(b), 'zh-Hans-CN')
 const frac = b => b.finished ? 1 : (b.progress?.fraction ?? 0)
 const cmp = {
@@ -236,9 +238,9 @@ function renderFilters(books, allLists, L) {
   const all = [...cats, ...tags]
   if (filter.tag && !all.some(t => tagKey(t) === filter.tag)) filter.tag = null
   const sortOpts = SORTS.filter(([k]) => k !== 'list' || L).map(([k, label]) => `<option value="${k}"${sort === k ? ' selected' : ''}>${label}</option>`).join('')
-  $('#filters').innerHTML = !books.length ? '' : `<div class="row">${STATUS.map(([k, label]) => `<button class="chip${filter.status === k ? ' on' : ''}" data-status="${k}">${label}<span class="n">${count(k)}</span></button>`).join('')}<select class="sortsel" id="sort" title="排序" aria-label="排序">${sortOpts}</select></div>`
-    + (lists.length ? `<div class="row"><span class="label">书单</span>${lists.map(l => `<button class="chip${filter.list === l.id ? ' on' : ''}" data-list-filter="${l.id}" title="按这个书单的顺序读">${esc(l.name)}<span class="n">${l.done}/${l.items.length}</span></button>`).join('')}${L ? `<a class="chip edit" href="/lists.html?id=${L.id}">编辑书单</a>` : ''}</div>` : '')
-    + (all.length ? `<div class="row"><span class="label">分类 / 标签</span>${all.map(t => `<button class="chip${filter.tag === tagKey(t) ? ' on' : ''}" data-tag="${esc(tagKey(t))}" title="${t.cat ? '书库里的文件夹' : '标签'}">${t.cat ? '📁 ' : '#'}${esc(t.name)}<span class="n">${t.n}</span></button>`).join('')}</div>` : '')
+  $('#filters').innerHTML = !books.length ? '' : `<div class="row">${STATUS.map(([k, label]) => `<button class="chip${filter.status === k ? ' on' : ''}" data-status="${k}">${label}<span class="n">${count(k)}</span></button>`).join('')}<select class="sortsel" id="sort" title="${T('排序')}" aria-label="${T('排序')}">${sortOpts}</select></div>`
+    + (lists.length ? `<div class="row"><span class="label">${T('书单')}</span>${lists.map(l => `<button class="chip${filter.list === l.id ? ' on' : ''}" data-list-filter="${l.id}" title="${T('按这个书单的顺序读')}">${esc(l.name)}<span class="n">${l.done}/${l.items.length}</span></button>`).join('')}${L ? `<a class="chip edit" href="/lists.html?id=${L.id}">${T('编辑书单')}</a>` : ''}</div>` : '')
+    + (all.length ? `<div class="row"><span class="label">${T('分类 / 标签')}</span>${all.map(t => `<button class="chip${filter.tag === tagKey(t) ? ' on' : ''}" data-tag="${esc(tagKey(t))}" title="${t.cat ? T('书库里的文件夹') : T('标签')}">${t.cat ? '📁 ' : '#'}${esc(t.name)}<span class="n">${t.n}</span></button>`).join('')}</div>` : '')
 }
 
 // ---------- 每本书的「⋯」菜单：标签、搁置、读完、加入书单 ----------
@@ -251,21 +253,21 @@ async function openMenu(id, anchor) {
   const known = [...new Set(books.flatMap(x => x.tags))].filter(t => !b.tags.includes(t))
   const m = $('#menu')
   m.dataset.tags = JSON.stringify(b.tags)
-  m.innerHTML = `<a class="mlink" href="/book.html?id=${id}" title="读了多久、留下了什么、收藏">📖 这本书的纪念页</a><h4>标签${b.category ? ` <span class="hint">· 分类 📁 ${esc(b.category)}（文件夹）</span>` : ''}</h4>
-    <div class="tagset">${b.tags.map(t => `<button class="chip on" data-untag="${esc(t)}" title="去掉这个标签">#${esc(t)} ×</button>`).join('') || '<span class="hint">还没有标签</span>'}</div>
-    ${known.length ? `<div class="tagset">${known.slice(0, 12).map(t => `<button class="chip sug" data-addtag="${esc(t)}" title="加上">+ ${esc(t)}</button>`).join('')}</div>` : ''}
-    <input type="text" id="newTag" placeholder="新标签，回车添加">
-    <h4>类型${b.kind !== 'fiction' && b.kindHint === 'fiction' ? ' <span class="hint">· 看起来像小说</span>' : ''}</h4>
-    <button class="act${b.kind !== 'fiction' ? ' on' : ''}" data-kind="study" title="Claude 整理术语、大纲、自测题">学习类</button>
-    <button class="act${b.kind === 'fiction' ? ' on' : ''}" data-kind="fiction" title="Claude 像一起追书的朋友：整理人物、伏笔、剧情摘要，防剧透更严">小说</button>
-    <h4>阅读状态 · 现在是「${STATUS_LABEL[b.readStatus]}」</h4>
-    <button class="act${b.shelved ? ' on' : ''}" data-shelve="${b.shelved ? 0 : 1}" title="暂时不读了，筛选时单独归一类。再翻页会自动回到「在读」">搁置</button>
-    <button class="act${b.finished ? ' on' : ''}" data-finish="${b.finished ? 0 : 1}">已读完</button>
-    ${(b.finished || (b.furthest ?? -1) > (b.sectionBase ?? 0) + 2) && (b.status.stage === 'ready' || b.status.stage === 'embedding') ? `<button class="act again${b.finished ? '' : ' quiet'}" data-reread="ask" title="正式开始第 ${(b.reading?.n ?? 1) + 1} 遍：章节进度从头算，旧批注照样显示">${b.finished ? `再读一遍（第 ${(b.reading?.n ?? 1) + 1} 遍）` : `从头再读（第 ${(b.reading?.n ?? 1) + 1} 遍）`}</button><div id="rereadAsk"></div>` : ''}
-    ${b.reading?.canUndo ? `<button class="act again quiet" data-reread="undo" title="刚开启的这一遍还没怎么读，可以撤回到原来的样子">撤回第 ${b.reading.n} 遍</button>` : ''}
-    <h4>加入书单</h4>
-    ${lists.map(l => { const has = l.items.some(i => i.bookId === id); return `<button class="act${has ? ' on' : ''}" data-list="${l.id}" data-has="${has ? 1 : 0}">${esc(l.name)} <span class="hint">${l.items.length} 本</span></button>` }).join('')}
-    <input type="text" id="newList" placeholder="新书单名，回车创建并加入">`
+  m.innerHTML = `<a class="mlink" href="/book.html?id=${id}" title="${T('读了多久、留下了什么、收藏')}">${T('📖 这本书的纪念页')}</a><h4>${T('标签')}${b.category ? ` <span class="hint">· ${T('分类 📁 {name}（文件夹）', { name: esc(b.category) })}</span>` : ''}</h4>
+    <div class="tagset">${b.tags.map(t => `<button class="chip on" data-untag="${esc(t)}" title="${T('去掉这个标签')}">#${esc(t)} ×</button>`).join('') || `<span class="hint">${T('还没有标签')}</span>`}</div>
+    ${known.length ? `<div class="tagset">${known.slice(0, 12).map(t => `<button class="chip sug" data-addtag="${esc(t)}" title="${T('加上')}">+ ${esc(t)}</button>`).join('')}</div>` : ''}
+    <input type="text" id="newTag" placeholder="${T('新标签，回车添加')}">
+    <h4>${T('类型')}${b.kind !== 'fiction' && b.kindHint === 'fiction' ? ` <span class="hint">· ${T('看起来像小说')}</span>` : ''}</h4>
+    <button class="act${b.kind !== 'fiction' ? ' on' : ''}" data-kind="study" title="${T('Claude 整理术语、大纲、自测题')}">${T('学习类')}</button>
+    <button class="act${b.kind === 'fiction' ? ' on' : ''}" data-kind="fiction" title="${T('Claude 像一起追书的朋友：整理人物、伏笔、剧情摘要，防剧透更严')}">${T('小说')}</button>
+    <h4>${T('阅读状态 · 现在是「{status}」', { status: STATUS_LABEL[b.readStatus] })}</h4>
+    <button class="act${b.shelved ? ' on' : ''}" data-shelve="${b.shelved ? 0 : 1}" title="${T('暂时不读了，筛选时单独归一类。再翻页会自动回到「在读」')}">${T('搁置')}</button>
+    <button class="act${b.finished ? ' on' : ''}" data-finish="${b.finished ? 0 : 1}">${T('已读完')}</button>
+    ${(b.finished || (b.furthest ?? -1) > (b.sectionBase ?? 0) + 2) && (b.status.stage === 'ready' || b.status.stage === 'embedding') ? `<button class="act again${b.finished ? '' : ' quiet'}" data-reread="ask" title="${T('正式开始第 {n} 遍：章节进度从头算，旧批注照样显示', { n: (b.reading?.n ?? 1) + 1 })}">${b.finished ? T('再读一遍（第 {n} 遍）', { n: (b.reading?.n ?? 1) + 1 }) : T('从头再读（第 {n} 遍）', { n: (b.reading?.n ?? 1) + 1 })}</button><div id="rereadAsk"></div>` : ''}
+    ${b.reading?.canUndo ? `<button class="act again quiet" data-reread="undo" title="${T('刚开启的这一遍还没怎么读，可以撤回到原来的样子')}">${T('撤回第 {n} 遍', { n: b.reading.n })}</button>` : ''}
+    <h4>${T('加入书单')}</h4>
+    ${lists.map(l => { const has = l.items.some(i => i.bookId === id); return `<button class="act${has ? ' on' : ''}" data-list="${l.id}" data-has="${has ? 1 : 0}">${esc(l.name)} <span class="hint">${T('{n} 本', { n: l.items.length })}</span></button>` }).join('')}
+    <input type="text" id="newList" placeholder="${T('新书单名，回车创建并加入')}">`
   m.hidden = false
   const r = anchor.getBoundingClientRect()
   m.style.left = Math.max(8, Math.min(r.right - 260, innerWidth - 268)) + 'px'
@@ -336,9 +338,9 @@ async function reread(step, id) {
   const n = (b.reading?.n ?? 1) + 1
   if (step === 'ask') {
     $('#rereadAsk').innerHTML = `<div class="confirm">${b.finished
-      ? `开始第 ${n} 遍：从头读起，目录和随读段评按这一遍重新算；以前的批注照样显示，第 ${n - 1} 遍的读完记录留在纪念页。`
-      : `这本书还没读完（读到 ${pct(b)}%）。开始第 ${n} 遍会把进度放回开头，目录和随读段评从头算；第 ${n - 1} 遍读到哪会记在纪念页，以前的批注都在。`}
-      <div class="row"><button class="btn" data-reread="cancel">算了</button><button class="btn primary" data-reread="go">开始第 ${n} 遍</button></div></div>`
+      ? T('开始第 {n} 遍：从头读起，目录和随读段评按这一遍重新算；以前的批注照样显示，第 {prev} 遍的读完记录留在纪念页。', { n, prev: n - 1 })
+      : T('这本书还没读完（读到 {p}%）。开始第 {n} 遍会把进度放回开头，目录和随读段评从头算；第 {prev} 遍读到哪会记在纪念页，以前的批注都在。', { p: pct(b), n, prev: n - 1 })}
+      <div class="row"><button class="btn" data-reread="cancel">${T('算了')}</button><button class="btn primary" data-reread="go">${T('开始第 {n} 遍', { n })}</button></div></div>`
     return
   }
   if (step === 'cancel') return ($('#rereadAsk').innerHTML = '')
@@ -347,51 +349,52 @@ async function reread(step, id) {
     closeMenu()
     await render()
     if (r.error) return shelfToast(r.error)
-    return shelfToast(`开始读《${b.title}》第 ${r.n} 遍了`, [['去读', () => { location.href = `/reader.html?id=${id}` }], ['撤销', () => reread('undo', id)]])
+    return shelfToast(T('开始读《{title}》第 {n} 遍了', { title: b.title, n: r.n }), [[T('去读'), () => { location.href = `/reader.html?id=${id}` }], [T('撤销'), () => reread('undo', id)]])
   }
   if (step === 'undo') {
     const r = await (await fetch(`/api/books/${id}/reread`, { method: 'DELETE' })).json()
     if (menuFor) closeMenu()
     await render()
-    shelfToast(r.error ?? `已撤回，回到第 ${r.n} 遍原来的样子`)
+    shelfToast(r.error ?? T('已撤回，回到第 {n} 遍原来的样子', { n: r.n }))
   }
 }
 
 addEventListener('keydown', e => e.key === 'Escape' && menuFor && closeMenu())
 addEventListener('scroll', () => menuFor && closeMenu(), { passive: true })
 
-const card = (b, n, extra = '') => `<div class="book${extra}" data-id="${b.id}"><button class="more" data-menu="${b.id}" title="类型、标签、搁置、加入书单" aria-label="整理这本书">⋯</button>${n ? `<span class="no">${n}</span>` : ''}${cover(b)}<div class="meta"><div class="name">${esc(b.title)}</div>${b.author ? `<div class="muted" style="font-size:12px">${esc(b.author)}</div>` : ''}${tagLine(b)}${bar(b)}<div class="status">${esc(statusText(b))}</div>${ocrButton(b)}</div></div>`
-const ghost = (it, n, L, next) => `<div class="book missing${next ? ' next' : ''}" data-list-page="${L.id}" title="还不在书库里，放进书库文件夹会自动对上"><span class="no">${n}</span><div class="cover"><span class="t">${esc(it.title.slice(0, 24))}</span></div><div class="meta"><div class="name">${esc(it.title)}</div>${it.author ? `<div class="muted" style="font-size:12px">${esc(it.author)}</div>` : ''}<div class="status">不在书库</div></div></div>`
+const card = (b, n, extra = '') => `<div class="book${extra}" data-id="${b.id}"><button class="more" data-menu="${b.id}" title="${T('类型、标签、搁置、加入书单')}" aria-label="${T('整理这本书')}">⋯</button>${n ? `<span class="no">${n}</span>` : ''}${cover(b)}<div class="meta"><div class="name" data-no-i18n>${esc(b.title)}</div>${b.author ? `<div class="muted" style="font-size:12px" data-no-i18n>${esc(b.author)}</div>` : ''}${tagLine(b)}${bar(b)}<div class="status">${esc(statusText(b))}</div>${ocrButton(b)}</div></div>`
+const ghost = (it, n, L, next) => `<div class="book missing${next ? ' next' : ''}" data-list-page="${L.id}" title="${T('还不在书库里，放进书库文件夹会自动对上')}"><span class="no">${n}</span><div class="cover"><span class="t">${esc(it.title.slice(0, 24))}</span></div><div class="meta" data-no-i18n><div class="name">${esc(it.title)}</div>${it.author ? `<div class="muted" style="font-size:12px">${esc(it.author)}</div>` : ''}<div class="status">${T('不在书库')}</div></div></div>`
 
 // 书单选中时，顶上的大卡片是这个书单的「下一本」
 // 下一本：书单里第一本没读完的、且书库里有的书；都不在书库时才落到占位
 const nextOf = L => L.items.find(x => x.status !== 'finished' && x.inLibrary) ?? L.items.find(x => x.id === L.nextItemId)
 function nextCard(L, books) {
   const it = nextOf(L)
-  if (!it) return L.items.length ? `<div class="continue" style="cursor:default"><div><div class="muted" style="font-size:12px">${esc(L.name)}</div><h2>这个书单读完了</h2></div></div>` : ''
+  if (!it) return L.items.length ? `<div class="continue" style="cursor:default"><div><div class="muted" style="font-size:12px">${esc(L.name)}</div><h2>${T('这个书单读完了')}</h2></div></div>` : ''
   const n = L.items.indexOf(it) + 1
   const b = it.inLibrary ? books.find(x => x.id === it.bookId) : null
   const skipped = L.items.slice(0, n - 1).filter(x => x.status === 'missing')
-  const tip = `<div class="muted" style="font-size:12px">${esc(L.name)} · 下一本（第 ${n} / ${L.items.length} 本）${skipped.length ? ` · 前面还有《${esc(skipped[0].title)}》${skipped.length > 1 ? '等' : ''}不在书库` : ''}</div>`
+  const tip = `<div class="muted" style="font-size:12px">${esc(L.name)} · ${T('下一本（第 {n} / {total} 本）', { n, total: L.items.length })}${skipped.length ? ' · ' + (skipped.length > 1 ? T('前面还有《{title}》等不在书库', { title: esc(skipped[0].title) }) : T('前面还有《{title}》不在书库', { title: esc(skipped[0].title) })) : ''}</div>`
   const note = it.note ? `<div style="margin-top:4px;color:var(--ink-2)">${esc(it.note)}</div>` : ''
-  if (!b) return `<div class="continue missing" data-list-page="${L.id}">${cover({ title: it.title, format: '' })}<div style="flex:1">${tip}<h2>${esc(it.title)}</h2><div class="muted">${esc(it.author)}</div>${note}<div class="status">还不在书库里，放进书库文件夹会自动对上</div></div></div>`
-  return `<div class="continue" data-id="${b.id}">${cover(b)}<div style="flex:1">${tip}<h2>${esc(b.title)}</h2><div class="muted">${esc(b.author)}</div>${note}${b.progress ? bar(b, ' style="max-width:320px"') : ''}<div class="status">${esc(readText(b))}</div>${etaLine(b)}<button class="btn primary go">${b.progress ? '继续读' : '开始读'}</button></div></div>`
+  if (!b) return `<div class="continue missing" data-list-page="${L.id}">${cover({ title: it.title, format: '' })}<div style="flex:1">${tip}<h2>${esc(it.title)}</h2><div class="muted">${esc(it.author)}</div>${note}<div class="status">${T('还不在书库里，放进书库文件夹会自动对上')}</div></div></div>`
+  return `<div class="continue" data-id="${b.id}">${cover(b)}<div style="flex:1">${tip}<h2>${esc(b.title)}</h2><div class="muted">${esc(b.author)}</div>${note}${b.progress ? bar(b, ' style="max-width:320px"') : ''}<div class="status">${esc(readText(b))}</div>${etaLine(b)}<button class="btn primary go">${b.progress ? T('继续读') : T('开始读')}</button></div></div>`
 }
 
 // 继续阅读：最近读过、还在读的几本（读完、搁置、没开始的不放）；books 已按最近打开排序
 const continueCards = books => books.filter(b => b.readStatus === 'reading' && b.progress).slice(0, 3)
-const continueCard = (b, one) => `<div class="continue" data-id="${b.id}">${cover(b)}<div style="flex:1;min-width:0"><div class="muted" style="font-size:12px">继续阅读</div><h2>${esc(b.title)}</h2><div class="muted">${esc([b.progress.tocLabel, b.progress.label].filter(Boolean).join(' · '))}</div>${bar(b, one ? ' style="max-width:320px"' : '')}<div class="status">${esc(readText(b))}</div>${etaLine(b)}</div></div>`
+const continueCard = (b, one) => `<div class="continue" data-id="${b.id}">${cover(b)}<div style="flex:1;min-width:0"><div class="muted" style="font-size:12px">${T('继续阅读')}</div><h2>${esc(b.title)}</h2><div class="muted">${esc([b.progress.tocLabel, b.progress.label].filter(Boolean).join(' · '))}</div>${bar(b, one ? ' style="max-width:320px"' : '')}<div class="status">${esc(readText(b))}</div>${etaLine(b)}</div></div>`
 
 // ---------- 合上书时的本地小结：最近一段阅读（server/keepsake.js），关过就不再出现 ----------
 const SEEN_KEY = 'moread.recapSeen'
 const recapSeen = () => { try { return JSON.parse(localStorage.getItem(SEEN_KEY) || '[]') } catch { return [] } }
 const markSeen = key => { try { localStorage.setItem(SEEN_KEY, JSON.stringify([...recapSeen(), key].slice(-30))) } catch {} }
 function recapHtml(s) {
-  const pages = s.from === s.to ? `第 ${s.from} ${s.unit}` : `第 ${s.from}–${s.to} ${s.unit}`
-  const l1 = [`刚才在《${esc(s.title)}》读了 ${s.minutes} 分钟`, pages, s.highlights ? `划了 ${s.highlights} 处` : '', s.rounds ? `和 Claude 聊了 ${s.rounds} 轮` : ''].filter(Boolean).join(' · ')
-  const l2 = [`今天一共读了 ${Math.max(s.todayMinutes, s.minutes)} 分钟`, s.streak ? `已经连续 ${s.streak} 天翻开书` : ''].join(' · ')
-  const fin = s.finishedNow ? `<div>🎉 今天读完了这本书。<a href="/book.html?id=${s.bookId}">看看纪念页</a></div>` : ''
-  return `<div class="recap" data-key="${esc(s.key)}"><div>${fin}<div>${l1}</div><div class="l2">${l2}</div></div><button class="x" title="关掉" aria-label="关掉小结">×</button></div>`
+  const pdf = s.unit === '页'   // i18n-ignore 服务端给的单位标记，不是显示文字
+  const pages = s.from === s.to ? (pdf ? T('第 {n} 页', { n: s.from }) : T('第 {n} 节', { n: s.from })) : (pdf ? T('第 {a}–{b} 页', { a: s.from, b: s.to }) : T('第 {a}–{b} 节', { a: s.from, b: s.to }))
+  const l1 = [T('刚才在《{title}》读了 {n} 分钟', { title: esc(s.title), n: s.minutes }), pages, s.highlights ? T('划了 {n} 处', { n: s.highlights }) : '', s.rounds ? T('和 Claude 聊了 {n} 轮', { n: s.rounds }) : ''].filter(Boolean).join(' · ')
+  const l2 = [T('今天一共读了 {n} 分钟', { n: Math.max(s.todayMinutes, s.minutes) }), s.streak ? T('已经连续 {n} 天翻开书', { n: s.streak }) : ''].join(' · ')
+  const fin = s.finishedNow ? `<div>${T('🎉 今天读完了这本书。<a href="/book.html?id={id}">看看纪念页</a>', { id: s.bookId })}</div>` : ''
+  return `<div class="recap" data-key="${esc(s.key)}"><div>${fin}<div>${l1}</div><div class="l2">${l2}</div></div><button class="x" title="${T('关掉')}" aria-label="${T('关掉小结')}">×</button></div>`
 }
 async function renderRecap() {
   let s = null
@@ -428,13 +431,13 @@ function draw() {
     let rows = L.items.map(it => ({ it, b: it.inLibrary ? books.find(x => x.id === it.bookId) : null })).filter(r => r.b ? match(r.b) : filter.status === 'all' && !filter.tag && textMatch(r.it.title, r.it.author))
     if (sort !== 'list') rows = [...rows.filter(r => r.b).sort((x, y) => cmp[sort](x.b, y.b)), ...rows.filter(r => !r.b)]
     html = rows.map(({ it, b }) => b ? card(b, nos.get(it.id), (it.status === 'finished' ? ' done' : '') + (it.id === nextOf(L)?.id ? ' next' : '')) : ghost(it, nos.get(it.id), L, it.id === nextOf(L)?.id)).join('')
-    if (!html && L.items.length) html = `<div class="empty" style="grid-column:1/-1">这个书单里没有符合筛选的书。 <button class="btn" id="clearFilter">清除筛选</button></div>`
-    else if (!html) html = `<div class="empty" style="grid-column:1/-1">这个书单还是空的。 <a class="btn" href="/lists.html?id=${L.id}">去添加</a></div>`
+    if (!html && L.items.length) html = `<div class="empty" style="grid-column:1/-1">${T('这个书单里没有符合筛选的书。')} <button class="btn" id="clearFilter">${T('清除筛选')}</button></div>`
+    else if (!html) html = `<div class="empty" style="grid-column:1/-1">${T('这个书单还是空的。')} <a class="btn" href="/lists.html?id=${L.id}">${T('去添加')}</a></div>`
   } else {
     const shown = books.filter(match).sort(cmp[sort] ?? cmp.recent)
     html = shown.length ? shown.map(b => card(b)).join('')
-      : books.length ? `<div class="empty" style="grid-column:1/-1">没有符合筛选的书。 <button class="btn" id="clearFilter">清除筛选</button></div>`
-      : `<div class="empty" style="grid-column:1/-1">书库是空的。把 PDF / EPUB 放进 <code>${esc(libraryDir)}</code>，然后点「重新扫描」。</div>`
+      : books.length ? `<div class="empty" style="grid-column:1/-1">${T('没有符合筛选的书。')} <button class="btn" id="clearFilter">${T('清除筛选')}</button></div>`
+      : `<div class="empty" style="grid-column:1/-1">${T('书库是空的。把 PDF / EPUB 放进 <code>{dir}</code>，然后点「重新扫描」。', { dir: esc(libraryDir) })}</div>`
   }
   $('#grid').innerHTML = html
 }
@@ -482,24 +485,24 @@ let bm = null   // 解析出来的收藏夹 { folders }
 function renderImport(jobs) {
   const folders = bm?.folders.filter(f => f.links.length) ?? []
   $('#imp').innerHTML = `
-    <textarea id="impUrls" placeholder="粘贴网址，可以一次贴好几个"></textarea>
-    ${folders.length ? `<div style="margin-top:10px">${folders.map((f, i) => `<details${folders.length === 1 ? ' open' : ''}><summary><label><input type="checkbox" data-bmfolder="${i}"> ${esc(f.path.join(' / ') || '收藏夹')}</label> <span class="n">${f.links.length}</span></summary><div class="links">${f.links.map((l, j) => `<label title="${esc(l.url)}"><input type="checkbox" data-bmlink="${i}:${j}"> ${esc(l.title || l.url)}</label>`).join('')}</div></details>`).join('')}</div>` : ''}
+    <textarea id="impUrls" placeholder="${T('粘贴网址，可以一次贴好几个')}"></textarea>
+    ${folders.length ? `<div style="margin-top:10px">${folders.map((f, i) => `<details${folders.length === 1 ? ' open' : ''}><summary><label><input type="checkbox" data-bmfolder="${i}"> ${esc(f.path.join(' / ') || T('收藏夹'))}</label> <span class="n">${f.links.length}</span></summary><div class="links">${f.links.map((l, j) => `<label title="${esc(l.url)}"><input type="checkbox" data-bmlink="${i}:${j}"> ${esc(l.title || l.url)}</label>`).join('')}</div></details>`).join('')}</div>` : ''}
     <div class="acts">
-      <button class="btn primary" id="impGo">导入</button>
-      <label class="btn">打开收藏夹文件…<input type="file" id="impFile" accept=".html,.htm" hidden></label>
+      <button class="btn primary" id="impGo">${T('导入')}</button>
+      <label class="btn">${T('打开收藏夹文件…')}<input type="file" id="impFile" accept=".html,.htm" hidden></label>
       <span class="sp"></span>
-      <button class="btn" id="impClose">收起</button>
+      <button class="btn" id="impClose">${T('收起')}</button>
     </div>
     <div class="jobs" id="impJobs">${jobs ?? ''}</div>`
 }
-const STATUS_TEXT = { pending: '…', ok: '已存进书库', skipped: '导入过了', failed: '' }
+const STATUS_TEXT = { pending: '…', ok: T('已存进书库'), skipped: T('导入过了'), failed: '' }
 function jobRows(job) {
   return job.items.map(it => `<div><span class="t" title="${esc(it.url)}">${esc(it.title || it.url)}</span><span class="r ${it.status}">${esc(it.status === 'failed' ? it.reason : STATUS_TEXT[it.status])}</span></div>`).join('')
 }
 async function runImport(urls) {
   const r = await fetch('/api/import/urls', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ urls }) })
   const j = await r.json().catch(() => ({}))
-  if (!r.ok) { $('#impJobs').innerHTML = `<div><span class="r failed">${esc(j.error ?? '没找到网址')}</span></div>`; return }
+  if (!r.ok) { $('#impJobs').innerHTML = `<div><span class="r failed">${esc(j.error ?? T('没找到网址'))}</span></div>`; return }
   $('#impGo').disabled = true
   for (;;) {
     const job = await fetch(`/api/import/jobs/${j.jobId}`).then(r => r.json())
@@ -524,7 +527,7 @@ $('#imp').addEventListener('change', async e => {
     const r = await fetch('/api/import/bookmarks', { method: 'POST', headers: { 'Content-Type': 'text/html' }, body: await t.files[0].text() })
     bm = r.ok ? await r.json() : null
     const keep = $('#impUrls').value
-    renderImport(bm?.folders.some(f => f.links.length) ? '' : '<div><span class="r failed">这个文件里没找到收藏的网页</span></div>')
+    renderImport(bm?.folders.some(f => f.links.length) ? '' : `<div><span class="r failed">${T('这个文件里没找到收藏的网页')}</span></div>`)
     $('#impUrls').value = keep
   }
   if (t.dataset.bmfolder != null) document.querySelectorAll(`[data-bmlink^="${t.dataset.bmfolder}:"]`).forEach(c => { c.checked = t.checked })

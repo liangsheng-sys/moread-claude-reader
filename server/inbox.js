@@ -7,6 +7,7 @@ import * as store from './store.js'
 import { getList, isFiction, READ_STATUS_LABEL, spoilerOk } from './shelf.js'
 import { formatLangItem } from './lang-ai.js'
 import { attachmentFile } from './attachments.js'
+import { replyLangLine } from './i18n.js'
 
 const who = a => a === 'claude' ? '你' : '用户'
 const indent = s => s.replace(/\n/g, '\n  ')
@@ -30,9 +31,17 @@ function pushImages(lines, i) {
   lines.push('）')
 }
 
+// 界面不是简体中文时，末尾附一行「回复语言」（词条 / 注释 / 翻译另有「译文目标语言」，不附）
 export function formatInboxItem(i) {
-  if (i.kind === 'list') return formatListItem(i)
   if (i.kind === 'dict' || i.kind === 'gloss' || i.kind === 'translate') return formatLangItem(i)
+  const text = i.kind === 'list' ? formatListItem(i) : formatReaderItem(i)
+  const line = replyLangLine()
+  return line ? `${text}
+
+${line}` : text
+}
+
+function formatReaderItem(i) {
   const b = getBook(i.bookId)
   const unit = b?.meta?.format === 'pdf' ? '页' : '节'
   const where = b?.meta ? `《${b.meta.title}》${i.section != null ? `第${i.section}${unit}` : ''}` : '阅读器'

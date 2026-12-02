@@ -5,6 +5,7 @@
 // - Claude 可以直接往书单里加书（MoRead 要用户在界面确认；这里书单只是清单，不动书和正文，加错了删掉即可）。
 import { events, load, newId, now, save } from './store.js'
 import { getBook, listBooks } from './library.js'
+import { T } from './i18n.js'
 
 const data = () => {
   const d = load(null, 'shelf', null) ?? {}
@@ -70,7 +71,7 @@ export const isFiction = id => bookKind(id) === 'fiction'
 export const kindChosen = id => id in data().kinds
 
 export function setBookKind(id, kind) {
-  if (!(kind in BOOK_KINDS)) throw new Error(`未知的类型：${kind}`)
+  if (!(kind in BOOK_KINDS)) throw new Error(T('未知的类型：{kind}', { kind }))
   const d = data()
   d.kinds[id] = kind
   commit(d, { bookId: id })

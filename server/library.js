@@ -12,6 +12,7 @@ import { recordError } from './errors.js'
 import { bookEta } from './eta.js'
 import { loadOcr, loadOrders, manualFor, ocrPageText, ocrStatus, OCR_ENGINE } from './ocr.js'
 import { OCR_LAYOUT, remapQuote } from './ocr-layout.js'
+import { T } from './i18n.js'
 
 const EXTRACT_VERSION = 2
 // 书名 / 作者：PDF 自带的信息常常是制作软件的名字（超星的「ssreader」、Word 的文件名……），
@@ -244,9 +245,9 @@ export function readableFile(book) {
 /** 阅读器要打开这本书时能不能读：{ ok: true } 或 { status, error }。转换文件丢了就重新排队转换。 */
 export function readiness(book) {
   if (!needsConvert(book.file) || fs.existsSync(convertedPath(book.id))) return { ok: true }
-  if (book.status?.stage === 'error') return { status: 422, error: `这本书没能转换：${book.status.error}` }
+  if (book.status?.stage === 'error') return { status: 422, error: T('这本书没能转换：{reason}', { reason: book.status.error }) }
   if (book.status?.stage === 'ready' || book.status?.stage === 'embedding') { book.meta = null; book.status = { stage: 'queued' }; enqueue(book.id) }
-  return { status: 409, error: '这本书正在转换，稍等一会儿再打开' }
+  return { status: 409, error: T('这本书正在转换，稍等一会儿再打开') }
 }
 
 export function currentBookId() {

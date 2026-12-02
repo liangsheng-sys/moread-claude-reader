@@ -6,6 +6,7 @@
 <title>CC伴读 · 回顾</title>
 <link rel="icon" href="/favicon.svg">
 <script src="/theme.js"></script>
+<script src="/i18n.js"></script>
 <link rel="stylesheet" href="/style.css">
 <script type="module" src="/nav.js"></script>
 <style>
@@ -53,7 +54,7 @@
   <div class="filters">
     <div class="bookpick" id="bookPick">
       <input type="text" id="fBookText" placeholder="全部书（输入书名 / 作者筛选）" autocomplete="off" title="选一本书；输入书名或作者（支持拼音首字母）筛选">
-      <div class="menu" id="bookMenu" hidden></div>
+      <div class="menu" id="bookMenu" hidden data-no-i18n></div>
     </div>
     <select id="fKind">
       <option value="ann">划线与批注</option>
@@ -85,11 +86,11 @@ import { thumbsHtml } from '/attach.js'
 const $ = s => document.querySelector(s)
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c])
 const toast = text => { const el = document.createElement('div'); el.className = 'toast'; el.textContent = text; document.body.append(el); setTimeout(() => el.remove(), 3000) }
-const date = iso => new Date(iso).toLocaleDateString('zh-CN', { month: 'numeric', day: 'numeric' })
+const date = iso => moreadLang.date(iso, { month: 'numeric', day: 'numeric' })
 
 const data = await (await fetch('/api/review')).json()
 const books = Object.fromEntries(data.books.map(b => [b.id, b]))
-const unit = id => books[id]?.format === 'pdf' ? '页' : '节'
+const where = (id, n) => books[id]?.format === 'pdf' ? T('第 {n} 页', { n }) : T('第 {n} 节', { n })
 const open = new Set() // 展开了讨论的划线
 let bookSel = '' // 选中的书 id，空 = 全部书
 const bookKey = b => (b.title + ' ' + (b.author ?? '')).toLowerCase() + ' ' + pinyinInitials(b.title) + ' ' + pinyinInitials(b.author)
@@ -97,10 +98,10 @@ const bookIdx = data.books.map(b => ({ b, k: bookKey(b) }))
 let menuItems = [], menuPos = 0
 function drawMenu(q) {
   q = q.trim().toLowerCase()
-  menuItems = [{ id: '', title: '全部书' }, ...bookIdx.filter(x => !q || x.k.includes(q)).map(x => x.b)]
+  menuItems = [{ id: '', title: T('全部书') }, ...bookIdx.filter(x => !q || x.k.includes(q)).map(x => x.b)]
   if (menuPos >= menuItems.length) menuPos = menuItems.length - 1
   $('#bookMenu').innerHTML = menuItems.map((b, i) => `<div class="opt${i === menuPos ? ' on' : ''}" data-i="${i}">${esc(b.title)}${b.author ? `<small>${esc(b.author)}</small>` : ''}</div>`).join('') +
-    (menuItems.length === 1 && q ? '<div class="none">没有匹配的书</div>' : '')
+    (menuItems.length === 1 && q ? `<div class="none">${T('没有匹配的书')}</div>` : '')
   $('#bookMenu').querySelector('.on')?.scrollIntoView({ block: 'nearest' })
 }
 function openMenu(q = '') {
@@ -133,35 +134,35 @@ function filtered() {
 
 function discuss(x) {
   const isOpen = open.has(key(x.bookId, x.id))
-  return `<button type="button" class="tgl" data-tgl="${key(x.bookId, x.id)}">💬 ${x.replies.length} 条讨论 ${isOpen ? '▾ 收起' : '▸ 展开'}</button>` +
-    (isOpen ? `<div class="replies">${x.replies.map(r => `<div><div class="who">${r.author === 'claude' ? 'Claude' : '我'}</div>${r.text ? `<div class="md">${marked.parse(esc(r.text))}</div>` : ''}${thumbsHtml(r.images, `/api/books/${encodeURIComponent(x.bookId)}`)}</div>`).join('')}</div>` : '')
+  return `<button type="button" class="tgl" data-tgl="${key(x.bookId, x.id)}">💬 ${T('{n} 条讨论', { n: x.replies.length })} ${isOpen ? T('▾ 收起') : T('▸ 展开')}</button>` +
+    (isOpen ? `<div class="replies" data-no-i18n>${x.replies.map(r => `<div><div class="who">${r.author === 'claude' ? 'Claude' : T('我')}</div>${r.text ? `<div class="md">${marked.parse(esc(r.text))}</div>` : ''}${thumbsHtml(r.images, `/api/books/${encodeURIComponent(x.bookId)}`)}</div>`).join('')}</div>` : '')
 }
 
 function render() {
   const list = filtered()
   const isAnn = $('#fKind').value === 'ann'
-  $('#count').textContent = `${list.length} 条`
+  $('#count').textContent = T('{n} 条', { n: list.length })
   $('#fWho').disabled = false
   const withReplies = isAnn ? list.filter(x => x.replies?.length) : []
   const allOpen = withReplies.length > 0 && withReplies.every(x => open.has(key(x.bookId, x.id)))
   $('#toggleAll').hidden = !withReplies.length
-  $('#toggleAll').textContent = allOpen ? '全部折叠' : '全部展开'
+  $('#toggleAll').textContent = allOpen ? T('全部折叠') : T('全部展开')
   $('#toggleAll').dataset.mode = allOpen ? 'fold' : 'open'
-  $('#toggleAll').title = allOpen ? '收起所有划线下的讨论' : '展开所有划线下的讨论'
-  if (!list.length) { $('#list').innerHTML = '<div class="empty">没有符合条件的内容。</div>'; return renderBar() }
+  $('#toggleAll').title = allOpen ? T('收起所有划线下的讨论') : T('展开所有划线下的讨论')
+  if (!list.length) { $('#list').innerHTML = `<div class="empty">${T('没有符合条件的内容。')}</div>`; return renderBar() }
   const groups = new Map()
   for (const x of list) { if (!groups.has(x.bookId)) groups.set(x.bookId, []); groups.get(x.bookId).push(x) }
-  $('#list').innerHTML = [...groups].map(([bookId, items]) => `<div class="group"><h2>${esc(books[bookId]?.title ?? '已移除的书')}<small>${items.length} 条</small></h2>${
+  $('#list').innerHTML = [...groups].map(([bookId, items]) => `<div class="group"><h2><span data-no-i18n>${esc(books[bookId]?.title ?? T('已移除的书'))}</span><small>${T('{n} 条', { n: items.length })}</small></h2>${
     items.sort((a, b) => isAnn ? a.section - b.section : b.updatedAt.localeCompare(a.updatedAt)).map(x => isAnn
-      ? `<label class="item"><input type="checkbox" data-pick="${key(bookId, x.id)}"${picked.has(key(bookId, x.id)) ? ' checked' : ''}><div><div class="quote" style="border-color:${lineColor(x.color)}">${esc(x.quote)}</div>${x.note ? `<div class="note">${x.author === 'claude' ? 'Claude：' : ''}${esc(x.note)}</div>` : ''}${x.replies?.length ? discuss(x) : ''}<div class="meta"><span>${x.author === 'claude' ? 'Claude' : '我'}</span><span>第 ${x.section} ${unit(bookId)}</span><span>${date(x.createdAt)}</span><a href="/reader.html?id=${bookId}&section=${x.section}&quote=${encodeURIComponent(x.quote.slice(0, 40))}">在书中查看 →</a></div></div></label>`
-      : `<div class="item" style="grid-template-columns:1fr"><div><b>${esc(x.title || '无题')}</b><div class="md">${marked.parse(esc(x.content))}</div><div class="meta"><span>${x.author === 'claude' ? 'Claude' : '我'}</span><span>${date(x.updatedAt)}</span><a href="/reader.html?id=${bookId}">打开这本书 →</a></div></div></div>`
+      ? `<label class="item"><input type="checkbox" data-pick="${key(bookId, x.id)}"${picked.has(key(bookId, x.id)) ? ' checked' : ''}><div><div class="quote" data-no-i18n style="border-color:${lineColor(x.color)}">${esc(x.quote)}</div>${x.note ? `<div class="note" data-no-i18n>${x.author === 'claude' ? 'Claude' + T('：') : ''}${esc(x.note)}</div>` : ''}${x.replies?.length ? discuss(x) : ''}<div class="meta"><span>${x.author === 'claude' ? 'Claude' : T('我')}</span><span>${where(bookId, x.section)}</span><span>${date(x.createdAt)}</span><a href="/reader.html?id=${bookId}&section=${x.section}&quote=${encodeURIComponent(x.quote.slice(0, 40))}">${T('在书中查看 →')}</a></div></div></label>`
+      : `<div class="item" style="grid-template-columns:1fr"><div><b data-no-i18n>${esc(x.title || T('无题'))}</b><div class="md" data-no-i18n>${marked.parse(esc(x.content))}</div><div class="meta"><span>${x.author === 'claude' ? 'Claude' : T('我')}</span><span>${date(x.updatedAt)}</span><a href="/reader.html?id=${bookId}">${T('打开这本书 →')}</a></div></div></div>`
     ).join('')}</div>`).join('')
   renderBar()
 }
 
 function renderBar() {
   $('#askBar').hidden = !picked.size
-  $('#picked').textContent = `已选 ${picked.size} 条`
+  $('#picked').textContent = T('已选 {n} 条', { n: picked.size })
 }
 
 for (const id of ['#fKind', '#fWho']) $(id).onchange = render
@@ -187,7 +188,7 @@ $('#askBtn').onclick = async () => {
   const items = [...picked].map(k => { const [bookId, id] = k.split('|'); return { bookId, id } })
   const res = await (await fetch('/api/review/ask', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text: $('#askText').value.trim(), items }) })).json()
   const status = await (await fetch('/api/status')).json()
-  toast(status.online ? `已把 ${res.count} 条发给 Claude，回复会出现在对应书的伴读面板` : `已留言（${res.count} 条），下次在终端说话时 Claude 会看到`)
+  toast(status.online ? T('已把 {n} 条发给 Claude，回复会出现在对应书的伴读面板', { n: res.count }) : T('已留言（{n} 条），下次在终端说话时 Claude 会看到', { n: res.count }))
   picked.clear(); $('#askText').value = ''; render()
 }
 
@@ -195,24 +196,24 @@ $('#askBtn').onclick = async () => {
 $('#exportBtn').onclick = () => {
   const list = filtered()
   const isAnn = $('#fKind').value === 'ann'
-  const out = [`# CC伴读 · 回顾（${new Date().toLocaleDateString('zh-CN')}）`, '']
+  const out = [T('# CC伴读 · 回顾（{date}）', { date: moreadLang.date(new Date()) }), '']
   const groups = new Map()
   for (const x of list) { if (!groups.has(x.bookId)) groups.set(x.bookId, []); groups.get(x.bookId).push(x) }
   for (const [bookId, items] of groups) {
-    out.push(`## ${books[bookId]?.title ?? '已移除的书'}`, '')
+    out.push(`## ${books[bookId]?.title ?? T('已移除的书')}`, '')
     for (const x of items) {
       if (isAnn) {
-        out.push(`> ${x.quote}`, '', `— 第 ${x.section} ${unit(bookId)} · ${x.author === 'claude' ? 'Claude' : '我'}`)
+        out.push(`> ${x.quote}`, '', `— ${where(bookId, x.section)} · ${x.author === 'claude' ? 'Claude' : T('我')}`)
         if (x.note) out.push('', x.note)
-        for (const r of x.replies ?? []) out.push('', `- **${r.author === 'claude' ? 'Claude' : '我'}**：${r.text}${r.images?.length ? `（附 ${r.images.length} 张图）` : ''}`)
-      } else out.push(`### ${x.title || '无题'}`, '', x.content)
+        for (const r of x.replies ?? []) out.push('', `- **${r.author === 'claude' ? 'Claude' : T('我')}**${T('：')}${r.text}${r.images?.length ? T('（附 {n} 张图）', { n: r.images.length }) : ''}`)
+      } else out.push(`### ${x.title || T('无题')}`, '', x.content)
       out.push('')
     }
   }
   // 沙箱外的普通页面，直接用 blob 下载
   const a = document.createElement('a')
   a.href = URL.createObjectURL(new Blob([out.join('\n')], { type: 'text/markdown' }))
-  a.download = `CC伴读回顾-${new Date().toISOString().slice(0, 10)}.md`
+  a.download = T('CC伴读回顾-{date}.md', { date: new Date().toISOString().slice(0, 10) })
   a.click()
   setTimeout(() => URL.revokeObjectURL(a.href), 1000)
 }

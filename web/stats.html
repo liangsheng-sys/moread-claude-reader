@@ -6,6 +6,7 @@
 <title>CC伴读 · 足迹</title>
 <link rel="icon" href="/favicon.svg">
 <script src="/theme.js"></script>
+<script src="/i18n.js"></script>
 <link rel="stylesheet" href="/style.css">
 <script type="module" src="/nav.js"></script>
 <style>
@@ -81,19 +82,19 @@
 <script type="module">
 const $ = s => document.querySelector(s)
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c])
-const dur = s => s < 60 ? `${Math.round(s)} 秒` : s < 3600 ? `${Math.round(s / 60)} 分钟` : `${(s / 3600).toFixed(s < 36000 ? 1 : 0)} 小时`
-const durTile = s => s < 3600 ? [Math.round(s / 60), '分钟'] : [(s / 3600).toFixed(s < 36000 ? 1 : 0), '小时']
-const hm = iso => new Date(iso).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })
-const WEEK = '日一二三四五六'
+const dur = s => s < 60 ? T('{n} 秒', { n: Math.round(s) }) : s < 3600 ? T('{n} 分钟', { n: Math.round(s / 60) }) : T('{n} 小时', { n: (s / 3600).toFixed(s < 36000 ? 1 : 0) })
+const durTile = s => s < 3600 ? [Math.round(s / 60), T('分钟')] : [(s / 3600).toFixed(s < 36000 ? 1 : 0), T('小时')]
+const hm = iso => moreadLang.time(iso)
+const wk = (d, style) => d.toLocaleDateString(moreadLang.locale, { weekday: style })
 const dayLabel = (day, today) => {
   const d = new Date(`${day}T12:00:00`)
   const diff = Math.round((Date.parse(`${today}T12:00:00`) - d) / 86400000)
-  return [diff === 0 ? '今天' : diff === 1 ? '昨天' : `${d.getMonth() + 1}月${d.getDate()}日`, `周${WEEK[d.getDay()]}`]
+  return [diff === 0 ? T('今天') : diff === 1 ? T('昨天') : moreadLang.date(d, { month: 'long', day: 'numeric' }), wk(d, 'short')]
 }
 
 let period = '30'
 try { period = localStorage.getItem('moread.statsPeriod') || '30' } catch {}
-const PERIODS = [['7', '近 7 天'], ['30', '近 30 天'], ['all', '全部']]
+const PERIODS = [['7', T('近 7 天')], ['30', T('近 30 天')], ['all', T('全部')]]
 function renderPeriod() {
   $('#period').innerHTML = PERIODS.map(([k, l]) => `<button class="chip${k === period ? ' on' : ''}" data-p="${k}">${l}</button>`).join('')
 }
@@ -128,7 +129,7 @@ function hourBars(values, fmt) {
 }
 
 // 阅读热力图：近 26 周，顺序色阶 seq-0..4
-const LEVELS = [[0, '没读'], [1, '15 分钟内'], [900, '15–30 分钟'], [1800, '30–60 分钟'], [3600, '1 小时以上']]
+const LEVELS = [[0, T('没读')], [1, T('15 分钟内')], [900, T('15–30 分钟')], [1800, T('30–60 分钟')], [3600, T('1 小时以上')]]
 const level = s => s <= 0 ? 0 : s < 900 ? 1 : s < 1800 ? 2 : s < 3600 ? 3 : 4
 function heatmap(cells) {
   const C = 13
@@ -136,39 +137,39 @@ function heatmap(cells) {
   const items = cells.map(([day, s], i) => {
     const k = i + first
     const x = Math.floor(k / 7) * C + 22, y = (k % 7) * C + 14
-    return `<rect class="cell" x="${x}" y="${y}" width="${C}" height="${C}" rx="3" fill="var(--seq-${level(s)})" data-tip="${day} · ${s ? dur(s) : '没读'}"/>`
+    return `<rect class="cell" x="${x}" y="${y}" width="${C}" height="${C}" rx="3" fill="var(--seq-${level(s)})" data-tip="${day} · ${s ? dur(s) : T('没读')}"/>`
   }).join('')
   const months = []
   cells.forEach(([day], i) => {
-    if (day.endsWith('-01') || i === 0) months.push(`<text x="${Math.floor((i + first) / 7) * C + 22}" y="10">${Number(day.slice(5, 7))}月</text>`)
+    if (day.endsWith('-01') || i === 0) months.push(`<text x="${Math.floor((i + first) / 7) * C + 22}" y="10">${T('{n}月', { n: Number(day.slice(5, 7)) })}</text>`)
   })
-  const wd = [1, 3, 5].map(d => `<text x="0" y="${d * C + 24}">${WEEK[d]}</text>`).join('')
+  const wd = [1, 3, 5].map(d => `<text x="0" y="${d * C + 24}">${wk(new Date(2024, 0, 7 + d), 'narrow')}</text>`).join('')
   const weeks = Math.ceil((cells.length + first) / 7)
   return `<div class="scroll"><svg width="${weeks * C + 26}" height="${7 * C + 16}">${months.join('')}${wd}${items}</svg></div>
-    <div class="legend">少${LEVELS.map(([, l], i) => `<i style="background:var(--seq-${i})" title="${l}" data-tip="${l}"></i>`).join('')}多</div>`
+    <div class="legend">${T('少')}${LEVELS.map(([, l], i) => `<i style="background:var(--seq-${i})" title="${l}" data-tip="${l}"></i>`).join('')}${T('多')}</div>`
 }
 
 const tiles = list => `<div class="tiles">${list.map(([v, unit, k]) => `<div class="tile"><div class="v">${v}${unit ? `<small>${unit}</small>` : ''}</div><div class="k">${k}</div></div>`).join('')}</div>`
 
 function timeline(days, titles, today) {
-  if (!days.length) return '<div class="empty">这段时间还没有一起读书的记录。</div>'
-  const book = id => id && titles[id] ? `<a href="/reader.html?id=${id}">《${esc(titles[id])}》</a>` : ''
+  if (!days.length) return `<div class="empty">${T('这段时间还没有一起读书的记录。')}</div>`
+  const book = id => id && titles[id] ? `<a href="/reader.html?id=${id}" data-no-i18n>${T('《{title}》', { title: esc(titles[id]) })}</a>` : ''
   const ev = e => {
     const t = `<time>${hm(e.at)}</time>`
     switch (e.type) {
-      case 'first': return `<div class="ev">${t}<span class="ic">✦</span><span>第一次和 Claude 聊书${e.bookId ? `，在读${book(e.bookId)}` : ''}</span></div>`
-      case 'session': return `<div class="ev">${t}<span class="ic">💬</span><span>${e.bookId ? `一起读${book(e.bookId)}` : '聊了聊'}，交流 ${e.rounds} 轮${e.firstMeeting ? ' · 第一次一起读这本' : ''}<span class="muted">${e.sources.includes('terminal') ? ' · 终端' : ''}${e.sources.includes('reader') ? ' · 阅读器' : ''}</span></span></div>`
-      case 'chapter': return `<div class="ev">${t}<span class="ic">✓</span><span>读完${book(e.bookId)}${e.title ? `「${esc(e.title)}」` : '一章'}</span></div>`
-      case 'marks': return `<div class="ev">${t}<span class="ic">✎</span><span>Claude 在${book(e.bookId)}留下${[e.annotations && `${e.annotations} 条批注`, e.notes && `${e.notes} 篇笔记`].filter(Boolean).join('、')}${e.proactive ? `<span class="muted">（其中 ${e.proactive} 条是随读时主动留的）</span>` : ''}</span></div>`
-      case 'reread': return `<div class="ev">${t}<span class="ic">↻</span><span>开始读第 ${e.n} 遍${book(e.bookId)}</span></div>`
-      case 'milestone': return `<div class="ev">${t}<span class="ic">★</span><span>第 ${e.count} 轮交流</span></div>`
-      case 'memory': return `<div class="ev">${t}<span class="ic">◇</span><span>Claude 记住了：${esc(e.content)}<span class="muted"> · ${esc(e.kind)}</span></span></div>`
+      case 'first': return `<div class="ev">${t}<span class="ic">✦</span><span>${e.bookId ? T('第一次和 Claude 聊书，在读{book}', { book: book(e.bookId) }) : T('第一次和 Claude 聊书')}</span></div>`
+      case 'session': return `<div class="ev">${t}<span class="ic">💬</span><span>${e.bookId ? T('一起读{book}，交流 {n} 轮', { book: book(e.bookId), n: e.rounds }) : T('聊了聊，交流 {n} 轮', { n: e.rounds })}${e.firstMeeting ? ' · ' + T('第一次一起读这本') : ''}<span class="muted">${e.sources.includes('terminal') ? ' · ' + T('终端') : ''}${e.sources.includes('reader') ? ' · ' + T('阅读器') : ''}</span></span></div>`
+      case 'chapter': return `<div class="ev">${t}<span class="ic">✓</span><span>${e.title ? T('读完{book}「{title}」', { book: book(e.bookId), title: `<span data-no-i18n>${esc(e.title)}</span>` }) : T('读完{book}一章', { book: book(e.bookId) })}</span></div>`
+      case 'marks': return `<div class="ev">${t}<span class="ic">✎</span><span>${T('Claude 在{book}留下{what}', { book: book(e.bookId), what: [e.annotations && T('{n} 条批注', { n: e.annotations }), e.notes && T('{n} 篇笔记', { n: e.notes })].filter(Boolean).join(T('、')) })}${e.proactive ? `<span class="muted">${T('（其中 {n} 条是随读时主动留的）', { n: e.proactive })}</span>` : ''}</span></div>`
+      case 'reread': return `<div class="ev">${t}<span class="ic">↻</span><span>${T('开始读第 {n} 遍{book}', { n: e.n, book: book(e.bookId) })}</span></div>`
+      case 'milestone': return `<div class="ev">${t}<span class="ic">★</span><span>${T('第 {n} 轮交流', { n: e.count })}</span></div>`
+      case 'memory': return `<div class="ev">${t}<span class="ic">◇</span><span>${T('Claude 记住了：{content}', { content: `<span data-no-i18n>${esc(e.content)}</span>` })}<span class="muted"> · ${esc(e.kind)}</span></span></div>`
     }
     return ''
   }
   return `<div class="timeline">${days.map(d => {
     const [a, b] = dayLabel(d.day, today)
-    return `<div class="day"><div class="date">${a}<small>${b}${d.readingSeconds ? ` · 读了 ${dur(d.readingSeconds)}` : ''}</small></div><div>${d.events.map(ev).join('')}</div></div>`
+    return `<div class="day"><div class="date">${a}<small>${b}${d.readingSeconds ? ' · ' + T('读了 {time}', { time: dur(d.readingSeconds) }) : ''}</small></div><div>${d.events.map(ev).join('')}</div></div>`
   }).join('')}</div>`
 }
 
@@ -178,68 +179,70 @@ async function load() {
   const f = s.footprint, r = s.reading
   const pname = PERIODS.find(p => p[0] === period)[1]
   const hero = f.firstDay
-    ? `<div class="hero">认识 Claude 的第<b>${f.daysKnown}</b>天。${pname}一起读了<b>${f.books}</b>本书、交流<b>${f.rounds}</b>轮${f.peakDaypart ? `，最常在<b>${f.peakDaypart}</b>聊书` : ''}。</div>`
-    : '<div class="hero">还没有和 Claude 一起读过书。用「和Claude一起读.bat」打开，读的时候问它就好。</div>'
+    ? `<div class="hero">${f.peakDaypart
+      ? T('认识 Claude 的第<b>{days}</b>天。{period}一起读了<b>{books}</b>本书、交流<b>{rounds}</b>轮，最常在<b>{part}</b>聊书。', { days: f.daysKnown, period: pname, books: f.books, rounds: f.rounds, part: T(f.peakDaypart) })
+      : T('认识 Claude 的第<b>{days}</b>天。{period}一起读了<b>{books}</b>本书、交流<b>{rounds}</b>轮。', { days: f.daysKnown, period: pname, books: f.books, rounds: f.rounds })}</div>`
+    : `<div class="hero">${T('还没有和 Claude 一起读过书。用「和Claude一起读」打开，读的时候问它就好。')}</div>`
   const [rv, ru] = durTile(r.seconds), [tv, tu] = durTile(f.readingSeconds)
   $('#root').innerHTML = `
-    <h2>陪伴足迹</h2>
+    <h2>${T('陪伴足迹')}</h2>
     ${hero}
-    ${tiles([[f.rounds, '轮', '有效交流'], [f.activeDays, '天', '一起读书的日子'], [tv, tu, '一起读的书上花的时间'], [f.claudeAnnotations, '条', 'Claude 留的批注'], [f.claudeNotes, '篇', 'Claude 写的笔记'], [f.memories, '件', 'Claude 记住的事']])}
-    <div class="panel"><h3>一天中什么时候聊书（交流轮数）</h3>${hourBars(f.roundsByHour, v => `${v} 轮`)}</div>
-    <div class="panel"><h3>时间线</h3>${timeline(f.days, s.titles, s.today)}</div>
+    ${tiles([[f.rounds, T('轮'), T('有效交流')], [f.activeDays, T('天'), T('一起读书的日子')], [tv, tu, T('一起读的书上花的时间')], [f.claudeAnnotations, T('条'), T('Claude 留的批注')], [f.claudeNotes, T('篇'), T('Claude 写的笔记')], [f.memories, T('件'), T('Claude 记住的事')]])}
+    <div class="panel"><h3>${T('一天中什么时候聊书（交流轮数）')}</h3>${hourBars(f.roundsByHour, v => T('{n} 轮', { n: v }))}</div>
+    <div class="panel"><h3>${T('时间线')}</h3>${timeline(f.days, s.titles, s.today)}</div>
 
-    <h2>阅读统计</h2>
-    <div class="sub">只计算阅读器在前台、窗口有焦点、最近 3 分钟内有操作的时间。${r.idleSeconds >= 60 ? `另有 ${dur(r.idleSeconds)} 书开着但没在读（切到别处或长时间没操作），不计入。` : ''}</div>
-    ${tiles([[rv, ru, `${pname}阅读`], [r.daysRead, '天', `${pname}读过书的日子`], [r.streak, '天', '当前连续'], [r.longestStreak, '天', '最长连续'], [r.totalDaysRead, '天', '累计读书日']])}
-    <div class="panel"><h3>近半年每天读了多久</h3>${heatmap(r.heatmap)}</div>
-    <div class="panel"><h3>一天中什么时候读书（阅读时长）</h3>${hourBars(r.hours, dur)}</div>
-    <div class="panel books"><h3>每本书花的时间<span class="muted" style="font-weight:400"> · 点一本进它的纪念页</span></h3>${r.perBook.length ? (() => {
+    <h2>${T('阅读统计')}</h2>
+    <div class="sub">${T('只计算阅读器在前台、窗口有焦点、最近 3 分钟内有操作的时间。')}${r.idleSeconds >= 60 ? T('另有 {time} 书开着但没在读（切到别处或长时间没操作），不计入。', { time: dur(r.idleSeconds) }) : ''}</div>
+    ${tiles([[rv, ru, T('{period}阅读', { period: pname })], [r.daysRead, T('天'), T('{period}读过书的日子', { period: pname })], [r.streak, T('天'), T('当前连续')], [r.longestStreak, T('天'), T('最长连续')], [r.totalDaysRead, T('天'), T('累计读书日')]])}
+    <div class="panel"><h3>${T('近半年每天读了多久')}</h3>${heatmap(r.heatmap)}</div>
+    <div class="panel"><h3>${T('一天中什么时候读书（阅读时长）')}</h3>${hourBars(r.hours, dur)}</div>
+    <div class="panel books"><h3>${T('每本书花的时间')}<span class="muted" style="font-weight:400"> · ${T('点一本进它的纪念页')}</span></h3>${r.perBook.length ? (() => {
       const max = r.perBook[0].seconds
-      return r.perBook.map(b => `<div class="row" data-id="${b.id}" data-tip="${esc(b.title)} · ${dur(b.seconds)} · ${b.finished ? '已读完' : `读到 ${b.percent}%`}"><span class="name">${esc(b.title)}</span><span class="track"><i style="width:${(b.seconds / max) * 100}%"></i></span><span class="num">${dur(b.seconds)} · ${b.finished ? '读完' : `${b.percent}%`}</span></div>`).join('')
-    })() : '<div class="empty">这段时间还没有读书记录。</div>'}</div>`
+      return r.perBook.map(b => `<div class="row" data-id="${b.id}" data-tip="${esc(b.title)} · ${dur(b.seconds)} · ${b.finished ? T('已读完') : T('读到 {n}%', { n: b.percent })}"><span class="name" data-no-i18n>${esc(b.title)}</span><span class="track"><i style="width:${(b.seconds / max) * 100}%"></i></span><span class="num">${dur(b.seconds)} · ${b.finished ? T('读完') : `${b.percent}%`}</span></div>`).join('')
+    })() : `<div class="empty">${T('这段时间还没有读书记录。')}</div>`}</div>`
 }
 // ---- 需要留意：没派出去的段评、排队的学习摘要、最近的报错 ----
-const REASON = { quick: '读得快，跳过了', offline: '当时 Claude 不在线', quota: '当天次数用完了', unsent: '当时没派出去', unknown: '没派出去' }
-const SOURCE = { http: '接口', mcp: 'Claude 的工具', library: '解析书', embed: '建检索索引', ocr: '文字识别', proactive: '主动陪读', process: '服务', web: '页面' }
+const REASON = { quick: T('读得快，跳过了'), offline: T('当时 Claude 不在线'), quota: T('当天次数用完了'), unsent: T('当时没派出去'), unknown: T('没派出去') }
+const SOURCE = { http: T('接口'), mcp: T('Claude 的工具'), library: T('解析书'), embed: T('建检索索引'), ocr: T('文字识别'), proactive: T('主动陪读'), process: T('服务'), web: T('页面') }
 const when = iso => { const d = new Date(iso); return `${d.getMonth() + 1}/${d.getDate()} ${hm(iso)}` }
-const range = (u, fmt) => fmt === 'pdf' ? (u.start === u.end ? `第 ${u.start} 页` : `第 ${u.start}–${u.end} 页`) : `「${esc(u.title)}」`
+const range = (u, fmt) => fmt === 'pdf' ? (u.start === u.end ? T('第 {n} 页', { n: u.start }) : T('第 {a}–{b} 页', { a: u.start, b: u.end })) : T('「{title}」', { title: esc(u.title) })
 async function loadIssues() {
   const d = await (await fetch('/api/issues')).json()
   const t = d.titles
-  const bookLink = (id, extra = '') => `<a href="/reader.html?id=${id}${extra}">《${esc(t[id] ?? id)}》</a>`
+  const bookLink = (id, extra = '') => `<a href="/reader.html?id=${id}${extra}" data-no-i18n>${T('《{title}》', { title: esc(t[id] ?? id) })}</a>`
   const due = d.summaries.filter(x => x.waiting !== 'gathering')
   const gathering = d.summaries.filter(x => x.waiting === 'gathering')
   if (!d.missed.length && !d.queued.length && !due.length && !d.errors.length) return ($('#issues').innerHTML = '')
   const groups = []
   if (d.missed.length || d.queued.length) {
-    const row = u => `<div class="issue"><span class="what">${bookLink(u.bookId, `&section=${u.start}`)}${range(u, d.formats[u.bookId])} · <span class="why">${u.state === 'queued' ? '等 Claude 上线后补发' : REASON[u.reason] ?? REASON.unknown}</span></span>${u.at ? `<time>${when(u.at)}</time>` : ''}${u.state === 'missed' ? `<button data-resend="${u.bookId}:${u.start}">补发</button>` : ''}<button class="x" data-dismiss="${u.bookId}:${u.start}" title="不用补了">×</button></div>`
+    const row = u => `<div class="issue"><span class="what">${bookLink(u.bookId, `&section=${u.start}`)}${range(u, d.formats[u.bookId])} · <span class="why">${u.state === 'queued' ? T('等 Claude 上线后补发') : REASON[u.reason] ?? REASON.unknown}</span></span>${u.at ? `<time>${when(u.at)}</time>` : ''}${u.state === 'missed' ? `<button data-resend="${u.bookId}:${u.start}">${T('补发')}</button>` : ''}<button class="x" data-dismiss="${u.bookId}:${u.start}" title="${T('不用补了')}">×</button></div>`
     const all = [...d.queued, ...d.missed]
-    groups.push(`<div class="group">${all.slice(0, 6).map(row).join('')}${all.length > 6 ? `<details><summary>还有 ${all.length - 6} 段</summary>${all.slice(6).map(row).join('')}</details>` : ''}</div>`)
+    groups.push(`<div class="group">${all.slice(0, 6).map(row).join('')}${all.length > 6 ? `<details><summary>${T('还有 {n} 段', { n: all.length - 6 })}</summary>${all.slice(6).map(row).join('')}</details>` : ''}</div>`)
   }
   if (due.length) {
-    groups.push(`<div class="group">${due.map(x => `<div class="issue"><span class="what">${bookLink(x.bookId)}${x.pieces > 1 ? `最近 ${x.pieces} 次` : ''}读了 ${x.minutes} 分钟（第 ${x.from}–${x.to} ${d.formats[x.bookId] === "pdf" ? "页" : "节"}）的学习摘要 · <span class="why">${x.waiting === 'offline' ? '等 Claude 上线后补做' : x.waiting === 'quota' ? '今天次数用完了，明天补做' : '马上就整理'}</span></span>${x.endedAt ? `<time>${when(x.endedAt)}</time>` : ''}</div>`).join('')}${gathering.length ? `<div class="issue muted">另有 ${gathering.map(x => bookLink(x.bookId)).join('、')}在攒阅读时长，满 ${gathering[0].needMinutes} 分钟再整理</div>` : ''}</div>`)
+    groups.push(`<div class="group">${due.map(x => `<div class="issue"><span class="what">${(() => { const rg = d.formats[x.bookId] === 'pdf' ? T('第 {a}–{b} 页', { a: x.from, b: x.to }) : T('第 {a}–{b} 节', { a: x.from, b: x.to }); return x.pieces > 1 ? T('{book}最近 {p} 次读了 {n} 分钟（{range}）的学习摘要', { book: bookLink(x.bookId), p: x.pieces, n: x.minutes, range: rg }) : T('{book}读了 {n} 分钟（{range}）的学习摘要', { book: bookLink(x.bookId), n: x.minutes, range: rg }) })()} · <span class="why">${x.waiting === 'offline' ? T('等 Claude 上线后补做') : x.waiting === 'quota' ? T('今天次数用完了，明天补做') : T('马上就整理')}</span></span>${x.endedAt ? `<time>${when(x.endedAt)}</time>` : ''}</div>`).join('')}${gathering.length ? `<div class="issue muted">${T('另有 {books}在攒阅读时长，满 {n} 分钟再整理', { books: gathering.map(x => bookLink(x.bookId)).join(T('、')), n: gathering[0].needMinutes })}</div>` : ''}</div>`)
   }
   if (d.errors.length) {
-    groups.push(`<div class="group"><details><summary>最近的报错 ${d.errors.length} 条（最新 ${when(d.errors[0].at)}）</summary>${d.errors.map(e => `<div class="err"><time>${when(e.at)}</time> · ${SOURCE[e.source] ?? esc(e.source)}${e.bookId ? ` · ${bookLink(e.bookId)}` : ''}<div>${esc(e.message)}</div>${e.where ? `<code>${esc(e.where)}</code>` : ''}</div>`).join('')}</details>
-      <div style="margin-top:6px"><button class="btn" id="copyReport">复制报错信息</button> <span class="muted" style="font-size:12px">可以直接贴到 GitHub issue 里，不含书名和书的内容</span></div><div id="reportOut"></div></div>`)
+    groups.push(`<div class="group"><details><summary>${T('最近的报错 {n} 条（最新 {time}）', { n: d.errors.length, time: when(d.errors[0].at) })}</summary>${d.errors.map(e => `<div class="err"><time>${when(e.at)}</time> · ${SOURCE[e.source] ?? esc(e.source)}${e.bookId ? ` · ${bookLink(e.bookId)}` : ''}<div data-no-i18n>${esc(e.message)}</div>${e.where ? `<code>${esc(e.where)}</code>` : ''}</div>`).join('')}</details>
+      <div style="margin-top:6px"><button class="btn" id="copyReport">${T('复制报错信息')}</button> <span class="muted" style="font-size:12px">${T('可以直接贴到 GitHub issue 里，不含书名和书的内容')}</span></div><div id="reportOut"></div></div>`)
   }
   const n = d.missed.length + d.queued.length
-  $('#issues').innerHTML = `<div class="panel issues"><h3>需要留意${n ? `<span class="muted" style="font-weight:400">${n} 段没派段评${d.online ? '' : ' · Claude 现在不在线'}</span>` : ''}</h3>${groups.join('')}</div>`
+  $('#issues').innerHTML = `<div class="panel issues"><h3>${T('需要留意')}${n ? `<span class="muted" style="font-weight:400">${T('{n} 段没派段评', { n })}${d.online ? '' : ' · ' + T('Claude 现在不在线')}</span>` : ''}</h3>${groups.join('')}</div>`
 }
 $('#issues').addEventListener('click', async e => {
   const rs = e.target.closest('[data-resend]'), dm = e.target.closest('[data-dismiss]')
   if (rs || dm) {
     const [bookId, start] = (rs ?? dm).dataset[rs ? 'resend' : 'dismiss'].split(':')
     const r = await (await fetch(`/api/books/${bookId}/companion/${rs ? 'resend' : 'dismiss'}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ start: Number(start) }) })).json().catch(() => ({}))
-    if (rs) (rs.closest('.issue').querySelector('.why').textContent = r.ok ? '已请 Claude 补写' : r.queued ? '等 Claude 上线后补发' : r.reason === 'quota' ? '今天次数用完了，明天再补' : r.error ?? '没发出去')
+    if (rs) (rs.closest('.issue').querySelector('.why').textContent = r.ok ? T('已请 Claude 补写') : r.queued ? T('等 Claude 上线后补发') : r.reason === 'quota' ? T('今天次数用完了，明天再补') : r.error ?? T('没发出去'))
     return setTimeout(loadIssues, rs ? 1500 : 0)
   }
   if (e.target.id === 'copyReport') {
     const text = await (await fetch('/api/issues/report')).text()
     try {
       await navigator.clipboard.writeText(text)
-      e.target.textContent = '已复制'
-      setTimeout(() => { e.target.textContent = '复制报错信息' }, 2000)
+      e.target.textContent = T('已复制')
+      setTimeout(() => { e.target.textContent = T('复制报错信息') }, 2000)
     } catch {
       // 剪贴板用不了：给一个全选好的文本框，手动复制
       $('#reportOut').innerHTML = '<textarea id="reportBox" readonly></textarea>'

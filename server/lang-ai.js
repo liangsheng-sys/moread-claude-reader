@@ -8,6 +8,7 @@ import { getBook } from './library.js'
 import { channelOnline } from './proactive.js'
 import { getLang, targetName, bookLanguage, LANGUAGES } from './lang-settings.js'
 import { vocabKey } from './vocab.js'
+import { T } from './i18n.js'
 
 const sha = s => createHash('sha1').update(s).digest('hex').slice(0, 16)
 const emit = (what, bookId, extra = {}) => store.events.emit('change', { type: 'lang', what, bookId: bookId ?? null, ...extra })
@@ -28,7 +29,7 @@ const findPending = pred => requests().find(r => !r.done && Date.now() - Date.pa
 const finish = id => { const l = requests(); const r = l.find(x => x.id === id); if (r) { r.done = true; store.save(null, 'lang-requests', l) } return r }
 export const getRequest = id => requests().find(r => r.id === id) ?? null
 
-const offlineReply = { offline: true, message: '伴读没开：请先运行「和Claude一起读.bat」，Claude 在线时才能写词条、注释和翻译。' }
+const offlineReply = () => ({ offline: true, message: T('伴读没开：请先运行「和Claude一起读」，Claude 在线时才能写词条、注释和翻译。') })
 
 // ---------- AI 词条 ----------
 
@@ -37,12 +38,12 @@ const dictKey = (language, word, target) => `${language}:${vocabKey(word)}:${tar
 export const getAiEntry = (language, word) => dictCache()[dictKey(language, word, getLang().targetLang)] ?? null
 
 export function requestAiEntry({ bookId, word, language, context, section, force }) {
-  if (!getLang().aiFallback && !force) return { disabled: true, message: '设置里关闭了「请 Claude 写词条」。' }
+  if (!getLang().aiFallback && !force) return { disabled: true, message: T('设置里关闭了「请 Claude 写词条」。') }
   const cached = getAiEntry(language, word)
   if (cached) return { entry: cached }
   const pending = findPending(r => r.kind === 'dict' && r.key === dictKey(language, word, getLang().targetLang))
   if (pending) return { pending: true, requestId: pending.id }
-  if (!channelOnline() && !force) return offlineReply
+  if (!channelOnline() && !force) return offlineReply()
   const req = newRequest({ kind: 'dict', key: dictKey(language, word, getLang().targetLang), bookId, word, language, context, section })
   store.pushInbox({ bookId, kind: 'dict', requestId: req.id, section, quote: context, text: word, language })
   return { pending: true, requestId: req.id, queued: !channelOnline() }
@@ -71,7 +72,7 @@ export function requestGlosses({ bookId, section, force }) {
   if (!lang) return { disabled: true, message: '这本书没有设置学习语言。' }
   const pending = findPending(r => r.kind === 'gloss' && r.bookId === bookId && r.section === section)
   if (pending) return { pending: true, requestId: pending.id }
-  if (!channelOnline() && !force) return offlineReply
+  if (!channelOnline() && !force) return offlineReply()
   const req = newRequest({ kind: 'gloss', bookId, section, language: lang })
   store.pushInbox({ bookId, kind: 'gloss', requestId: req.id, section, text: '', language: lang })
   return { pending: true, requestId: req.id, queued: !channelOnline() }
@@ -117,7 +118,7 @@ export function requestTranslation({ bookId, section, text, force }) {
   if (hit?.translation) { if (hit.hidden) { hit.hidden = false; store.save(bookId, 'translations', bookTranslations(bookId)) } return { translation: hit } }
   const pending = findPending(r => r.kind === 'translate' && r.bookId === bookId && r.key === key && r.target === target)
   if (pending) return { pending: true, requestId: pending.id }
-  if (!channelOnline() && !force) return offlineReply
+  if (!channelOnline() && !force) return offlineReply()
   const req = newRequest({ kind: 'translate', bookId, section, key, target, text })
   store.pushInbox({ bookId, kind: 'translate', requestId: req.id, section, quote: text, text: '', language: bookLanguage(bookId).effective })
   return { pending: true, requestId: req.id, queued: !channelOnline() }

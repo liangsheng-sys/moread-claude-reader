@@ -1,5 +1,5 @@
 // 与服务端 extract.js 的 normalizeChars 相同：康熙部首、兼容汉字、全角字母数字 → 标准字符（一对一）
-const COMPAT = /[⺀-⿟豈-﫿０-９Ａ-Ｚａ-ｚ]/g
+const COMPAT = /[⺀-⿟豈-﫿０-９Ａ-Ｚａ-ｚ]/g   // i18n-ignore
 const norm = s => s.replace(COMPAT, c => c.normalize('NFKC'))
 
 // 在 DOM 里按「逐字原文」定位 Range：忽略所有空白，兼容 PDF 文字层的断行与 EPUB 的排版空格。
@@ -64,4 +64,4 @@ const rgba = (c, a) => `rgba(${parseInt(c.slice(1, 3), 16)}, ${parseInt(c.slice(
 export const fillColor = c => hex(c) ? rgba(c, .36) : cssVar((COLORS[c] ?? COLORS.yellow)[0])
 export const lineColor = c => hex(c) ? c : cssVar((COLORS[c] ?? COLORS.yellow)[1])
 /** 选区工具条上的颜色：四种自带的 + 设置里加的。 */
-export const swatches = custom => [...Object.keys(COLORS).slice(0, 4).map(c => ({ id: c, title: '划线' })), ...(custom ?? []).map(c => ({ id: c.hex, title: c.name || '划线' }))]
+export const swatches = custom => [...Object.keys(COLORS).slice(0, 4).map(c => ({ id: c, title: T('划线') })), ...(custom ?? []).map(c => ({ id: c.hex, title: c.name || T('划线') }))]

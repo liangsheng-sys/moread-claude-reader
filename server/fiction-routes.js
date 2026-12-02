@@ -6,6 +6,7 @@ import * as shelf from './shelf.js'
 import * as fiction from './fiction.js'
 import { getSettings } from './settings.js'
 import { importPersonaCard } from './persona.js'
+import { T } from './i18n.js'
 
 /** 读者能看到的范围：读过的最远位置（重读时按历次读到过的最远处）；这本书「不怕剧透」或关掉了全局防剧透时不限。 */
 export function visibleUpto(bookId) {
@@ -35,14 +36,14 @@ export function exportCharacterCard(bookId, characterId, { upto = visibleUpto(bo
 export const fictionRouter = express.Router()
 const bookOr404 = (req, res) => {
   const book = getBook(req.params.id)
-  if (!book) res.status(404).json({ error: '书籍不存在' })
+  if (!book) res.status(404).json({ error: T('书籍不存在') })
   return book
 }
 
 fictionRouter.put('/api/books/:id/kind', (req, res) => {
   const book = bookOr404(req, res)
   if (!book) return
-  if (!(req.body?.kind in shelf.BOOK_KINDS)) return res.status(400).json({ error: '类型只能是 study 或 fiction' })
+  if (!(req.body?.kind in shelf.BOOK_KINDS)) return res.status(400).json({ error: T('类型只能是 study 或 fiction') })
   res.json({ kind: shelf.setBookKind(book.id, req.body.kind) })
 })
 fictionRouter.put('/api/books/:id/spoiler', (req, res) => {
@@ -59,7 +60,7 @@ fictionRouter.get('/api/books/:id/characters/:cid/card.json', (req, res) => {
   const book = bookOr404(req, res)
   if (!book) return
   const out = exportCharacterCard(book.id, req.params.cid)
-  if (!out) return res.status(404).json({ error: '找不到这个人物（或还没读到）' })
+  if (!out) return res.status(404).json({ error: T('找不到这个人物（或还没读到）') })
   res.set('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(`${out.name}.json`)}`)
   res.type('application/json').send(JSON.stringify(out.card, null, 2))
 })
@@ -67,7 +68,7 @@ fictionRouter.get('/api/books/:id/characters/:cid/card.json', (req, res) => {
 fictionRouter.post('/api/books/:id/characters/:cid/persona', (req, res) => {
   if (!bookOr404(req, res)) return
   const out = exportCharacterCard(req.params.id, req.params.cid)
-  if (!out) return res.status(404).json({ error: '找不到这个人物' })
+  if (!out) return res.status(404).json({ error: T('找不到这个人物') })
   const p = importPersonaCard(out.card, { source: `《${getBook(req.params.id).meta?.title ?? ''}》人物档案` })
   res.json({ id: p.id, name: out.name, replaced: p.replaced })
 })

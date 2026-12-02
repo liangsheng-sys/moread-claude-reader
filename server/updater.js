@@ -65,16 +65,16 @@ export async function inspect() {
   const version = localVersion()
   const base = { version, repoUrl: REPO_URL, available: false, canUpdate: false }
   if (!fs.existsSync(path.join(root, '.git'))) {
-    return { ...base, kind: 'download', reason: '这份 CC伴读 不是用 git clone 装的，没法一键更新。到 GitHub 下载新版本，解压后覆盖到这个文件夹即可（书、批注、设置都在 data、书库 文件夹和 config.local.json 里，不会被覆盖）。' }
+    return { ...base, kind: 'download', reasonCode: 'download', reason: '这份 CC伴读 不是用 git clone 装的，没法一键更新。到 GitHub 下载新版本，解压后覆盖到这个文件夹即可（书、批注、设置都在 data、书库 文件夹和 config.local.json 里，不会被覆盖）。' }
   }
   try { await git(['--version']) } catch {
-    return { ...base, kind: 'nogit', reason: '没找到 git 命令。装好 Git for Windows（https://git-scm.com）后重开阅读器再试。' }
+    return { ...base, kind: 'nogit', reasonCode: 'nogit', reason: '没找到 git 命令。装好 Git for Windows（https://git-scm.com）后重开阅读器再试。' }
   }
   const info = { ...base, kind: 'git' }
   info.branch = await git(['symbolic-ref', '--short', '-q', 'HEAD']).catch(() => '')
-  if (!info.branch) return { ...info, reason: '当前没有停在任何分支上（detached HEAD），不自动更新。' }
+  if (!info.branch) return { ...info, reasonCode: 'detached', reason: '当前没有停在任何分支上（detached HEAD），不自动更新。' }
   info.upstream = await git(['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{u}']).catch(() => '')
-  if (!info.upstream) return { ...info, reason: `分支 ${info.branch} 没有对应的远程分支，不知道去哪儿取新版本。` }
+  if (!info.upstream) return { ...info, reasonCode: 'noUpstream', reasonVars: { branch: info.branch }, reason: `分支 ${info.branch} 没有对应的远程分支，不知道去哪儿取新版本。` }
   const [ahead, behind] = (await git(['rev-list', '--left-right', '--count', 'HEAD...@{u}'])).split(/\s+/).map(Number)
   Object.assign(info, { ahead, behind })
   info.dirty = (await git(['status', '--porcelain', '--untracked-files=no'], { raw: true })).split('\n').filter(Boolean)
@@ -85,8 +85,8 @@ export async function inspect() {
   // 远程有新提交但还没发新版本号（或 CHANGELOG 没写）：列出提交说明
   info.commits = (await git(['log', '--format=%s', '-n', '30', 'HEAD..@{u}']).catch(() => '')).split('\n').filter(Boolean)
   info.available = true
-  if (ahead) return { ...info, reason: `你在本地做过 ${ahead} 个提交，和 GitHub 上的新版本分叉了，一键更新只做快进，不帮你合并。请自己用 git pull 合并。` }
-  if (info.dirty.length) return { ...info, reason: `你改过这些文件，更新可能冲掉你的改动：${info.dirty.slice(0, 8).join('、')}${info.dirty.length > 8 ? ` 等 ${info.dirty.length} 个` : ''}。先把改动挪走（git stash）或撤销后再更新。` }
+  if (ahead) return { ...info, reasonCode: 'ahead', reasonVars: { n: ahead }, reason: `你在本地做过 ${ahead} 个提交，和 GitHub 上的新版本分叉了，一键更新只做快进，不帮你合并。请自己用 git pull 合并。` }
+  if (info.dirty.length) return { ...info, reasonCode: 'dirty', reasonVars: { files: info.dirty.slice(0, 8).join('、'), more: info.dirty.length > 8 ? info.dirty.length : 0 }, reason: `你改过这些文件，更新可能冲掉你的改动：${info.dirty.slice(0, 8).join('、')}${info.dirty.length > 8 ? ` 等 ${info.dirty.length} 个` : ''}。先把改动挪走（git stash）或撤销后再更新。` }
   return { ...info, canUpdate: true }
 }
 
@@ -116,7 +116,7 @@ function npmInstall(log) {
     child.stdout.on('data', pipe)
     child.stderr.on('data', pipe)
     child.on('error', e => { clearTimeout(timer); reject(e) })
-    child.on('exit', code => { clearTimeout(timer); code === 0 ? resolve() : reject(new Error(`npm install 失败（退出码 ${code}）`)) })
+    child.on('exit', code => { clearTimeout(timer); code === 0 ? resolve() : reject(Object.assign(new Error(`npm install 失败（退出码 ${code}）`), { i18n: ['npmFail', { code }] })) })
   })
 }
 
@@ -139,15 +139,16 @@ export async function apply({ log = console.log } = {}) {
   const info = await inspect()
   const result = { ok: false, from: info.version, to: info.remoteVersion ?? info.version, startedAt: Date.now(), rolledBack: false, error: null, serverStarted: false }
   const finish = () => { result.finishedAt = Date.now(); writeJson(RESULT_FILE, result); return result }
-  if (!info.canUpdate) { result.error = info.reason ?? '已经是最新版本'; return finish() }
+  if (!info.canUpdate) { result.error = info.reason ?? '已经是最新版本'; result.errorCode = info.reasonCode ?? 'upToDate'; result.errorVars = info.reasonVars; return finish() }
 
   writeJson(updateLock, { pid: process.pid, startedAt: result.startedAt, from: result.from, to: result.to })
   const prev = await git(['rev-parse', 'HEAD'])
   let npmRan = false
-  const rollback = async why => {
+  const rollback = async (why, i18n) => {
     log(`更新没有成功：${why}`)
     log('正在退回更新前的版本…')
     result.error = why
+    result.errorCode = i18n?.[0]; result.errorVars = i18n?.[1]   // 给界面翻译用（server/index.js 的 updateText）
     try {
       await git(['reset', '--keep', prev])
       if (npmRan) { log('把依赖也装回更新前的样子…'); await npmInstall(log); writeStamp() }
@@ -156,13 +157,14 @@ export async function apply({ log = console.log } = {}) {
     } catch (e) {
       log(`退回失败：${e.message}`)
       result.error += `；退回也失败了：${e.message}`
+      result.rollbackError = e.message
     }
   }
 
   try {
     log('停止阅读器服务…')
     const wasRunning = await alive()
-    if (!await stopServer()) throw new Error('阅读器服务停不下来（或者这个端口上跑的是另一个目录里的 CC伴读）')
+    if (!await stopServer()) throw Object.assign(new Error('阅读器服务停不下来（或者这个端口上跑的是另一个目录里的 CC伴读）'), { i18n: ['stopFail'] })
     for (const f of GENERATED) await git(['checkout', '--', f]).catch(() => {})
     log(`取新版本 ${result.to}…`)
     await git(['merge', '--ff-only', '--quiet', '@{u}'], { timeout: 120000 })
@@ -174,7 +176,7 @@ export async function apply({ log = console.log } = {}) {
     result.ok = true
     result.wasRunning = wasRunning
   } catch (e) {
-    await rollback(e.message)
+    await rollback(e.message, e.i18n)
   }
 
   fs.rmSync(updateLock, { force: true })
@@ -185,7 +187,7 @@ export async function apply({ log = console.log } = {}) {
     result.ok = false
     writeJson(updateLock, { pid: process.pid, startedAt: Date.now(), from: result.to, to: result.from })
     await stopServer()
-    await rollback('新版本的阅读器服务启动不了（详情见 data/server.log）')
+    await rollback('新版本的阅读器服务启动不了（详情见 data/server.log）', ['startFail'])
     fs.rmSync(updateLock, { force: true })
     result.serverStarted = await ensureServer({ ignoreUpdateLock: true })
   }

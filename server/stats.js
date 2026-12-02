@@ -3,8 +3,9 @@
 // - 同一本书、间隔不超过 30 分钟的交流合并为一次「共读」
 // - 首次交流、第 10/50/100… 次交流在全部历史中计数，再按时段筛选展示
 import { listBooks } from './library.js'
-import { listMemories, MEMORY_KINDS } from './memory.js'
+import { listMemories, memoryKindLabel } from './memory.js'
 import * as store from './store.js'
+import { T } from './i18n.js'
 
 const SESSION_GAP_MS = 30 * 60000
 const MILESTONES = [10, 50, 100, 200, 500, 1000, 2000, 5000]
@@ -20,7 +21,9 @@ const addDays = (day, n) => {
 }
 
 export const DAYPARTS = [[0, 4, '深夜'], [5, 7, '清晨'], [8, 11, '上午'], [12, 17, '下午'], [18, 20, '傍晚'], [21, 23, '夜里']]
-const daypart = h => DAYPARTS.find(([a, b]) => h >= a && h <= b)[2]
+/** 时段名的界面译文（DAYPARTS 里是中文原名，存盘 / 比对都用它） */
+export const daypartLabel = name => ({ '深夜': () => T('深夜'), '清晨': () => T('清晨'), '上午': () => T('上午'), '下午': () => T('下午'), '傍晚': () => T('傍晚'), '夜里': () => T('夜里') })[name]?.() ?? name
+const daypart = h => daypartLabel(DAYPARTS.find(([a, b]) => h >= a && h <= b)[2])
 
 /** 把交流流水配成「轮」。 */
 export function buildRounds(exchanges) {
@@ -127,7 +130,7 @@ export function computeStats(periodDays) {
   events.push(...acts.values())
   for (const e of exchanges.filter(e => e.kind === 'chapter_done')) events.push({ type: 'chapter', at: e.at, bookId: e.bookId, title: e.title })
   for (const e of exchanges.filter(e => e.kind === 'reread_start')) events.push({ type: 'reread', at: e.at, bookId: e.bookId, n: e.n })
-  for (const m of listMemories()) events.push({ type: 'memory', at: m.createdAt, bookId: m.bookId, kind: MEMORY_KINDS[m.kind] ?? m.kind, content: m.content })
+  for (const m of listMemories()) events.push({ type: 'memory', at: m.createdAt, bookId: m.bookId, kind: memoryKindLabel(m.kind), content: m.content })
 
   const order = ['first', 'reread', 'session', 'chapter', 'marks', 'milestone', 'memory']
   const byDay = new Map()

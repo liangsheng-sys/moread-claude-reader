@@ -15,6 +15,7 @@ import { createHash } from 'node:crypto'
 import { layerLines, layoutPage, ocrPageText } from './ocr-layout.js'
 import { bookDir, events, getState } from './store.js'
 import { resolvePython } from './ocr-setup.js'
+import { T } from './i18n.js'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 export const OCR_ENGINE = 'RapidOCR'
@@ -90,8 +91,8 @@ export function initOcr(cfg = {}) {
 
 export function startOcr(id) {
   const book = getBook(id)
-  if (!book?.meta) throw new Error('书还在解析中')
-  if (book.meta.format !== 'pdf') throw new Error('只有 PDF 需要识别文字')
+  if (!book?.meta) throw new Error(T('书还在解析中'))
+  if (book.meta.format !== 'pdf') throw new Error(T('只有 PDF 需要识别文字'))
   if (jobs.has(id)) return ocrStatus(id)
   const data = loadOcr(id) ?? { engine: OCR_ENGINE, pages: {} }
   data.wanted = true
@@ -159,7 +160,7 @@ async function runBook(id) {
   let stderr = ''
   child.stderr.on('data', d => { stderr = (stderr + d).slice(-2000) })
   const exited = new Promise((res, rej) => {
-    child.on('error', e => rej(new Error(e.code === 'ENOENT' ? `找不到 Python（${py.cmd}）` : e.message)))
+    child.on('error', e => rej(new Error(e.code === 'ENOENT' ? T('找不到 Python（{cmd}）', { cmd: py.cmd }) : e.message)))
     child.on('close', code => res(code))
   })
   let sinceApply = 0, applied = 0, lastNotify = 0
@@ -188,7 +189,7 @@ async function runBook(id) {
   }
   if (code !== 0) {
     applyOcrText(id, data, { complete: false })
-    throw new Error(stderr.trim().split('\n').pop() || `识别进程退出（${code}）`)
+    throw new Error(stderr.trim().split('\n').pop() || T('识别进程退出（{code}）', { code }))
   }
   console.log(`[识别] 完成《${book.meta.title}》${todo.length} 页，${Math.round((Date.now() - t0) / 1000)}s`)
   finish(id, data, book)

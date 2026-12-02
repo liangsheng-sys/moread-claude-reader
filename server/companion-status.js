@@ -2,6 +2,7 @@
 // 数据来源：scripts/watch.mjs 把收件箱消息交给 Claude（ack）时进入忙碌；伴读会话的 hooks 上报模型和「这一轮结束」。
 // 只存在内存里，服务重启或伴读断开就清空。
 import { events } from './store.js'
+import { T } from './i18n.js'
 
 const BUSY_TIMEOUT = 10 * 60000
 let model = null
@@ -10,12 +11,12 @@ let timer = null
 let changedAt = 0     // 最近一次忙闲变化（换书时整理上下文要等安静一会儿，见 companion-context.js）
 
 const EVENT_LABEL = {
-  chapter_complete: '正在写段评', chapter_entry: '正在写段评', stuck: '正在看你卡在哪',
-  welcome_back: '正在回顾上次读到哪', session_end: '正在整理这段阅读的笔记', break: '正在想提醒你休息的话',
+  chapter_complete: () => T('正在写段评'), chapter_entry: () => T('正在写段评'), stuck: () => T('正在看你卡在哪'),
+  welcome_back: () => T('正在回顾上次读到哪'), session_end: () => T('正在整理这段阅读的笔记'), break: () => T('正在想提醒你休息的话'),
 }
 const KIND_LABEL = {
-  ask: '正在回答你的问题', message: '正在回答你的问题', reply: '正在回复你的批注', list: '正在整理书单',
-  dict: '正在查词', gloss: '正在标注生词', translate: '正在翻译',
+  ask: () => T('正在回答你的问题'), message: () => T('正在回答你的问题'), reply: () => T('正在回复你的批注'), list: () => T('正在整理书单'),
+  dict: () => T('正在查词'), gloss: () => T('正在标注生词'), translate: () => T('正在翻译'),
 }
 const push = () => { changedAt = Date.now(); events.emit('change', { type: 'status' }) }
 
@@ -28,7 +29,7 @@ function arm() {
 /** 收件箱消息已交给 Claude。 */
 export function markBusy(items) {
   const add = items.map(i => {
-    const label = (i.kind === 'event' ? EVENT_LABEL[i.event] : KIND_LABEL[i.kind]) ?? '正在忙'
+    const label = (i.kind === 'event' ? EVENT_LABEL[i.event] : KIND_LABEL[i.kind])?.() ?? T('正在忙')
     return { kind: i.kind, label, user: ['ask', 'message', 'reply'].includes(i.kind), at: Date.now() }
   })
   if (!add.length) return

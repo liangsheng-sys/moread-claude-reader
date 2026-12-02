@@ -7,15 +7,15 @@ const DRAW = { highlight: Overlayer.highlight, underline: Overlayer.underline, w
 
 // 排版选项：字体 / 行距 / 正文宽度 / 两端对齐。默认值就是原来的效果。
 const FONTS = {
-  book: ['跟随书', ''],
-  song: ['宋体', '"Songti SC", "Noto Serif SC", "Source Han Serif SC", SimSun, NSimSun, serif'],
-  kai: ['楷体', 'KaiTi, "Kaiti SC", STKaiti, "楷体", serif'],
-  hei: ['黑体', '"Microsoft YaHei", "PingFang SC", "Source Han Sans SC", SimHei, sans-serif'],
-  serif: ['衬线', 'Georgia, "Times New Roman", "Noto Serif", serif'],
-  sans: ['无衬线', '"Segoe UI", system-ui, Arial, "Microsoft YaHei", sans-serif'],
+  book: [T('跟随书'), ''],
+  song: [T('宋体'), '"Songti SC", "Noto Serif SC", "Source Han Serif SC", SimSun, NSimSun, serif'],
+  kai: [T('楷体'), 'KaiTi, "Kaiti SC", STKaiti, "楷体", serif'],
+  hei: [T('黑体'), '"Microsoft YaHei", "PingFang SC", "Source Han Sans SC", SimHei, sans-serif'],
+  serif: [T('衬线'), 'Georgia, "Times New Roman", "Noto Serif", serif'],
+  sans: [T('无衬线'), '"Segoe UI", system-ui, Arial, "Microsoft YaHei", sans-serif'],
 }
-const LINE_H = { tight: ['紧凑', 1.5], normal: ['默认', 1.75], loose: ['宽松', 2.1] }
-const WIDTHS = { narrow: ['窄', 600], normal: ['默认', 760], wide: ['宽', 980] }
+const LINE_H = { tight: [T('紧凑'), 1.5], normal: [T('默认'), 1.75], loose: [T('宽松'), 2.1] }
+const WIDTHS = { narrow: [T('窄'), 600], normal: [T('默认'), 760], wide: [T('宽'), 980] }
 const TYPO_DEFAULT = { font: 'book', lh: 'normal', width: 'normal', justify: true }
 // 主题 → 书页的底色字色（浅色不覆盖，保持书自己的样子）
 const BOOK_THEME = {
@@ -79,7 +79,7 @@ export async function createEpubViewer({ stage, url, initial, onRelocate, onSele
     const section = d.section?.current ?? 0
     onRelocate({
       section, fraction: d.fraction ?? 0, cfi: d.cfi, tocLabel: d.tocItem?.label?.trim(),
-      label: `${Math.round((d.fraction ?? 0) * 100)}% · 位置 ${d.location?.current != null ? d.location.current + 1 : '?'}/${d.location?.total ?? '?'}`,
+      label: T('{pct}% · 位置 {cur}/{total}', { pct: Math.round((d.fraction ?? 0) * 100), cur: d.location?.current != null ? d.location.current + 1 : '?', total: d.location?.total ?? '?' }),
     })
   })
 
@@ -274,14 +274,14 @@ export async function createEpubViewer({ stage, url, initial, onRelocate, onSele
 
   return {
     displayGroups: () => [
-      { key: 'flow', value: flow, options: [['paginated', '翻页'], ['scrolled', '滚动']] },
-      { key: 'cols', value: cols, options: [['1', '单栏'], ['2', '双栏（窗口够宽时）']], hidden: flow === 'scrolled' },
-      { key: 'font', title: '字体', inline: true, value: typo.font, options: Object.entries(FONTS).map(([k, v]) => [k, v[0]]) },
-      { key: 'lh', title: '行距', inline: true, value: typo.lh, options: Object.entries(LINE_H).map(([k, v]) => [k, v[0]]) },
-      { key: 'width', title: '正文宽度', inline: true, value: typo.width, options: Object.entries(WIDTHS).map(([k, v]) => [k, v[0]]) },
-      { key: 'justify', title: '对齐', inline: true, value: typo.justify ? 'on' : 'off', options: [['on', '两端对齐'], ['off', '左对齐']] },
+      { key: 'flow', value: flow, options: [['paginated', T('翻页')], ['scrolled', T('滚动')]] },
+      { key: 'cols', value: cols, options: [['1', T('单栏')], ['2', T('双栏（窗口够宽时）')]], hidden: flow === 'scrolled' },
+      { key: 'font', title: T('字体'), inline: true, value: typo.font, options: Object.entries(FONTS).map(([k, v]) => [k, v[0]]) },
+      { key: 'lh', title: T('行距'), inline: true, value: typo.lh, options: Object.entries(LINE_H).map(([k, v]) => [k, v[0]]) },
+      { key: 'width', title: T('正文宽度'), inline: true, value: typo.width, options: Object.entries(WIDTHS).map(([k, v]) => [k, v[0]]) },
+      { key: 'justify', title: T('对齐'), inline: true, value: typo.justify ? 'on' : 'off', options: [['on', T('两端对齐')], ['off', T('左对齐')]] },
     ],
-    typesetNote: typeset === 'foreign' ? '外文书' : '中文书',
+    typesetNote: typeset === 'foreign' ? T('外文书') : T('中文书'),
     setDisplay: (key, value) => {
       if (key === 'flow') {
         flow = value

@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CC伴读 · 伴读语气</title>
+<link rel="icon" href="/favicon.svg">
+<script src="/theme.js"></script>
+<link rel="stylesheet" href="/style.css">
+<script type="module" src="/nav.js"></script>
+<style>
+  .page { max-width: 820px; }
+  section { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 6px 18px 14px; margin-bottom: 16px; }
+  section h2 { font: 600 15px var(--serif); margin: 12px 0 2px; display: flex; align-items: center; gap: 10px; }
+  section h2 .btn { margin-left: auto; font: 13px var(--sans, inherit); }
+  section > .desc { font-size: 12px; color: var(--ink-3); margin-bottom: 8px; line-height: 1.6; }
+  .st { display: flex; gap: 12px; align-items: center; padding: 9px 0; border-top: 1px solid var(--line); font-size: 13px; }
+  .st .c { flex: 1; min-width: 0; }
+  .st small { color: var(--ink-3); display: block; font-size: 12px; line-height: 1.5; }
+  .st .acts { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+  .st .acts .btn { padding: 3px 10px; font-size: 12px; }
+  .badge { font-size: 11px; padding: 0 6px; border-radius: 8px; background: var(--accent-soft); color: var(--accent); margin-left: 6px; }
+  .form label { display: block; font-size: 12px; color: var(--ink-3); margin: 10px 0 3px; }
+  .form input[type=text], .form textarea { width: 100%; box-sizing: border-box; padding: 6px 8px; font-size: 13px; }
+  .form textarea { min-height: 320px; resize: vertical; line-height: 1.6; font-family: ui-monospace, Consolas, monospace; font-size: 12.5px; }
+  .form .bar { display: flex; gap: 8px; align-items: center; margin-top: 12px; flex-wrap: wrap; }
+  .form select { max-width: 100%; }
+  .note { font-size: 12px; color: var(--ink-2); background: var(--accent-soft); border-radius: 8px; padding: 6px 10px; margin: 6px 0; line-height: 1.6; }
+  .err { color: #c0392b; font-size: 12px; }
+  pre.full { white-space: pre-wrap; font: 12.5px/1.7 ui-monospace, Consolas, monospace; background: var(--paper); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; margin: 8px 0; max-height: 60vh; overflow: auto; }
+  section a { color: var(--accent); }
+</style>
+</head>
+<body>
+<div class="page">
+  <div class="page-head">
+    <h1>伴读语气</h1>
+    <span style="flex:1"></span>
+    <nav class="topnav" id="topnav"></nav>
+  </div>
+  <div id="root"></div>
+</div>
+<script type="module">
+const $ = s => document.querySelector(s)
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c])
+const json = async (url, opts) => { const r = await fetch(url, opts); const j = await r.json(); if (!r.ok) throw new Error(j.error ?? r.statusText); return j }
+const send = (url, body, method) => json(url, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+
+let settings, styles, view = null, edit = null, err = '', notice = '', confirmDel = null
+// view：查看全文的那条语气；edit：{ id|null, label, description, body }
+
+async function load() {
+  ;[{ settings }, styles] = await Promise.all([json('/api/settings'), json('/api/styles')])
+  render()
+}
+
+const item = s => `<div class="st"><div class="c"><b>${esc(s.label)}</b>${s.id === settings.companionStyle ? '<span class="badge">当前使用</span>' : ''}<small>${esc(s.description || '（没有说明）')}</small></div>
+  <div class="acts">
+    <button class="btn" data-use="${s.id}"${s.id === settings.companionStyle ? ' disabled' : ''}>设为当前</button>
+    <button class="btn" data-view="${s.id}">查看全文</button>
+    <button class="btn" data-copy="${s.id}">${s.custom ? '复制一份' : '复制一份来改'}</button>
+    ${s.custom ? `<button class="btn" data-edit="${s.id}">编辑</button>${confirmDel === s.id ? `<button class="btn" data-del2="${s.id}">确定删除</button>` : `<button class="btn" data-del="${s.id}">删除</button>`}` : ''}
+  </div></div>`
+
+function render() {
+  const mine = styles.styles.filter(s => s.custom), builtin = styles.styles.filter(s => !s.custom)
+  const L = styles.limits
+  $('#root').innerHTML = `
+  ${notice ? `<div class="note">${esc(notice)}</div>` : ''}
+  ${edit ? `<section class="form">
+    <h2>${edit.id ? '编辑语气' : '新建语气'}</h2>
+    <div class="desc">语气就是一段给 Claude 的提示词：告诉 ta 陪你读书时怎么说话。陪读的做法和防剧透不会受影响。</div>
+    <label>名称（最多 ${L.label} 个字）</label><input type="text" id="fLabel" maxlength="${L.label}" value="${esc(edit.label)}">
+    <label>一句说明（可不填，最多 ${L.description} 个字）</label><input type="text" id="fDesc" maxlength="${L.description}" value="${esc(edit.description)}">
+    <label>提示词正文（最多 ${L.body} 个字）</label>
+    <textarea id="fBody" maxlength="${L.body}">${esc(edit.body)}</textarea>
+    ${edit.id ? '' : `<div class="bar"><span style="font-size:12px;color:var(--ink-3)">用现成的风格当起步：</span><select id="fTpl"><option value="">（不换）</option>${styles.styles.map(s => `<option value="${s.id}">${s.custom ? '我的 · ' : ''}${esc(s.label)}</option>`).join('')}</select></div>`}
+    ${err ? `<div class="err">${esc(err)}</div>` : ''}
+    <div class="note">改了语气，要重新启动伴读（在「和Claude一起读」里重开）才会生效：正在进行的伴读会话不受影响。</div>
+    <div class="bar"><button class="btn" data-save>保存</button><button class="btn" data-cancel>取消</button></div>
+  </section>` : ''}
+  ${view ? `<section><h2>${esc(view.label)}${view.custom ? '' : '<span class="badge">自带</span>'}<button class="btn" data-closeview>关闭</button></h2>
+    <div class="desc">${esc(view.description)}${view.custom ? '' : '<br>自带的语气不能直接改（升级时会更新），想改请点「复制一份来改」。'}</div><pre class="full">${esc(view.body)}</pre></section>` : ''}
+  <section>
+    <h2>我的语气 <button class="btn" data-new>新建语气</button></h2>
+    <div class="desc">自己写的语气存在本机（不会上传、升级也不会被覆盖）。在<a href="/settings.html">设置</a>的「阅读风格」里选中它，下次启动伴读时生效；选了伴读角色卡时，会先用这个语气再加上角色。</div>
+    ${mine.length ? mine.map(item).join('') : '<div class="st"><div class="c"><small>还没有。点「新建语气」，或在下面的自带语气上点「复制一份来改」。</small></div></div>'}
+  </section>
+  <section>
+    <h2>自带的语气</h2>
+    ${builtin.map(item).join('')}
+  </section>`
+}
+
+async function start(srcId) {
+  err = ''; notice = ''; view = null
+  if (srcId) {
+    const s = await json('/api/styles/' + srcId)
+    edit = { id: null, label: s.custom ? s.label + '（副本）' : s.label + '（我的）', description: s.description, body: s.body }
+  } else edit = { id: null, label: '', description: '', body: '' }
+  render(); $('#fLabel')?.focus(); scrollTo(0, 0)
+}
+
+document.addEventListener('input', e => {
+  if (!edit) return
+  if (e.target.id === 'fLabel') edit.label = e.target.value
+  if (e.target.id === 'fDesc') edit.description = e.target.value
+  if (e.target.id === 'fBody') edit.body = e.target.value
+})
+document.addEventListener('change', async e => {
+  if (e.target.id !== 'fTpl' || !e.target.value) return
+  const s = await json('/api/styles/' + e.target.value)
+  if (!edit.body.trim() || confirm('用「' + s.label + '」的全文替换现在的正文？')) edit.body = s.body
+  if (!edit.description) edit.description = s.description
+  render()
+})
+document.addEventListener('click', async e => {
+  const b = e.target.closest('button'); if (!b) return
+  const d = b.dataset
+  try {
+    if ('new' in d) return start(null)
+    if (d.copy) return start(d.copy)
+    if (d.view) { view = await json('/api/styles/' + d.view); return render() }
+    if ('closeview' in d) { view = null; return render() }
+    if (d.edit) {
+      const s = await json('/api/styles/' + d.edit)
+      edit = { id: s.id, label: s.label, description: s.description, body: s.body }; err = ''; notice = ''; view = null
+      render(); return scrollTo(0, 0)
+    }
+    if ('cancel' in d) { edit = null; err = ''; return render() }
+    if ('save' in d) {
+      try {
+        const body = { label: edit.label, description: edit.description, body: edit.body }
+        const s = edit.id ? await send('/api/styles/' + edit.id, body, 'PUT') : await send('/api/styles', body, 'POST')
+        notice = `已保存「${s.label}」。要用它：在设置的「阅读风格」里选中，或点「设为当前」；改动在重新启动伴读后生效。`
+        edit = null; err = ''
+        await load()
+      } catch (x) { err = x.message; render() }
+      return
+    }
+    if (d.use) { await send('/api/settings', { companionStyle: d.use }, 'POST'); notice = '已设为当前语气，下次启动伴读时生效。'; return load() }
+    if (d.del) { confirmDel = d.del; return render() }
+    if (d.del2) { await json('/api/styles/' + d.del2, { method: 'DELETE' }); confirmDel = null; notice = '已删除。'; return load() }
+  } catch (x) { notice = '出错了：' + x.message; render() }
+})
+load()
+</script>
+</body>
+</html>

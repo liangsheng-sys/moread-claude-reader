@@ -21,6 +21,7 @@ import { exportBookMarkdown } from './export.js'
 import { formatInboxItem } from './inbox.js'
 import { attachmentFile, cleanImages, saveAttachment, MAX_ATTACH_BYTES } from './attachments.js'
 import * as companionStatus from './companion-status.js'
+import * as companionContext from './companion-context.js'
 import { buildId } from './build.js'
 import { cancelOcr, initOcr, ocrLayer, startOcr } from './ocr.js'
 import { loadConfig, root } from './config.js'
@@ -160,6 +161,7 @@ app.post('/api/books/:id/progress', (req, res) => {
   if (activeSeconds) {
     store.addReadingTime(book.id, activeSeconds)
     try { proactive.onHeartbeat(book.id, Math.min(activeSeconds, 120)) } catch (e) { recordError('proactive', e, { where: 'onHeartbeat', bookId: book.id }) }
+    try { companionContext.onHeartbeat(book.id, Math.min(activeSeconds, 120)) } catch (e) { recordError('companion', e, { where: 'context.onHeartbeat', bookId: book.id }) }
   }
   // 书开着但没在读（切到别的窗口、标签页在后台、长时间没操作）：单独记，不算阅读时长
   if (idleSeconds) store.addIdleTime(book.id, idleSeconds)
@@ -511,16 +513,24 @@ app.post('/api/settings', (req, res) => {
 mountPersonaRoutes(app)   // 伴读角色 / 阅读风格 / 世界书（server/persona-api.js）
 const statusNow = () => {
   const q = proactive.quotaStatus()
-  return { ...q, ...companionStatus.snapshot({ showModel: getSettings().companion?.showModel !== false, online: q.online }), build: BUILD, root }
+  const snap = companionStatus.snapshot({ showModel: getSettings().companion?.showModel !== false, online: q.online })
+  // 换书后正在为伴读整理上下文（压缩 / 开新会话）：顶栏显示成「忙」
+  const ctx = q.online && companionContext.busySnapshot()
+  return { ...q, ...snap, ...(ctx && { busy: ctx }), build: BUILD, root }
 }
 app.get('/api/status', (req, res) => res.json(statusNow()))
 // 伴读会话的 hooks 上报：{ model } 当前模型；{ idle: true } 这一轮结束。只有伴读会话（MOREAD_COMPANION=1）才会调用。
 app.post('/api/companion/status', (req, res) => {
+  if (req.body?.idle) companionContext.noteIdle()
   if (!proactive.channelOnline()) return res.json({ ok: true, ignored: true })
   if (req.body?.model) companionStatus.setModel(String(req.body.model))
   if (req.body?.idle) companionStatus.clearBusy()
   res.json({ ok: true })
 })
+// 换书时整理伴读上下文（server/companion-context.js）：scripts/companion.mjs 的守护循环轮询、动手前 begin、做完 end
+app.get('/api/companion/context', (req, res) => res.json(companionContext.status(String(req.query.session ?? ''))))
+app.post('/api/companion/context/begin', (req, res) => res.json(companionContext.begin(String(req.body?.sessionId ?? ''))))
+app.post('/api/companion/context/end', (req, res) => res.json(companionContext.end({ sessionId: req.body?.sessionId ? String(req.body.sessionId) : null, book: req.body?.book ? String(req.body.book) : null, ok: req.body?.ok !== false })))
 
 // ---------- 陪读问题与报错（足迹页） ----------
 
@@ -589,6 +599,8 @@ app.all('/api/context', (req, res) => {
     if (wi) lines.push(wi)
   }
   const promptChars = Number(req.body?.promptChars ?? 0)
+  // 伴读会话的终端里说了话：这一轮结束（Stop）之前不去重启它，也说明会话里已经有这本书的内容了
+  if (req.method === 'POST' && promptChars > 0 && isCompanionSession(req.body?.session_id)) companionContext.noteWork({ terminal: true })
   if (req.method === 'POST' && promptChars > 0 && reading) {
     lastTerminalPrompt = Date.now()
     store.logExchange({ role: 'user', kind: 'chat', source: 'terminal', bookId: id, chars: promptChars })
@@ -609,6 +621,8 @@ app.post('/api/footprint/reply', (req, res) => {
 
 // 待投递的消息（已格式化）。主动陪读事件原样投递，用户消息加上来源说明。
 app.get('/api/inbox/pending', (req, res) => {
+  // 换书后正在重启伴读：先不投递，留在收件箱里等新会话的监听连上来取
+  if (companionContext.holding()) return res.json([])
   res.json(store.pendingInbox().map(i => {
     const meta = { kind: i.kind, book_id: i.bookId ?? '' }
     if (i.section != null) meta.section = String(i.section)
@@ -633,6 +647,7 @@ app.post('/api/inbox/ack', (req, res) => {
   for (const i of list) if (ids.has(i.id)) i.seen = true
   store.save(null, 'inbox', list)
   companionStatus.markBusy(taken)
+  if (taken.length) companionContext.noteWork()
   res.json({ ok: true })
 })
 

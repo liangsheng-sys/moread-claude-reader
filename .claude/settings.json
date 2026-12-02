@@ -54,6 +54,7 @@
     "allow": [
       "mcp__moread__list_books",
       "mcp__moread__get_reading_progress",
+      "mcp__moread__get_recent_context",
       "mcp__moread__list_chapters",
       "mcp__moread__read_book_section",
       "mcp__moread__search_book",

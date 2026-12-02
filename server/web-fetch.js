@@ -5,6 +5,7 @@ import net from 'node:net'
 import dns from 'node:dns'
 import zlib from 'node:zlib'
 import iconv from 'iconv-lite'
+import { T } from './i18n.js'
 
 export const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36'
 
@@ -12,19 +13,20 @@ export class FetchError extends Error {
   constructor(kind, message) { super(message); this.kind = kind }
 }
 
-const NET_CODES = {
-  ENOTFOUND: '找不到这个网站（域名无法解析）',
-  ECONNREFUSED: '网站拒绝了连接',
-  ECONNRESET: '连接被中断',
-  ETIMEDOUT: '连接超时',
-  CERT_HAS_EXPIRED: '网站的安全证书已过期',
-  UNABLE_TO_VERIFY_LEAF_SIGNATURE: '网站的安全证书无法验证',
-  DEPTH_ZERO_SELF_SIGNED_CERT: '网站的安全证书无法验证',
-}
+const netMsg = code => ({
+  ENOTFOUND: () => T('找不到这个网站（域名无法解析）'),
+  ECONNREFUSED: () => T('网站拒绝了连接'),
+  ECONNRESET: () => T('连接被中断'),
+  ETIMEDOUT: () => T('连接超时'),
+  CERT_HAS_EXPIRED: () => T('网站的安全证书已过期'),
+  UNABLE_TO_VERIFY_LEAF_SIGNATURE: () => T('网站的安全证书无法验证'),
+  DEPTH_ZERO_SELF_SIGNED_CERT: () => T('网站的安全证书无法验证'),
+})[code]?.()
 
 // ---------- 地址限制：不导入本机 / 局域网地址 ----------
 
-export const BLOCKED_MSG = '不导入本机或局域网地址'
+export const BLOCKED_MSG = '不导入本机或局域网地址'   // i18n-ignore 常量，显示时由 blockedMsg() 翻
+const blockedMsg = () => T('不导入本机或局域网地址')
 
 /** 仅供测试：MOREAD_WEBIMPORT_ALLOW_LOOPBACK=1 时放行 127.0.0.0/8 和 ::1（测试用的本地假站在本机）；其余内网段仍然拒绝。默认不放行。 */
 const allowLoopback = () => process.env.MOREAD_WEBIMPORT_ALLOW_LOOPBACK === '1'
@@ -78,7 +80,7 @@ function safeLookup(hostname, options, cb) {
   dns.lookup(hostname, { all: true, verbatim: true }, (err, list) => {
     if (err) return cb(err)
     if (!list.length || list.some(a => isBlockedIp(a.address))) {
-      const e = new Error(BLOCKED_MSG); e.code = 'EMOREADBLOCKED'; return cb(e)
+      const e = new Error(blockedMsg()); e.code = 'EMOREADBLOCKED'; return cb(e)
     }
     if (options?.all) return cb(null, list)
     cb(null, list[0].address, list[0].family)
@@ -99,10 +101,10 @@ export async function fetchBytes(url, { timeout = 20000, maxBytes = 5 * 1024 * 1
   for (let hop = 0; ; hop++) {
     const r = await requestOnce(cur, { timeout: Math.max(1, deadline - Date.now()), fullTimeout: timeout, maxBytes, referer, accept })
     if (!r.redirect) return r
-    if (hop >= MAX_REDIRECTS) throw new FetchError('network', '网页跳转次数太多')
+    if (hop >= MAX_REDIRECTS) throw new FetchError('network', T(T('网页跳转次数太多')))
     let next
-    try { next = new URL(r.redirect, cur) } catch { throw new FetchError('network', '网页跳转到了无效的地址') }
-    if (next.protocol !== 'http:' && next.protocol !== 'https:') throw new FetchError('network', '网页跳转到了不支持的地址')
+    try { next = new URL(r.redirect, cur) } catch { throw new FetchError('network', T(T('网页跳转到了无效的地址'))) }
+    if (next.protocol !== 'http:' && next.protocol !== 'https:') throw new FetchError('network', T(T('网页跳转到了不支持的地址')))
     cur = next.href
   }
 }
@@ -110,10 +112,10 @@ export async function fetchBytes(url, { timeout = 20000, maxBytes = 5 * 1024 * 1
 function requestOnce(url, { timeout, fullTimeout, maxBytes, referer, accept }) {
   return new Promise((resolve, reject) => {
     let u
-    try { u = new URL(url) } catch { return reject(new FetchError('network', '网址无效')) }
+    try { u = new URL(url) } catch { return reject(new FetchError('network', T(T('网址无效')))) }
     // IP 字面量不会走 lookup，这里直接查
     const host = u.hostname.replace(/^\[|\]$/g, '')
-    if (net.isIP(host) && isBlockedIp(host)) return reject(new FetchError('blocked', BLOCKED_MSG))
+    if (net.isIP(host) && isBlockedIp(host)) return reject(new FetchError('blocked', blockedMsg()))
     let settled = false
     let timer
     const done = (fn, v) => { if (settled) return; settled = true; clearTimeout(timer); fn(v) }
@@ -125,13 +127,13 @@ function requestOnce(url, { timeout, fullTimeout, maxBytes, referer, accept }) {
     let phase = 'connect'
     timer = setTimeout(() => {
       req.destroy()
-      done(reject, new FetchError('timeout', phase === 'body' ? `等了 ${Math.round(fullTimeout / 1000)} 秒网页还没有下载完` : `等了 ${Math.round(fullTimeout / 1000)} 秒网站还没有响应`))
+      done(reject, new FetchError('timeout', phase === 'body' ? T('等了 {n} 秒网页还没有下载完', { n: Math.round(fullTimeout / 1000) }) : T('等了 {n} 秒网站还没有响应', { n: Math.round(fullTimeout / 1000) })))
     }, timeout)
     req.on('error', e => {
-      if (e.code === 'EMOREADBLOCKED') return done(reject, new FetchError('blocked', BLOCKED_MSG))
-      if (phase === 'body') return done(reject, new FetchError('network', '下载到一半连接断了'))
+      if (e.code === 'EMOREADBLOCKED') return done(reject, new FetchError('blocked', blockedMsg()))
+      if (phase === 'body') return done(reject, new FetchError('network', T('下载到一半连接断了')))
       const code = e.cause?.code ?? e.code
-      done(reject, new FetchError('network', NET_CODES[code] ?? `连不上这个网站${code ? `（${code}）` : ''}`))
+      done(reject, new FetchError('network', netMsg(code) ?? (code ? T('连不上这个网站（{code}）', { code }) : T('连不上这个网站'))))
     })
     req.on('response', res => {
       const status = res.statusCode
@@ -140,7 +142,7 @@ function requestOnce(url, { timeout, fullTimeout, maxBytes, referer, accept }) {
       if ([301, 302, 303, 307, 308].includes(status) && res.headers.location) { res.resume(); return done(resolve, { redirect: res.headers.location }) }
       if (status >= 400) { res.resume(); return done(resolve, { status, finalUrl: url, headers, body: Buffer.alloc(0) }) }
       const limit = typeof maxBytes === 'function' ? maxBytes(headers) : maxBytes
-      const tooBig = () => new FetchError('toobig', `文件太大（超过 ${Math.round(limit / 1048576)}MB）`)
+      const tooBig = () => new FetchError('toobig', T('文件太大（超过 {n}MB）', { n: Math.round(limit / 1048576) }))
       if (Number(headers.get('content-length')) > limit) { req.destroy(); return done(reject, tooBig()) }
       phase = 'body'
       let stream = res
@@ -156,7 +158,7 @@ function requestOnce(url, { timeout, fullTimeout, maxBytes, referer, accept }) {
         chunks.push(c)
       })
       stream.on('end', () => done(resolve, { status, finalUrl: url, headers, body: Buffer.concat(chunks) }))
-      const onErr = () => { req.destroy(); done(reject, new FetchError('network', '下载到一半连接断了')) }
+      const onErr = () => { req.destroy(); done(reject, new FetchError('network', T('下载到一半连接断了'))) }
       stream.on('error', onErr); res.on('error', onErr)
     })
     req.end()

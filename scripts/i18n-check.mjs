@@ -90,6 +90,13 @@ function collect() {
     }
     if (webFiles.includes(f)) unwrappedWeb.push(...unwrapped(code, f, scriptsOffset ?? 1).map(l => scriptsOffset == null ? l.replace(/:(\d+):/, ':脚本第$1行:') : l))
   }
+  // 自带阅读风格的名字和说明（服务端 /api/styles 按界面语言翻译显示）
+  for (const f of list('.claude/output-styles', /^(?!.*\.local\.md$).*\.md$/)) {
+    const fm = fs.readFileSync(f, "utf8").match(/^---\r?\n([\s\S]*?)\r?\n---/)?.[1] ?? ""
+    const name = fm.match(/^name:\s*(.+)$/m)?.[1].trim().replace(/^CC伴读·/, '')
+    const desc = fm.match(/^description:\s*(.+)$/m)?.[1].trim()
+    add(name, rel(f)); add(desc, rel(f))
+  }
   return { keys, bad, unwrappedWeb }
 }
 

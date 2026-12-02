@@ -96,68 +96,68 @@ function render() {
   const style = styles.styles.find(s => s.id === settings.companionStyle)
   const s = P.session
   const sessionNote = s && P.online
-    ? `<div class="note">正在进行的伴读：${s.personaName ? `角色「${esc(s.personaName)}」` : '没有用角色'}${s.style ? ` · 阅读风格「${esc(styles.styles.find(x => x.id === s.style)?.label ?? s.style)}」` : ''}。这里的改动在下次启动伴读时生效。</div>` : ''
+    ? `<div class="note">${T('正在进行的伴读：{persona}{style}。这里的改动在下次启动伴读时生效。', { persona: s.personaName ? T('角色「{name}」', { name: esc(s.personaName) }) : T('没有用角色'), style: s.style ? ' · ' + T('阅读风格「{name}」', { name: esc(styles.styles.find(x => x.id === s.style)?.label ?? s.style) }) : '' })}</div>` : ''
   $('#root').innerHTML = `
   <section>
-    <h2>角色卡 <button class="btn" data-import>导入角色卡</button></h2>
-    <div class="desc">导入 SillyTavern 角色卡（PNG 或 JSON，V1 / V2 / V3 都行），选一个当伴读角色：Claude 会用 ta 的口吻陪你读书，阅读器侧栏里显示 ta 的头像和名字。陪读的做法和防剧透照旧。<br>
-      在「和Claude一起读」启动伴读时生效；在终端里开发、或别的目录里用 Claude Code 不受影响。当前阅读风格：${style ? esc(style.label) : '不使用'}（在<a href="/settings.html">设置</a>里改）。</div>
+    <h2>${T('角色卡')} <button class="btn" data-import>${T('导入角色卡')}</button></h2>
+    <div class="desc">${T('导入 SillyTavern 角色卡（PNG 或 JSON，V1 / V2 / V3 都行），选一个当伴读角色：Claude 会用 ta 的口吻陪你读书，阅读器侧栏里显示 ta 的头像和名字。陪读的做法和防剧透照旧。')}<br>
+      ${T('在「和Claude一起读」启动伴读时生效；在终端里开发、或别的目录里用 Claude Code 不受影响。当前阅读风格：{style}（在<a href="/settings.html">设置</a>里改）。', { style: style ? esc(style.label) : T('不使用') })}</div>
     ${sessionNote}
     ${msg ? `<div class="${msg.startsWith('!') ? 'err' : 'note'}">${esc(msg.replace(/^!/, ''))}</div>` : ''}
     <div class="cards">
       <div class="pcard${cur ? '' : ' on'}">
-        <div class="top"><span class="pava">C</span><div><div class="name">Claude</div><div class="meta">不用角色卡</div></div></div>
-        <div class="text">就是 Claude 自己，语气由阅读风格决定。</div>
-        <div class="acts">${cur ? '<button class="btn" data-use="">用这个</button>' : '<span class="badge">当前</span>'}</div>
+        <div class="top"><span class="pava">C</span><div><div class="name">Claude</div><div class="meta">${T('不用角色卡')}</div></div></div>
+        <div class="text">${T('就是 Claude 自己，语气由阅读风格决定。')}</div>
+        <div class="acts">${cur ? `<button class="btn" data-use="">${T('用这个')}</button>` : `<span class="badge">${T('当前')}</span>`}</div>
       </div>
-      ${P.personas.map(p => `<div class="pcard${cur === p.id ? ' on' : ''}">
-        <div class="top">${ava(p)}<div style="min-width:0"><div class="name">${esc(p.nickname || p.name)}</div><div class="meta">${esc([p.creator && `by ${p.creator}`, ...(p.tags ?? []).slice(0, 3)].filter(Boolean).join(' · '))}${p.bookEntries ? ` · 世界书 ${p.bookEntries} 条` : ''}</div></div></div>
-        <div class="text">${esc(p.creatorNotes || p.description || p.personality || '（没有简介）')}</div>
-        <div class="acts">${cur === p.id ? '<span class="badge">当前伴读角色</span>' : `<button class="btn primary" data-use="${p.id}">设为伴读角色</button>`}
-          <button class="btn" data-view="${p.id}">预览</button>
-          <button class="btn" data-del="${p.id}">${confirmDel === p.id ? '确定删除？' : '删除'}</button></div>
+      ${P.personas.map(p => `<div class="pcard${cur === p.id ? ' on' : ''}" data-no-i18n>
+        <div class="top">${ava(p)}<div style="min-width:0"><div class="name">${esc(p.nickname || p.name)}</div><div class="meta">${esc([p.creator && T('作者：{name}', { name: p.creator }), ...(p.tags ?? []).slice(0, 3)].filter(Boolean).join(' · '))}${p.bookEntries ? ` · ${T('世界书 {n} 条', { n: p.bookEntries })}` : ''}</div></div></div>
+        <div class="text">${esc(p.creatorNotes || p.description || p.personality || T('（没有简介）'))}</div>
+        <div class="acts">${cur === p.id ? `<span class="badge">${T('当前伴读角色')}</span>` : `<button class="btn primary" data-use="${p.id}">${T('设为伴读角色')}</button>`}
+          <button class="btn" data-view="${p.id}">${T('预览')}</button>
+          <button class="btn" data-del="${p.id}">${confirmDel === p.id ? T('确定删除？') : T('删除')}</button></div>
       </div>`).join('')}
     </div>
-    ${row('伴读开始时打招呼', '用角色卡的开场白（first_mes），Claude 会按你正在读的书稍作调整，发到阅读器侧栏', sw('persona.greeting', settings.persona.greeting !== false))}
-    ${row('角色怎么称呼你', '替换角色卡里的 {{user}}；不填就是「用户」', `<input type="text" data-path="persona.userName" value="${esc(settings.persona.userName ?? '')}" maxlength="20" placeholder="用户">`)}
+    ${row(T('伴读开始时打招呼'), T('用角色卡的开场白（first_mes），Claude 会按你正在读的书稍作调整，发到阅读器侧栏'), sw('persona.greeting', settings.persona.greeting !== false))}
+    ${row(T('角色怎么称呼你'), T('替换角色卡里的 {{user}}；不填就是「用户」'), `<input type="text" data-path="persona.userName" value="${esc(settings.persona.userName ?? '')}" maxlength="20" placeholder="${T('用户')}">`)}
   </section>
   <section>
-    <h2>世界书 <button class="btn" data-importbook>导入世界书</button></h2>
-    <div class="desc">世界书是一组「关键词 → 设定」条目。你说的话、选中的文字或最近几条对话里出现关键词时，对应条目会附在消息后面（标着「[世界书]」）发给 Claude，适合人物设定、术语、世界观。<br>
-      角色卡自带的世界书只在用这个角色伴读时生效；这里单独导入的（SillyTavern 世界书 JSON）打开开关就一直生效，终端里问也会带上。</div>
-    ${row('启用世界书', '', sw('worldInfo.enabled', w.enabled))}
-    ${row('扫描最近几条消息', '关键词在多近的对话里出现才算数（1 = 只看这一句）', `<span><input type="number" data-path="worldInfo.scanDepth" value="${w.scanDepth}" min="1" max="20"> 条</span>`, !w.enabled)}
-    ${row('每次最多附上', '条目按 order 从高到低放，超出字数的跳过', `<span><input type="number" data-path="worldInfo.budgetChars" value="${w.budgetChars}" min="100" max="8000" step="100"> 字</span>`, !w.enabled)}
-    ${row('区分大小写', '条目自己设了的以条目为准', sw('worldInfo.caseSensitive', w.caseSensitive), !w.enabled)}
-    ${row('英文按整词匹配', '比如关键词 tea 不匹配 teapot；中文不受影响', sw('worldInfo.matchWholeWords', w.matchWholeWords), !w.enabled)}
-    ${books.length ? books.map(b => `<div class="wb"><div class="c"><b>${esc(b.name)}</b><small>${b.entries} 条${b.constant ? `（常驻 ${b.constant} 条）` : ''} · ${esc(b.source || '')} · ${new Date(b.importedAt).toLocaleDateString('zh-CN')}</small></div>
-      <button class="btn" data-viewbook="${b.id}">查看</button>${sw(`book:${b.id}`, b.enabled)}<button class="icon-btn" data-delbook="${b.id}" title="删除">${confirmDel === b.id ? '确定？' : '×'}</button></div>`).join('') : '<div class="wb"><div class="c muted">还没有单独导入的世界书。</div></div>'}
-    <div class="try"><input type="text" id="tryText" placeholder="试一试：输入一句话，看会附上哪些条目" value="${esc(tryText)}"><button class="btn" data-try>试一试</button></div>
-    ${tryOut ? `<div class="tryout">${tryOut.hits.length ? esc(tryOut.text) : `没有命中（参与匹配的条目共 ${tryOut.total} 条：当前角色的世界书 + 打开的世界书）。`}</div>` : ''}
+    <h2>${T('世界书')} <button class="btn" data-importbook>${T('导入世界书')}</button></h2>
+    <div class="desc">${T('世界书是一组「关键词 → 设定」条目。你说的话、选中的文字或最近几条对话里出现关键词时，对应条目会附在消息后面（标着「[世界书]」）发给 Claude，适合人物设定、术语、世界观。')}<br>
+      ${T('角色卡自带的世界书只在用这个角色伴读时生效；这里单独导入的（SillyTavern 世界书 JSON）打开开关就一直生效，终端里问也会带上。')}</div>
+    ${row(T('启用世界书'), '', sw('worldInfo.enabled', w.enabled))}
+    ${row(T('扫描最近几条消息'), T('关键词在多近的对话里出现才算数（1 = 只看这一句）'), `<span><input type="number" data-path="worldInfo.scanDepth" value="${w.scanDepth}" min="1" max="20"> ${T('条')}</span>`, !w.enabled)}
+    ${row(T('每次最多附上'), T('条目按 order 从高到低放，超出字数的跳过'), `<span><input type="number" data-path="worldInfo.budgetChars" value="${w.budgetChars}" min="100" max="8000" step="100"> ${T('字')}</span>`, !w.enabled)}
+    ${row(T('区分大小写'), T('条目自己设了的以条目为准'), sw('worldInfo.caseSensitive', w.caseSensitive), !w.enabled)}
+    ${row(T('英文按整词匹配'), T('比如关键词 tea 不匹配 teapot；中文不受影响'), sw('worldInfo.matchWholeWords', w.matchWholeWords), !w.enabled)}
+    ${books.length ? books.map(b => `<div class="wb"><div class="c" data-no-i18n><b>${esc(b.name)}</b><small>${T('{n} 条', { n: b.entries })}${b.constant ? T('（常驻 {n} 条）', { n: b.constant }) : ''} · ${esc(b.source || '')} · ${moreadLang.date(b.importedAt)}</small></div>
+      <button class="btn" data-viewbook="${b.id}">${T('查看')}</button>${sw(`book:${b.id}`, b.enabled)}<button class="icon-btn" data-delbook="${b.id}" title="${T('删除')}">${confirmDel === b.id ? T('确定？') : '×'}</button></div>`).join('') : `<div class="wb"><div class="c muted">${T('还没有单独导入的世界书。')}</div></div>`}
+    <div class="try"><input type="text" id="tryText" placeholder="${T('试一试：输入一句话，看会附上哪些条目')}" value="${esc(tryText)}"><button class="btn" data-try>${T('试一试')}</button></div>
+    ${tryOut ? `<div class="tryout" data-no-i18n>${tryOut.hits.length ? esc(tryOut.text) : T('没有命中（参与匹配的条目共 {n} 条：当前角色的世界书 + 打开的世界书）。', { n: tryOut.total })}</div>` : ''}
   </section>`
 }
 
 function showPersona(p) {
   const c = p.card
-  const sec = (t, v) => v ? `<h3>${t}</h3><p>${esc(v)}</p>` : ''
-  $('#dlg').innerHTML = `<div class="dh">${ava({ ...p, name: c.name })}<div><b>${esc(c.nickname || c.name)}</b><div class="muted" style="font-size:12px">${esc(c.spec)}${c.creator ? ` · by ${esc(c.creator)}` : ''}${c.version ? ` · ${esc(c.version)}` : ''}</div></div><span style="flex:1"></span><button class="icon-btn" data-close>×</button></div>
-    <div class="db">${sec('作者说明', c.creatorNotes)}${sec('描述', c.description)}${sec('性格', c.personality)}${sec('场景', c.scenario)}${sec('开场白', c.firstMes)}${sec('说话示例', c.mesExample)}${sec('附带的指令', c.systemPrompt)}${sec('每次回复前牢记', c.postHistoryInstructions)}
-    ${c.book ? `<h3>世界书：${esc(c.book.name)}（${c.book.entries.length} 条）</h3>${loreList(c.book.entries)}` : ''}
-    <p class="muted" style="margin-top:10px">{{char}} / {{user}} 在伴读时会换成角色名和你的称呼。</p></div>`
+  const sec = (t, v) => v ? `<h3>${t}</h3><p data-no-i18n>${esc(v)}</p>` : ''
+  $('#dlg').innerHTML = `<div class="dh" data-no-i18n>${ava({ ...p, name: c.name })}<div><b>${esc(c.nickname || c.name)}</b><div class="muted" style="font-size:12px">${esc(c.spec)}${c.creator ? ` · ${T('作者：{name}', { name: esc(c.creator) })}` : ''}${c.version ? ` · ${esc(c.version)}` : ''}</div></div><span style="flex:1"></span><button class="icon-btn" data-close>×</button></div>
+    <div class="db">${sec(T('作者说明'), c.creatorNotes)}${sec(T('描述'), c.description)}${sec(T('性格'), c.personality)}${sec(T('场景'), c.scenario)}${sec(T('开场白'), c.firstMes)}${sec(T('说话示例'), c.mesExample)}${sec(T('附带的指令'), c.systemPrompt)}${sec(T('每次回复前牢记'), c.postHistoryInstructions)}
+    ${c.book ? `<h3>${T('世界书：{name}（{n} 条）', { name: '<span data-no-i18n>' + esc(c.book.name) + '</span>', n: c.book.entries.length })}</h3>${loreList(c.book.entries)}` : ''}
+    <p class="muted" style="margin-top:10px">${T('{{char}} / {{user}} 在伴读时会换成角色名和你的称呼。')}</p></div>`
   $('#dlg').showModal()
 }
-const LOGIC = ['任一次关键词', '不是全部次关键词', '没有次关键词', '全部次关键词']
-const loreList = entries => entries.map(e => `<div class="lore"><b>${esc(e.comment || e.keys[0] || '（无名）')}</b> <small>${e.constant ? '常驻' : esc(e.keys.join('、'))}${e.secondaryKeys.length ? ` · 且需${LOGIC[e.logic] ?? ''}：${esc(e.secondaryKeys.join('、'))}` : ''}${e.enabled ? '' : ' · 已停用'} · order ${e.order}</small><div>${esc(e.content.slice(0, 300))}${e.content.length > 300 ? '…' : ''}</div></div>`).join('')
+const LOGIC = () => [T('任一次关键词'), T('不是全部次关键词'), T('没有次关键词'), T('全部次关键词')]
+const loreList = entries => entries.map(e => `<div class="lore" data-no-i18n><b>${esc(e.comment || e.keys[0] || T('（无名）'))}</b> <small>${e.constant ? T('常驻') : esc(e.keys.join('、'))}${e.secondaryKeys.length ? ` · ${T('且需{logic}：{keys}', { logic: LOGIC()[e.logic] ?? '', keys: esc(e.secondaryKeys.join('、')) })}` : ''}${e.enabled ? '' : ' · ' + T('已停用')} · order ${e.order}</small><div>${esc(e.content.slice(0, 300))}${e.content.length > 300 ? '…' : ''}</div></div>`).join('')
 
 async function importFiles(files, url) {
   const out = []
   for (const f of files) {
     try {
       const r = await json(`${url}?name=${encodeURIComponent(f.name)}`, { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: await f.arrayBuffer() })
-      out.push(`${f.name}：${r.replaced ? '已更新' : '已导入'}「${r.name}」`)
-    } catch (e) { out.push(`!${f.name}：${e.message}`) }
+      out.push(T('{file}：{action}「{name}」', { file: f.name, action: r.replaced ? T('已更新') : T('已导入'), name: r.name }))
+    } catch (e) { out.push("!" + T('{file}：{error}', { file: f.name, error: e.message })) }
   }
-  msg = out.some(x => x.startsWith('!')) ? '!' + out.map(x => x.replace(/^!/, '')).join('；') : out.join('；')
+  msg = out.some(x => x.startsWith('!')) ? '!' + out.map(x => x.replace(/^!/, '')).join(T('；')) : out.join(T('；'))
   await load(); render()
 }
 
@@ -188,7 +188,7 @@ $('#root').addEventListener('click', async e => {
   if (d.view) return showPersona(await json(`/api/personas/${d.view}`))
   if (d.viewbook) {
     const wb = await json(`/api/worldbooks/${d.viewbook}`)
-    $('#dlg').innerHTML = `<div class="dh"><b>${esc(wb.name)}</b><span class="muted" style="font-size:12px">${wb.entries.length} 条</span><span style="flex:1"></span><button class="icon-btn" data-close>×</button></div><div class="db">${loreList(wb.entries)}</div>`
+    $('#dlg').innerHTML = `<div class="dh"><b data-no-i18n>${esc(wb.name)}</b><span class="muted" style="font-size:12px">${T('{n} 条', { n: wb.entries.length })}</span><span style="flex:1"></span><button class="icon-btn" data-close>×</button></div><div class="db">${loreList(wb.entries)}</div>`
     return $('#dlg').showModal()
   }
   if (d.del || d.delbook) {

@@ -6,6 +6,7 @@ import { load, save, newId, today } from './store.js'
 import { getLibraryDir, scan } from './library.js'
 import { fetchBytes, decodeHtml, FetchError } from './web-fetch.js'
 import { extractArticle, toXhtml } from './web-extract.js'
+import { T } from './i18n.js'
 
 export { parseBookmarks } from './web-bookmarks.js'
 
@@ -95,11 +96,11 @@ const LOGIN_TEXT = /登录|登陆|请先.{0,4}(登|注册)|sign in|log in|login|
 class Fail extends Error {}
 
 function httpFail(status) {
-  if (status === 401 || status === 403) throw new Fail(`需要登录，或者被网站拦截了（${status}）`)
-  if (status === 404 || status === 410) throw new Fail(`网页不存在（${status}），可能已经被删除`)
-  if (status === 429) throw new Fail('访问太频繁，被网站限制了（429），过一会儿再试')
-  if (status >= 500) throw new Fail(`网站自己出错了（${status}），稍后再试`)
-  throw new Fail(`打不开这个网页（${status}）`)
+  if (status === 401 || status === 403) throw new Fail(T('需要登录，或者被网站拦截了（{status}）', { status }))
+  if (status === 404 || status === 410) throw new Fail(T('网页不存在（{status}），可能已经被删除', { status }))
+  if (status === 429) throw new Fail(T('访问太频繁，被网站限制了（429），过一会儿再试'))
+  if (status >= 500) throw new Fail(T('网站自己出错了（{status}），稍后再试', { status }))
+  throw new Fail(T('打不开这个网页（{status}）', { status }))
 }
 
 const looksChinese = s => (s.match(/[一-鿿]/g)?.length ?? 0) > s.length * 0.15
@@ -109,7 +110,7 @@ async function importOne(url, { rescan, force }) {
   try {
     res = await fetchBytes(url, { timeout: 20000, maxBytes: h => /pdf/i.test(h.get('content-type') ?? '') ? PDF_MAX : HTML_MAX })
   } catch (e) {
-    if (e instanceof FetchError) throw new Fail(e.kind === 'toobig' ? `网页太大了（${e.message}）` : e.message) // blocked 的原因已经是人话
+    if (e instanceof FetchError) throw new Fail(e.kind === 'toobig' ? T('网页太大了（{reason}）', { reason: e.message }) : e.message) // blocked 的原因已经是人话
     throw e
   }
   if (res.status >= 400) httpFail(res.status)
@@ -118,11 +119,11 @@ async function importOne(url, { rescan, force }) {
   fs.mkdirSync(dir, { recursive: true })
   const keys = [url, normalizeUrl(res.finalUrl)].filter(Boolean)
   const dup = !force && keys.map(existingRecord).find(Boolean)
-  if (dup) return { status: 'skipped', title: dup.title, file: dup.file, reason: '已经导入过（网址跳转到了已导入的页面）' }
+  if (dup) return { status: 'skipped', title: dup.title, file: dup.file, reason: T('已经导入过（网址跳转到了已导入的页面）') }
 
   // PDF：原样存进书库
   if (/pdf/i.test(ctype) || res.body.subarray(0, 5).toString('latin1') === '%PDF-') {
-    if (res.body.subarray(0, 5).toString('latin1') !== '%PDF-') throw new Fail('这个链接说是 PDF，但内容不是有效的 PDF')
+    if (res.body.subarray(0, 5).toString('latin1') !== '%PDF-') throw new Fail(T('这个链接说是 PDF，但内容不是有效的 PDF'))
     const cd = /filename\*?=(?:UTF-8'')?"?([^";]+)/i.exec(res.headers.get('content-disposition') ?? '')?.[1]
     let name = cd ? (() => { try { return decodeURIComponent(cd) } catch { return cd } })() : (() => { const b = path.basename(new URL(res.finalUrl).pathname) || ''; try { return decodeURIComponent(b) } catch { return b } })()
     name = safeName(name.replace(/\.pdf$/i, ''), new URL(res.finalUrl).hostname)
@@ -132,20 +133,20 @@ async function importOne(url, { rescan, force }) {
     if (rescan) scan()
     return { title: name, file: relPath(file) }
   }
-  if (!/html|xml|text\/plain/i.test(ctype) && ctype) throw new Fail(`不是网页（内容类型 ${ctype.split(';')[0]}）`)
+  if (!/html|xml|text\/plain/i.test(ctype) && ctype) throw new Fail(T('不是网页（内容类型 {type}）', { type: ctype.split(';')[0] }))
 
   const html = decodeHtml(res.body, ctype)
   const final = res.finalUrl
   const redirectedToLogin = LOGIN_PATH.test(new URL(final).pathname + new URL(final).search) && !LOGIN_PATH.test(new URL(url).pathname + new URL(url).search)
   const art = extractArticle(html, final)
   if (!art) {
-    if (redirectedToLogin || LOGIN_TEXT.test(html.slice(0, 3000))) throw new Fail('需要登录，或者被网站拦截了')
-    throw new Fail('提取不出正文，这个页面可能不是文章（或者内容要靠 JavaScript 才显示）')
+    if (redirectedToLogin || LOGIN_TEXT.test(html.slice(0, 3000))) throw new Fail(T('需要登录，或者被网站拦截了'))
+    throw new Fail(T('提取不出正文，这个页面可能不是文章（或者内容要靠 JavaScript 才显示）'))
   }
-  if (redirectedToLogin) throw new Fail('需要登录（网页跳转到了登录页）')
+  if (redirectedToLogin) throw new Fail(T('需要登录（网页跳转到了登录页）'))
   if (art.textLength < MIN_TEXT) {
-    if (LOGIN_TEXT.test(art.title + ' ' + art.contentHtml.slice(0, 2000))) throw new Fail('需要登录，或者被网站拦截了（正文很短，像是登录或验证页）')
-    throw new Fail('正文太短，不像文章（可能需要登录、被网站拦截，或内容靠 JavaScript 显示）')
+    if (LOGIN_TEXT.test(art.title + ' ' + art.contentHtml.slice(0, 2000))) throw new Fail(T('需要登录，或者被网站拦截了（正文很短，像是登录或验证页）'))
+    throw new Fail(T('正文太短，不像文章（可能需要登录、被网站拦截，或内容靠 JavaScript 显示）'))
   }
 
   const host = new URL(final).hostname.replace(/^www\./, '')
@@ -154,7 +155,7 @@ async function importOne(url, { rescan, force }) {
   const author = art.byline || site
   const titleNorm = s => s.replace(/\s+/g, '').toLowerCase()
   const { html: body, images, imageStats } = await toXhtml(art.contentHtml, art.base, { isTitleHeading: t => titleNorm(t) === titleNorm(title) || titleNorm(title).includes(titleNorm(t)) && titleNorm(t).length > 4 })
-  if (!body.replace(/<[^>]*>/g, '').trim()) throw new Fail('提取不出正文')
+  if (!body.replace(/<[^>]*>/g, '').trim()) throw new Fail(T('提取不出正文'))
   const lang = (art.lang || '').split('-')[0] ? art.lang : (looksChinese(body.replace(/<[^>]*>/g, '')) ? 'zh-CN' : 'en')
   const source = `<p class="source">来源：${escXml(site)} · <a href="${escXml(final)}">${escXml(final)}</a> · 抓取于 ${today()}</p>`
   const epub = buildEpub({
@@ -190,14 +191,14 @@ export function startImport(urls, { force = false, rescan = true } = {}) {
       const item = job.items[next++]
       try {
         const old = !force && existingRecord(item.url)
-        if (old) { Object.assign(item, { status: 'skipped', title: old.title, file: old.file, reason: '已经导入过' }) }
-        else if (inFlight.has(item.url)) Object.assign(item, { status: 'skipped', reason: '这个网址正在导入' })
+        if (old) { Object.assign(item, { status: 'skipped', title: old.title, file: old.file, reason: T('已经导入过') }) }
+        else if (inFlight.has(item.url)) Object.assign(item, { status: 'skipped', reason: T('这个网址正在导入') })
         else {
           inFlight.add(item.url)
           try { Object.assign(item, { status: 'ok' }, await importOne(item.url, { rescan, force })) } finally { inFlight.delete(item.url) }
         }
       } catch (e) {
-        Object.assign(item, { status: 'failed', reason: e instanceof Fail ? e.message : `出错了：${e.message}` })
+        Object.assign(item, { status: 'failed', reason: e instanceof Fail ? e.message : T('出错了：{reason}', { reason: e.message }) })
       }
       job.done++
     }

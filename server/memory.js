@@ -3,8 +3,11 @@
 import { BookIndex } from './search.js'
 import { embeddingEnabled, embedPassages } from './embed.js'
 import * as store from './store.js'
+import { T } from './i18n.js'
 
-export const MEMORY_KINDS = { insight: '理解', struggle: '困惑', interest: '兴趣', habit: '习惯', milestone: '进展' }
+export const MEMORY_KINDS = { insight: '理解', struggle: '困惑', interest: '兴趣', habit: '习惯', milestone: '进展' }   // i18n-ignore 存盘 / 给 Claude 的原名；显示给界面用 memoryKindLabel
+export const memoryKindLabel = k => ({ insight: () => T('理解'), struggle: () => T('困惑'), interest: () => T('兴趣'), habit: () => T('习惯'), milestone: () => T('进展') })[k]?.() ?? k
+export const memoryKindLabels = () => Object.fromEntries(Object.keys(MEMORY_KINDS).map(k => [k, memoryKindLabel(k)]))
 
 export const listMemories = () => store.load(null, 'memories', [])
 

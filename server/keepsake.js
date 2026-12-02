@@ -2,7 +2,7 @@
 // 口径同 stats.js：读书日＝当天这本书读满 60 秒；一轮交流用 buildRounds。
 import { getBook, listBooks, summary as bookSummary } from './library.js'
 import { getBookSummary } from './memory.js'
-import { buildRounds, DAYPARTS } from './stats.js'
+import { buildRounds, DAYPARTS, daypartLabel } from './stats.js'
 import { isFiction } from './shelf.js'
 import { listCharacters } from './fiction.js'
 import { listVocab } from './vocab.js'
@@ -200,7 +200,7 @@ export function keepsake(id) {
   }
 
   // 常在什么时段读
-  const parts = DAYPARTS.map(([a, b, name]) => ({ name, range: [a, b], seconds: 0 }))
+  const parts = DAYPARTS.map(([a, b, name]) => ({ name: daypartLabel(name), range: [a, b], seconds: 0 }))
   for (const { w } of perReading) for (const [d, hs] of Object.entries(st.readingHours ?? {})) {
     for (const [h, s] of Object.entries(hs)) if (hourIn(w, d, Number(h))) parts[DAYPARTS.findIndex(([a, b]) => h >= a && h <= b)].seconds += s
   }

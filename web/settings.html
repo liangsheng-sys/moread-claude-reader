@@ -104,80 +104,80 @@ function render() {
     ${row(T('Claude 和你说话用的语言'), T('伴读时 Claude 的回答、批注、笔记用这种语言写；书里的原文照原样引用。改了之后下一条消息就生效'), `<select data-path="companion.replyLang">${langOpts(settings.companion?.replyLang ?? 'ui', ['ui', T('和界面语言一样')])}</select>`)}
   </section>
   <section>
-    <h2>主动陪读</h2>
-    <div class="desc">仅伴读模式下生效，会占用 Claude 订阅用量。</div>
-    <div class="quota"><span><span class="status-dot${quota.online ? ' on' : ''}"></span>${quota.online ? 'Claude 在线' : 'Claude 不在线'}</span><span>今日主动批注 <b>${quota.annotations}</b> / ${quota.annotationMax}</span><span>今日主动事件 <b>${quota.events}</b> / ${quota.eventMax}</span></div>
-    ${row('随读段评', '读完一章后，Claude 在书上留批注', sw('proactive.chapterAnnotations', p.chapterAnnotations))}
-    ${row('时机', '', `<select data-path="proactive.timing"><option value="after"${p.timing === 'after' ? ' selected' : ''}>读完一章后</option><option value="entry"${p.timing === 'entry' ? ' selected' : ''}>进入章节时</option></select>`, { sub: true, off })}
-    ${row('怎么分段', '', '', { sub: true, off })}
-    ${row(`<label><input type="radio" name="mode" data-path="proactive.annotationMode" value="chapter"${byChapter ? ' checked' : ''}>按章节</label>`, '', '', { sub2: true, off, cls: 'mode' })}
-    ${row('密度', '', num('proactive.density', p.density, '条 / 10 页'), { sub3: true, off, dim: !byChapter })}
-    ${row('每章最多', '', num('proactive.maxPerUnit', p.maxPerUnit, '条'), { sub3: true, off, dim: !byChapter })}
-    ${row(`<label><input type="radio" name="mode" data-path="proactive.annotationMode" value="pages"${byChapter ? '' : ' checked'}>按页数分段</label>`, '', '', { sub2: true, off, cls: 'mode' })}
-    ${row('每段页数', '', num('proactive.segmentPages', p.segmentPages, '页'), { sub3: true, off, dim: byChapter })}
-    ${row('每段条数', '', `<span>${num('proactive.minPerChapter', p.minPerChapter, '~')}${num('proactive.maxPerChapter', p.maxPerChapter, '条')}</span>`, { sub3: true, off, dim: byChapter })}
-    <div class="foot${off ? ' off' : ''}">没有目录的书，一律按页数分段（EPUB 按节）。</div>
-    ${row('每天最多留', '', num('proactive.dailyMax', p.dailyMax, '条'), { sub: true, off })}
-    ${row('至少读多久才算读完', '', `<span><select data-path="proactive.minReadBasis"><option value="pages"${p.minReadBasis !== 'fixed' ? ' selected' : ''}>按篇幅</option><option value="fixed"${p.minReadBasis === 'fixed' ? ' selected' : ''}>固定时长</option></select> ${p.minReadBasis === 'fixed' ? num('proactive.chapterMinMinutes', p.chapterMinMinutes, '分钟') : num('proactive.minMinutesPer10Pages', p.minMinutesPer10Pages, '分钟 / 10 页')}</span>`, { sub: true })}
-    ${row('读完一章时整理术语', '', sw('proactive.termsOnChapter', p.termsOnChapter))}
-    ${row('读完一章时写大纲', '', sw('proactive.outlineOnChapter', p.outlineOnChapter))}
-    ${row('对你划的线有话说时', '段评时 Claude 看得到你这一章划的线', `<select data-path="proactive.remarkOnHighlights"><option value="annotation"${p.remarkOnHighlights !== 'chat' ? ' selected' : ''}>回在那条划线下</option><option value="chat"${p.remarkOnHighlights === 'chat' ? ' selected' : ''}>在伴读面板里说（旧）</option></select>`)}
-    ${row('卡住时问一句', '', sw('proactive.stuck', p.stuck))}
-    ${row('停留多久算卡住', '', num('proactive.stuckMinutes', p.stuckMinutes, '分钟'), { sub: true, off: !p.stuck })}
-    ${row('回来时打招呼', '', sw('proactive.welcomeBack', p.welcomeBack))}
-    ${row('离开多久算「回来」', '', num('proactive.welcomeGapHours', p.welcomeGapHours, '小时'), { sub: true, off: !p.welcomeBack })}
-    ${row('读完一段后记录进度', '', sw('proactive.sessionMemory', p.sessionMemory))}
-    ${row('至少读多久才记录', '', num('proactive.sessionMinMinutes', p.sessionMinMinutes, '分钟'), { sub: true, off: !p.sessionMemory })}
-    ${row('提醒休息', '', sw('proactive.breakReminder', p.breakReminder))}
-    ${row('连续读多久提醒', '', num('proactive.breakMinutes', p.breakMinutes, '分钟'), { sub: true, off: !p.breakReminder })}
-    ${row('每天主动事件上限', '', num('proactive.dailyEventMax', p.dailyEventMax, '次'))}
+    <h2>${T('主动陪读')}</h2>
+    <div class="desc">${T('仅伴读模式下生效，会占用 Claude 订阅用量。')}</div>
+    <div class="quota"><span><span class="status-dot${quota.online ? ' on' : ''}"></span>${quota.online ? T('Claude 在线') : T('Claude 不在线')}</span><span>${T('今日主动批注 <b>{n}</b> / {max}', { n: quota.annotations, max: quota.annotationMax })}</span><span>${T('今日主动事件 <b>{n}</b> / {max}', { n: quota.events, max: quota.eventMax })}</span></div>
+    ${row(T('随读段评'), T('读完一章后，Claude 在书上留批注'), sw('proactive.chapterAnnotations', p.chapterAnnotations))}
+    ${row(T('时机'), '', `<select data-path="proactive.timing"><option value="after"${p.timing === 'after' ? ' selected' : ''}>${T('读完一章后')}</option><option value="entry"${p.timing === 'entry' ? ' selected' : ''}>${T('进入章节时')}</option></select>`, { sub: true, off })}
+    ${row(T('怎么分段'), '', '', { sub: true, off })}
+    ${row(`<label><input type="radio" name="mode" data-path="proactive.annotationMode" value="chapter"${byChapter ? ' checked' : ''}>${T('按章节')}</label>`, '', '', { sub2: true, off, cls: 'mode' })}
+    ${row(T('密度'), '', num('proactive.density', p.density, T('条 / 10 页')), { sub3: true, off, dim: !byChapter })}
+    ${row(T('每章最多'), '', num('proactive.maxPerUnit', p.maxPerUnit, T('条')), { sub3: true, off, dim: !byChapter })}
+    ${row(`<label><input type="radio" name="mode" data-path="proactive.annotationMode" value="pages"${byChapter ? '' : ' checked'}>${T('按页数分段')}</label>`, '', '', { sub2: true, off, cls: 'mode' })}
+    ${row(T('每段页数'), '', num('proactive.segmentPages', p.segmentPages, T('页')), { sub3: true, off, dim: byChapter })}
+    ${row(T('每段条数'), '', `<span>${num('proactive.minPerChapter', p.minPerChapter, '~')}${num('proactive.maxPerChapter', p.maxPerChapter, T('条'))}</span>`, { sub3: true, off, dim: byChapter })}
+    <div class="foot${off ? ' off' : ''}">${T('没有目录的书，一律按页数分段（EPUB 按节）。')}</div>
+    ${row(T('每天最多留'), '', num('proactive.dailyMax', p.dailyMax, T('条')), { sub: true, off })}
+    ${row(T('至少读多久才算读完'), '', `<span><select data-path="proactive.minReadBasis"><option value="pages"${p.minReadBasis !== 'fixed' ? ' selected' : ''}>${T('按篇幅')}</option><option value="fixed"${p.minReadBasis === 'fixed' ? ' selected' : ''}>${T('固定时长')}</option></select> ${p.minReadBasis === 'fixed' ? num('proactive.chapterMinMinutes', p.chapterMinMinutes, T('分钟')) : num('proactive.minMinutesPer10Pages', p.minMinutesPer10Pages, T('分钟 / 10 页'))}</span>`, { sub: true })}
+    ${row(T('读完一章时整理术语'), '', sw('proactive.termsOnChapter', p.termsOnChapter))}
+    ${row(T('读完一章时写大纲'), '', sw('proactive.outlineOnChapter', p.outlineOnChapter))}
+    ${row(T('对你划的线有话说时'), T('段评时 Claude 看得到你这一章划的线'), `<select data-path="proactive.remarkOnHighlights"><option value="annotation"${p.remarkOnHighlights !== 'chat' ? ' selected' : ''}>${T('回在那条划线下')}</option><option value="chat"${p.remarkOnHighlights === 'chat' ? ' selected' : ''}>${T('在伴读面板里说（旧）')}</option></select>`)}
+    ${row(T('卡住时问一句'), '', sw('proactive.stuck', p.stuck))}
+    ${row(T('停留多久算卡住'), '', num('proactive.stuckMinutes', p.stuckMinutes, T('分钟')), { sub: true, off: !p.stuck })}
+    ${row(T('回来时打招呼'), '', sw('proactive.welcomeBack', p.welcomeBack))}
+    ${row(T('离开多久算「回来」'), '', num('proactive.welcomeGapHours', p.welcomeGapHours, T('小时')), { sub: true, off: !p.welcomeBack })}
+    ${row(T('读完一段后记录进度'), '', sw('proactive.sessionMemory', p.sessionMemory))}
+    ${row(T('至少读多久才记录'), '', num('proactive.sessionMinMinutes', p.sessionMinMinutes, T('分钟')), { sub: true, off: !p.sessionMemory })}
+    ${row(T('提醒休息'), '', sw('proactive.breakReminder', p.breakReminder))}
+    ${row(T('连续读多久提醒'), '', num('proactive.breakMinutes', p.breakMinutes, T('分钟')), { sub: true, off: !p.breakReminder })}
+    ${row(T('每天主动事件上限'), '', num('proactive.dailyEventMax', p.dailyEventMax, T('次')))}
   </section>
   <section>
-    <h2>小说</h2>
-    <div class="desc">在书库「⋯」菜单或阅读器「Aa」里把书设为小说后生效。Claude 像一起追书的朋友：聊人物和情节，不出题、不整理术语。</div>
-    ${row('读完一章时整理人物、伏笔、剧情摘要', '显示在阅读器的「人物」页，只显示到你读到的地方', sw('fiction.chapterNotes', settings.fiction?.chapterNotes !== false))}
-    ${row('小说也在「进入章节时」批注', 'Claude 要先读完这一章你还没读的部分，批注和说话时可能不小心透露后面的情节。关着时，小说一律读完一章后再批注', sw('fiction.allowEntry', !!settings.fiction?.allowEntry), { dim: p.timing !== 'entry' })}
+    <h2>${T('小说')}</h2>
+    <div class="desc">${T('在书库「⋯」菜单或阅读器「Aa」里把书设为小说后生效。Claude 像一起追书的朋友：聊人物和情节，不出题、不整理术语。')}</div>
+    ${row(T('读完一章时整理人物、伏笔、剧情摘要'), T('显示在阅读器的「人物」页，只显示到你读到的地方'), sw('fiction.chapterNotes', settings.fiction?.chapterNotes !== false))}
+    ${row(T('小说也在「进入章节时」批注'), T('Claude 要先读完这一章你还没读的部分，批注和说话时可能不小心透露后面的情节。关着时，小说一律读完一章后再批注'), sw('fiction.allowEntry', !!settings.fiction?.allowEntry), { dim: p.timing !== 'entry' })}
   </section>
   <section>
-    <h2>伴读</h2>
-    <div class="desc">只对「和Claude一起读」启动的伴读生效，不影响你在终端里开发、或在别的目录用 Claude Code。阅读风格、角色和对话长度改了之后，下次启动伴读才用上。</div>
-    ${row('阅读风格', esc((styles.styles.find(s => s.id === settings.companionStyle)?.description) ?? '和以前一样：不加阅读风格，语气照 CLAUDE.md 里写的'), `<select data-path="companionStyle">${styles.styles.map(s => `<option value="${s.id}"${s.id === settings.companionStyle ? ' selected' : ''}>${s.custom ? '我的 · ' : ''}${esc(s.label)}</option>`).join('')}<option value="${styles.none}"${settings.companionStyle === styles.none ? ' selected' : ''}>不使用（和以前一样）</option></select> <a class="btn" href="/styles.html">管理语气</a>`)}
-    ${row('伴读角色', (() => { const p = personas.personas.find(p => p.id === personas.current); return p ? `用角色卡「${esc(p.nickname || p.name)}」的口吻陪读` : '不用角色卡，就是 Claude' })() + '；可导入 SillyTavern 角色卡和世界书', '<a class="btn" href="/personas.html">管理角色和世界书</a>')}
-    ${row('对话多长时自动压缩', '伴读开得越久，Claude 记着的对话越长，越占用量，也容易扯回早先的话题。到这个长度就把前面的对话压缩成摘要接着聊。token 是 Claude 算长度的单位，一个汉字约 1~2 个', `<select data-path="companion.compactWindow">${[[100000, '10 万 token（最省）'], [150000, '15 万 token'], [200000, '20 万 token（推荐）'], [300000, '30 万 token'], [0, '不限（和以前一样，快塞满才压缩）']].map(([v, l]) => `<option value="${v}"${Number(settings.companion?.compactWindow ?? 200000) === v ? ' selected' : ''}>${l}</option>`).join('')}</select>`)}
-    ${row('换到另一本书时', '换了一本书并读了两分钟左右才算，点开看一眼不算。「压缩」把之前的对话缩成摘要；「开新会话」从头开始，靠这本书的学习摘要、批注和最近的对话接上前情。等 Claude 手上没事时才整理，伴读会重启半分钟左右，这期间发的消息不会丢', `<select data-path="companion.onBookSwitch">${[['none', '不处理（和以前一样）'], ['compact', '压缩之前的对话'], ['new', '开一个新会话']].map(([v, l]) => `<option value="${v}"${(settings.companion?.onBookSwitch ?? 'none') === v ? ' selected' : ''}>${l}</option>`).join('')}</select>`)}
-    ${row('显示伴读使用的模型', '阅读器顶栏「Claude 在线」旁边显示这次伴读用的模型，比如「Opus 5.5」', sw('companion.showModel', settings.companion?.showModel !== false))}
+    <h2>${T('伴读')}</h2>
+    <div class="desc">${T('只对「和Claude一起读」启动的伴读生效，不影响你在终端里开发、或在别的目录用 Claude Code。阅读风格、角色和对话长度改了之后，下次启动伴读才用上。')}</div>
+    ${row(T('阅读风格'), esc((styles.styles.find(s => s.id === settings.companionStyle)?.description) ?? T('和以前一样：不加阅读风格，语气照 CLAUDE.md 里写的')), `<select data-path="companionStyle">${styles.styles.map(s => `<option value="${s.id}"${s.id === settings.companionStyle ? ' selected' : ''}>${s.custom ? T('我的 · ') : ''}${esc(s.label)}</option>`).join('')}<option value="${styles.none}"${settings.companionStyle === styles.none ? ' selected' : ''}>${T('不使用（和以前一样）')}</option></select> <a class="btn" href="/styles.html">${T('管理语气')}</a>`)}
+    ${row(T('伴读角色'), (() => { const p = personas.personas.find(p => p.id === personas.current); return p ? T('用角色卡「{name}」的口吻陪读', { name: esc(p.nickname || p.name) }) : T('不用角色卡，就是 Claude') })() + T('；可导入 SillyTavern 角色卡和世界书'), `<a class="btn" href="/personas.html">${T('管理角色和世界书')}</a>`)}
+    ${row(T('对话多长时自动压缩'), T('伴读开得越久，Claude 记着的对话越长，越占用量，也容易扯回早先的话题。到这个长度就把前面的对话压缩成摘要接着聊。token 是 Claude 算长度的单位，一个汉字约 1~2 个'), `<select data-path="companion.compactWindow">${[[100000, T('10 万 token（最省）')], [150000, T('15 万 token')], [200000, T('20 万 token（推荐）')], [300000, T('30 万 token')], [0, T('不限（和以前一样，快塞满才压缩）')]].map(([v, l]) => `<option value="${v}"${Number(settings.companion?.compactWindow ?? 200000) === v ? ' selected' : ''}>${l}</option>`).join('')}</select>`)}
+    ${row(T('换到另一本书时'), T('换了一本书并读了两分钟左右才算，点开看一眼不算。「压缩」把之前的对话缩成摘要；「开新会话」从头开始，靠这本书的学习摘要、批注和最近的对话接上前情。等 Claude 手上没事时才整理，伴读会重启半分钟左右，这期间发的消息不会丢'), `<select data-path="companion.onBookSwitch">${[['none', T('不处理（和以前一样）')], ['compact', T('压缩之前的对话')], ['new', T('开一个新会话')]].map(([v, l]) => `<option value="${v}"${(settings.companion?.onBookSwitch ?? 'none') === v ? ' selected' : ''}>${l}</option>`).join('')}</select>`)}
+    ${row(T('显示伴读使用的模型'), T('阅读器顶栏「Claude 在线」旁边显示这次伴读用的模型，比如「Opus 5.5」'), sw('companion.showModel', settings.companion?.showModel !== false))}
   </section>
   <section>
-    <h2>书库</h2>
-    ${row('书单的先后', '书库页上方书单一栏的排列', `<select data-path="library.listOrder"><option value="recent"${settings.library?.listOrder !== 'manual' ? ' selected' : ''}>最近在读的在前，读完的在后</option><option value="manual"${settings.library?.listOrder === 'manual' ? ' selected' : ''}>和书单页一样</option></select>`)}
-    ${row('隐藏读完的书单', '书单里的书全部读完后，书库页不再列出它；书单页里还在', sw('library.hideFinishedLists', !!settings.library?.hideFinishedLists))}
-    ${row('显示「继续阅读」卡片', '书库页顶部列出最近在读的 2~3 本，点一下直接进书；读完、搁置的不列', sw('library.showContinue', settings.library?.showContinue !== false))}
+    <h2>${T('书库')}</h2>
+    ${row(T('书单的先后'), T('书库页上方书单一栏的排列'), `<select data-path="library.listOrder"><option value="recent"${settings.library?.listOrder !== 'manual' ? ' selected' : ''}>${T('最近在读的在前，读完的在后')}</option><option value="manual"${settings.library?.listOrder === 'manual' ? ' selected' : ''}>${T('和书单页一样')}</option></select>`)}
+    ${row(T('隐藏读完的书单'), T('书单里的书全部读完后，书库页不再列出它；书单页里还在'), sw('library.hideFinishedLists', !!settings.library?.hideFinishedLists))}
+    ${row(T('显示「继续阅读」卡片'), T('书库页顶部列出最近在读的 2~3 本，点一下直接进书；读完、搁置的不列'), sw('library.showContinue', settings.library?.showContinue !== false))}
   </section>
   <section>
-    <h2>阅读</h2>
-    ${row('防剧透', '', sw('spoilerGuard', settings.spoilerGuard))}
-    ${row('自选荧光笔颜色', '', `<button class="btn" data-addcolor>＋ 添加</button>`)}
-    ${(settings.highlightColors ?? []).map((c, i) => row(`<span style="display:inline-flex;gap:8px;align-items:center"><input type="color" data-color="${i}" value="${c.hex}"><input type="text" data-colorname="${i}" value="${esc(c.name)}" placeholder="用途（可选）" maxlength="12" style="width:140px"></span>`, '', `<button class="icon-btn" data-delcolor="${i}" title="删除">×</button>`, { sub: true })).join('')}
-    ${row('主题', '', `<select id="theme"><option value="system"${theme === 'system' ? ' selected' : ''}>跟随系统</option><option value="light"${theme === 'light' ? ' selected' : ''}>浅色</option><option value="sepia"${theme === 'sepia' ? ' selected' : ''}>米黄（护眼）</option><option value="green"${theme === 'green' ? ' selected' : ''}>豆沙绿（护眼）</option><option value="dark"${theme === 'dark' ? ' selected' : ''}>深色</option></select>`)}
-    ${row('深色主题下的 PDF 页面', '反色（默认）适合纯文字；带图的书选「原样」或「调暗」。', `<select id="pdfDark">${[['invert', '反色（默认）'], ['none', '原样'], ['dim', '调暗']].map(([v, l]) => `<option value="${v}"${pdfDark === v ? ' selected' : ''}>${l}</option>`).join('')}</select>`)}
+    <h2>${T('阅读')}</h2>
+    ${row(T('防剧透'), '', sw('spoilerGuard', settings.spoilerGuard))}
+    ${row(T('自选荧光笔颜色'), '', `<button class="btn" data-addcolor>${T('＋ 添加')}</button>`)}
+    ${(settings.highlightColors ?? []).map((c, i) => row(`<span style="display:inline-flex;gap:8px;align-items:center"><input type="color" data-color="${i}" value="${c.hex}"><input type="text" data-colorname="${i}" value="${esc(c.name)}" placeholder="${T('用途（可选）')}" maxlength="12" style="width:140px"></span>`, '', `<button class="icon-btn" data-delcolor="${i}" title="${T('删除')}">×</button>`, { sub: true })).join('')}
+    ${row(T('主题'), '', `<select id="theme"><option value="system"${theme === 'system' ? ' selected' : ''}>${T('跟随系统')}</option><option value="light"${theme === 'light' ? ' selected' : ''}>${T('浅色')}</option><option value="sepia"${theme === 'sepia' ? ' selected' : ''}>${T('米黄（护眼）')}</option><option value="green"${theme === 'green' ? ' selected' : ''}>${T('豆沙绿（护眼）')}</option><option value="dark"${theme === 'dark' ? ' selected' : ''}>${T('深色')}</option></select>`)}
+    ${row(T('深色主题下的 PDF 页面'), T('反色（默认）适合纯文字；带图的书选「原样」或「调暗」。'), `<select id="pdfDark">${[['invert', T('反色（默认）')], ['none', T('原样')], ['dim', T('调暗')]].map(([v, l]) => `<option value="${v}"${pdfDark === v ? ' selected' : ''}>${l}</option>`).join('')}</select>`)}
   </section>
   <section>
-    <h2>批注与收藏</h2>
-    ${row('标出 Claude 新写的', 'Claude 新留的批注、在你的划线下新写的回复：书页上那条线带一圈柔光，侧栏「批注」页的卡片标「新」', sw('newMark.enabled', nm.enabled !== false))}
-    ${row('什么时候不再标出', '可以多选，满足任一条就不再标出', '', { sub: true, off: nm.enabled === false })}
-    ${row('点开看过之后', '在书页上点那条线，或在侧栏点开那张卡片', sw('newMark.clearOnOpen', !!nm.clearOnOpen), { sub2: true, off: nm.enabled === false })}
-    ${row('下一批随读段评来了之后', 'Claude 开始留下一批主动批注时，之前的不再标出', sw('newMark.clearOnBatch', !!nm.clearOnBatch), { sub2: true, off: nm.enabled === false })}
-    ${row('过一段时间之后', '', `<span style="display:inline-flex;gap:12px;align-items:center">${num('newMark.clearMinutes', nm.clearMinutes ?? 30, '分钟')}${sw('newMark.clearAfter', !!nm.clearAfter)}</span>`, { sub2: true, off: nm.enabled === false })}
-    ${nm.enabled !== false && !nm.clearOnOpen && !nm.clearOnBatch && !nm.clearAfter ? '<div class="foot">三条都关着时，标出的会一直留着，直到关掉「标出 Claude 新写的」。</div>' : ''}
-    ${row('点有讨论的批注卡片时', '侧栏「批注」页里；在书页上点划线照旧弹出面板', `<select data-path="sidebar.cardExpand" data-bool><option value="false"${settings.sidebar?.cardExpand ? '' : ' selected'}>弹出面板</option><option value="true"${settings.sidebar?.cardExpand ? ' selected' : ''}>在卡片里原地展开</option></select>`)}
-    ${row('侧栏按批分隔', '随读段评每一批的第一条批注上方加一条分隔线，标明是 Claude 哪一次写的', sw('annotationBatch.sidebarDivider', settings.annotationBatch?.sidebarDivider !== false))}
-    ${row('书页上标出每批第一条', '每一批随读段评里排最前的那条划线，顶部加一条细线，读到这里就知道后面是 Claude 这一批新写的', sw('annotationBatch.markOnPage', !!settings.annotationBatch?.markOnPage))}
-    ${row('收藏星标常驻', '关着时，没收藏的星标只在鼠标移到那条消息或卡片上时出现；收藏了的一直显示', sw('sidebar.starAlways', !!settings.sidebar?.starAlways))}
+    <h2>${T('批注与收藏')}</h2>
+    ${row(T('标出 Claude 新写的'), T('Claude 新留的批注、在你的划线下新写的回复：书页上那条线带一圈柔光，侧栏「批注」页的卡片标「新」'), sw('newMark.enabled', nm.enabled !== false))}
+    ${row(T('什么时候不再标出'), T('可以多选，满足任一条就不再标出'), '', { sub: true, off: nm.enabled === false })}
+    ${row(T('点开看过之后'), T('在书页上点那条线，或在侧栏点开那张卡片'), sw('newMark.clearOnOpen', !!nm.clearOnOpen), { sub2: true, off: nm.enabled === false })}
+    ${row(T('下一批随读段评来了之后'), T('Claude 开始留下一批主动批注时，之前的不再标出'), sw('newMark.clearOnBatch', !!nm.clearOnBatch), { sub2: true, off: nm.enabled === false })}
+    ${row(T('过一段时间之后'), '', `<span style="display:inline-flex;gap:12px;align-items:center">${num('newMark.clearMinutes', nm.clearMinutes ?? 30, T('分钟'))}${sw('newMark.clearAfter', !!nm.clearAfter)}</span>`, { sub2: true, off: nm.enabled === false })}
+    ${nm.enabled !== false && !nm.clearOnOpen && !nm.clearOnBatch && !nm.clearAfter ? `<div class="foot">${T('三条都关着时，标出的会一直留着，直到关掉「标出 Claude 新写的」。')}</div>` : ''}
+    ${row(T('点有讨论的批注卡片时'), T('侧栏「批注」页里；在书页上点划线照旧弹出面板'), `<select data-path="sidebar.cardExpand" data-bool><option value="false"${settings.sidebar?.cardExpand ? '' : ' selected'}>${T('弹出面板')}</option><option value="true"${settings.sidebar?.cardExpand ? ' selected' : ''}>${T('在卡片里原地展开')}</option></select>`)}
+    ${row(T('侧栏按批分隔'), T('随读段评每一批的第一条批注上方加一条分隔线，标明是 Claude 哪一次写的'), sw('annotationBatch.sidebarDivider', settings.annotationBatch?.sidebarDivider !== false))}
+    ${row(T('书页上标出每批第一条'), T('每一批随读段评里排最前的那条划线，顶部加一条细线，读到这里就知道后面是 Claude 这一批新写的'), sw('annotationBatch.markOnPage', !!settings.annotationBatch?.markOnPage))}
+    ${row(T('收藏星标常驻'), T('关着时，没收藏的星标只在鼠标移到那条消息或卡片上时出现；收藏了的一直显示'), sw('sidebar.starAlways', !!settings.sidebar?.starAlways))}
   </section>
   <section>
-    <h2>Claude 记住的事</h2>
+    <h2>${T('Claude 记住的事')}</h2>
     
-    ${memories.memories.length ? [...memories.memories].reverse().map(m => `<div class="mem"><span class="tag">${esc(memories.kinds[m.kind] ?? m.kind)}</span><div class="c">${esc(m.content)}<small>${m.bookTitle ? `《${esc(m.bookTitle)}》 · ` : ''}${new Date(m.createdAt).toLocaleDateString('zh-CN')}</small></div><button class="icon-btn" data-delmem="${m.id}" title="删除">×</button></div>`).join('') : '<div class="row"><div class="label muted">还没有。</div></div>'}
+    ${memories.memories.length ? [...memories.memories].reverse().map(m => `<div class="mem"><span class="tag">${esc(memories.kinds[m.kind] ?? m.kind)}</span><div class="c" data-no-i18n>${esc(m.content)}<small>${m.bookTitle ? `${T('《{title}》', { title: esc(m.bookTitle) })} · ` : ''}${moreadLang.date(m.createdAt)}</small></div><button class="icon-btn" data-delmem="${m.id}" title="${T('删除')}">×</button></div>`).join('') : `<div class="row"><div class="label muted">${T('还没有。')}</div></div>`}
   </section>`
 }
 
@@ -225,23 +225,23 @@ render()
 
 // ---------- 版本与更新（server/updater.js） ----------
 const upd = { info: null, busy: '', msg: null }
-const fmtTime = t => t ? new Date(t).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : ''
+const fmtTime = t => t ? moreadLang.dateTime(t) : ''
 function renderUpdate() {
   const i = upd.info
   if (!i) return
   const r = i.lastResult
-  const latest = i.available ? `GitHub 上有新版本 <b>${esc(i.remoteVersion)}</b>` : i.kind === 'git' && i.upstream ? (i.ahead ? `已是最新（本地比 GitHub 上还新 ${i.ahead} 个提交）` : '已是最新版本') : ''
-  const checked = i.checkedAt ? `${fmtTime(i.checkedAt)} 检查过` : '还没检查过'
-  const notes = i.available ? (i.notes?.length ? i.notes.map(n => `<h3>${esc(n.title)}</h3>${n.html}`).join('') : `<h3>新的改动</h3><ul>${(i.commits ?? []).map(c => `<li>${esc(c)}</li>`).join('')}</ul>`) : ''
+  const latest = i.available ? T('GitHub 上有新版本 <b>{v}</b>', { v: esc(i.remoteVersion) }) : i.kind === 'git' && i.upstream ? (i.ahead ? T('已是最新（本地比 GitHub 上还新 {n} 个提交）', { n: i.ahead }) : T('已是最新版本')) : ''
+  const checked = i.checkedAt ? T('{time} 检查过', { time: fmtTime(i.checkedAt) }) : T('还没检查过')
+  const notes = i.available ? (i.notes?.length ? i.notes.map(n => `<h3>${esc(n.title)}</h3>${n.html}`).join('') : `<h3>${T('新的改动')}</h3><ul>${(i.commits ?? []).map(c => `<li>${esc(c)}</li>`).join('')}</ul>`) : ''
   const recent = r && Date.now() - r.finishedAt < 24 * 3600e3
-  $('#update').innerHTML = `<h2>版本与更新</h2>
-    ${upd.msg ? `<div class="upd-msg${upd.msg.err ? ' err' : ''}">${upd.msg.html}</div>` : recent && !upd.busy ? `<div class="upd-msg${r.ok ? '' : ' err'}">${r.ok ? `${fmtTime(r.finishedAt)} 已从 ${esc(r.from)} 更新到 ${esc(r.to)}。` : `${fmtTime(r.finishedAt)} 更新到 ${esc(r.to)} 没有成功：${esc(r.error)}${r.rolledBack ? `<br>已经退回原来的版本 ${esc(r.from)}，可以照常使用。` : ''}`}</div>` : ''}
-    ${row(`当前版本 ${esc(i.version)}`, [latest, checked, i.fetchError ? `联网检查失败：${esc(i.fetchError)}` : ''].filter(Boolean).join(' · '), i.kind === 'git' ? `<button class="btn" data-upd="check"${upd.busy ? ' disabled' : ''}>${upd.busy === 'check' ? '正在检查…' : '检查更新'}</button>` : '')}
-    ${notes ? `<div class="upd-notes">${notes}</div>` : ''}
-    ${i.canUpdate ? row(`更新到 ${esc(i.remoteVersion)}`, '大约一分钟。阅读器会短暂断开，更新完自动刷新；书、批注、设置都不受影响。出了问题会自动退回现在的版本' + (i.companionOnline ? '。<b>伴读正在运行</b>：更新完要关掉伴读窗口、重新双击「和Claude一起读」，Claude 才会用上新版本' : ''), `<button class="btn primary" data-upd="apply"${upd.busy ? ' disabled' : ''}>${upd.busy === 'apply' ? '正在更新…' : '更新'}</button>`) : ''}
+  $('#update').innerHTML = `<h2>${T('版本与更新')}</h2>
+    ${upd.msg ? `<div class="upd-msg${upd.msg.err ? ' err' : ''}">${upd.msg.html}</div>` : recent && !upd.busy ? `<div class="upd-msg${r.ok ? '' : ' err'}">${r.ok ? T('{time} 已从 {from} 更新到 {to}。', { time: fmtTime(r.finishedAt), from: esc(r.from), to: esc(r.to) }) : T('{time} 更新到 {to} 没有成功：{error}', { time: fmtTime(r.finishedAt), to: esc(r.to), error: esc(r.error) }) + (r.rolledBack ? T('<br>已经退回原来的版本 {from}，可以照常使用。', { from: esc(r.from) }) : '')}</div>` : ''}
+    ${row(T('当前版本 {v}', { v: esc(i.version) }), [latest, checked, i.fetchError ? T('联网检查失败：{error}', { error: esc(i.fetchError) }) : ''].filter(Boolean).join(' · '), i.kind === 'git' ? `<button class="btn" data-upd="check"${upd.busy ? ' disabled' : ''}>${upd.busy === 'check' ? T('正在检查…') : T('检查更新')}</button>` : '')}
+    ${notes ? `<div class="upd-notes" data-no-i18n>${notes}</div>` : ''}
+    ${i.canUpdate ? row(T('更新到 {v}', { v: esc(i.remoteVersion) }), T('大约一分钟。阅读器会短暂断开，更新完自动刷新；书、批注、设置都不受影响。出了问题会自动退回现在的版本') + (i.companionOnline ? T('。<b>伴读正在运行</b>：更新完要关掉伴读窗口、重新双击「和Claude一起读」，Claude 才会用上新版本') : ''), `<button class="btn primary" data-upd="apply"${upd.busy ? ' disabled' : ''}>${upd.busy === 'apply' ? T('正在更新…') : T('更新')}</button>`) : ''}
     ${i.reason && (i.available || i.kind !== 'git') ? `<div class="upd-msg err">${esc(i.reason)}${i.kind === 'download' ? `<br><a href="${esc(i.repoUrl)}" target="_blank" rel="noopener">${esc(i.repoUrl)}</a>` : ''}</div>` : ''}
-    ${upd.lnk && !upd.lnk.error ? row('快捷方式', `桌面：${upd.lnk.desktop ? '已有' : '没有'} · 开始菜单：${upd.lnk.startmenu ? '已有' : '没有'}。「CC伴读」打开阅读器，「和Claude一起读」启动伴读；程序文件夹挪了位置后点一下重新创建即可`, `<button class="btn" data-upd="lnk"${upd.busy ? ' disabled' : ''}>${upd.busy === 'lnk' ? '正在创建…' : upd.lnk.desktop && upd.lnk.startmenu ? '重新创建' : '创建'}</button>`) : ''}
-    ${i.kind === 'git' ? row('自动检查更新', '每天最多一次，在后台问 GitHub 有没有新版本；有的话顶栏「设置」旁出现一个小圆点。只提示，不会自己更新。也可以双击程序文件夹里的「更新.bat」来更新', `<label class="switch"><input type="checkbox" data-updauto${settings.update?.autoCheck !== false ? ' checked' : ''}><span></span></label>`) : ''}`
+    ${upd.lnk && !upd.lnk.error ? row(T('快捷方式'), T('桌面：{desktop} · 开始菜单：{startmenu}。「CC伴读」打开阅读器，「和Claude一起读」启动伴读；程序文件夹挪了位置后点一下重新创建即可', { desktop: upd.lnk.desktop ? T('已有') : T('没有'), startmenu: upd.lnk.startmenu ? T('已有') : T('没有') }), `<button class="btn" data-upd="lnk"${upd.busy ? ' disabled' : ''}>${upd.busy === 'lnk' ? T('正在创建…') : upd.lnk.desktop && upd.lnk.startmenu ? T('重新创建') : T('创建')}</button>`) : ''}
+    ${i.kind === 'git' ? row(T('自动检查更新'), T('每天最多一次，在后台问 GitHub 有没有新版本；有的话顶栏「设置」旁出现一个小圆点。只提示，不会自己更新。也可以双击程序文件夹里的「更新.bat」来更新'), `<label class="switch"><input type="checkbox" data-updauto${settings.update?.autoCheck !== false ? ' checked' : ''}><span></span></label>`) : ''}`
 }
 const loadUpdate = async () => {
   ;[upd.info, upd.lnk] = await Promise.all([fetch('/api/update').then(r => r.json()), fetch('/api/shortcuts').then(r => r.json()).catch(() => null)])
@@ -258,7 +258,7 @@ async function waitForRestart() {
     } catch {}   // 服务正停着
   }
   upd.busy = ''
-  upd.msg = { err: true, html: '等了很久还没更新完。可以看看程序文件夹里的 data/update.log，或者双击「更新.bat」再试。' }
+  upd.msg = { err: true, html: T('等了很久还没更新完。可以看看程序文件夹里的 data/update.log，或者双击「更新.bat」再试。') }
   renderUpdate()
 }
 $('#update').addEventListener('click', async e => {
@@ -272,13 +272,13 @@ $('#update').addEventListener('click', async e => {
     const body = await res.json()
     upd.busy = ''
     if (res.ok) upd.lnk = body
-    upd.msg = res.ok ? { html: '已在桌面和开始菜单创建快捷方式。' } : { err: true, html: `创建快捷方式失败：${esc(body.error)}` }
+    upd.msg = res.ok ? { html: T('已在桌面和开始菜单创建快捷方式。') } : { err: true, html: T('创建快捷方式失败：{error}', { error: esc(body.error) }) }
     return renderUpdate()
   }
   if (act === 'check') {
     upd.info = await (await fetch('/api/update/check', { method: 'POST' })).json()
     upd.busy = ''
-    if (!upd.info.available && !upd.info.fetchError && upd.info.kind === 'git') upd.msg = { html: '已经是最新版本。' }
+    if (!upd.info.available && !upd.info.fetchError && upd.info.kind === 'git') upd.msg = { html: T('已经是最新版本。') }
     document.dispatchEvent(new Event('moread:update-badge'))
     return renderUpdate()
   }
@@ -286,7 +286,7 @@ $('#update').addEventListener('click', async e => {
   const res = await fetch('/api/update/apply', { method: 'POST' })
   const body = await res.json()
   if (!res.ok) { upd.busy = ''; upd.msg = { err: true, html: esc(body.error) }; return renderUpdate() }
-  upd.msg = { html: `正在从 ${esc(body.from)} 更新到 ${esc(body.to)}…阅读器会短暂断开，好了这一页会自动刷新。` }
+  upd.msg = { html: T('正在从 {from} 更新到 {to}…阅读器会短暂断开，好了这一页会自动刷新。', { from: esc(body.from), to: esc(body.to) }) }
   renderUpdate()
   waitForRestart()
 })

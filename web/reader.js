@@ -16,8 +16,7 @@ const api = async (url, opts = {}) => {
 }
 const fmtTime = iso => {
   const d = new Date(iso), n = new Date()
-  const hm = d.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })
-  return d.toDateString() === n.toDateString() ? hm : `${d.getMonth() + 1}/${d.getDate()} ${hm}`
+  return d.toDateString() === n.toDateString() ? moreadLang.time(d) : moreadLang.dateTime(d)
 }
 const toast = text => {
   const el = document.createElement('div')
@@ -50,12 +49,12 @@ const params = new URLSearchParams(location.search)
 const id = params.get('id')
 const base = `/api/books/${id}`
 let book = await api(base)
-document.title = `${book.title} · CC伴读`
+document.title = `${book.title} · ${T('CC伴读')}`
 $('#title').textContent = book.title
 const isPdf = book.format === 'pdf'
-const unit = isPdf ? '页' : '节'
+
 const tocTitleAt = s => book.toc.filter(t => t.section != null && t.section <= s).pop()?.title
-const where = s => isPdf ? `第${s}页` : (tocTitleAt(s) ?? `第${s}节`)
+const where = s => isPdf ? T('第{n}页', { n: s }) : (tocTitleAt(s) ?? T('第{n}节', { n: s }))
 
 // ---------- 第 n 遍（用户手动开启的正式重读，server/readings.js） ----------
 const readingNo = () => book.reading?.n ?? 1
@@ -66,7 +65,7 @@ function readingOfTime(iso) {
   for (const r of book.reading?.past ?? []) if (r.endedAt && t >= Date.parse(r.endedAt)) n = Math.max(n, r.n + 1)
   return n
 }
-const readingTag = a => { if (readingNo() < 2 || !a.createdAt) return ''; const n = readingOfTime(a.createdAt); return n < readingNo() ? `<span class="old-tag" title="第 ${n} 遍读的时候留下的">第 ${n} 遍</span>` : '' }
+const readingTag = a => { if (readingNo() < 2 || !a.createdAt) return ''; const n = readingOfTime(a.createdAt); return n < readingNo() ? `<span class="old-tag" title="${esc(T('第 {n} 遍读的时候留下的', { n }))}">${T('第 {n} 遍', { n })}</span>` : '' }
 let switching = false   // 正在开启 / 撤回第 n 遍：不再上报进度，马上重新打开
 // 进度上报带上这一页打开时是第几遍；服务端发现已经换了一遍就丢掉这次上报（返回 stale），这一页重新打开
 const readingStamp = () => ({ reading: readingNo(), readingSince: book.reading?.startedAt ?? null })
@@ -78,27 +77,27 @@ function reopenForReading() {
 }
 function askReread() {
   const n = readingNo() + 1
-  toastActions(book.finished ? `开始第 ${n} 遍：从头读起，目录和随读段评按这一遍重新算，以前的批注照样显示。` : `还没读完。开始第 ${n} 遍会回到开头、章节从头算；这一遍读到哪会记在纪念页，批注都在。`,
-    [[`开始第 ${n} 遍`, startReread], ['算了', () => {}]], 20000)
+  toastActions(book.finished ? T('开始第 {n} 遍：从头读起，目录和随读段评按这一遍重新算，以前的批注照样显示。', { n }) : T('还没读完。开始第 {n} 遍会回到开头、章节从头算；这一遍读到哪会记在纪念页，批注都在。', { n }),
+    [[T('开始第 {n} 遍', { n }), startReread], [T('算了'), () => {}]], 20000)
 }
 async function startReread() {
   switching = true
   clearTimeout(progressTimer); clearTimeout(offsetTimer)
-  const r = await api(`${base}/reread`, { method: 'POST', body: {} }).catch(() => ({ error: '没能开启，这本书可能还没解析好' }))
+  const r = await api(`${base}/reread`, { method: 'POST', body: {} }).catch(() => ({ error: T('没能开启，这本书可能还没解析好') }))
   if (r.error) { switching = false; return toast(r.error) }
   location.href = `/reader.html?id=${encodeURIComponent(id)}&reread=${r.n}`
 }
 async function undoReread() {
   switching = true
   clearTimeout(progressTimer); clearTimeout(offsetTimer)
-  const r = await api(`${base}/reread`, { method: 'DELETE' }).catch(() => ({ error: '已经读了一阵子，不能撤回了' }))
+  const r = await api(`${base}/reread`, { method: 'DELETE' }).catch(() => ({ error: T('已经读了一阵子，不能撤回了') }))
   if (r.error) { switching = false; return toast(r.error) }
   location.href = `/reader.html?id=${encodeURIComponent(id)}`
 }
 
 // PDF 书：伴读消息、笔记里的「第 N 页」「p.N」「pN」变成能点的链接（代码、已有链接里的不动）
 // 列举「第 75、80、102 页」「75、80、102页」：每个数字各是一个链接。没有「第」时只认「几个数字用顿号 / 逗号 / 和 隔开、紧跟『页』」，不误伤普通数字
-const PAGE_RE = /(?<![\p{N}.])(第\s*)?(\d{1,5}(?:\s*(?:[、,，]|和|及|与)\s*\d{1,5})+)\s*页|第\s*(\d{1,5})\s*(?:[-–~～至到]\s*\d{1,5}\s*)?页|(?<![\p{L}\p{N}_])p(?:\.\s?)?(\d{1,5})(?![\p{L}\p{N}_])/gu
+const PAGE_RE = /(?<![\p{N}.])(第\s*)?(\d{1,5}(?:\s*(?:[、,，]|和|及|与)\s*\d{1,5})+)\s*页|第\s*(\d{1,5})\s*(?:[-–~～至到]\s*\d{1,5}\s*)?页|(?<![\p{L}\p{N}_])p(?:\.\s?)?(\d{1,5})(?![\p{L}\p{N}_])/gu   // i18n-ignore
 function linkPages(html) {
   const total = book.sectionCount ?? Infinity
   const t = document.createElement('template')
@@ -111,7 +110,7 @@ function linkPages(html) {
     a.className = 'pagelink'
     a.href = '#'
     a.dataset.page = page
-    a.title = `跳到第 ${page} 页`
+    a.title = T('跳到第 {page} 页', { page })
     a.textContent = text
     return a
   }
@@ -186,7 +185,7 @@ const panel = $('#panel')
 const fic = book.kind === 'fiction'
   ? createFiction({ base, book, api, esc, md, where, toastAction, request: t => request(t), rerender: () => S.tab === 'people' && renderPanel() })
   : null
-if (fic) $('#tabs [data-tab=chat]').insertAdjacentHTML('beforebegin', '<button data-tab="people">人物</button>')
+if (fic) $('#tabs [data-tab=chat]').insertAdjacentHTML('beforebegin', `<button data-tab="people">${T('人物')}</button>`)
 else if (S.tab === 'people') S.tab = 'toc'
 const selbar = $('#selbar')
 const pop = $('#popover')
@@ -209,10 +208,10 @@ function renderEta() {
   const e = estimate({ ...book, format: isPdf ? 'pdf' : 'epub', furthest: Math.max(S.furthest ?? -1, S.pos.section) }, S.pos)
   if (!e) { el.hidden = true; return }
   el.hidden = false
-  const tip = e.real ? '按你读这本书的速度估算' : '读得还不多，先按默认速度估算'
-  if (etaMode === 'chapter') { el.textContent = `本章还剩约 ${fmtMinutes(e.chapterMin)}`; el.title = `${tip}。点击切换：全书剩余 / 不显示` }
-  else if (etaMode === 'book') { el.textContent = `全书还剩约 ${fmtMinutes(e.bookMin)}`; el.title = `${tip}。点击切换：不显示 / 本章剩余` }
-  else { el.textContent = '⏱'; el.title = '剩余时间已隐藏，点击显示本章剩余' }
+  const tip = e.real ? T('按你读这本书的速度估算') : T('读得还不多，先按默认速度估算')
+  if (etaMode === 'chapter') { el.textContent = T('本章还剩约 {t}', { t: fmtMinutes(e.chapterMin) }); el.title = T('{tip}。点击切换：全书剩余 / 不显示', { tip }) }
+  else if (etaMode === 'book') { el.textContent = T('全书还剩约 {t}', { t: fmtMinutes(e.bookMin) }); el.title = T('{tip}。点击切换：不显示 / 本章剩余', { tip }) }
+  else { el.textContent = '⏱'; el.title = T('剩余时间已隐藏，点击显示本章剩余') }
   el.classList.toggle('off', etaMode === 'off')
 }
 $('#eta').onclick = () => {
@@ -244,7 +243,7 @@ function relocate(p) {
       if (r.finished) {
         book.finished = { at: new Date().toISOString(), by: 'auto' }
         renderFinished()
-        toastActions(`读完了这本书 🎉 ${readingNo() > 1 ? `第 ${readingNo()} 遍读完了。` : ''}以后随便重翻不会改掉「已读完」`, [['看看纪念页', () => { location.href = `/book.html?id=${id}` }], [`再读一遍（第 ${readingNo() + 1} 遍）`, askReread]], 15000)
+        toastActions(readingNo() > 1 ? T('读完了这本书 🎉 第 {n} 遍读完了。以后随便重翻不会改掉「已读完」', { n: readingNo() }) : T('读完了这本书 🎉 以后随便重翻不会改掉「已读完」'), [[T('看看纪念页'), () => { location.href = `/book.html?id=${id}` }], [T('再读一遍（第 {n} 遍）', { n: readingNo() + 1 }), askReread]], 15000)
       }
     }).catch(() => {})
     if (S.furthest == null || p.section > S.furthest) S.furthest = p.section
@@ -295,9 +294,9 @@ function renderFinished() {
   const el = $('#finished')
   if (!el) return
   const f = book.finished
-  el.textContent = f ? '✓ 已读完' : '标记读完'
+  el.textContent = f ? T('✓ 已读完') : T('标记读完')
   el.classList.toggle('on', !!f)
-  el.title = f ? `${f.by === 'me' ? '你' : '读到正文结尾时自动'}标记于 ${new Date(f.at).toLocaleDateString('zh-CN')}；重翻不会改掉。点击取消` : '没翻到最后一页也可以手动标记读完'
+  el.title = f ? (f.by === 'me' ? T('你标记于 {date}；重翻不会改掉。点击取消', { date: moreadLang.date(f.at) }) : T('读到正文结尾时自动标记于 {date}；重翻不会改掉。点击取消', { date: moreadLang.date(f.at) })) : T('没翻到最后一页也可以手动标记读完')
 }
 $('#finished').onclick = async () => {
   const r = await api(`${base}/finished`, { method: 'POST', body: { on: !book.finished } })
@@ -309,14 +308,14 @@ const bookmarkHere = () => S.k.bookmarks.find(b => b.section === S.pos?.section)
 function renderBookmarkButton() {
   const on = !!bookmarkHere()
   $('#bookmark').textContent = on ? '★' : '☆'
-  $('#bookmark').title = on ? '移除这里的书签（B）' : '在这里加书签（B）'
+  $('#bookmark').title = on ? T('移除这里的书签（B）') : T('在这里加书签（B）')
 }
 $('#bookmark').onclick = async () => {
   if (!S.pos) return
   const b = bookmarkHere()
   if (b) await api(`${base}/bookmarks/${b.id}`, { method: 'DELETE' })
   else await api(`${base}/bookmarks`, { method: 'POST', body: { section: S.pos.section, cfi: S.pos.cfi, label: [S.pos.tocLabel ?? tocTitleAt(S.pos.section), S.pos.label].filter(Boolean).join(' · ') } })
-  toast(b ? '已移除书签' : '已加书签')
+  toast(b ? T('已移除书签') : T('已加书签'))
 }
 
 const waiting = new Set()   // 用户在 Claude 忙时发的消息 id（见 clearWaiting）
@@ -331,24 +330,24 @@ function modelName(id) {
 function renderStatus() {
   const online = S.status.online
   const busy = online && S.status.busy
-  const label = !online ? 'Claude 离线' : busy ? `Claude ${busy.label}…` : `Claude 在线${S.status.model ? ` · ${esc(modelName(S.status.model))}` : ''}`
+  const label = !online ? T('Claude 离线') : busy ? T('Claude {label}…', { label: busy.label }) : S.status.model ? T('Claude 在线 · {model}', { model: esc(modelName(S.status.model)) }) : T('Claude 在线')
   $('#presence').innerHTML = `<span class="dot-status ${online ? (busy ? 'busy' : 'on') : ''}"></span>${label}`
   if (S.status.model && online) $('#presence').dataset.model = S.status.model; else delete $('#presence').dataset.model
   if (!busy || !online) clearWaiting()
   $('#presence').title = online
-    ? `${S.status.model ? `伴读用的模型：${S.status.model}。` : ''}伴读模式已连接：提问会实时送达，Claude 也会主动陪读。今日主动批注 ${S.status.annotations}/${S.status.annotationMax}`
-    : '用「和Claude一起读.bat」启动后，提问会实时送达，Claude 也会主动陪读'
-  $('#chatHint').textContent = busy?.kind === 'context' ? '换书了，Claude 正在整理上下文，现在发的消息等它回来就送到'
-    : online ? 'Claude 在线，会实时收到' : 'Claude 不在伴读模式：下次在终端说话时才会看到'
+    ? `${S.status.model ? T('伴读用的模型：{model}。', { model: S.status.model }) : ''}${T('伴读模式已连接：提问会实时送达，Claude 也会主动陪读。今日主动批注 {n}/{max}', { n: S.status.annotations, max: S.status.annotationMax })}`
+    : T('用「和Claude一起读.bat」启动后，提问会实时送达，Claude 也会主动陪读')
+  $('#chatHint').textContent = busy?.kind === 'context' ? T('换书了，Claude 正在整理上下文，现在发的消息等它回来就送到')
+    : online ? T('Claude 在线，会实时收到') : T('Claude 不在伴读模式：下次在终端说话时才会看到')
 }
 
-const THEMES = [['system', '◐', '跟随系统'], ['light', '☀', '浅色'], ['sepia', '●', '米黄'], ['green', '●', '豆沙绿'], ['dark', '☾', '深色']]
+const THEMES = [['system', '◐', T('跟随系统')], ['light', '☀', T('浅色')], ['sepia', '●', T('米黄')], ['green', '●', T('豆沙绿')], ['dark', '☾', T('深色')]]
 const THEME_COLOR = { sepia: '#c9a35a', green: '#6fae7a' }
 function renderTheme() {
   const [, icon, label] = THEMES.find(t => t[0] === moreadTheme.get()) ?? THEMES[0]
   $('#theme').textContent = icon
   $('#theme').style.color = THEME_COLOR[moreadTheme.get()] ?? ''
-  $('#theme').title = `主题：${label}（点击切换）`
+  $('#theme').title = T('主题：{label}（点击切换）', { label })
 }
 $('#theme').onclick = () => {
   const i = THEMES.findIndex(t => t[0] === moreadTheme.get())
@@ -429,17 +428,17 @@ header.addEventListener('mouseleave', () => chromeOff && peek(false))
 if (focusPref === 'on') {
   setChrome(true)
   // 每次打开浏览器后第一次进书提示一下怎么把顶栏叫回来
-  try { if (!sessionStorage.getItem('moread.focusHint')) { sessionStorage.setItem('moread.focusHint', '1'); setTimeout(() => toast('专注模式：鼠标移到窗口顶边显示顶栏，按 F 展开顶栏和侧栏'), 800) } } catch {}
+  try { if (!sessionStorage.getItem('moread.focusHint')) { sessionStorage.setItem('moread.focusHint', '1'); setTimeout(() => toast(T('专注模式：鼠标移到窗口顶边显示顶栏，按 F 展开顶栏和侧栏')), 800) } } catch {}
 }
 
-const KIND = { insight: '理解', struggle: '困惑', interest: '兴趣', habit: '习惯', milestone: '进展' }
-const avatar = who => who === 'claude' ? '<span class="avatar claude">C</span>' : '<span class="avatar me">我</span>'
-const whoName = who => who === 'claude' ? 'Claude' : '我'
+const KIND = { insight: T('理解'), struggle: T('困惑'), interest: T('兴趣'), habit: T('习惯'), milestone: T('进展') }
+const avatar = who => who === 'claude' ? '<span class="avatar claude">C</span>' : `<span class="avatar me">${T('我')}</span>`
+const whoName = who => who === 'claude' ? 'Claude' : T('我')
 // 伴读角色说的话（say 时伴读会话选了角色卡）：显示角色头像和名字；没有头像就显示名字的第一个字
 const msgAvatar = m => m.persona ? `<span class="avatar claude persona" title="${esc(m.persona.name)}">${esc([...m.persona.name][0] ?? 'C')}<img src="/api/personas/${encodeURIComponent(m.persona.id)}/avatar" alt="" onerror="this.remove()"></span>` : avatar(m.role)
 // 收藏星标：默认鼠标移到那条消息 / 卡片上才显示没收藏的（已收藏的一直在），设置里可选常驻
 document.documentElement.classList.toggle('star-hover', !S.sidebarPrefs.starAlways)
-const star = (on, attr) => `<button class="star${on ? ' on' : ''}" ${attr} title="${on ? '取消收藏' : '收藏'}">${on ? '★' : '☆'}</button>`
+const star = (on, attr) => `<button class="star${on ? ' on' : ''}" ${attr} title="${on ? T('取消收藏') : T('收藏')}">${on ? '★' : '☆'}</button>`
 const readTo = s => S.furthest != null && s <= S.furthest
 // 用户读到过（以前几遍也算）：大纲可见范围、搜索结果的「未读」用这个，重读时不把读过的内容当成没读
 const knownTo = s => readTo(s) || (book.reading?.knownFurthest != null && s <= book.reading.knownFurthest)
@@ -458,15 +457,15 @@ function renderPanel() {
 }
 
 function renderToc() {
-  const views = [['toc', '目录'], ['outline', '大纲'], ['terms', `术语${S.k.terms.length ? ` ${S.k.terms.length}` : ''}`], ['marks', `书签${S.k.bookmarks.length ? ` ${S.k.bookmarks.length}` : ''}`]]
+  const views = [['toc', T('目录')], ['outline', T('大纲')], ['terms', S.k.terms.length ? T('术语 {n}', { n: S.k.terms.length }) : T('术语')], ['marks', S.k.bookmarks.length ? T('书签 {n}', { n: S.k.bookmarks.length }) : T('书签')]]
   const head = `<div class="chips">${views.map(([k, l]) => `<button class="chip${S.tocView === k ? ' on' : ''}" data-tocview="${k}">${l}</button>`).join('')}</div>`
   const cur = S.pos?.section
   let body = ''
   if (S.tocView === 'toc') {
-    const rebuild = '<button class="link-btn" data-request="toc">请 Claude 根据书里的目录页重建</button>'
-    if (book.tocSource === 'claude') body += `<div class="toc-note">这是 Claude 根据书里印的目录页重建的目录。<button class="link-btn" data-restoretoc>恢复书自带的目录</button></div>`
-    else if (!book.tocUsable) body += `<div class="toc-note">${book.toc.length ? '这本书自带的目录不能用来分章（比如每页一个书签），' : '这本书没有目录，'}Claude 现在只能按每 10 页一段陪读。${rebuild}</div>`
-    if (!book.toc.length) body += book.tocUsable ? '<div class="empty">这本书没有目录</div>' : ''
+    const rebuild = `<button class="link-btn" data-request="toc">${T('请 Claude 根据书里的目录页重建')}</button>`
+    if (book.tocSource === 'claude') body += `<div class="toc-note">${T('这是 Claude 根据书里印的目录页重建的目录。')}<button class="link-btn" data-restoretoc>${T('恢复书自带的目录')}</button></div>`
+    else if (!book.tocUsable) body += `<div class="toc-note">${book.toc.length ? T('这本书自带的目录不能用来分章（比如每页一个书签），Claude 现在只能按每 10 页一段陪读。') : T('这本书没有目录，Claude 现在只能按每 10 页一段陪读。')}${rebuild}</div>`
+    if (!book.toc.length) body += book.tocUsable ? `<div class="empty">${T('这本书没有目录')}</div>` : ''
     else {
       const current = book.toc.filter(t => t.section != null && cur != null && t.section <= cur).pop()
       const { rows, loose } = companionByRow()
@@ -474,7 +473,7 @@ function renderToc() {
       body += book.toc.map((t, i) => {
         const units = rows.get(i) ?? []
         const n = units.reduce((n, u) => n + (u.state === 'done' ? u.count : 0), 0)
-        return `<div class="toc-item${t === current ? ' current' : ''}${t.section != null && readTo(t.section) ? ' read' : ''}" data-section="${t.section ?? ''}" style="padding-left:${8 + t.depth * 14}px">${esc(t.title)}${n ? `<i class="cm" title="Claude 随读留了 ${n} 条批注"></i>` : ''}${isPdf && t.section ? `<span class="num">${t.section}</span>` : ''}</div>` +
+        return `<div class="toc-item${t === current ? ' current' : ''}${t.section != null && readTo(t.section) ? ' read' : ''}" data-section="${t.section ?? ''}" style="padding-left:${8 + t.depth * 14}px">${esc(t.title)}${n ? `<i class="cm" title="${esc(T('Claude 随读留了 {n} 条批注', { n }))}"></i>` : ''}${isPdf && t.section ? `<span class="num">${t.section}</span>` : ''}</div>` +
           units.filter(u => u.state === 'missed' || u.state === 'queued').map(u => missRow(u, t.depth)).join('')
       }).join('')
     }
@@ -484,23 +483,23 @@ function renderToc() {
     body = chapters.length ? chapters.map(c => {
       const o = S.k.outlines[c.start]
       return `<div class="outline"><div class="outline-title" data-section="${c.start}">${esc(c.title)}<span class="num">${isPdf ? c.start : ''}</span></div>${o
-        ? `<ol>${o.points.map(p => `<li>${esc(p.text)}${p.quote ? `<details><summary>依据</summary><div class="quote full" data-locate="${p.section ?? c.start}" data-quote="${esc(p.quote)}">${esc(p.quote)}</div></details>` : ''}</li>`).join('')}</ol>`
-        : `<button class="link-btn" data-request="outline" data-start="${c.start}" data-title="${esc(c.title)}">请 Claude 写这一章的大纲</button>`}</div>`
-    }).join('') : '<div class="empty">读过的章节会出现在这里，<br>Claude 可以为每章写要点大纲。</div>'
+        ? `<ol>${o.points.map(p => `<li>${esc(p.text)}${p.quote ? `<details><summary>${T('依据')}</summary><div class="quote full" data-locate="${p.section ?? c.start}" data-quote="${esc(p.quote)}">${esc(p.quote)}</div></details>` : ''}</li>`).join('')}</ol>`
+        : `<button class="link-btn" data-request="outline" data-start="${c.start}" data-title="${esc(c.title)}">${T('请 Claude 写这一章的大纲')}</button>`}</div>`
+    }).join('') : `<div class="empty">${T('读过的章节会出现在这里，<br>Claude 可以为每章写要点大纲。')}</div>`
   } else if (S.tocView === 'terms') {
     const q = S.termQuery.trim().toLowerCase()
     const list = [...S.k.terms].sort((a, b) => (a.section ?? 0) - (b.section ?? 0))
       .filter(t => !q || [t.term, t.definition, ...t.aliases].some(x => x.toLowerCase().includes(q)))
-    body = `<input type="text" id="termSearch" placeholder="搜索术语…" value="${esc(S.termQuery)}" style="margin-bottom:10px">` +
-      (list.length ? list.map(t => `<div class="card" data-locate="${t.section ?? ''}" data-quote="${esc(t.quote ?? '')}"><div class="head"><b style="color:var(--ink);font-size:14px">${esc(t.term)}</b>${t.aliases.length ? `<span>${esc(t.aliases.join(' / '))}</span>` : ''}<span style="flex:1"></span>${t.section != null ? `<span>${esc(where(t.section))}</span>` : ''}<button class="icon-btn" data-delterm="${t.id}" title="删除" style="padding:0 4px">×</button></div><div>${esc(t.definition)}</div></div>`).join('')
-        : `<div class="empty">${S.k.terms.length ? '没有匹配的术语' : '术语表还是空的。<br>Claude 读完一章时会顺手整理新概念。'}</div>`) +
-      '<button class="link-btn" data-request="terms">请 Claude 整理目前读过部分的术语</button>'
+    body = `<input type="text" id="termSearch" placeholder="${esc(T('搜索术语…'))}" value="${esc(S.termQuery)}" style="margin-bottom:10px">` +
+      (list.length ? list.map(t => `<div class="card" data-locate="${t.section ?? ''}" data-quote="${esc(t.quote ?? '')}"><div class="head"><b style="color:var(--ink);font-size:14px">${esc(t.term)}</b>${t.aliases.length ? `<span>${esc(t.aliases.join(' / '))}</span>` : ''}<span style="flex:1"></span>${t.section != null ? `<span>${esc(where(t.section))}</span>` : ''}<button class="icon-btn" data-delterm="${t.id}" title="${T('删除')}" style="padding:0 4px">×</button></div><div>${esc(t.definition)}</div></div>`).join('')
+        : `<div class="empty">${S.k.terms.length ? T('没有匹配的术语') : T('术语表还是空的。<br>Claude 读完一章时会顺手整理新概念。')}</div>`) +
+      `<button class="link-btn" data-request="terms">${T('请 Claude 整理目前读过部分的术语')}</button>`
   } else if (S.tocView === 'marks') {
     const list = [...S.k.bookmarks].sort((a, b) => a.section - b.section)
-    body = list.length ? list.map(b => `<div class="toc-item" data-bookmark="${b.id}"><span>★</span><span style="flex:1">${esc(b.label || where(b.section))}</span><span class="num">${fmtTime(b.createdAt)}</span><button class="icon-btn" data-delbm="${b.id}" title="删除" style="padding:0 4px">×</button></div>`).join('')
-      : '<div class="empty">还没有书签。<br>点顶栏的 ☆ 在当前位置加书签。</div>'
+    body = list.length ? list.map(b => `<div class="toc-item" data-bookmark="${b.id}"><span>★</span><span style="flex:1">${esc(b.label || where(b.section))}</span><span class="num">${fmtTime(b.createdAt)}</span><button class="icon-btn" data-delbm="${b.id}" title="${T('删除')}" style="padding:0 4px">×</button></div>`).join('')
+      : `<div class="empty">${T('还没有书签。<br>点顶栏的 ☆ 在当前位置加书签。')}</div>`
   }
-  panel.innerHTML = head + body + `<div class="hint" style="margin:14px 0 4px;text-align:center"><a href="/book.html?id=${id}" style="color:var(--ink-3)" title="读了多久、留下了什么、收藏">这本书的纪念页 →</a></div>`
+  panel.innerHTML = head + body + `<div class="hint" style="margin:14px 0 4px;text-align:center"><a href="/book.html?id=${id}" style="color:var(--ink-3)" title="${esc(T('读了多久、留下了什么、收藏'))}">${T('这本书的纪念页 →')}</a></div>`
   if (S.tocView === 'toc') panel.querySelector('.current')?.scrollIntoView({ block: 'center' })
   const input = $('#termSearch')
   if (input) input.oninput = () => { S.termQuery = input.value; const pos = input.selectionStart; renderPanel(); const n = $('#termSearch'); n.focus(); n.setSelectionRange(pos, pos) }
@@ -508,10 +507,10 @@ function renderToc() {
 
 // ---------- 陪读记录：每一段的随读段评状态 ----------
 
-const REASON = { quick: '读得快，跳过了', offline: '当时 Claude 不在线', quota: '当天次数用完了', unsent: '当时没派出去', unknown: '没派出去' }
-const unitLabel = u => isPdf ? (u.start === u.end ? `第 ${u.start} 页` : `第 ${u.start}–${u.end} 页`) : `「${u.title}」`
+const REASON = { quick: T('读得快，跳过了'), offline: T('当时 Claude 不在线'), quota: T('当天次数用完了'), unsent: T('当时没派出去'), unknown: T('没派出去') }
+const unitLabel = u => isPdf ? (u.start === u.end ? T('第 {n} 页', { n: u.start }) : T('第 {a}–{b} 页', { a: u.start, b: u.end })) : T('「{title}」', { title: u.title })
 // 精确到秒：四舍五入成分钟会出现「读了约 3 分钟，不到 3 分钟」
-const dur = s => { s = Math.round(s); const m = Math.floor(s / 60), r = s % 60; return m ? `${m} 分${r ? ` ${r} 秒` : '钟'}` : `${r} 秒` }
+const dur = s => { s = Math.round(s); const m = Math.floor(s / 60), r = s % 60; return m ? (r ? T('{m} 分 {r} 秒', { m, r }) : T('{m} 分钟', { m })) : T('{r} 秒', { r }) }
 
 /** 把每个单元挂到目录里它所在的那一条下面；目录前面的（或没有目录时）单独放。 */
 function companionByRow() {
@@ -528,20 +527,20 @@ function companionByRow() {
 
 function missRow(u, depth = 0) {
   const pad = `style="margin-left:${8 + depth * 14}px"`
-  if (u.state === 'queued') return `<div class="toc-miss queued" ${pad}><span>${esc(unitLabel(u))} · 等 Claude 上线后补发</span><button class="x" data-dismiss="${u.start}" title="不用补了">×</button></div>`
+  if (u.state === 'queued') return `<div class="toc-miss queued" ${pad}><span>${esc(unitLabel(u))} · ${T('等 Claude 上线后补发')}</span><button class="x" data-dismiss="${u.start}" title="${T('不用补了')}">×</button></div>`
   const why = [
-    u.reason === 'quick' && u.active != null ? `认真读了 ${dur(u.active)}，${u.inferred ? '按当时的规则' : ''}要 ${dur(u.need)} 才算读完` : '',
-    u.at ? (u.inferred ? `读完于 ${fmtTime(u.at)}` : `${fmtTime(u.at)}`) : '',
-    u.inferred ? '从以前的记录推断' : '',
+    u.reason === 'quick' && u.active != null ? (u.inferred ? T('认真读了 {a}，按当时的规则要 {b} 才算读完', { a: dur(u.active), b: dur(u.need) }) : T('认真读了 {a}，要 {b} 才算读完', { a: dur(u.active), b: dur(u.need) })) : '',
+    u.at ? (u.inferred ? T('读完于 {t}', { t: fmtTime(u.at) }) : `${fmtTime(u.at)}`) : '',
+    u.inferred ? T('从以前的记录推断') : '',
   ].filter(Boolean).join(' · ')
-  return `<div class="toc-miss" ${pad} title="${esc(why)}"><span data-section="${u.start}" style="cursor:pointer">${esc(unitLabel(u))} · ${REASON[u.reason] ?? REASON.unknown}</span><button data-resend="${u.start}">补发</button><button class="x" data-dismiss="${u.start}" title="不用补了">×</button></div>`
+  return `<div class="toc-miss" ${pad} title="${esc(why)}"><span data-section="${u.start}" style="cursor:pointer">${esc(unitLabel(u))} · ${REASON[u.reason] ?? REASON.unknown}</span><button data-resend="${u.start}">${T('补发')}</button><button class="x" data-dismiss="${u.start}" title="${T('不用补了')}">×</button></div>`
 }
 
 let resendAt = 0
 async function resend(start) {
   resendAt = Date.now()
-  const r = await api(`${base}/companion/resend`, { method: 'POST', body: { start } }).catch(() => ({ ok: false, error: '没发出去，稍后再试' }))
-  toast(r.ok ? '已请 Claude 补写这一段' : r.queued ? 'Claude 现在不在线，上线后会自动补上' : r.reason === 'quota' ? '今天的段评次数用完了，明天再补' : r.error ?? '没发出去，稍后再试')
+  const r = await api(`${base}/companion/resend`, { method: 'POST', body: { start } }).catch(() => ({ ok: false, error: T('没发出去，稍后再试') }))
+  toast(r.ok ? T('已请 Claude 补写这一段') : r.queued ? T('Claude 现在不在线，上线后会自动补上') : r.reason === 'quota' ? T('今天的段评次数用完了，明天再补') : r.error ?? T('没发出去，稍后再试'))
 }
 
 async function refreshCompanion() {
@@ -556,10 +555,10 @@ function onMissed(m) {
   if (Date.now() - (missedRecent.at(-1)?.t ?? 0) > 10000) missedRecent = []
   missedRecent.push({ ...m, t: Date.now() })
   if (missedRecent.length > 1) {
-    return toastAction(`有 ${missedRecent.length} 段没派段评`, '查看', () => { side.hidden = false; S.tocView = 'toc'; setTab('toc') })
+    return toastAction(T('有 {n} 段没派段评', { n: missedRecent.length }), T('查看'), () => { side.hidden = false; S.tocView = 'toc'; setTab('toc') })
   }
-  const what = m.reason === 'quick' ? `${unitLabel(m)}读得快，没请 Claude 写段评` : `${unitLabel(m)}没派段评：${{ offline: 'Claude 不在线', quota: '今天的次数用完了' }[m.reason] ?? '没发出去'}`
-  toastAction(what, '补发', () => resend(m.start))
+  const what = m.reason === 'quick' ? T('{unit}读得快，没请 Claude 写段评', { unit: unitLabel(m) }) : T('{unit}没派段评：{reason}', { unit: unitLabel(m), reason: { offline: T('Claude 不在线'), quota: T('今天的次数用完了') }[m.reason] ?? T('没发出去') })
+  toastAction(what, T('补发'), () => resend(m.start))
 }
 
 // ---------- 「新」批注：Claude 新留的批注、在任何批注下新写的回复 ----------
@@ -611,7 +610,7 @@ function refreshNewMarks() {
 setInterval(() => { if (S.newMark.enabled && S.newMark.clearAfter) refreshNewMarks() }, 60000)
 
 // 随读段评的「一批」= 同一个 taskId。每批的「第一条」= 按侧栏排序（章节顺序，同章按留下的先后）这一批最先出现的那条；没有 taskId 的旧批注不参与
-const BATCH_TYPE = { chapter_complete: '读完一章', chapter_entry: '进入一章' }
+const BATCH_TYPE = { chapter_complete: T('读完一章'), chapter_entry: T('进入一章') }
 function batchFirsts() {
   const out = new Map()
   for (const a of [...S.annotations].sort((x, y) => x.section - y.section)) {
@@ -621,8 +620,8 @@ function batchFirsts() {
 }
 const batchLabel = a => {
   const d = a.taskAt ? new Date(a.taskAt) : null
-  const when = d && !isNaN(d) ? ` · ${d.getMonth() + 1}/${d.getDate()} ${d.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false })}` : ''
-  return (BATCH_TYPE[a.taskType] ? `随读段评（${BATCH_TYPE[a.taskType]}）` : 'Claude 随读') + when
+  const when = d && !isNaN(d) ? ` · ${moreadLang.dateTime(d, { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false })}` : ''
+  return (BATCH_TYPE[a.taskType] ? T('随读段评（{type}）', { type: BATCH_TYPE[a.taskType] }) : T('Claude 随读')) + when
 }
 const isBatchFirst = a => !!a.taskId && S.batchPrefs.markOnPage && batchFirsts().get(a.taskId)?.id === a.id
 // 讨论里的一条回复（文字 + 附图缩略图）
@@ -643,11 +642,11 @@ const cardAtt = annId => {
 // 卡片展开后的样子（原地展开和「全部展开」共用）：完整原文、讨论、回复入口
 const expandBody = a => {
   const mine = a.author === 'me'
-  const more = `<button class="link-btn" data-cardmore="${a.id}" title="打开批注面板：改颜色、删除、存为想法">更多…</button>`
+  const more = `<button class="link-btn" data-cardmore="${a.id}" title="${esc(T('打开批注面板：改颜色、删除、存为想法'))}">${T('更多…')}</button>`
   const replies = a.replies.length ? `<div class="fav-replies">${a.replies.map(replyRow).join('')}</div>` : ''
   const foot = S.replyOpen.has(a.id)
-    ? `<div class="attach-strip" data-replystrip="${a.id}" hidden></div><textarea rows="2" data-replyfor="${a.id}" placeholder="${mine ? '写点想法，或问问 Claude…（Ctrl+Enter 发送，可粘贴图片）' : '回复 Claude…（Ctrl+Enter 发送，可粘贴图片）'}">${esc(S.drafts.get(a.id) ?? '')}</textarea><div class="card-actions">${more}<span style="flex:1"></span><button class="btn" data-cardcancel="${a.id}">取消</button><button class="btn primary" data-cardsend="${a.id}">${mine ? '问 Claude' : '回复'}</button></div>`
-    : `<div class="card-actions"><button class="link-btn" data-cardreply="${a.id}">回复</button>${more}<span style="flex:1"></span><button class="link-btn" data-cardfold="${a.id}">收起</button></div>`
+    ? `<div class="attach-strip" data-replystrip="${a.id}" hidden></div><textarea rows="2" data-replyfor="${a.id}" placeholder="${esc(mine ? T('写点想法，或问问 Claude…（Ctrl+Enter 发送，可粘贴图片）') : T('回复 Claude…（Ctrl+Enter 发送，可粘贴图片）'))}">${esc(S.drafts.get(a.id) ?? '')}</textarea><div class="card-actions">${more}<span style="flex:1"></span><button class="btn" data-cardcancel="${a.id}">${T('取消')}</button><button class="btn primary" data-cardsend="${a.id}">${mine ? T('问 Claude') : T('回复')}</button></div>`
+    : `<div class="card-actions"><button class="link-btn" data-cardreply="${a.id}">${T('回复')}</button>${more}<span style="flex:1"></span><button class="link-btn" data-cardfold="${a.id}">${T('收起')}</button></div>`
   return `<div class="card-expand">${replies}${foot}</div>`
 }
 
@@ -660,16 +659,16 @@ function renderAnnotations() {
   const caret = focus ? document.activeElement.selectionStart : 0
   const withReplies = list.filter(a => a.replies.length)
   const allOpen = withReplies.length > 0 && withReplies.every(a => S.expanded.has(a.id))
-  const toggleAll = withReplies.length ? `<button class="link-btn" data-expandall="${allOpen ? 'fold' : 'open'}" title="${allOpen ? '收起所有批注下的讨论' : '展开所有批注下的讨论'}">${allOpen ? '全部折叠' : '全部展开'}</button>` : ''
-  panel.innerHTML = `<div class="chips">${[['all', '全部'], ['me', '我的'], ['claude', 'Claude']].map(([k, l]) => `<button class="chip${S.annFilter === k ? ' on' : ''}" data-filter="${k}">${l}</button>`).join('')}<span style="flex:1"></span>${toggleAll}</div>` +
+  const toggleAll = withReplies.length ? `<button class="link-btn" data-expandall="${allOpen ? 'fold' : 'open'}" title="${allOpen ? T('收起所有批注下的讨论') : T('展开所有批注下的讨论')}">${allOpen ? T('全部折叠') : T('全部展开')}</button>` : ''
+  panel.innerHTML = `<div class="chips">${[['all', T('全部')], ['me', T('我的')], ['claude', 'Claude']].map(([k, l]) => `<button class="chip${S.annFilter === k ? ' on' : ''}" data-filter="${k}">${l}</button>`).join('')}<span style="flex:1"></span>${toggleAll}</div>` +
     (list.length ? list.map(a => {
       const open = S.expanded.has(a.id)
       const isFresh = fresh.has(a.id)
-      const newTip = a.author === 'claude' && !a.replies.some(r => r.author === 'claude') ? 'Claude 新留的批注' : 'Claude 新写了回复'
-      const divider = firsts.has(a.id) ? `<div class="batch-divider" title="这一批批注是 Claude 同一次随读写的"><span>${esc(batchLabel(a))}</span></div>` : ''
-      return divider + `<div class="card${isFresh ? ' is-new' : ''}${open ? ' open' : ''}" data-ann="${a.id}" data-section="${a.section}"><div class="head">${avatar(a.author)}<span>${esc(where(a.section))}</span>${a.proactive ? '<span title="Claude 主动留下的">· 随读</span>' : ''}${readingTag(a)}${isFresh ? `<span class="new-tag" title="${newTip}">新</span>` : ''}<span style="flex:1"></span>${a.replies.length ? `💬 ${a.replies.length}` : ''}${star(a.favoritedAt, `data-favann="${a.id}"`)}</div><div class="quote${open || S.expandAll ? ' full' : ''}" style="border-color:${lineColor(a.color)}">${esc(a.quote)}</div>${a.ocrUnmatched ? `<div class="hint" title="${esc(a.ocrQuote ?? a.quote)}">这一页的文字顺序调整过，这条划线在页面上对不上了，内容都还在</div>` : ''}${a.note ? `<div class="md">${mdp(a.note)}</div>` : ''}${open ? expandBody(a) : ''}</div>`
+      const newTip = a.author === 'claude' && !a.replies.some(r => r.author === 'claude') ? T('Claude 新留的批注') : T('Claude 新写了回复')
+      const divider = firsts.has(a.id) ? `<div class="batch-divider" title="${esc(T('这一批批注是 Claude 同一次随读写的'))}"><span>${esc(batchLabel(a))}</span></div>` : ''
+      return divider + `<div class="card${isFresh ? ' is-new' : ''}${open ? ' open' : ''}" data-ann="${a.id}" data-section="${a.section}"><div class="head">${avatar(a.author)}<span>${esc(where(a.section))}</span>${a.proactive ? `<span title="${esc(T('Claude 主动留下的'))}">· ${T('随读')}</span>` : ''}${readingTag(a)}${isFresh ? `<span class="new-tag" title="${esc(newTip)}">${T('新')}</span>` : ''}<span style="flex:1"></span>${a.replies.length ? `💬 ${a.replies.length}` : ''}${star(a.favoritedAt, `data-favann="${a.id}"`)}</div><div class="quote${open || S.expandAll ? ' full' : ''}" style="border-color:${lineColor(a.color)}">${esc(a.quote)}</div>${a.ocrUnmatched ? `<div class="hint" title="${esc(a.ocrQuote ?? a.quote)}">${T('这一页的文字顺序调整过，这条划线在页面上对不上了，内容都还在')}</div>` : ''}${a.note ? `<div class="md">${mdp(a.note)}</div>` : ''}${open ? expandBody(a) : ''}</div>`
     }).join('')
-      : '<div class="empty">还没有批注。<br>选中文字就能划线，或者让 Claude 在书上留言。</div>')
+      : `<div class="empty">${T('还没有批注。<br>选中文字就能划线，或者让 Claude 在书上留言。')}</div>`)
   if (focus) {
     const ta = panel.querySelector(`[data-replyfor="${focus}"]`)
     if (ta) { ta.focus(); ta.setSelectionRange(caret, caret) }
@@ -687,8 +686,8 @@ async function sendCardReply(annId) {
   try {
     await api(`${base}/annotations/${annId}/replies`, { method: 'POST', body: { text, images } })
     att?.clear(); replyAtts.delete('card:' + annId)
-    toast(S.status.online ? '已发给 Claude' : '已发给 Claude，回终端说一声就行')
-  } catch { S.drafts.set(annId, text); S.replyOpen.add(annId); toast('没发出去，再试一次'); renderPanel() }
+    toast(S.status.online ? T('已发给 Claude') : T('已发给 Claude，回终端说一声就行'))
+  } catch { S.drafts.set(annId, text); S.replyOpen.add(annId); toast(T('没发出去，再试一次')); renderPanel() }
 }
 panel.addEventListener('input', e => { const i = e.target.dataset?.replyfor; if (i) S.drafts.set(i, e.target.value) })
 panel.addEventListener('keydown', e => {
@@ -706,25 +705,25 @@ function renderFavorites() {
   items.sort(S.favSort === 'pos'
     ? (a, b) => (a.section ?? 1e9) - (b.section ?? 1e9) || a.at.localeCompare(b.at)
     : (a, b) => b.at.localeCompare(a.at))
-  const sorts = `<div class="chips">${[['pos', '按位置'], ['time', '按收藏时间']].map(([k, l]) => `<button class="chip${S.favSort === k ? ' on' : ''}" data-favsort="${k}">${l}</button>`).join('')}<span style="flex:1"></span><a class="link-btn" href="/favorites.html" title="所有书的收藏">全部书 ›</a></div>`
+  const sorts = `<div class="chips">${[['pos', T('按位置')], ['time', T('按收藏时间')]].map(([k, l]) => `<button class="chip${S.favSort === k ? ' on' : ''}" data-favsort="${k}">${l}</button>`).join('')}<span style="flex:1"></span><a class="link-btn" href="/favorites.html" title="${esc(T('所有书的收藏'))}">${T('全部书 ›')}</a></div>`
   panel.innerHTML = sorts + (items.length ? items.map(({ kind, item: x, section }) => {
     const pos = section != null ? `<span>${esc(where(section))}</span>` : ''
     if (kind === 'ann') {
-      return `<div class="card" data-ann="${x.id}" data-section="${x.section}"><div class="head"><span class="fav-tag">批注</span>${avatar(x.author)}${pos}<span style="flex:1"></span>${star(true, `data-favann="${x.id}"`)}</div><div class="quote" style="border-color:${lineColor(x.color)}">${esc(x.quote)}</div>${x.note ? `<div class="md">${mdp(x.note)}</div>` : ''}${x.replies.length ? `<div class="fav-replies">${x.replies.map(replyRow).join('')}</div>` : ''}</div>`
+      return `<div class="card" data-ann="${x.id}" data-section="${x.section}"><div class="head"><span class="fav-tag">${T('批注')}</span>${avatar(x.author)}${pos}<span style="flex:1"></span>${star(true, `data-favann="${x.id}"`)}</div><div class="quote" style="border-color:${lineColor(x.color)}">${esc(x.quote)}</div>${x.note ? `<div class="md">${mdp(x.note)}</div>` : ''}${x.replies.length ? `<div class="fav-replies">${x.replies.map(replyRow).join('')}</div>` : ''}</div>`
     }
     const jump = section != null ? (x.quote ? `data-locate="${section}" data-quote="${esc(x.quote)}"` : `data-section="${section}"`) : 'style="cursor:default"'
-    return `<div class="card" ${jump}><div class="head"><span class="fav-tag">对话</span>${msgAvatar(x)}${pos}<span style="flex:1"></span>${star(true, `data-favmsg="${x.id}"`)}</div>${x.quote ? `<div class="quote">${esc(x.quote)}</div>` : ''}${x.text ? `<div class="md">${mdp(x.text)}</div>` : ''}${thumbsHtml(x.images, base)}</div>`
-  }).join('') : '<div class="empty">还没有收藏。<br>批注、伴读对话上的 ☆ 点一下，就会收在这里。</div>')
+    return `<div class="card" ${jump}><div class="head"><span class="fav-tag">${T('对话')}</span>${msgAvatar(x)}${pos}<span style="flex:1"></span>${star(true, `data-favmsg="${x.id}"`)}</div>${x.quote ? `<div class="quote">${esc(x.quote)}</div>` : ''}${x.text ? `<div class="md">${mdp(x.text)}</div>` : ''}${thumbsHtml(x.images, base)}</div>`
+  }).join('') : `<div class="empty">${T('还没有收藏。<br>批注、伴读对话上的 ☆ 点一下，就会收在这里。')}</div>`)
 }
 
 function renderNotes() {
   const sum = S.k.summary
   const mems = S.k.memories
-  panel.innerHTML = `<div style="display:flex;gap:6px;margin-bottom:10px"><button class="btn" id="newNote" style="flex:1">＋ 写笔记</button><a class="btn" href="${base}/export.md" download title="导出这本书的摘要、大纲、术语、划线、笔记和对话">导出 Markdown</a></div><div id="noteForm"></div>` +
-    (sum ? `<div class="card summary" style="cursor:default"><div class="head">${avatar('claude')}<b style="color:var(--ink)">学习进度摘要</b><span style="flex:1"></span><time>${fmtTime(sum.updatedAt)}</time></div><div class="md">${mdp(sum.content)}</div></div>` : '') +
-    (mems.length ? `<details class="card" style="cursor:default"><summary class="head" style="cursor:pointer">${avatar('claude')}<b style="color:var(--ink)">Claude 记住的 ${mems.length} 件事</b></summary>${[...mems].reverse().map(m => `<div class="mem"><span class="tag">${esc(KIND[m.kind] ?? m.kind)}</span>${esc(m.content)}<time> · ${fmtTime(m.createdAt)}</time></div>`).join('')}</details>` : '') +
-    (S.notes.length ? [...S.notes].reverse().map(n => `<div class="card" style="cursor:default"><div class="head">${avatar(n.author)}<b style="color:var(--ink)">${esc(n.title || '无题')}</b><span style="flex:1"></span><time>${fmtTime(n.updatedAt)}</time></div><div class="md">${mdp(n.content)}</div></div>`).join('')
-      : (sum ? '' : '<div class="empty">还没有笔记。<br>可以请 Claude 帮你做章节总结、知识点梳理或练习题。</div>'))
+  panel.innerHTML = `<div style="display:flex;gap:6px;margin-bottom:10px"><button class="btn" id="newNote" style="flex:1">${T('＋ 写笔记')}</button><a class="btn" href="${base}/export.md" download title="${esc(T('导出这本书的摘要、大纲、术语、划线、笔记和对话'))}">${T('导出 Markdown')}</a></div><div id="noteForm"></div>` +
+    (sum ? `<div class="card summary" style="cursor:default"><div class="head">${avatar('claude')}<b style="color:var(--ink)">${T('学习进度摘要')}</b><span style="flex:1"></span><time>${fmtTime(sum.updatedAt)}</time></div><div class="md">${mdp(sum.content)}</div></div>` : '') +
+    (mems.length ? `<details class="card" style="cursor:default"><summary class="head" style="cursor:pointer">${avatar('claude')}<b style="color:var(--ink)">${T('Claude 记住的 {n} 件事', { n: mems.length })}</b></summary>${[...mems].reverse().map(m => `<div class="mem"><span class="tag">${esc(KIND[m.kind] ?? m.kind)}</span>${esc(m.content)}<time> · ${fmtTime(m.createdAt)}</time></div>`).join('')}</details>` : '') +
+    (S.notes.length ? [...S.notes].reverse().map(n => `<div class="card" style="cursor:default"><div class="head">${avatar(n.author)}<b style="color:var(--ink)">${esc(n.title || T('无题'))}</b><span style="flex:1"></span><time>${fmtTime(n.updatedAt)}</time></div><div class="md">${mdp(n.content)}</div></div>`).join('')
+      : (sum ? '' : `<div class="empty">${T('还没有笔记。<br>可以请 Claude 帮你做章节总结、知识点梳理或练习题。')}</div>`))
 }
 
 // 用户在 Claude 忙的时候发的消息：显示「写完就来」，Claude 回话了或不忙了就去掉
@@ -735,8 +734,8 @@ function clearWaiting(rerender = true) {
 }
 function renderChat() {
   panel.innerHTML = S.messages.length
-    ? `<div class="chat">${S.messages.map(m => `<div class="msg ${m.role === 'claude' ? 'claude' : 'me'}">${msgAvatar(m)}<div class="body">${m.persona ? `<div class="who">${esc(m.persona.name)}</div>` : ''}${m.quote ? `<div class="quote" data-locate="${m.section}" data-quote="${esc(m.quote)}" style="cursor:pointer">${esc(m.quote)}</div>` : ''}${thumbsHtml(m.images, base)}${m.text ? `<div class="md">${mdp(m.text)}</div>` : ''}<time>${fmtTime(m.at)}${m.section != null ? ` · ${esc(where(m.section))}` : ''}</time>${star(m.favoritedAt, `data-favmsg="${m.id}"`)}${waiting.has(m.id) ? '<div class="wait-hint">Claude 正在忙别的，写完就来</div>' : ''}</div></div>`).join('')}</div>`
-    : '<div class="empty">这里是你和 Claude 的伴读对话。<br>选中文字点「问 Claude」，或在下面直接留言。</div>'
+    ? `<div class="chat">${S.messages.map(m => `<div class="msg ${m.role === 'claude' ? 'claude' : 'me'}">${msgAvatar(m)}<div class="body">${m.persona ? `<div class="who">${esc(m.persona.name)}</div>` : ''}${m.quote ? `<div class="quote" data-locate="${m.section}" data-quote="${esc(m.quote)}" style="cursor:pointer">${esc(m.quote)}</div>` : ''}${thumbsHtml(m.images, base)}${m.text ? `<div class="md">${mdp(m.text)}</div>` : ''}<time>${fmtTime(m.at)}${m.section != null ? ` · ${esc(where(m.section))}` : ''}</time>${star(m.favoritedAt, `data-favmsg="${m.id}"`)}${waiting.has(m.id) ? `<div class="wait-hint">${T('Claude 正在忙别的，写完就来')}</div>` : ''}</div></div>`).join('')}</div>`
+    : `<div class="empty">${T('这里是你和 Claude 的伴读对话。<br>选中文字点「问 Claude」，或在下面直接留言。')}</div>`
 }
 
 const LIST_MAX = 100 // 侧栏只列前 100 处；底部的逐处跳用全部命中
@@ -745,12 +744,12 @@ function renderSearch() {
   const mark = (ctx, m) => esc(ctx).replace(esc(m), `<mark>${esc(m)}</mark>`)
   const cur = find.active && find.q === q ? find.i : -1
   const list = result?.exact.slice(0, LIST_MAX) ?? []
-  panel.innerHTML = `<form id="searchForm" style="display:flex;gap:6px;margin-bottom:12px"><input type="text" id="searchInput" placeholder="在书中查找…（Enter 查找 / 下一处）" value="${esc(q)}"><button class="btn primary">查找</button></form>` +
-    (loading ? '<div class="empty">查找中…</div>' : !result ? '<div class="empty">精确查找字词，同时按意思找相关段落。</div>' :
-      `<div class="hint" style="margin-bottom:6px">精确匹配 ${result.total} 处${result.total > list.length ? `（列出前 ${list.length} 处）` : ''}${list.length ? ' · Enter / Shift+Enter 在书里逐处跳' : ''}</div>` +
-      list.map((h, i) => `<div class="hit${i === cur ? ' current' : ''}" data-hit="${i}"><span class="num">${esc(where(h.section))}${knownTo(h.section) ? '' : ' · 未读'}</span>…${mark(h.context, h.match)}…</div>`).join('') +
-      (result.related.length ? `<div class="hint" style="margin:14px 0 6px">意思相关</div>` + result.related.map(r => `<div class="hit" data-locate="${r.section}" data-quote="${esc(r.text.slice(0, 20))}"><span class="num">${esc(where(r.section))}${knownTo(r.section) ? '' : ' · 未读'}</span>${esc(r.text)}…</div>`).join('') : '') +
-      `<button class="btn" id="askFind" style="margin-top:14px">没找到？让 Claude 找</button>`)
+  panel.innerHTML = `<form id="searchForm" style="display:flex;gap:6px;margin-bottom:12px"><input type="text" id="searchInput" placeholder="${esc(T('在书中查找…（Enter 查找 / 下一处）'))}" value="${esc(q)}"><button class="btn primary">${T('查找')}</button></form>` +
+    (loading ? `<div class="empty">${T('查找中…')}</div>` : !result ? `<div class="empty">${T('精确查找字词，同时按意思找相关段落。')}</div>` :
+      `<div class="hint" style="margin-bottom:6px">${T('精确匹配 {n} 处', { n: result.total })}${result.total > list.length ? T('（列出前 {n} 处）', { n: list.length }) : ''}${list.length ? ` · ${T('Enter / Shift+Enter 在书里逐处跳')}` : ''}</div>` +
+      list.map((h, i) => `<div class="hit${i === cur ? ' current' : ''}" data-hit="${i}"><span class="num">${esc(where(h.section))}${knownTo(h.section) ? '' : ` · ${T('未读')}`}</span>…${mark(h.context, h.match)}…</div>`).join('') +
+      (result.related.length ? `<div class="hint" style="margin:14px 0 6px">${T('意思相关')}</div>` + result.related.map(r => `<div class="hit" data-locate="${r.section}" data-quote="${esc(r.text.slice(0, 20))}"><span class="num">${esc(where(r.section))}${knownTo(r.section) ? '' : ` · ${T('未读')}`}</span>${esc(r.text)}…</div>`).join('') : '') +
+      `<button class="btn" id="askFind" style="margin-top:14px">${T('没找到？让 Claude 找')}</button>`)
   const input = $('#searchInput')
   // 查过的词再按 Enter：跳到下一处（Shift+Enter 上一处），像浏览器的查找
   input.addEventListener('keydown', e => {
@@ -763,7 +762,7 @@ function renderSearch() {
     if (!q) return
     S.search = { q, result: null, loading: true }
     renderPanel()
-    try { S.search.result = await api(`${base}/search?q=${encodeURIComponent(q)}&max=1000`) } catch { toast('查找失败') }
+    try { S.search.result = await api(`${base}/search?q=${encodeURIComponent(q)}&max=1000`) } catch { toast(T('查找失败')) }
     S.search.loading = false
     openFind(q, S.search.result)
     renderPanel()
@@ -771,7 +770,7 @@ function renderSearch() {
   }
   // 记不清原话时：交给 Claude 按意思找（search_book / grep_book），找到后在伴读面板回复
   const ask = $('#askFind')
-  if (ask) ask.onclick = () => request(`帮我在这本书里找：「${S.search.q}」。我记不清原话，可能是意思相近的说法。请用 search_book / grep_book 多换几种说法找，找到后用 say 告诉我在第几页 / 哪一节、附上原文；找不到就说没找到。`)
+  if (ask) ask.onclick = () => request(`帮我在这本书里找：「${S.search.q}」。我记不清原话，可能是意思相近的说法。请用 search_book / grep_book 多换几种说法找，找到后用 say 告诉我在第几页 / 哪一节、附上原文；找不到就说没找到。`)   // i18n-ignore
 }
 
 // ---------- 书内查找：阅读区底部「‹ 3/17 ›」逐处跳（参考浏览器 / Readest 的查找条） ----------
@@ -780,7 +779,7 @@ const find = { active: false, q: '', hits: [], total: 0, i: -1, jumped: false }
 const findBar = document.createElement('div')
 findBar.className = 'find-bar'
 findBar.hidden = true
-findBar.innerHTML = '<span class="q"></span><button data-find="-1" title="上一处（Shift+Enter）">‹</button><span class="n"></span><button data-find="1" title="下一处（Enter）">›</button><button data-find="close" title="关闭（Esc）">×</button>'
+findBar.innerHTML = `<span class="q"></span><button data-find="-1" title="${esc(T('上一处（Shift+Enter）'))}">‹</button><span class="n"></span><button data-find="1" title="${esc(T('下一处（Enter）'))}">›</button><button data-find="close" title="${esc(T('关闭（Esc）'))}">×</button>`
 $('main').append(findBar)
 findBar.addEventListener('mousedown', e => e.preventDefault()) // 别把书里当前命中的选区点掉
 findBar.onclick = e => {
@@ -793,7 +792,7 @@ function renderFindBar() {
   if (!find.active) return
   findBar.querySelector('.q').textContent = find.q
   const more = find.total > find.hits.length ? '+' : ''
-  findBar.querySelector('.n').textContent = find.i < 0 ? `${find.hits.length}${more} 处` : `${find.i + 1}/${find.hits.length}${more}`
+  findBar.querySelector('.n').textContent = find.i < 0 ? T('{n} 处', { n: `${find.hits.length}${more}` }) : `${find.i + 1}/${find.hits.length}${more}`
 }
 function openFind(q, result) {
   Object.assign(find, { active: !!result?.exact.length, q, hits: result?.exact ?? [], total: result?.total ?? 0, i: -1, jumped: false })
@@ -833,7 +832,7 @@ const findStep = dir => findGo(find.i < 0 ? hitAfterHere(dir) : find.i + dir)
 
 async function request(text) {
   await api(`${base}/ask`, { method: 'POST', body: { text, section: S.pos?.section } })
-  toast(S.status.online ? '已请 Claude 处理' : '已留言，下次在终端说话时 Claude 会看到')
+  toast(S.status.online ? T('已请 Claude 处理') : T('已留言，下次在终端说话时 Claude 会看到'))
 }
 
 // 对话里的图加载完才有高度：伴读页保持滚在最底
@@ -895,9 +894,9 @@ panel.addEventListener('click', async e => {
   const req = t.closest('[data-request]')
   if (req) {
     return request({
-      outline: `请为「${req.dataset.title}」这一章写大纲（save_chapter_outline）。`,
-      terms: '请把我目前读过部分的重要术语整理进术语表（save_term）。',
-      toc: '这本书自带的目录不好用，请根据书里印的目录页重建目录（save_toc）。',
+      outline: `请为「${req.dataset.title}」这一章写大纲（save_chapter_outline）。`,   // i18n-ignore
+      terms: '请把我目前读过部分的重要术语整理进术语表（save_term）。',   // i18n-ignore
+      toc: '这本书自带的目录不好用，请根据书里印的目录页重建目录（save_toc）。',   // i18n-ignore
     }[req.dataset.request])
   }
   const delterm = t.closest('[data-delterm]')
@@ -929,11 +928,11 @@ panel.addEventListener('click', async e => {
 
 // 收藏 / 取消收藏：服务端改完会推实时更新，侧栏、弹窗跟着刷新
 async function setFav(coll, itemId, on) {
-  try { await api(`${base}/${coll}/${itemId}/favorite`, { method: 'POST', body: { on } }) } catch { toast('没收藏成功，再试一次') }
+  try { await api(`${base}/${coll}/${itemId}/favorite`, { method: 'POST', body: { on } }) } catch { toast(T('没收藏成功，再试一次')) }
 }
 
 function noteForm() {
-  $('#noteForm').innerHTML = `<div class="card" style="cursor:default"><input type="text" id="nfTitle" placeholder="标题"><textarea id="nfBody" rows="5" placeholder="支持 Markdown" style="margin-top:6px"></textarea><div style="display:flex;gap:6px;margin-top:6px;justify-content:flex-end"><button class="btn" id="nfCancel">取消</button><button class="btn primary" id="nfSave">保存</button></div></div>`
+  $('#noteForm').innerHTML = `<div class="card" style="cursor:default"><input type="text" id="nfTitle" placeholder="${esc(T('标题'))}"><textarea id="nfBody" rows="5" placeholder="${esc(T('支持 Markdown'))}" style="margin-top:6px"></textarea><div style="display:flex;gap:6px;margin-top:6px;justify-content:flex-end"><button class="btn" id="nfCancel">${T('取消')}</button><button class="btn primary" id="nfSave">${T('保存')}</button></div></div>`
   $('#nfTitle').focus()
   $('#nfCancel').onclick = () => { $('#noteForm').innerHTML = '' }
   $('#nfSave').onclick = async () => {
@@ -973,7 +972,7 @@ function showSelbar(sel) {
   selPost = setTimeout(() => api(`${base}/selection`, { method: 'POST', body: sel ? { section: sel.section, text: sel.text } : {} }).catch(() => {}), 400)
   if (!sel) return hideSelbar()
   hidePopover()
-  selbar.innerHTML = `<div class="row">${swatches(S.colors).map(c => `<button class="sw" data-color="${c.id}" title="${esc(c.title)}" style="background:${fillColor(c.id).replace(/,\s*[\d.]+\)$/, ', .9)')}"></button>`).join('')}<span class="sep"></span><button class="icon-btn" data-act="wavy">波浪线</button><button class="icon-btn" data-act="note" title="划线并写批注">笔记</button>${lang?.buttons(sel) ?? ''}<button class="icon-btn" data-act="ask">问 Claude</button><button class="icon-btn" data-act="copy">复制</button></div>`
+  selbar.innerHTML = `<div class="row">${swatches(S.colors).map(c => `<button class="sw" data-color="${c.id}" title="${esc(c.title)}" style="background:${fillColor(c.id).replace(/,\s*[\d.]+\)$/, ', .9)')}"></button>`).join('')}<span class="sep"></span><button class="icon-btn" data-act="wavy">${T('波浪线')}</button><button class="icon-btn" data-act="note" title="${esc(T('划线并写批注'))}">${T('笔记')}</button>${lang?.buttons(sel) ?? ''}<button class="icon-btn" data-act="ask">${T('问 Claude')}</button><button class="icon-btn" data-act="copy">${T('复制')}</button></div>`
   place(selbar, sel.rect)
 }
 function hideSelbar() { selbar.hidden = true }
@@ -997,9 +996,9 @@ selbar.addEventListener('click', async e => {
     viewer.clearSelection(); hideSelbar()
   } else if (act === 'copy') {
     await navigator.clipboard.writeText(sel.text).catch(() => {})
-    toast('已复制'); hideSelbar()
+    toast(T('已复制')); hideSelbar()
   } else if (act === 'ask') {
-    selbar.insertAdjacentHTML('beforeend', `<div class="ask"><div class="attach-strip" id="askStrip" hidden></div><textarea id="askInput" rows="2" placeholder="想问什么？留空就是「帮我讲讲这段」（可粘贴图片）"></textarea><div style="display:flex;justify-content:flex-end;gap:6px"><button class="btn primary" id="askSend">发给 Claude</button></div></div>`)
+    selbar.insertAdjacentHTML('beforeend', `<div class="ask"><div class="attach-strip" id="askStrip" hidden></div><textarea id="askInput" rows="2" placeholder="${esc(T('想问什么？留空就是「帮我讲讲这段」（可粘贴图片）'))}"></textarea><div style="display:flex;justify-content:flex-end;gap:6px"><button class="btn primary" id="askSend">${T('发给 Claude')}</button></div></div>`)
     selbar.querySelector('[data-act=ask]').disabled = true
     place(selbar, sel.rect)
     $('#askInput').focus()
@@ -1009,7 +1008,7 @@ selbar.addEventListener('click', async e => {
       await api(`${base}/ask`, { method: 'POST', body: { section: sel.section, quote: sel.text, text: $('#askInput').value.trim(), images: askAtt.ready() } })
       viewer.clearSelection(); hideSelbar()
       if (!$('#side').hidden) setTab('chat')
-      toast(S.status.online ? '已发给 Claude' : '已发给 Claude，回终端说一声就行')
+      toast(S.status.online ? T('已发给 Claude') : T('已发给 Claude，回终端说一声就行'))
     }
     $('#askSend').onclick = send
     $('#askInput').addEventListener('keydown', e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) send() })
@@ -1033,16 +1032,16 @@ function showPopover(annId, rect, { compose } = {}) {
   hideSelbar()
   markSeen(a)
   const mine = a.author === 'me'
-  const placeholder = popCompose ? '写批注…（Ctrl+Enter 保存）' : mine ? '写点想法，或问问 Claude…' : '回复 Claude…（可粘贴图片）'
+  const placeholder = esc(popCompose ? T('写批注…（Ctrl+Enter 保存）') : mine ? T('写点想法，或问问 Claude…') : T('回复 Claude…（可粘贴图片）'))
   const right = popCompose
-    ? '<button class="btn" data-reply>问 Claude</button><button class="btn primary" data-savenote>保存</button>'
-    : `${mine ? '<button class="btn" data-savenote>存为想法</button>' : ''}<button class="btn primary" data-reply>${mine ? '问 Claude' : '回复'}</button>`
+    ? `<button class="btn" data-reply>${T('问 Claude')}</button><button class="btn primary" data-savenote>${T('保存')}</button>`
+    : `${mine ? `<button class="btn" data-savenote>${T('存为想法')}</button>` : ''}<button class="btn primary" data-reply>${mine ? T('问 Claude') : T('回复')}</button>`
   pop.innerHTML = `<div class="head" style="display:flex;gap:8px;align-items:center;font-size:12px;color:var(--ink-3)">${avatar(a.author)}<span class="who">${whoName(a.author)}</span><span>${esc(where(a.section))} · ${fmtTime(a.createdAt)}</span>${readingTag(a)}<span style="flex:1"></span>${star(a.favoritedAt, 'data-favpop')}</div>
     <div class="quote full" style="border-color:${lineColor(a.color)}">${esc(a.quote)}</div>
     ${a.note ? `<div class="md">${mdp(a.note)}</div>` : ''}
     <div class="replies">${a.replies.map(replyRow).join('')}</div>
     <div class="attach-strip" id="replyStrip" style="margin-top:10px" hidden></div><textarea id="replyInput" rows="${popCompose ? 3 : 2}" style="margin-top:10px" placeholder="${placeholder}"></textarea>
-    <div class="actions">${mine ? `${swatches(S.colors).map(c => `<button class="sw" data-recolor="${c.id}" title="${esc(c.title)}" style="width:16px;height:16px;border-radius:50%;border:0;background:${fillColor(c.id).replace(/,\s*[\d.]+\)$/, ', .9)')}"></button>`).join('')}<button class="icon-btn" data-del>删除</button>` : ''}<span style="flex:1"></span>${right}</div>`
+    <div class="actions">${mine ? `${swatches(S.colors).map(c => `<button class="sw" data-recolor="${c.id}" title="${esc(c.title)}" style="width:16px;height:16px;border-radius:50%;border:0;background:${fillColor(c.id).replace(/,\s*[\d.]+\)$/, ', .9)')}"></button>`).join('')}<button class="icon-btn" data-del>${T('删除')}</button>` : ''}<span style="flex:1"></span>${right}</div>`
   const input = $('#replyInput')
   input.value = draft
   if (!popCompose) replyAtt('pop:' + annId, input, $('#replyStrip'))
@@ -1070,8 +1069,8 @@ async function deleteAnnotation(a) {
   await api(`${base}/annotations/${a.id}`, { method: 'DELETE' })
   hidePopover()
   // 撤销：服务端把删掉的批注留了一会儿，原样放回（同一个 id、批注、颜色、讨论都在）
-  toastAction(a.note || a.replies.length ? '已删除批注' : '已删除划线', '撤销', async () => {
-    try { await api(`${base}/annotations/${a.id}/restore`, { method: 'POST' }) } catch { toast('删除太久了，没法撤销') }
+  toastAction(a.note || a.replies.length ? T('已删除批注') : T('已删除划线'), T('撤销'), async () => {
+    try { await api(`${base}/annotations/${a.id}/restore`, { method: 'POST' }) } catch { toast(T('删除太久了，没法撤销')) }
   })
 }
 pop.addEventListener('click', async e => {
@@ -1098,7 +1097,7 @@ pop.addEventListener('click', async e => {
     const images = patt?.ready() ?? []
     patt?.clear(); replyAtts.delete('pop:' + a.id)
     await api(`${base}/annotations/${a.id}/replies`, { method: 'POST', body: { text, images } })
-    toast(S.status.online ? '已发给 Claude' : '已发给 Claude，回终端说一声就行')
+    toast(S.status.online ? T('已发给 Claude') : T('已发给 Claude，回终端说一声就行'))
   }
 })
 document.addEventListener('mousedown', e => {
@@ -1130,7 +1129,7 @@ new EventSource('/api/events').onmessage = async ev => {
   }
   if (e.type === 'toc') {
     book = { ...book, ...(await api(base)), finished: book.finished }
-    toast(book.tocSource === 'claude' ? 'Claude 重建了目录' : '已恢复书自带的目录')
+    toast(book.tocSource === 'claude' ? T('Claude 重建了目录') : T('已恢复书自带的目录'))
     if (S.tab === 'toc') renderPanel()
     return
   }
@@ -1148,27 +1147,26 @@ new EventSource('/api/events').onmessage = async ev => {
     clearTimeout(refreshTimer)
     refreshTimer = setTimeout(() => viewer.refreshAnnotations(), 100)
     if (e.type === 'annotation' && popId === e.item.id) showPopover(popId, pop.getBoundingClientRect())
-    if (e.item?.author === 'claude' && !e.item.replies.length && Date.now() - Date.parse(e.item.createdAt) < 5000) toast(`Claude 在${where(e.item.section)}留了批注`)
+    if (e.item?.author === 'claude' && !e.item.replies.length && Date.now() - Date.parse(e.item.createdAt) < 5000) toast(T('Claude 在{where}留了批注', { where: where(e.item.section) }))
     // 只提示刚写的回复：存 CFI、改颜色等也会推这条更新，那时最后一条回复早就看过提示了
     else if (e.item?.replies?.at(-1)?.author === 'claude' && popId !== e.item.id && Date.now() - Date.parse(e.item.replies.at(-1).at) < 30000) {
       // 用户没在看这条：可能是段评时 Claude 回在了用户的划线下，给个入口跳过去
       const it = e.item
-      const what = it.author === 'me' && !it.note ? '划线' : '批注'
-      toastAction(`Claude 回复了你在${where(it.section)}的${what}`, '看看', () => {
+      toastAction(it.author === 'me' && !it.note ? T('Claude 回复了你在{where}的划线', { where: where(it.section) }) : T('Claude 回复了你在{where}的批注', { where: where(it.section) }), T('看看'), () => {
         viewer?.goTo(it.section)
         setTimeout(() => showPopover(it.id, { left: innerWidth / 2 - 160, right: innerWidth / 2 + 160, top: 120, bottom: 140, width: 320, height: 20 }), 400)
       })
     }
   } else if (e.type === 'note') {
     S.notes = await api(`${base}/notes`)
-    if (e.item.author === 'claude') toast(`Claude 写了笔记：${e.item.title}`)
+    if (e.item.author === 'claude') toast(T('Claude 写了笔记：{title}', { title: e.item.title }))
   } else if (e.type === 'message') {
     S.messages.push(e.item)
     if (e.item.role === 'user' && S.status.online && S.status.busy) waiting.add(e.item.id)
     else if (e.item.role === 'claude') waiting.clear()
     if (e.item.role === 'claude' && (S.tab !== 'chat' || $('#side').hidden)) {
       S.unread = true
-      toast(`${e.item.persona?.name ?? 'Claude'}：${e.item.text.slice(0, 40)}${e.item.text.length > 40 ? '…' : ''}`)
+      toast(T('{name}：{text}', { name: e.item.persona?.name ?? 'Claude', text: `${e.item.text.slice(0, 40)}${e.item.text.length > 40 ? '…' : ''}` }))
     }
   } else if (e.type === 'message-updated') {
     const i = S.messages.findIndex(m => m.id === e.item.id)
@@ -1179,7 +1177,7 @@ new EventSource('/api/events').onmessage = async ev => {
   } else if (KNOWLEDGE.has(e.type)) {
     S.k = await api(`${base}/knowledge`)
     renderBookmarkButton()
-    if (e.type === 'outline') toast('Claude 更新了章节大纲')
+    if (e.type === 'outline') toast(T('Claude 更新了章节大纲'))
   } else return
   setTab(S.tab)
 }
@@ -1187,7 +1185,8 @@ new EventSource('/api/events').onmessage = async ev => {
 // ---------- 扫描版：本机文字识别 ----------
 
 let ocrSetup = null, setupTimer = null, setupAuto = false
-const ocrHint = '文字由本机的 RapidOCR 从扫描页识别，不联网、不上传；可能有个别错字。'
+const ocrHint = T('文字由本机的 RapidOCR 从扫描页识别，不联网、不上传；可能有个别错字。')
+const ocrHintRunning = T('文字由本机的 RapidOCR 从扫描页识别，不联网、不上传；可能有个别错字。识别完的页已经可以选中、划线和查找。')
 function renderOcr() {
   const o = book.ocr
   const el = $('#ocr')
@@ -1195,11 +1194,12 @@ function renderOcr() {
   if (!o) return
   const stage = o.stage
   // 当前页是识别出的文字时，可以调整这一页的文字顺序（web/ocr-order.js）
-  const orderBtn = '<button class="icon-btn" data-ocr="order" hidden title="这一页的文字顺序乱了（图上的字、图注、分栏插进正文）？自己理顺，或请 Claude 整理">本页文字顺序</button>'
-  if (stage === 'done') el.innerHTML = `<span class="ocr-tag" title="${ocrHint}">本机识别文字</span>${orderBtn}`
-  else if (stage === 'running' || stage === 'queued') el.innerHTML = `<span class="ocr-tag" title="${ocrHint}识别完的页已经可以选中、划线和查找。">${stage === 'queued' ? '排队识别' : `本机识别中 ${o.done}/${o.total}`}</span><button class="icon-btn" data-ocr="stop">暂停</button>`
-  else if (ocrSetup && !ocrSetup.ready) el.innerHTML = `${o.done ? `<span class="ocr-tag" title="${ocrHint}">已识别 ${o.done}/${book.sectionCount} 页</span>` : '<span class="ocr-tag off" title="扫描版：页面只是图片，不能选中文字或查找">扫描版</span>'}<button class="icon-btn" data-ocr="setup" title="要先装好本机的文字识别组件，才能把扫描页转成文字">${ocrSetup.installing && !ocrSetup.installing.finished ? '正在安装识别组件…' : '安装文字识别组件'}</button>`
-  else el.innerHTML = `${o.done ? `<span class="ocr-tag" title="${ocrHint}">已识别 ${o.done}/${book.sectionCount} 页</span>` : '<span class="ocr-tag off" title="扫描版：页面只是图片，不能选中文字或查找">扫描版</span>'}<button class="icon-btn" data-ocr="start" title="用本机的文字识别把扫描页转成文字（不联网、不上传）。之后能查找、划线，Claude 也能直接读文字。">${o.done ? '继续识别' : '识别文字（OCR）'}</button>${o.done ? orderBtn : ''}`
+  const orderBtn = `<button class="icon-btn" data-ocr="order" hidden title="${esc(T('这一页的文字顺序乱了（图上的字、图注、分栏插进正文）？自己理顺，或请 Claude 整理'))}">${T('本页文字顺序')}</button>`
+  const doneTag = () => o.done ? `<span class="ocr-tag" title="${esc(ocrHint)}">${T('已识别 {done}/{total} 页', { done: o.done, total: book.sectionCount })}</span>` : `<span class="ocr-tag off" title="${esc(T('扫描版：页面只是图片，不能选中文字或查找'))}">${T('扫描版')}</span>`
+  if (stage === 'done') el.innerHTML = `<span class="ocr-tag" title="${esc(ocrHint)}">${T('本机识别文字')}</span>${orderBtn}`
+  else if (stage === 'running' || stage === 'queued') el.innerHTML = `<span class="ocr-tag" title="${esc(ocrHintRunning)}">${stage === 'queued' ? T('排队识别') : T('本机识别中 {done}/{total}', { done: o.done, total: o.total })}</span><button class="icon-btn" data-ocr="stop">${T('暂停')}</button>`
+  else if (ocrSetup && !ocrSetup.ready) el.innerHTML = `${doneTag()}<button class="icon-btn" data-ocr="setup" title="${esc(T('要先装好本机的文字识别组件，才能把扫描页转成文字'))}">${ocrSetup.installing && !ocrSetup.installing.finished ? T('正在安装识别组件…') : T('安装文字识别组件')}</button>`
+  else el.innerHTML = `${doneTag()}<button class="icon-btn" data-ocr="start" title="${esc(T('用本机的文字识别把扫描页转成文字（不联网、不上传）。之后能查找、划线，Claude 也能直接读文字。'))}">${o.done ? T('继续识别') : T('识别文字（OCR）')}</button>${o.done ? orderBtn : ''}`
   syncOrderBtn()
 }
 // 只在本机识别出文字的页上出现（普通文字层 PDF、还没识别的页都没有）
@@ -1227,7 +1227,7 @@ $('#ocr').onclick = async e => {
   if (act === 'setup') return toggleSetupPanel()
   e.target.disabled = true
   const res = await fetch(`${base}/ocr`, { method: act === 'start' ? 'POST' : 'DELETE' })
-  if (!res.ok) toast((await res.json().catch(() => ({}))).error ?? '操作失败')
+  if (!res.ok) toast((await res.json().catch(() => ({}))).error ?? T('操作失败'))
 }
 let ocrFetched = 0
 async function onOcrStatus(o) {
@@ -1240,7 +1240,7 @@ async function onOcrStatus(o) {
     S.ocrLayer = await api(`${base}/ocr`)
     viewer?.refreshOcr?.()
     syncOrderBtn()
-    if (o?.stage === 'done') toast('文字识别完成：现在可以查找、划线，Claude 也能直接读这本书了')
+    if (o?.stage === 'done') toast(T('文字识别完成：现在可以查找、划线，Claude 也能直接读这本书了'))
   }
 }
 ocrFetched = Object.keys(S.ocrLayer).length
@@ -1257,7 +1257,7 @@ async function loadOcrSetup(fresh) {
     setupAuto = false
     $('#ocrSetup')?.remove()
     const res = await fetch(`${base}/ocr`, { method: 'POST' })
-    toast(res.ok ? '识别组件装好了，开始识别文字' : '识别组件装好了，点「识别文字」开始')
+    toast(res.ok ? T('识别组件装好了，开始识别文字') : T('识别组件装好了，点「识别文字」开始'))
   }
 }
 function toggleSetupPanel() {
@@ -1276,18 +1276,18 @@ function toggleSetupPanel() {
   renderSetupPanel()
   loadOcrSetup(true)
 }
-const SETUP_STAGES = { check: '检查环境', python: '正在安装 Python（需要联网，几分钟）', locate: '查找刚装好的 Python', pip: '正在下载并安装识别组件（需要联网，几分钟）', verify: '检查安装结果' }
+const SETUP_STAGES = { check: T('检查环境'), python: T('正在安装 Python（需要联网，几分钟）'), locate: T('查找刚装好的 Python'), pip: T('正在下载并安装识别组件（需要联网，几分钟）'), verify: T('检查安装结果') }
 function renderSetupPanel() {
   const el = $('#ocrSetup')
   if (!el || !ocrSetup) return
   const inst = ocrSetup.installing, cmd = esc(ocrSetup.manual ?? 'pip install rapidocr onnxruntime pypdfium2')
   const lines = inst?.lines?.length ? `<pre class="log">${esc(inst.lines.slice(-3).join('\n'))}</pre>` : ''
   let body
-  if (ocrSetup.ready && inst?.stage !== 'done') body = '<p>识别组件已经装好了。</p>'
-  else if (inst && !inst.finished) body = `<p class="stage"><span class="spin"></span>${SETUP_STAGES[inst.stage] ?? '处理中'}</p>${lines}<p class="muted">可以先关掉这个窗口继续读，装好后会提示。</p>`
-  else if (inst?.stage === 'failed') body = `<p class="err">没装成：${esc(inst.error)}</p>${lines}<p class="muted">也可以自己在命令行运行：<code>${cmd}</code></p><p class="row"><button class="btn primary" data-s="install">再试一次</button></p>`
-  else body = `<p>扫描版要先装上本机的文字识别组件（RapidOCR），之后识别全程在本机，不联网、不上传。</p><p class="muted">${ocrSetup.python ? `已找到 Python ${esc(ocrSetup.python.version)}，还缺 ${esc(ocrSetup.missing.join('、'))}。` : '这台电脑还没有 Python，会先装 Python（约 30 MB）。'}需要联网，大约下载 150 MB，几分钟。</p><p class="row"><button class="btn primary" data-s="install">安装文字识别组件</button></p><p class="muted">想自己装：<code>${cmd}</code></p>`
-  el.innerHTML = `<div class="hd"><b>安装文字识别组件</b><button class="icon-btn" data-s="close" title="关闭">✕</button></div>${body}`
+  if (ocrSetup.ready && inst?.stage !== 'done') body = `<p>${T('识别组件已经装好了。')}</p>`
+  else if (inst && !inst.finished) body = `<p class="stage"><span class="spin"></span>${SETUP_STAGES[inst.stage] ?? T('处理中')}</p>${lines}<p class="muted">${T('可以先关掉这个窗口继续读，装好后会提示。')}</p>`
+  else if (inst?.stage === 'failed') body = `<p class="err">${T('没装成：{error}', { error: esc(inst.error) })}</p>${lines}<p class="muted">${T('也可以自己在命令行运行：')}<code>${cmd}</code></p><p class="row"><button class="btn primary" data-s="install">${T('再试一次')}</button></p>`
+  else body = `<p>${T('扫描版要先装上本机的文字识别组件（RapidOCR），之后识别全程在本机，不联网、不上传。')}</p><p class="muted">${ocrSetup.python ? T('已找到 Python {version}，还缺 {missing}。', { version: esc(ocrSetup.python.version), missing: esc(ocrSetup.missing.join(', ')) }) : T('这台电脑还没有 Python，会先装 Python（约 30 MB）。')}${T('需要联网，大约下载 150 MB，几分钟。')}</p><p class="row"><button class="btn primary" data-s="install">${T('安装文字识别组件')}</button></p><p class="muted">${T('想自己装：')}<code>${cmd}</code></p>`
+  el.innerHTML = `<div class="hd"><b>${T('安装文字识别组件')}</b><button class="icon-btn" data-s="close" title="${T('关闭')}">✕</button></div>${body}`
 }
 if (book.ocr && book.ocr.stage !== 'done' && isPdf) loadOcrSetup()
 
@@ -1297,13 +1297,13 @@ const backStack = []
 const backBar = document.createElement('button')
 backBar.className = 'back-bar'
 backBar.hidden = true
-backBar.title = '回到跳转前的位置（Alt+←）'
+backBar.title = T('回到跳转前的位置（Alt+←）')
 $('main').append(backBar)
 let backShownAt = 0, backMoves = 0, backTimer
 const posLabel = () => {
   const p = S.pos
   if (!p) return ''
-  return [p.tocLabel ?? (isPdf ? tocTitleAt(p.section) : ''), isPdf ? `第${p.section}页` : `${Math.round((p.fraction ?? 0) * 100)}%`].filter(Boolean).join(' · ')
+  return [p.tocLabel ?? (isPdf ? tocTitleAt(p.section) : ''), isPdf ? T('第{n}页', { n: p.section }) : `${Math.round((p.fraction ?? 0) * 100)}%`].filter(Boolean).join(' · ')
 }
 const samePlace = (a, b) => !!a && !!b && a.section === b.section &&
   (isPdf ? Math.abs((a.offset ?? 0) - (b.offset ?? 0)) < 0.1 : a.cfi === b.cfi)
@@ -1323,7 +1323,7 @@ async function jump(fn) {
 function showBack() {
   const top = backStack.at(-1)
   if (!top) return
-  backBar.textContent = `← 回到 ${top.label}`
+  backBar.textContent = T('← 回到 {label}', { label: top.label })
   backBar.hidden = false
   backBar.classList.remove('fade')
   backShownAt = Date.now()
@@ -1405,34 +1405,34 @@ helpBox.className = 'help-box'
 helpBox.hidden = true
 document.body.append(helpBox)
 const KEYS = () => [
-  ['翻页', [
-    [isPdf ? '↓ / PageDown / 空格' : '→ / PageDown', isPdf ? '往下一屏，这页看完了才到下一页（「Aa」里可改成按页）' : '下一页'],
-    [isPdf ? '↑ / PageUp / Shift+空格' : '← / PageUp', isPdf ? '往上一屏' : '上一页'],
-    ...(isPdf ? [['← / →', '上一屏 / 下一屏；适合整页、双页时整页翻']] : [['↓ / ↑ / 空格 / 滚轮', '翻页模式下也是翻页']]),
-    ['Alt+←', '返回跳转前的位置'],
+  [T('翻页'), [
+    [isPdf ? T('↓ / PageDown / 空格') : '→ / PageDown', isPdf ? T('往下一屏，这页看完了才到下一页（「Aa」里可改成按页）') : T('下一页')],
+    [isPdf ? T('↑ / PageUp / Shift+空格') : '← / PageUp', isPdf ? T('往上一屏') : T('上一页')],
+    ...(isPdf ? [['← / →', T('上一屏 / 下一屏；适合整页、双页时整页翻')]] : [[T('↓ / ↑ / 空格 / 滚轮'), T('翻页模式下也是翻页')]]),
+    ['Alt+←', T('返回跳转前的位置')],
   ]],
-  ['查找', [
-    ['Ctrl+F', ctrlF === 'book' ? '书内查找（在查找框里再按一次是浏览器查找）' : '浏览器自带的查找'],
-    ['Enter / Shift+Enter', '查找后：下一处 / 上一处（F3 也行）'],
-    ['Esc', '关掉查找条、弹窗'],
+  [T('查找'), [
+    ['Ctrl+F', ctrlF === 'book' ? T('书内查找（在查找框里再按一次是浏览器查找）') : T('浏览器自带的查找')],
+    ['Enter / Shift+Enter', T('查找后：下一处 / 上一处（F3 也行）')],
+    ['Esc', T('关掉查找条、弹窗')],
   ]],
-  ['侧栏与界面', [
-    ['T', '目录（再按一次收起）'],
-    ['B', '在这一页加书签 / 去掉书签'],
-    ['[', '打开 / 收起侧栏'],
-    ['F', '专注：收起 / 展开顶栏和侧栏'],
-    ['?', '这张快捷键表'],
+  [T('侧栏与界面'), [
+    ['T', T('目录（再按一次收起）')],
+    ['B', T('在这一页加书签 / 去掉书签')],
+    ['[', T('打开 / 收起侧栏')],
+    ['F', T('专注：收起 / 展开顶栏和侧栏')],
+    ['?', T('这张快捷键表')],
   ]],
-  ['写字的时候', [
-    ['Ctrl+Enter', '发送消息、提问，保存批注'],
-    ['双击单词', '外文书里查词', true],
+  [T('写字的时候'), [
+    ['Ctrl+Enter', T('发送消息、提问，保存批注')],
+    [T('双击单词'), T('外文书里查词'), true],
   ]],
 ]
 function renderHelp() {
-  helpBox.innerHTML = `<div class="help-card" role="dialog" aria-label="快捷键"><div class="help-head"><b>快捷键</b><span style="flex:1"></span><button class="icon-btn" data-help="close" title="关闭（Esc）">×</button></div>` +
+  helpBox.innerHTML = `<div class="help-card" role="dialog" aria-label="${esc(T('快捷键'))}"><div class="help-head"><b>${T('快捷键')}</b><span style="flex:1"></span><button class="icon-btn" data-help="close" title="${esc(T('关闭（Esc）'))}">×</button></div>` +
     KEYS().map(([title, rows]) => `<div class="help-title">${title}</div>` + rows.map(([k, d, plain]) => `<div class="help-row"><span class="keys">${plain ? esc(k) : k.split(' / ').map(x => `<kbd>${esc(x)}</kbd>`).join(' ')}</span><span>${esc(d)}</span></div>`).join('')).join('') +
-    `<div class="help-title">Ctrl+F 用来</div><div class="seg">${[['book', '书内查找'], ['native', '浏览器查找']].map(([v, l]) => `<button class="${ctrlF === v ? 'on' : ''}" data-ctrlf="${v}">${l}</button>`).join('')}</div>` +
-    '<div class="help-note">单键快捷键在输入框里打字时不起作用。</div></div>'
+    `<div class="help-title">${T('Ctrl+F 用来')}</div><div class="seg">${[['book', T('书内查找')], ['native', T('浏览器查找')]].map(([v, l]) => `<button class="${ctrlF === v ? 'on' : ''}" data-ctrlf="${v}">${l}</button>`).join('')}</div>` +
+    `<div class="help-note">${T('单键快捷键在输入框里打字时不起作用。')}</div></div>`
 }
 function toggleHelp() {
   if (!helpBox.hidden) { helpBox.hidden = true; return }
@@ -1448,15 +1448,15 @@ helpBox.onclick = e => {
 // ---------- 跳页：点顶栏的位置文字，PDF 填页码，EPUB 填百分比 ----------
 
 const whereEl = $('#where')
-whereEl.title = isPdf ? '点击输入页码跳转' : '点击输入百分比跳转'
+whereEl.title = isPdf ? T('点击输入页码跳转') : T('点击输入百分比跳转')
 whereEl.onclick = () => {
   if (!viewer || whereEl.hidden) return
   const box = document.createElement('span')
   box.className = 'jump-box'
   const total = viewer.total
   box.innerHTML = isPdf
-    ? `第 <input type="number" min="1" max="${total}" value="${S.pos?.section ?? 1}"> / ${total} 页`
-    : `跳到 <input type="number" min="0" max="100" step="any" value="${Math.round((S.pos?.fraction ?? 0) * 100)}"> %`
+    ? T('第 {input} / {total} 页', { input: `<input type="number" min="1" max="${total}" value="${S.pos?.section ?? 1}">`, total })
+    : T('跳到 {input} %', { input: `<input type="number" min="0" max="100" step="any" value="${Math.round((S.pos?.fraction ?? 0) * 100)}">` })
   whereEl.hidden = true
   whereEl.after(box)
   const input = box.querySelector('input')
@@ -1515,7 +1515,7 @@ try {
 } catch (e) {
   // 服务端给了原因（正在转换、转换失败等）就显示原因
   const why = await fetch(common.url).then(r => r.ok ? (r.body?.cancel(), null) : r.json().then(j => j.error)).catch(() => null)
-  stage.innerHTML = `<div class="loading">${why ? esc(why) : `打开失败：${esc(e.message)}`}</div>`
+  stage.innerHTML = `<div class="loading">${why ? esc(why) : T('打开失败：{msg}', { msg: esc(e.message) })}</div>`
   throw e
 }
 
@@ -1537,12 +1537,12 @@ if (!isPdf) {
   }
 }
 // 「Aa」显示面板：字号、版式（pdf-view / epub-view 各自提供）、书的类型、主题。inline 的选项排成一行
-const sizeGroup = () => ({ key: 'fontSize', title: isPdf ? '缩放' : '字号', inline: true, value: null, options: [['dec', 'A−'], ['reset', isPdf ? '适应' : '默认'], ['inc', 'A+']] })
-const focusGroup = () => ({ key: 'focus', title: '专注模式（按 F 随时收起 / 展开）', inline: true, value: focusPref, options: [['off', '关'], ['on', '进书时收起顶栏和侧栏']] })
-const themeGroup = () => ({ key: 'theme', title: '主题', inline: true, theme: true, value: moreadTheme.get(), options: THEMES.map(t => [t[0], t[2]]) })
+const sizeGroup = () => ({ key: 'fontSize', title: isPdf ? T('缩放') : T('字号'), inline: true, value: null, options: [['dec', 'A−'], ['reset', isPdf ? T('适应') : T('默认')], ['inc', 'A+']] })
+const focusGroup = () => ({ key: 'focus', title: T('专注模式（按 F 随时收起 / 展开）'), inline: true, value: focusPref, options: [['off', T('关')], ['on', T('进书时收起顶栏和侧栏')]] })
+const themeGroup = () => ({ key: 'theme', title: T('主题'), inline: true, theme: true, value: moreadTheme.get(), options: THEMES.map(t => [t[0], t[2]]) })
 function renderDisplayMenu() {
   const groups = [sizeGroup(), ...viewer.displayGroups(), kindGroup(book.kind), themeGroup(), focusGroup()].filter(g => !g.hidden)
-  const note = viewer.typesetNote ? `<div class="menu-note">排版设置按书的语言分开记：当前是${esc(viewer.typesetNote)}那一套</div>` : ''
+  const note = viewer.typesetNote ? `<div class="menu-note">${T('排版设置按书的语言分开记：当前是{note}那一套', { note: esc(viewer.typesetNote) })}</div>` : ''
   menu.innerHTML = groups.map(g => {
     const title = g.title ? `<div class="menu-title">${esc(g.title)}</div>` : ''
     if (g.inline) return `${title}<div class="seg">${g.options.map(([v, label]) => `<button class="${g.value === v ? 'on' : ''}${g.theme ? ' sw-' + v : ''}" data-key="${g.key}" data-value="${v}">${label}</button>`).join('')}</div>`
@@ -1607,5 +1607,5 @@ if (annParam) {
 // 刚开启第 n 遍（从书库、纪念页或读完的提示进来）：说一声，留一个撤销口
 if (params.has('reread')) {
   history.replaceState(null, '', `/reader.html?id=${encodeURIComponent(id)}`)
-  if (book.reading?.canUndo) setTimeout(() => toastActions(`第 ${readingNo()} 遍开始了，从头读起。以前的批注都还在`, [['撤销', undoReread]], 15000), 800)
+  if (book.reading?.canUndo) setTimeout(() => toastActions(T('第 {n} 遍开始了，从头读起。以前的批注都还在', { n: readingNo() }), [[T('撤销'), undoReread]], 15000), 800)
 }

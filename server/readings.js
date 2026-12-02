@@ -3,6 +3,7 @@
 // 批注、阅读时长都不动。刚开启、还没怎么读时可以撤销，原样放回。字段说明见 store.js「第几遍」。
 import { getBook } from './library.js'
 import * as store from './store.js'
+import { T } from './i18n.js'
 
 const { canUndo } = store
 // 撤销时原样放回的字段。原来没有的字段（undefined）记进 absent，撤销时删掉，不变成 null / false
@@ -12,9 +13,9 @@ const SYSTEM_KINDS = new Set(['reread_start', 'chapter_done', 'book_done'])
 
 export function startReading(id) {
   const book = getBook(id)
-  if (!book?.meta) return { error: '这本书还没解析好' }
+  if (!book?.meta) return { error: T('这本书还没解析好') }
   const st = store.getState(id)
-  if (!st.progress && st.furthest == null) return { error: '这本书还没读过，直接打开读就好' }
+  if (!st.progress && st.furthest == null) return { error: T('这本书还没读过，直接打开读就好') }
   const n = store.readingNo(st)
   const at = store.now()
   const past = (st.pastReadings = store.pastReadings(st))
@@ -40,8 +41,8 @@ export function startReading(id) {
 
 export function undoReading(id) {
   const st = store.getState(id)
-  if (store.readingNo(st) < 2) return { error: '没有可以撤回的重读' }
-  if (!canUndo(st)) return { error: '这一遍已经读了一阵子，不能撤回了' }
+  if (store.readingNo(st) < 2) return { error: T('没有可以撤回的重读') }
+  if (!canUndo(st)) return { error: T('这一遍已经读了一阵子，不能撤回了') }
   const n = st.reading.n
   const prev = st.pastReadings.pop()
   const s = prev.saved ?? { absent: [] }

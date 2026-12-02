@@ -237,8 +237,8 @@
 <header>
   <div id="progressBar"><i></i></div>
   <a class="icon-btn" href="/" title="返回书库">← 书库</a>
-  <span class="title" id="title"></span>
-  <span class="where" id="where"></span>
+  <span class="title" id="title" data-no-i18n></span>
+  <span class="where" id="where" data-no-i18n></span>
   <span class="eta" id="eta" hidden></span>
   <span class="ocr" id="ocr" hidden></span>
   <button class="icon-btn" id="finished"></button>
@@ -266,7 +266,7 @@
     <button data-tab="search">查找</button>
     <button data-tab="lang">外语</button>
   </div>
-  <div class="panel" id="panel"></div>
+  <div class="panel" id="panel" data-no-i18n></div>
   <div class="composer" id="composer" hidden>
     <div class="attach-strip" id="chatStrip" hidden></div>
     <textarea id="chatInput" rows="2" placeholder="和 Claude 说点什么…（Ctrl+Enter 发送；可粘贴图片）"></textarea>
@@ -275,7 +275,7 @@
 </aside>
 <div id="displayMenu" hidden></div>
 <div id="selbar" hidden></div>
-<div id="popover" hidden></div>
+<div id="popover" hidden data-no-i18n></div>
 <script type="module" src="/reader.js"></script>
 </body>
 </html>

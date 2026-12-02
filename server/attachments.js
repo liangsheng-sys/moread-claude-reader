@@ -3,6 +3,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { bookDir, newId } from './store.js'
+import { T } from './i18n.js'
 
 export const MAX_ATTACH_BYTES = 6 * 1024 * 1024
 export const MAX_IMAGES_PER_MESSAGE = 4
@@ -49,8 +50,8 @@ const sniff = buf => {
  */
 export function saveAttachment(bookId, buffer, mime) {
   const real = sniff(buffer)
-  if (!real) throw new Error('不是支持的图片（PNG / JPEG / WebP / GIF）')
-  if (buffer.length > MAX_ATTACH_BYTES) throw new Error('图片太大')
+  if (!real) throw new Error(T('不是支持的图片（PNG / JPEG / WebP / GIF）'))
+  if (buffer.length > MAX_ATTACH_BYTES) throw new Error(T('图片太大'))
   const id = newId() + newId()
   fs.mkdirSync(attachmentDir(bookId), { recursive: true })
   fs.writeFileSync(path.join(attachmentDir(bookId), `${id}.${EXT[real]}`), buffer)

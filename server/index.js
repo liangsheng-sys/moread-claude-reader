@@ -14,7 +14,7 @@ import { getSettings, initSettings, updateSettings } from './settings.js'
 import * as proactive from './proactive.js'
 import { computeStats } from './stats.js'
 import { keepsake, sessionSummary, latestSessionSummary } from './keepsake.js'
-import { deleteMemory, getBookSummary, listMemories, MEMORY_KINDS } from './memory.js'
+import { deleteMemory, getBookSummary, listMemories, memoryKindLabels } from './memory.js'
 import * as knowledge from './knowledge.js'
 import { grep } from './search.js'
 import { exportBookMarkdown } from './export.js'
@@ -36,7 +36,7 @@ import { initPersonas } from './persona.js'
 import { mountPersonaRoutes, worldInfoFor, isCompanionSession } from './persona-api.js'
 import { sectionInfo } from './eta.js'
 import * as updater from './updater.js'
-import { i18nRouter, replyLangLine } from './i18n.js'
+import { i18nRouter, replyLangLine, T } from './i18n.js'
 import { createShortcuts, shortcutStatus } from '../scripts/shortcuts.mjs'
 import { marked } from 'marked'
 
@@ -95,7 +95,7 @@ app.use('/api', createLangRouter())
 
 const bookOr404 = (req, res) => {
   const book = getBook(req.params.id)
-  if (!book) res.status(404).json({ error: '书籍不存在' })
+  if (!book) res.status(404).json({ error: T('书籍不存在') })
   return book
 }
 
@@ -260,7 +260,7 @@ app.get('/api/books/:id/search', async (req, res) => {
   if (!book) return
   const entry = loadBook(book.id)
   const q = String(req.query.q ?? '').trim()
-  if (!entry) return res.status(409).json({ error: '还在解析中' })
+  if (!entry) return res.status(409).json({ error: T('还在解析中') })
   if (!q) return res.json({ exact: [], total: 0, related: [] })
   // 阅读区底部的「‹ 3/17 ›」逐处跳要用到全部命中，所以多给一些（侧栏仍只列前 100 处）
   const max = Math.max(1, Math.min(1000, Number(req.query.max) || 100))
@@ -310,14 +310,14 @@ app.post('/api/books/:id/annotations/:ann/restore', (req, res) => {
   const book = bookOr404(req, res)
   if (!book) return
   const item = store.restoreAnnotation(book.id, req.params.ann)
-  item ? res.json(item) : res.status(410).json({ error: '删除太久了，没法撤销' })
+  item ? res.json(item) : res.status(410).json({ error: T('删除太久了，没法撤销') })
 })
 app.post('/api/books/:id/annotations/:ann/replies', (req, res) => {
   const book = bookOr404(req, res)
   if (!book) return
   const text = req.body.text ?? ''
   const images = cleanImages(book.id, req.body.images)
-  if (!text.trim() && !images.length) return res.status(400).json({ error: '没有内容' })
+  if (!text.trim() && !images.length) return res.status(400).json({ error: T('没有内容') })
   const item = store.replyAnnotation(book.id, req.params.ann, 'me', text, { images })
   if (!item) return res.status(404).end()
   store.pushInbox({ bookId: book.id, kind: 'reply', section: item.section, quote: item.quote, text, annotationId: item.id, ...(images.length && { images }) })
@@ -353,7 +353,7 @@ app.post('/api/books/:id/ask', (req, res) => {
 app.post('/api/books/:id/attachments', express.raw({ type: 'image/*', limit: MAX_ATTACH_BYTES }), (req, res) => {
   const book = bookOr404(req, res)
   if (!book) return
-  if (!Buffer.isBuffer(req.body) || !req.body.length) return res.status(400).json({ error: '没有收到图片' })
+  if (!Buffer.isBuffer(req.body) || !req.body.length) return res.status(400).json({ error: T('没有收到图片') })
   try { res.json(saveAttachment(book.id, req.body, req.headers['content-type'])) } catch (e) { res.status(400).json({ error: e.message }) }
 })
 app.get('/api/books/:id/attachments/:att', (req, res) => {
@@ -391,7 +391,7 @@ app.delete('/api/books/:id/terms/:term', (req, res) => {
 app.get('/api/books/:id/export.md', (req, res) => {
   const book = bookOr404(req, res)
   if (!book?.meta) return
-  const name = `${book.meta.title}·读书笔记.md`
+  const name = T('{title}·读书笔记.md', { title: book.meta.title })
   res.set('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(name)}`)
   res.type('text/markdown').send(exportBookMarkdown(book))
 })
@@ -403,7 +403,7 @@ app.post('/api/tags/rename', (req, res) => res.json({ books: shelf.renameTag(Str
 
 const listOr404 = (req, res) => {
   const l = shelf.findList(req.params.list)
-  if (!l) res.status(404).json({ error: '书单不存在' })
+  if (!l) res.status(404).json({ error: T('书单不存在') })
   return l
 }
 app.get('/api/lists', (req, res) => res.json(shelf.listLists()))
@@ -471,7 +471,7 @@ app.post('/api/review/ask', (req, res) => {
 // 纪念页、合上书时的本地小结（server/keepsake.js）
 app.get('/api/books/:id/keepsake', (req, res) => {
   const k = keepsake(req.params.id)
-  if (!k) return res.status(404).json({ error: '书籍不存在' })
+  if (!k) return res.status(404).json({ error: T('书籍不存在') })
   res.json(k)
 })
 app.get('/api/books/:id/session-summary', (req, res) => res.json({ summary: sessionSummary(req.params.id) }))
@@ -482,26 +482,26 @@ app.get('/api/stats', (req, res) => {
   res.json(computeStats(p))
 })
 
-app.get('/api/memories', (req, res) => res.json({ kinds: MEMORY_KINDS, memories: listMemories().map(({ vector, ...m }) => ({ ...m, bookTitle: m.bookId ? getBook(m.bookId)?.meta?.title : null })) }))
+app.get('/api/memories', (req, res) => res.json({ kinds: memoryKindLabels(), memories: listMemories().map(({ vector, ...m }) => ({ ...m, bookTitle: m.bookId ? getBook(m.bookId)?.meta?.title : null })) }))
 app.delete('/api/memories/:id', (req, res) => res.json({ ok: deleteMemory(req.params.id) }))
 
 // ---------- 网页导入 ----------
 
 app.post('/api/import/urls', (req, res) => {
   const urls = extractUrls(req.body?.urls)
-  if (!urls.length) return res.status(400).json({ error: '没有找到网址（只支持 http / https）' })
+  if (!urls.length) return res.status(400).json({ error: T('没有找到网址（只支持 http / https）') })
   const { jobId, total } = startImport(urls, { force: !!req.body?.force })
   res.json({ jobId, total })
 })
 // 收藏夹文件可能有几 MB：前端用 text/html 直接发原文（JSON { html } 也行，但受 2mb 限制）
 app.post('/api/import/bookmarks', express.text({ type: ['text/html', 'text/plain'], limit: '30mb' }), (req, res) => {
   const html = typeof req.body === 'string' ? req.body : req.body?.html
-  if (typeof html !== 'string' || !html.trim()) return res.status(400).json({ error: '没有收到收藏夹内容' })
+  if (typeof html !== 'string' || !html.trim()) return res.status(400).json({ error: T('没有收到收藏夹内容') })
   res.json(parseBookmarks(html))
 })
 app.get('/api/import/jobs/:id', (req, res) => {
   const job = getJob(req.params.id)
-  if (!job) return res.status(404).json({ error: '找不到这个导入任务' })
+  if (!job) return res.status(404).json({ error: T('找不到这个导入任务') })
   res.json({ total: job.total, done: job.done, items: job.items })
 })
 
@@ -568,11 +568,29 @@ app.post('/api/errors', (req, res) => {
 // 启动器发现代码更新过时请旧服务退出（先把没写盘的数据写完）
 // ---------- 一键更新（server/updater.js；git clone 的安装才能用） ----------
 
+// updater.js 只用 Node 内置模块、不能引 i18n，它的 reason / error 带着 reasonCode / errorCode，在这里翻成界面语言
+const updateText = (code, vars, zh) => {
+  switch (code) {
+    case 'download': return T('这份 CC伴读 不是用 git clone 装的，没法一键更新。到 GitHub 下载新版本，解压后覆盖到这个文件夹即可（书、批注、设置都在 data、书库 文件夹和 config.local.json 里，不会被覆盖）。')
+    case 'nogit': return T('没找到 git 命令。装好 Git for Windows（https://git-scm.com）后重开阅读器再试。')
+    case 'detached': return T('当前没有停在任何分支上（detached HEAD），不自动更新。')
+    case 'noUpstream': return T('分支 {branch} 没有对应的远程分支，不知道去哪儿取新版本。', vars)
+    case 'ahead': return T('你在本地做过 {n} 个提交，和 GitHub 上的新版本分叉了，一键更新只做快进，不帮你合并。请自己用 git pull 合并。', vars)
+    case 'dirty': return T('你改过这些文件，更新可能冲掉你的改动：{files}。先把改动挪走（git stash）或撤销后再更新。', { files: vars.files + (vars.more ? T(' 等 {n} 个', { n: vars.more }) : '') })
+    case 'upToDate': return T('已经是最新版本')
+    case 'stopFail': return T('阅读器服务停不下来（或者这个端口上跑的是另一个目录里的 CC伴读）')
+    case 'startFail': return T('新版本的阅读器服务启动不了（详情见 data/server.log）')
+    case 'npmFail': return T('npm install 失败（退出码 {code}）', vars)
+    default: return zh
+  }
+}
+const translateResult = r => !r?.error ? r : { ...r, error: updateText(r.errorCode, r.errorVars, r.error) + (r.rollbackError ? T('；退回也失败了：{msg}', { msg: r.rollbackError }) : '') }
 const updatePayload = async info => ({
   ...info,
-  ...updater.lastCheck(), ...(info.checkedAt && { checkedAt: info.checkedAt, fetchError: info.fetchError }),
+  ...(info.reason && { reason: updateText(info.reasonCode, info.reasonVars, info.reason) }),
+  ...updater.lastCheck(), ...(info.checkedAt && { checkedAt: info.checkedAt, fetchError: info.fetchError === '连接 GitHub 超时' ? T('连接 GitHub 超时') : info.fetchError }),
   notes: (info.notes ?? []).map(n => ({ ...n, html: marked.parse(n.body) })),
-  lastResult: updater.lastResult(),
+  lastResult: translateResult(updater.lastResult()),
   companionOnline: proactive.channelOnline(),
 })
 // 各页面顶栏「设置」旁的小圆点：只看缓存，不联网
@@ -584,7 +602,7 @@ app.get('/api/update', async (req, res) => { updater.forget(); res.json(await up
 app.post('/api/update/check', async (req, res) => { const info = await updater.check(); updater.forget(); res.json(await updatePayload(info)) })
 app.post('/api/update/apply', async (req, res) => {
   const info = await updater.inspect()
-  if (!info.canUpdate) return res.status(409).json({ error: info.reason ?? '已经是最新版本' })
+  if (!info.canUpdate) return res.status(409).json({ error: info.reason ? updateText(info.reasonCode, info.reasonVars, info.reason) : T('已经是最新版本') })
   updater.launchApply()   // 另一个进程会把本服务停掉，换好代码再拉起
   res.json({ ok: true, from: info.version, to: info.remoteVersion })
 })

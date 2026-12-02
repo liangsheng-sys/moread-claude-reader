@@ -8,12 +8,13 @@ import * as ai from './lang-ai.js'
 import * as vocab from './vocab.js'
 import { channelOnline } from './proactive.js'
 import { recordError } from './errors.js'
+import { T } from './i18n.js'
 
 export function createLangRouter() {
   const r = express.Router()
   const bookOr404 = (req, res) => {
     const b = getBook(req.params.id)
-    if (!b) res.status(404).json({ error: '书籍不存在' })
+    if (!b) res.status(404).json({ error: T('书籍不存在') })
     return b
   }
   const wrap = fn => (req, res) => {
@@ -54,7 +55,7 @@ export function createLangRouter() {
 
   r.get('/lang/lookup', wrap((req, res) => {
     const word = String(req.query.word ?? '').trim().slice(0, 80)
-    if (!word) return res.status(400).json({ error: '没有要查的词' })
+    if (!word) return res.status(400).json({ error: T('没有要查的词') })
     const book = req.query.book ? getBook(String(req.query.book)) : null
     const language = String(req.query.lang ?? '') || (book ? bookLanguage(book.id).effective : '') || 'en'
     const results = dict.lookup(word, { language, dictId: req.query.dict ? String(req.query.dict) : null })
@@ -69,7 +70,7 @@ export function createLangRouter() {
   }))
   r.post('/lang/ai-entry', wrap((req, res) => {
     const { bookId, word, language, context, section, force } = req.body ?? {}
-    if (!word || !language) return res.status(400).json({ error: '缺少单词或语言' })
+    if (!word || !language) return res.status(400).json({ error: T('缺少单词或语言') })
     res.json(ai.requestAiEntry({ bookId, word: String(word).slice(0, 80), language, context: String(context ?? '').slice(0, 600), section, force: !!force }))
   }))
 

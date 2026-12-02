@@ -1,6 +1,7 @@
 // 生词本：全局一份（data/vocab.json），按语言区分；每个词记释义、出处原句、书和位置、加入时间、掌握状态。
 // 字段参照 MoRead 的 VocabularyWord（word / definition / context / bookId / learned / gloss / phonetic / language）。
 import * as store from './store.js'
+import { T } from './i18n.js'
 
 export const vocabKey = w => String(w ?? '').normalize('NFC').replace(/[’‘]/g, "'").trim().toLowerCase()
 const all = () => store.load(null, 'vocab', [])
@@ -21,7 +22,7 @@ export const findVocab = (language, word) => all().find(v => v.language === lang
 /** 加入生词本；同一语言的同一个词再加一次只更新释义 / 出处，不重复 */
 export function addVocab({ word, language, gloss, phonetic, definition, context, bookId, bookTitle, section, cfi, source }) {
   const key = vocabKey(word)
-  if (!key || !language) throw new Error('缺少单词或语言')
+  if (!key || !language) throw new Error(T('缺少单词或语言'))
   const list = all()
   let item = list.find(v => v.language === language && v.key === key)
   if (item) {

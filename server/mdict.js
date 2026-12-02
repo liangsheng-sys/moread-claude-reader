@@ -5,6 +5,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import zlib from 'node:zlib'
+import { T } from './i18n.js'
 
 // ───────────────────────── RIPEMD-128 ─────────────────────────
 const RL = [
@@ -102,7 +103,7 @@ class LRU {
   }
 }
 
-const bad = msg => new Error(`词典文件已损坏或格式异常：${msg}`)
+const bad = msg => new Error(T('词典文件已损坏或格式异常：{msg}', { msg }))
 const MAX_BLOCK = 1 << 30
 
 function num(buf, off, width) {
@@ -138,7 +139,7 @@ function normEncoding(name, resource) {
   if (n.startsWith('utf16')) return 'utf16le'
   if (n === 'gbk' || n === 'gb2312' || n === 'gb18030') return 'gb18030'
   if (n === 'big5') return 'big5'
-  throw new Error(`这本词典使用了暂不支持的文字编码：${name}`)
+  throw new Error(T('这本词典使用了暂不支持的文字编码：{name}', { name }))
 }
 
 const decoders = {}
@@ -190,10 +191,10 @@ export class MdictReader {
     const attrs = (this.header = parseAttrs(hbuf.toString('utf16le')))
     this.version = parseFloat(attrs.GeneratedByEngineVersion ?? attrs.RequiredEngineVersion ?? '')
     if (!(this.version > 0)) throw bad('读不出词典版本号')
-    if (this.version >= 3) throw new Error('这本词典是 MDict 3.0 格式，暂不支持')
-    if (this.version < 1 || this.version >= 3) throw new Error(`不支持的 MDict 版本：${this.version}`)
+    if (this.version >= 3) throw new Error(T('这本词典是 MDict 3.0 格式，暂不支持'))
+    if (this.version < 1 || this.version >= 3) throw new Error(T('不支持的 MDict 版本：{version}', { version: this.version }))
     const encrypted = /^yes$/i.test(attrs.Encrypted ?? '') ? 1 : (parseInt(attrs.Encrypted ?? '0', 10) || 0)
-    if (encrypted & 1) throw new Error('这本词典需要注册码才能打开，暂不支持')
+    if (encrypted & 1) throw new Error(T('这本词典需要注册码才能打开，暂不支持'))
     this.v2 = this.version >= 2
     this.encoding = normEncoding(attrs.Encoding, this.resource)
     this.unit = this.encoding === 'utf16le' ? 2 : 1
@@ -322,7 +323,7 @@ export class MdictReader {
     if (type === 0) out = body
     else if (type === 2) {
       try { out = zlib.inflateSync(body, { maxOutputLength: Math.max(decompSize, 1) + 16 }) } catch { throw bad('zlib 解压失败') }
-    } else if (type === 1) throw new Error('这本词典用了 LZO 压缩，暂不支持')
+    } else if (type === 1) throw new Error(T('这本词典用了 LZO 压缩，暂不支持'))
     else throw bad(`未知的压缩类型 ${type}`)
     if (out.length !== decompSize) throw bad('解压后长度不符')
     if (adler32(out) !== sum) throw bad('数据块校验失败')

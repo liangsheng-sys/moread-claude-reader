@@ -17,13 +17,14 @@ import { renderPdfPage } from './render.js'
 import { loadConfig } from './config.js'
 import { recordError } from './errors.js'
 import * as store from './store.js'
+import { T } from './i18n.js'
 
 const settings = () => ({ command: 'claude', model: 'sonnet', timeoutSec: 240, ...(loadConfig().ocrOrder ?? {}) })
 
 function pageOf(id, page) {
   const ocr = loadOcr(id)
   const raw = ocr?.pages?.[page]
-  if (!raw) throw Object.assign(new Error('这一页不是本机识别出的文字，没有可调整的顺序'), { status: 404 })
+  if (!raw) throw Object.assign(new Error(T('这一页不是本机识别出的文字，没有可调整的顺序')), { status: 404 })
   return raw
 }
 const usableSet = raw => new Set(usableLines(raw).map(l => raw.indexOf(l)))
@@ -52,15 +53,15 @@ function validate(raw, blocks, aside) {
   const ok = usableSet(raw)
   const seen = new Set()
   const check = i => {
-    if (!Number.isInteger(i) || !ok.has(i)) throw Object.assign(new Error(`行号不对：${i}`), { status: 400 })
-    if (seen.has(i)) throw Object.assign(new Error(`第 ${i} 行出现了两次`), { status: 400 })
+    if (!Number.isInteger(i) || !ok.has(i)) throw Object.assign(new Error(T('行号不对：{i}', { i })), { status: 400 })
+    if (seen.has(i)) throw Object.assign(new Error(T('第 {i} 行出现了两次', { i })), { status: 400 })
     seen.add(i)
   }
-  if (!Array.isArray(blocks) || !Array.isArray(aside ?? [])) throw Object.assign(new Error('格式不对'), { status: 400 })
+  if (!Array.isArray(blocks) || !Array.isArray(aside ?? [])) throw Object.assign(new Error(T('格式不对')), { status: 400 })
   const bs = blocks.map(b => Array.isArray(b) ? b : [b]).filter(b => b.length)
   bs.flat().forEach(check)
   ;(aside ?? []).forEach(check)
-  if (seen.size !== ok.size) throw Object.assign(new Error('有文字块没排进去（每块要么在正文顺序里，要么标为不是正文）'), { status: 400 })
+  if (seen.size !== ok.size) throw Object.assign(new Error(T('有文字块没排进去（每块要么在正文顺序里，要么标为不是正文）')), { status: 400 })
   return { blocks: bs, aside: [...(aside ?? [])] }
 }
 
@@ -82,9 +83,9 @@ function backupAnnotations(id, list, page) {
  */
 export function saveOrder(id, page, { blocks, aside, by = 'me' } = {}) {
   const book = getBook(id)
-  if (!book?.meta) throw Object.assign(new Error('书还在解析中'), { status: 409 })
+  if (!book?.meta) throw Object.assign(new Error(T('书还在解析中')), { status: 409 })
   const st = ocrStatus(id)?.stage
-  if (st === 'running' || st === 'queued') throw Object.assign(new Error('这本书正在识别文字，识别完再调整顺序'), { status: 409 })
+  if (st === 'running' || st === 'queued') throw Object.assign(new Error(T('这本书正在识别文字，识别完再调整顺序')), { status: 409 })
   const raw = pageOf(id, page)
   const orders = loadOrders(id)
   const before = layoutPage(raw, manualFor(orders, page, raw))
@@ -214,7 +215,7 @@ function parseResult(text) {
 
 /** Claude 回的 { order, exclude, note } → 编辑界面用的 { blocks, aside, note }；不合格抛错。 */
 export function suggestionFrom(auto, parsed) {
-  if (!parsed || !Array.isArray(parsed.order)) throw new Error('Claude 的回复不是约定的格式')
+  if (!parsed || !Array.isArray(parsed.order)) throw new Error(T('Claude 的回复不是约定的格式'))
   const idx = v => {
     const m = /^b?(\d+)$/i.exec(String(v).trim())
     const k = m ? Number(m[1]) - 1 : -1
@@ -224,7 +225,7 @@ export function suggestionFrom(auto, parsed) {
   const take = list => (Array.isArray(list) ? list : []).map(idx).filter(k => k >= 0 && !used.has(k) && used.add(k))
   const order = take(parsed.order)
   const exclude = take(parsed.exclude)
-  if (!order.length) throw new Error('Claude 没给出正文顺序')
+  if (!order.length) throw new Error(T('Claude 没给出正文顺序'))
   const missing = auto.map((_, k) => k).filter(k => !used.has(k))
   order.push(...missing)
   const note = String(parsed.note ?? '').trim().replace(/[。.！!]+$/, '').slice(0, 120)
@@ -232,18 +233,18 @@ export function suggestionFrom(auto, parsed) {
     blocks: order.map(k => auto[k]),
     aside: exclude.flatMap(k => auto[k]),
     exclude: exclude.map(k => k + 1),
-    note: missing.length ? `${note}${note ? '；' : ''}有 ${missing.length} 块 Claude 没提到，放在了最后` : note,
+    note: missing.length ? `${note}${note ? T('；') : ''}${T('有 {n} 块 Claude 没提到，放在了最后', { n: missing.length })}` : note,
   }
 }
 
 export async function startClaude(id, page) {
   const book = getBook(id)
-  if (!book?.meta) throw Object.assign(new Error('书还在解析中'), { status: 409 })
+  if (!book?.meta) throw Object.assign(new Error(T('书还在解析中')), { status: 409 })
   const raw = pageOf(id, page)
   const key = keyOf(id, page)
   if (jobs.get(key)?.stage === 'running') return jobView(id, page)
   const other = [...jobs.entries()].find(([, j]) => j.stage === 'running')
-  if (other) throw Object.assign(new Error('Claude 正在整理另一页，等它好了再试'), { status: 409 })
+  if (other) throw Object.assign(new Error(T('Claude 正在整理另一页，等它好了再试')), { status: 409 })
   const can = await claudeAvailable()
   if (!can.ok) throw Object.assign(new Error(can.reason), { status: 503 })
 
@@ -289,9 +290,9 @@ async function run(id, page, raw, book, job) {
       if (!line.trim().startsWith('{')) continue
       try { res = JSON.parse(line); break } catch {}
     }
-    if (r.timedOut) throw new Error(`Claude 超过 ${timeoutSec} 秒还没回，已停止`)
-    if (!res) throw new Error(`Claude Code 没有正常返回${(r.err || r.out).trim() ? `：${(r.err || r.out).trim().split('\n').pop().slice(0, 200)}` : `（退出码 ${r.code}）`}`)
-    if (res.is_error) throw new Error(`Claude 出错了：${String(res.result ?? res.subtype ?? '').slice(0, 200)}`)
+    if (r.timedOut) throw new Error(T('Claude 超过 {n} 秒还没回，已停止', { n: timeoutSec }))
+    if (!res) throw new Error((r.err || r.out).trim() ? T('Claude Code 没有正常返回：{detail}', { detail: (r.err || r.out).trim().split('\n').pop().slice(0, 200) }) : T('Claude Code 没有正常返回（退出码 {code}）', { code: r.code }))
+    if (res.is_error) throw new Error(T('Claude 出错了：{detail}', { detail: String(res.result ?? res.subtype ?? '').slice(0, 200) }))
     const suggestion = suggestionFrom(auto, parseResult(res.result))
     Object.assign(job, { stage: 'done', endedAt: Date.now(), suggestion: { ...suggestion, sig: pageSig(raw), cost: res.total_cost_usd } })
     delete job.child
@@ -317,9 +318,9 @@ export function cancelClaude(id, page) {
 export const ocrOrderRouter = express.Router()
 const handle = fn => async (req, res) => {
   const book = getBook(req.params.id)
-  if (!book) return res.status(404).json({ error: '书籍不存在' })
+  if (!book) return res.status(404).json({ error: T('书籍不存在') })
   const page = Number(req.params.page)
-  if (!Number.isInteger(page) || page < 1) return res.status(400).json({ error: '页码不对' })
+  if (!Number.isInteger(page) || page < 1) return res.status(400).json({ error: T('页码不对') })
   try { res.json(await fn(book.id, page, req.body ?? {})) } catch (e) {
     if (!e.status) { console.error('[识别] 调整顺序出错：', e); recordError('ocr', e, { where: 'ocr-order', bookId: book.id, page }) }
     res.status(e.status ?? 500).json({ error: e.message })

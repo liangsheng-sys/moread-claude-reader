@@ -7,6 +7,7 @@ import { root } from './config.js'
 import { listStyles, allStyles, createUserStyle, updateUserStyle, deleteUserStyle, NO_STYLE, LIMITS } from './companion-style.js'
 import { matchWorldInfo, formatWorldInfo } from './worldinfo.js'
 import * as persona from './persona.js'
+import { T } from './i18n.js'
 
 // ---------- 世界书注入 ----------
 
@@ -64,7 +65,8 @@ export function mountPersonaRoutes(app) {
   const raw = express.raw({ type: () => true, limit: '30mb' })
   const fail = (res, e, code = 400) => res.status(code).json({ error: e.message ?? String(e) })
 
-  app.get('/api/styles', (req, res) => res.json({ none: NO_STYLE, limits: LIMITS, styles: allStyles(root).map(({ body, ...s }) => s) }))
+  // 自带风格的名字、说明按界面语言显示（原文在 .claude/output-styles/*.md 的 frontmatter，i18n-check 会把它们收进词典）；用户自己写的原样
+  app.get('/api/styles', (req, res) => res.json({ none: NO_STYLE, limits: LIMITS, styles: allStyles(root).map(({ body, ...s }) => s.custom ? s : { ...s, label: T(s.label), description: s.description && T(s.description) }) }))
   // 带正文（查看全文 / 编辑 / 复制一份）
   app.get('/api/styles/:id', (req, res) => {
     const s = allStyles(root).find(s => s.id === req.params.id)
@@ -138,6 +140,6 @@ export function mountPersonaRoutes(app) {
       ...persona.listWorldBooks().filter(b => b.enabled).flatMap(b => b.entries.map(e => ({ ...e, book: b.name }))),
     ]
     const hits = matchWorldInfo(entries, [String(req.body?.text ?? '')], { scanDepth: w.scanDepth, budgetChars: w.budgetChars, caseSensitive: !!w.caseSensitive, wholeWords: !!w.matchWholeWords, random: () => 0 })
-    res.json({ total: entries.length, hits: hits.map(h => ({ name: h.entry.comment || h.entry.keys[0] || '常驻', book: h.entry.book, reason: h.reason, content: h.entry.content })), text: formatWorldInfo(hits) })
+    res.json({ total: entries.length, hits: hits.map(h => ({ name: h.entry.comment || h.entry.keys[0] || T('常驻'), book: h.entry.book, reason: h.reason === '常驻' ? T('常驻') : h.reason, content: h.entry.content })), text: formatWorldInfo(hits) })
   })
 }

@@ -11,6 +11,7 @@ import { marked } from 'marked'
 import iconv from 'iconv-lite'
 import { buildEpub, escXml } from './epub-writer.js'
 import { txtToChapters, detectMeta } from './txt-import.js'
+import { T } from './i18n.js'
 
 /** 要先转成 EPUB 才能读的扩展名 → 显示用的格式名 */
 export const CONVERT_FORMATS = {
@@ -149,7 +150,7 @@ const natural = (a, b) => a.localeCompare(b, 'en', { numeric: true })
 function cbzToEpub(buf, base) {
   const zip = unzipSync(new Uint8Array(buf), { filter: f => IMG_RE.test(f.name) && !/(^|\/)(__MACOSX|\.)/.test(f.name) })
   const names = Object.keys(zip).sort(natural)
-  if (!names.length) throw new Error('CBZ 里没有图片')
+  if (!names.length) throw new Error(T('CBZ 里没有图片'))
   const pad = String(names.length).length
   const images = names.map((n, i) => ({ name: `p${String(i + 1).padStart(pad, '0')}.${n.split('.').pop().toLowerCase().replace('jpeg', 'jpg')}`, data: zip[n] }))
   const style = 'display:block;margin:0 auto;max-width:100%;max-height:96vh;object-fit:contain'
@@ -162,7 +163,7 @@ function cbzToEpub(buf, base) {
 function unzipFb2(buf) {
   const zip = unzipSync(new Uint8Array(buf))
   const name = Object.keys(zip).find(n => n.toLowerCase().endsWith('.fb2')) ?? Object.keys(zip)[0]
-  if (!name) throw new Error('FBZ 是空的')
+  if (!name) throw new Error(T('FBZ 是空的'))
   return Buffer.from(zip[name])
 }
 
@@ -266,7 +267,7 @@ function fb2ToEpub(buf, base) {
       if (st) toc.push({ title: st, chapter: i, anchor: s.getAttribute('id'), depth: 1 })
     }
   })
-  if (!chapters.length) throw new Error('FB2 里没有正文')
+  if (!chapters.length) throw new Error(T('FB2 里没有正文'))
   return buildEpub({ title, author, language, chapters, images, toc })
 }
 
@@ -294,7 +295,7 @@ async function blobBytes(url) {
 async function mobiToEpub(buf, base) {
   const { MOBI, isMOBI } = await loadMobiLib()
   const file = new File([buf], base + '.mobi')
-  if (!(await isMOBI(file))) throw new Error('不是有效的 MOBI / AZW3 文件（可能带 DRM，或是不受支持的格式）')
+  if (!(await isMOBI(file))) throw new Error(T('不是有效的 MOBI / AZW3 文件（可能带 DRM，或是不受支持的格式）'))
   const book = await new MOBI({ unzlib: unzlibSync }).open(file)
   try {
     const md = book.metadata ?? {}
@@ -357,7 +358,7 @@ async function mobiToEpub(buf, base) {
       newIndex.set(old, keep.length)
       keep.push({ old, html: body.childNodes.map(n => xhtml(n, ctx)).join('') })
     })
-    if (!keep.length) throw new Error('没有解析出正文')
+    if (!keep.length) throw new Error(T('没有解析出正文'))
     // MOBI6 的 filepos 锚点：mobi.js 在原文里插了 <a id="fileposN">，保留下来即可（id 属性在白名单里）
     const chapters = keep.map(k => ({ title: '', html: k.html.replace(/@@(\d+)@@/g, (_, o) => `c${newIndex.get(Number(o)) ?? 0}.xhtml`) }))
 

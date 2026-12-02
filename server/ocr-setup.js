@@ -14,6 +14,7 @@ import express from 'express'
 import { bookDir } from './store.js'
 import { loadConfig } from './config.js'
 import { recordError } from './errors.js'
+import { T } from './i18n.js'
 
 export const ocrSetupRouter = express.Router()
 
@@ -143,27 +144,27 @@ async function install() {
     let py = await findPython()
     if (!py) {
       job.stage = 'python'
-      log('没有找到 Python，先用 winget 安装 Python 3.12')
+      log(T('没有找到 Python，先用 winget 安装 Python 3.12'))
       const hook = testHook()
       const winget = hook?.winget ?? ['winget']
       const r = await runLogged(winget, ['install', '-e', '--id', 'Python.Python.3.12', '--scope', 'user', '--accept-source-agreements', '--accept-package-agreements'])
-      if (r.error?.code === 'ENOENT') throw new Error('这台电脑没有 winget，没法自动装 Python。请到 https://www.python.org/downloads/ 下载安装（安装时勾选 Add python.exe to PATH），再回来点安装')
+      if (r.error?.code === 'ENOENT') throw new Error(T('这台电脑没有 winget，没法自动装 Python。请到 https://www.python.org/downloads/ 下载安装（安装时勾选 Add python.exe to PATH），再回来点安装'))
       job.stage = 'locate'
       py = await locateInstalled()
-      if (!py) throw new Error(r.code ? `安装 Python 没成功（winget 退出码 ${r.code}）。可以到 https://www.python.org/downloads/ 手动安装` : '装完了但没找到 python.exe，请重启阅读器再试，或手动安装 Python')
+      if (!py) throw new Error(r.code ? T('安装 Python 没成功（winget 退出码 {code}）。可以到 https://www.python.org/downloads/ 手动安装', { code: r.code }) : T('装完了但没找到 python.exe，请重启阅读器再试，或手动安装 Python'))
     }
     remember(py.cmd)
     job.python = py.version
     job.stage = 'pip'
-    log(`Python ${py.version}，开始下载识别组件`)
+    log(T('Python {version}，开始下载识别组件', { version: py.version }))
     const r = await runLogged(py.cmd, PIP_ARGS)
-    if (r.error || r.code !== 0) throw new Error(`pip 安装没成功${r.code ? `（退出码 ${r.code}）` : ''}，可以在命令行手动运行：${MANUAL}`)
+    if (r.error || r.code !== 0) throw new Error(r.code ? T('pip 安装没成功（退出码 {code}），可以在命令行手动运行：{manual}', { code: r.code, manual: MANUAL }) : T('pip 安装没成功，可以在命令行手动运行：{manual}', { manual: MANUAL }))
     job.stage = 'verify'
     cache = null
     const after = await detect(true)
-    if (after.missing.length) throw new Error(`装完仍缺 ${after.missing.join('、')}，可以在命令行手动运行：${MANUAL}`)
+    if (after.missing.length) throw new Error(T('装完仍缺 {missing}，可以在命令行手动运行：{manual}', { missing: after.missing.join(T('、')), manual: MANUAL }))
     job.stage = 'done'
-    log('识别组件已就绪')
+    log(T('识别组件已就绪'))
   } catch (e) {
     job.stage = 'failed'
     job.error = e.message

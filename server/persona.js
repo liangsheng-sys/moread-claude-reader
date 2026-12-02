@@ -8,6 +8,7 @@ import path from 'node:path'
 import { inflateSync } from 'node:zlib'
 import { randomUUID } from 'node:crypto'
 import { parseWorldBook } from './worldinfo.js'
+import { T } from './i18n.js'
 
 let dataDir = './data'
 export const initPersonas = dir => { dataDir = dir }
@@ -82,7 +83,7 @@ const str = v => typeof v === 'string' ? v.replace(/\r\n/g, '\n').trim().slice(0
 
 /** 任意版本的卡片 JSON → 统一字段。V2/V3 字段在 data 下，V1 在根级；data 里缺的字段退回根级找。 */
 export function normalizeCard(root) {
-  if (!root || typeof root !== 'object') throw new Error('不是角色卡：内容不是 JSON 对象')
+  if (!root || typeof root !== 'object') throw new Error(T('不是角色卡：内容不是 JSON 对象'))
   const d = root.data && typeof root.data === 'object' ? root.data : root
   const get = k => str(d[k]) || str(root[k])
   const name = get('name')
@@ -140,7 +141,7 @@ export function importPersonaCard(input, opts = {}) {
     if (!raw) throw new Error('这张 PNG 里没有角色卡数据（没有 chara / ccv3 文本块）')
     avatar ??= input
   } else if (Buffer.isBuffer(input) || typeof input === 'string') {
-    try { raw = JSON.parse(String(input).replace(/^\uFEFF/, '')) } catch { throw new Error('读不懂这个文件：既不是 PNG 角色卡，也不是 JSON') }
+    try { raw = JSON.parse(String(input).replace(/^\uFEFF/, '')) } catch { throw new Error(T('读不懂这个文件：既不是 PNG 角色卡，也不是 JSON')) }
   } else raw = input
   const card = normalizeCard(raw)
   const existing = listPersonas().find(p => sameCard(p.card, card))
@@ -178,7 +179,7 @@ export function importWorldBook(input, opts = {}) {
   let obj = input
   if (Buffer.isBuffer(input) && isPng(input)) obj = cardFromPng(input)
   else if (Buffer.isBuffer(input) || typeof input === 'string') {
-    try { obj = JSON.parse(String(input).replace(/^\uFEFF/, '')) } catch { throw new Error('读不懂这个文件：不是 JSON') }
+    try { obj = JSON.parse(String(input).replace(/^\uFEFF/, '')) } catch { throw new Error(T('读不懂这个文件：不是 JSON')) }
   }
   const book = parseWorldBook(obj)
   if (!book) throw new Error('这不是世界书：没有 entries')

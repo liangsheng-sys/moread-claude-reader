@@ -712,7 +712,7 @@ function renderFavorites() {
       return `<div class="card" data-ann="${x.id}" data-section="${x.section}"><div class="head"><span class="fav-tag">批注</span>${avatar(x.author)}${pos}<span style="flex:1"></span>${star(true, `data-favann="${x.id}"`)}</div><div class="quote" style="border-color:${lineColor(x.color)}">${esc(x.quote)}</div>${x.note ? `<div class="md">${mdp(x.note)}</div>` : ''}${x.replies.length ? `<div class="fav-replies">${x.replies.map(replyRow).join('')}</div>` : ''}</div>`
     }
     const jump = section != null ? (x.quote ? `data-locate="${section}" data-quote="${esc(x.quote)}"` : `data-section="${section}"`) : 'style="cursor:default"'
-    return `<div class="card" ${jump}><div class="head"><span class="fav-tag">对话</span>${msgAvatar(x)}${pos}<span style="flex:1"></span>${star(true, `data-favmsg="${x.id}"`)}</div>${x.quote ? `<div class="quote">${esc(x.quote)}</div>` : ''}<div class="md">${mdp(x.text)}</div></div>`
+    return `<div class="card" ${jump}><div class="head"><span class="fav-tag">对话</span>${msgAvatar(x)}${pos}<span style="flex:1"></span>${star(true, `data-favmsg="${x.id}"`)}</div>${x.quote ? `<div class="quote">${esc(x.quote)}</div>` : ''}${x.text ? `<div class="md">${mdp(x.text)}</div>` : ''}${thumbsHtml(x.images, base)}</div>`
   }).join('') : '<div class="empty">还没有收藏。<br>批注、伴读对话上的 ☆ 点一下，就会收在这里。</div>')
 }
 
@@ -841,7 +841,7 @@ panel.addEventListener('load', e => { if (e.target.classList?.contains('att') &&
 panel.addEventListener('click', async e => {
   const t = e.target
   const pl = t.closest('.pagelink')
-  if (pl) { e.preventDefault(); e.stopPropagation(); return viewer.goTo(Number(pl.dataset.page)) }
+  if (pl) { e.preventDefault(); e.stopPropagation(); return viewer?.goTo(Number(pl.dataset.page)) }
   if (fic && S.tab === 'people' && await fic.onClick(e)) return
   const hit = t.closest('[data-hit]')
   if (hit) {
@@ -876,7 +876,7 @@ panel.addEventListener('click', async e => {
     if (d.cardsend) return sendCardReply(d.cardsend)
     if (d.cardmore) {
       const card = cardBtn.closest('[data-ann]')
-      viewer.goTo(Number(card.dataset.section))
+      viewer?.goTo(Number(card.dataset.section))
       return setTimeout(() => showPopover(d.cardmore, card.getBoundingClientRect()), 300)
     }
   }
@@ -906,7 +906,7 @@ panel.addEventListener('click', async e => {
   const bm = t.closest('[data-bookmark]')
   if (bm) {
     const b = S.k.bookmarks.find(x => x.id === bm.dataset.bookmark)
-    return b && viewer.goTo(!isPdf && b.cfi ? b.cfi : b.section)
+    return b && viewer?.goTo(!isPdf && b.cfi ? b.cfi : b.section)
   }
   if (t.closest('summary')) return
   const loc = t.closest('[data-locate]')
@@ -918,11 +918,11 @@ panel.addEventListener('click', async e => {
   if (ca && S.sidebarPrefs.cardExpand && ca.replies.length) {
     if (S.expanded.has(ca.id)) { S.expanded.delete(ca.id); S.replyOpen.delete(ca.id); return renderPanel() }
     S.expanded.add(ca.id)
-    viewer.goTo(ca.section)
+    viewer?.goTo(ca.section)
     markSeen(ca)
     return renderPanel()
   }
-  if (sec && sec.dataset.section !== '') viewer.goTo(Number(sec.dataset.section))
+  if (sec && sec.dataset.section !== '') viewer?.goTo(Number(sec.dataset.section))
   if (ann) setTimeout(() => showPopover(ann.dataset.ann, ann.getBoundingClientRect()), 300)
 })
 
@@ -1075,7 +1075,7 @@ async function deleteAnnotation(a) {
 }
 pop.addEventListener('click', async e => {
   const pl = e.target.closest('.pagelink')
-  if (pl) { e.preventDefault(); hidePopover(); return viewer.goTo(Number(pl.dataset.page)) }
+  if (pl) { e.preventDefault(); hidePopover(); return viewer?.goTo(Number(pl.dataset.page)) }
   const a = S.annotations.find(x => x.id === popId)
   if (!a) return
   const text = $('#replyInput')?.value.trim()
@@ -1154,7 +1154,7 @@ new EventSource('/api/events').onmessage = async ev => {
       const it = e.item
       const what = it.author === 'me' && !it.note ? '划线' : '批注'
       toastAction(`Claude 回复了你在${where(it.section)}的${what}`, '看看', () => {
-        viewer.goTo(it.section)
+        viewer?.goTo(it.section)
         setTimeout(() => showPopover(it.id, { left: innerWidth / 2 - 160, right: innerWidth / 2 + 160, top: 120, bottom: 140, width: 320, height: 20 }), 400)
       })
     }
@@ -1421,8 +1421,8 @@ whereEl.onclick = () => {
       const empty = input.value.trim() === ''
       close()
       if (empty || !Number.isFinite(v)) return
-      if (isPdf) viewer.goTo(Math.max(1, Math.min(total, Math.round(v))))
-      else viewer.goToFraction(Math.max(0, Math.min(100, v)) / 100)
+      if (isPdf) viewer?.goTo(Math.max(1, Math.min(total, Math.round(v))))
+      else viewer?.goToFraction(Math.max(0, Math.min(100, v)) / 100)
     }
   })
   input.addEventListener('blur', close)

@@ -2,6 +2,14 @@
 
 版本号规则：`主版本.功能版本.修复版本`。加了新功能升中间一位，只修 bug 升最后一位。
 
+## 1.0.0 · 2026-12-03
+
+第一个正式版，内容和 0.21.0 相同。从 0.6.5 到这里的全部改动见下面各版本。
+
+**从 0.6.x 升级**：一键更新是 0.17.0 才加的，旧版本要手动更新一次：在程序文件夹里运行 `git pull`，然后双击 `启动阅读器.bat`（第一次会自动补装新的依赖）。之后的版本在设置页一键更新即可。
+
+**Upgrading from 0.6.x**: one-click update arrived in 0.17.0, so update once by hand: run `git pull` in the program folder, then double-click `启动阅读器.bat` (it installs the new dependencies on first run). Later versions update from the Settings page.
+
 ## 0.21.0 · 2026-12-03
 
 正式版之前的文档和收尾：新截图、英文 README，安装和更新的黑窗口也说英文了。

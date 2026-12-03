@@ -23,6 +23,7 @@ import { attachmentFile, cleanImages, saveAttachment, MAX_ATTACH_BYTES } from '.
 import * as companionStatus from './companion-status.js'
 import * as companionContext from './companion-context.js'
 import { buildId } from './build.js'
+import { coverFor, MIME as COVER_MIME } from './cover.js'
 import { cancelOcr, initOcr, ocrLayer, startOcr } from './ocr.js'
 import { loadConfig, root } from './config.js'
 import { startImport, getJob, parseBookmarks, extractUrls } from './web-import.js'
@@ -137,6 +138,17 @@ app.get('/api/books/:id/file', (req, res) => {
   const r = readiness(book)
   if (!r.ok) return res.status(r.status).json({ error: r.error })
   res.sendFile(readableFile(book))
+})
+
+// 封面：PDF 第 1 页 / EPUB 的封面图（生成与缓存见 cover.js）；没有封面 404，前端退回生成的色块封面
+app.get('/api/books/:id/cover', async (req, res) => {
+  const book = bookOr404(req, res)
+  if (!book) return
+  let c = null
+  try { c = await coverFor(book) } catch (e) { recordError('cover', e, { bookId: book.id }) }
+  if (!c) return res.status(404).end()
+  res.set({ 'Content-Type': COVER_MIME[c.ext], 'Cache-Control': 'public, max-age=86400', ETag: `"${c.mtime}"` })
+  res.sendFile(c.file)
 })
 
 app.post('/api/books/:id/progress', (req, res) => {

@@ -79,6 +79,7 @@
   <button class="btn primary" id="askBtn">发给 Claude</button>
 </div>
 <script type="module">
+import { icon } from '/icons.js'
 import { marked } from '/vendor/marked/marked.esm.js'
 import { lineColor } from '/anchor.js'
 import { pinyinInitials } from '/pinyin.js'
@@ -134,7 +135,7 @@ function filtered() {
 
 function discuss(x) {
   const isOpen = open.has(key(x.bookId, x.id))
-  return `<button type="button" class="tgl" data-tgl="${key(x.bookId, x.id)}">💬 ${T('{n} 条讨论', { n: x.replies.length })} ${isOpen ? T('▾ 收起') : T('▸ 展开')}</button>` +
+  return `<button type="button" class="tgl" data-tgl="${key(x.bookId, x.id)}">${icon('message-square', { size: 14 })} ${T('{n} 条讨论', { n: x.replies.length })} ${isOpen ? icon('chevron-down', { size: 14 }) + ' ' + T('收起') : icon('chevron-right', { size: 14 }) + ' ' + T('展开')}</button>` +
     (isOpen ? `<div class="replies" data-no-i18n>${x.replies.map(r => `<div><div class="who">${r.author === 'claude' ? 'Claude' : T('我')}</div>${r.text ? `<div class="md">${marked.parse(esc(r.text))}</div>` : ''}${thumbsHtml(r.images, `/api/books/${encodeURIComponent(x.bookId)}`)}</div>`).join('')}</div>` : '')
 }
 
@@ -154,8 +155,8 @@ function render() {
   for (const x of list) { if (!groups.has(x.bookId)) groups.set(x.bookId, []); groups.get(x.bookId).push(x) }
   $('#list').innerHTML = [...groups].map(([bookId, items]) => `<div class="group"><h2><span data-no-i18n>${esc(books[bookId]?.title ?? T('已移除的书'))}</span><small>${T('{n} 条', { n: items.length })}</small></h2>${
     items.sort((a, b) => isAnn ? a.section - b.section : b.updatedAt.localeCompare(a.updatedAt)).map(x => isAnn
-      ? `<label class="item"><input type="checkbox" data-pick="${key(bookId, x.id)}"${picked.has(key(bookId, x.id)) ? ' checked' : ''}><div><div class="quote" data-no-i18n style="border-color:${lineColor(x.color)}">${esc(x.quote)}</div>${x.note ? `<div class="note" data-no-i18n>${x.author === 'claude' ? 'Claude' + T('：') : ''}${esc(x.note)}</div>` : ''}${x.replies?.length ? discuss(x) : ''}<div class="meta"><span>${x.author === 'claude' ? 'Claude' : T('我')}</span><span>${where(bookId, x.section)}</span><span>${date(x.createdAt)}</span><a href="/reader.html?id=${bookId}&section=${x.section}&quote=${encodeURIComponent(x.quote.slice(0, 40))}">${T('在书中查看 →')}</a></div></div></label>`
-      : `<div class="item" style="grid-template-columns:1fr"><div><b data-no-i18n>${esc(x.title || T('无题'))}</b><div class="md" data-no-i18n>${marked.parse(esc(x.content))}</div><div class="meta"><span>${x.author === 'claude' ? 'Claude' : T('我')}</span><span>${date(x.updatedAt)}</span><a href="/reader.html?id=${bookId}">${T('打开这本书 →')}</a></div></div></div>`
+      ? `<label class="item"><input type="checkbox" data-pick="${key(bookId, x.id)}"${picked.has(key(bookId, x.id)) ? ' checked' : ''}><div><div class="quote" data-no-i18n style="border-color:${lineColor(x.color)}">${esc(x.quote)}</div>${x.note ? `<div class="note" data-no-i18n>${x.author === 'claude' ? 'Claude' + T('：') : ''}${esc(x.note)}</div>` : ''}${x.replies?.length ? discuss(x) : ''}<div class="meta"><span>${x.author === 'claude' ? 'Claude' : T('我')}</span><span>${where(bookId, x.section)}</span><span>${date(x.createdAt)}</span><a href="/reader.html?id=${bookId}&section=${x.section}&quote=${encodeURIComponent(x.quote.slice(0, 40))}">${T('在书中查看')} ${icon('arrow-right', { size: 13 })}</a></div></div></label>`
+      : `<div class="item" style="grid-template-columns:1fr"><div><b data-no-i18n>${esc(x.title || T('无题'))}</b><div class="md" data-no-i18n>${marked.parse(esc(x.content))}</div><div class="meta"><span>${x.author === 'claude' ? 'Claude' : T('我')}</span><span>${date(x.updatedAt)}</span><a href="/reader.html?id=${bookId}">${T('打开这本书')} ${icon('arrow-right', { size: 13 })}</a></div></div></div>`
     ).join('')}</div>`).join('')
   renderBar()
 }

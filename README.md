@@ -244,6 +244,7 @@ Claude 怎么用这些工具（什么时候看图、批注写什么、语气）�
 | [RapidOCR](https://github.com/RapidAI/RapidOCR) · [ONNX Runtime](https://github.com/microsoft/onnxruntime) · [pypdfium2](https://github.com/pypdfium2-team/pypdfium2) | 扫描版 PDF 本机文字识别（可选） | Apache-2.0 / MIT / Apache-2.0 或 BSD-3 |
 | [MCP TypeScript SDK](https://github.com/modelcontextprotocol/typescript-sdk) | `moread` MCP 服务器 | MIT |
 | [Readability](https://github.com/mozilla/readability) · [linkedom](https://github.com/WebReflection/linkedom) · [iconv-lite](https://github.com/ashtuchkin/iconv-lite) | 网页导入：提取网页正文、解析 HTML、解码 GBK 等编码 | Apache-2.0 / ISC / MIT |
+| [Lucide](https://lucide.dev) | 界面图标（精选的几十个，内联在 `web/icons.js`） | ISC |
 | [Express](https://expressjs.com/) · [marked](https://github.com/markedjs/marked) · [fflate](https://github.com/101arrowz/fflate) · [node-html-parser](https://github.com/taoqf/node-html-parser) · [Zod](https://github.com/colinhacks/zod) | 本地服务、Markdown、解压、HTML 解析、参数校验 | MIT |
 
 各 npm 依赖的完整许可见 `node_modules/<包名>/LICENSE`。

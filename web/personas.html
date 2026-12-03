@@ -74,6 +74,7 @@
   <dialog id="dlg"></dialog>
 </div>
 <script type="module">
+import { icon } from '/icons.js'
 const $ = s => document.querySelector(s)
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c])
 const json = (url, opts) => fetch(url, opts).then(async r => { const j = await r.json(); if (!r.ok) throw new Error(j.error ?? r.statusText); return j })
@@ -131,7 +132,7 @@ function render() {
     ${row(T('区分大小写'), T('条目自己设了的以条目为准'), sw('worldInfo.caseSensitive', w.caseSensitive), !w.enabled)}
     ${row(T('英文按整词匹配'), T('比如关键词 tea 不匹配 teapot；中文不受影响'), sw('worldInfo.matchWholeWords', w.matchWholeWords), !w.enabled)}
     ${books.length ? books.map(b => `<div class="wb"><div class="c" data-no-i18n><b>${esc(b.name)}</b><small>${T('{n} 条', { n: b.entries })}${b.constant ? T('（常驻 {n} 条）', { n: b.constant }) : ''} · ${esc(b.source || '')} · ${moreadLang.date(b.importedAt)}</small></div>
-      <button class="btn" data-viewbook="${b.id}">${T('查看')}</button>${sw(`book:${b.id}`, b.enabled)}<button class="icon-btn" data-delbook="${b.id}" title="${T('删除')}">${confirmDel === b.id ? T('确定？') : '×'}</button></div>`).join('') : `<div class="wb"><div class="c muted">${T('还没有单独导入的世界书。')}</div></div>`}
+      <button class="btn" data-viewbook="${b.id}">${T('查看')}</button>${sw(`book:${b.id}`, b.enabled)}<button class="icon-btn" data-delbook="${b.id}" title="${T('删除')}">${confirmDel === b.id ? T('确定？') : icon('x', { size: 14 })}</button></div>`).join('') : `<div class="wb"><div class="c muted">${T('还没有单独导入的世界书。')}</div></div>`}
     <div class="try"><input type="text" id="tryText" placeholder="${T('试一试：输入一句话，看会附上哪些条目')}" value="${esc(tryText)}"><button class="btn" data-try>${T('试一试')}</button></div>
     ${tryOut ? `<div class="tryout" data-no-i18n>${tryOut.hits.length ? esc(tryOut.text) : T('没有命中（参与匹配的条目共 {n} 条：当前角色的世界书 + 打开的世界书）。', { n: tryOut.total })}</div>` : ''}
   </section>`
@@ -140,7 +141,7 @@ function render() {
 function showPersona(p) {
   const c = p.card
   const sec = (t, v) => v ? `<h3>${t}</h3><p data-no-i18n>${esc(v)}</p>` : ''
-  $('#dlg').innerHTML = `<div class="dh" data-no-i18n>${ava({ ...p, name: c.name })}<div><b>${esc(c.nickname || c.name)}</b><div class="muted" style="font-size:12px">${esc(c.spec)}${c.creator ? ` · ${T('作者：{name}', { name: esc(c.creator) })}` : ''}${c.version ? ` · ${esc(c.version)}` : ''}</div></div><span style="flex:1"></span><button class="icon-btn" data-close>×</button></div>
+  $('#dlg').innerHTML = `<div class="dh" data-no-i18n>${ava({ ...p, name: c.name })}<div><b>${esc(c.nickname || c.name)}</b><div class="muted" style="font-size:12px">${esc(c.spec)}${c.creator ? ` · ${T('作者：{name}', { name: esc(c.creator) })}` : ''}${c.version ? ` · ${esc(c.version)}` : ''}</div></div><span style="flex:1"></span><button class="icon-btn" data-close title="${T('关闭')}">${icon('x', { size: 14 })}</button></div>
     <div class="db">${sec(T('作者说明'), c.creatorNotes)}${sec(T('描述'), c.description)}${sec(T('性格'), c.personality)}${sec(T('场景'), c.scenario)}${sec(T('开场白'), c.firstMes)}${sec(T('说话示例'), c.mesExample)}${sec(T('附带的指令'), c.systemPrompt)}${sec(T('每次回复前牢记'), c.postHistoryInstructions)}
     ${c.book ? `<h3>${T('世界书：{name}（{n} 条）', { name: '<span data-no-i18n>' + esc(c.book.name) + '</span>', n: c.book.entries.length })}</h3>${loreList(c.book.entries)}` : ''}
     <p class="muted" style="margin-top:10px">${T('{{char}} / {{user}} 在伴读时会换成角色名和你的称呼。')}</p></div>`
@@ -188,7 +189,7 @@ $('#root').addEventListener('click', async e => {
   if (d.view) return showPersona(await json(`/api/personas/${d.view}`))
   if (d.viewbook) {
     const wb = await json(`/api/worldbooks/${d.viewbook}`)
-    $('#dlg').innerHTML = `<div class="dh"><b data-no-i18n>${esc(wb.name)}</b><span class="muted" style="font-size:12px">${T('{n} 条', { n: wb.entries.length })}</span><span style="flex:1"></span><button class="icon-btn" data-close>×</button></div><div class="db">${loreList(wb.entries)}</div>`
+    $('#dlg').innerHTML = `<div class="dh"><b data-no-i18n>${esc(wb.name)}</b><span class="muted" style="font-size:12px">${T('{n} 条', { n: wb.entries.length })}</span><span style="flex:1"></span><button class="icon-btn" data-close title="${T('关闭')}">${icon('x', { size: 14 })}</button></div><div class="db">${loreList(wb.entries)}</div>`
     return $('#dlg').showModal()
   }
   if (d.del || d.delbook) {

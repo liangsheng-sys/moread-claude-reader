@@ -53,6 +53,7 @@
   <div class="tip">在阅读器里，批注卡片、批注弹窗和伴读消息上的 ☆ 点一下就收藏。点「跳回原文」回到书里的原处。</div>
 </div>
 <script type="module">
+import { icon } from '/icons.js'
 import { thumbsHtml } from '/attach.js'
 import { marked } from '/vendor/marked/marked.esm.js'
 const $ = s => document.querySelector(s)
@@ -89,7 +90,7 @@ function card(f, q) {
   const who = isAnn ? (f.author === 'claude' ? 'Claude' : T('我')) : (f.role === 'claude' ? (f.persona?.name ?? 'Claude') : T('我'))
   const body = isAnn ? f.note : f.text
   return `<div class="fav" data-kind="${f.kind}" data-book="${esc(f.bookId)}" data-id="${esc(f.id)}">
-    <div class="top"><span class="tag">${isAnn ? T('批注') : T('对话')}</span><span class="who">${esc(who)}</span>${f.section != null ? `<span>${where(f)}</span>` : ''}<span class="grow"></span><button class="star" data-unfav title="${T('取消收藏')}">★</button></div>
+    <div class="top"><span class="tag">${isAnn ? T('批注') : T('对话')}</span><span class="who">${esc(who)}</span>${f.section != null ? `<span>${where(f)}</span>` : ''}<span class="grow"></span><button class="star" data-unfav title="${T('取消收藏')}">${icon('star', { size: 15, fill: true })}</button></div>
     ${f.quote ? `<div class="quote">${hl(f.quote, q)}</div>` : ''}
     ${isAnn ? '' : thumbsHtml(f.images, `/api/books/${encodeURIComponent(f.bookId)}`)}
     ${body ? `<div class="md">${mark(md(body), q)}</div>` : ''}

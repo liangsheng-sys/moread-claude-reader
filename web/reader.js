@@ -1,4 +1,5 @@
 import { marked } from '/vendor/marked/marked.esm.js'
+import { icon } from './icons.js'
 import { fillColor, lineColor, swatches } from './anchor.js'
 import { createFiction, kindGroup, setKind, suggestKind } from './fiction.js'
 import { initLang } from './lang.js'
@@ -211,7 +212,7 @@ function renderEta() {
   const tip = e.real ? T('按你读这本书的速度估算') : T('读得还不多，先按默认速度估算')
   if (etaMode === 'chapter') { el.textContent = T('本章还剩约 {t}', { t: fmtMinutes(e.chapterMin) }); el.title = T('{tip}。点击切换：全书剩余 / 不显示', { tip }) }
   else if (etaMode === 'book') { el.textContent = T('全书还剩约 {t}', { t: fmtMinutes(e.bookMin) }); el.title = T('{tip}。点击切换：不显示 / 本章剩余', { tip }) }
-  else { el.textContent = '⏱'; el.title = T('剩余时间已隐藏，点击显示本章剩余') }
+  else { el.innerHTML = icon('timer', { size: 14 }); el.title = T('剩余时间已隐藏，点击显示本章剩余') }
   el.classList.toggle('off', etaMode === 'off')
 }
 $('#eta').onclick = () => {
@@ -294,7 +295,7 @@ function renderFinished() {
   const el = $('#finished')
   if (!el) return
   const f = book.finished
-  el.textContent = f ? T('✓ 已读完') : T('标记读完')
+  el.innerHTML = f ? icon('check', { size: 14 }) + ' ' + T('已读完') : T('标记读完')
   el.classList.toggle('on', !!f)
   el.title = f ? (f.by === 'me' ? T('你标记于 {date}；重翻不会改掉。点击取消', { date: moreadLang.date(f.at) }) : T('读到正文结尾时自动标记于 {date}；重翻不会改掉。点击取消', { date: moreadLang.date(f.at) })) : T('没翻到最后一页也可以手动标记读完')
 }
@@ -307,7 +308,7 @@ $('#finished').onclick = async () => {
 const bookmarkHere = () => S.k.bookmarks.find(b => b.section === S.pos?.section)
 function renderBookmarkButton() {
   const on = !!bookmarkHere()
-  $('#bookmark').textContent = on ? '★' : '☆'
+  $('#bookmark').innerHTML = icon('star', { size: 17, fill: on })
   $('#bookmark').title = on ? T('移除这里的书签（B）') : T('在这里加书签（B）')
 }
 $('#bookmark').onclick = async () => {
@@ -341,11 +342,11 @@ function renderStatus() {
     : online ? T('Claude 在线，会实时收到') : T('Claude 不在伴读模式：下次在终端说话时才会看到')
 }
 
-const THEMES = [['system', '◐', T('跟随系统')], ['light', '☀', T('浅色')], ['sepia', '●', T('米黄')], ['green', '●', T('豆沙绿')], ['dark', '☾', T('深色')]]
+const THEMES = [['system', icon('sun-moon', { size: 17 }), T('跟随系统')], ['light', icon('sun', { size: 17 }), T('浅色')], ['sepia', '●', T('米黄')], ['green', '●', T('豆沙绿')], ['dark', icon('moon', { size: 17 }), T('深色')]]
 const THEME_COLOR = { sepia: '#c9a35a', green: '#6fae7a' }
 function renderTheme() {
-  const [, icon, label] = THEMES.find(t => t[0] === moreadTheme.get()) ?? THEMES[0]
-  $('#theme').textContent = icon
+  const [, themeIcon, label] = THEMES.find(t => t[0] === moreadTheme.get()) ?? THEMES[0]
+  $('#theme').innerHTML = themeIcon
   $('#theme').style.color = THEME_COLOR[moreadTheme.get()] ?? ''
   $('#theme').title = T('主题：{label}（点击切换）', { label })
 }
@@ -438,7 +439,7 @@ const whoName = who => who === 'claude' ? 'Claude' : T('我')
 const msgAvatar = m => m.persona ? `<span class="avatar claude persona" title="${esc(m.persona.name)}">${esc([...m.persona.name][0] ?? 'C')}<img src="/api/personas/${encodeURIComponent(m.persona.id)}/avatar" alt="" onerror="this.remove()"></span>` : avatar(m.role)
 // 收藏星标：默认鼠标移到那条消息 / 卡片上才显示没收藏的（已收藏的一直在），设置里可选常驻
 document.documentElement.classList.toggle('star-hover', !S.sidebarPrefs.starAlways)
-const star = (on, attr) => `<button class="star${on ? ' on' : ''}" ${attr} title="${on ? T('取消收藏') : T('收藏')}">${on ? '★' : '☆'}</button>`
+const star = (on, attr) => `<button class="star${on ? ' on' : ''}" ${attr} title="${on ? T('取消收藏') : T('收藏')}">${icon('star', { size: 14, fill: on })}</button>`
 const readTo = s => S.furthest != null && s <= S.furthest
 // 用户读到过（以前几遍也算）：大纲可见范围、搜索结果的「未读」用这个，重读时不把读过的内容当成没读
 const knownTo = s => readTo(s) || (book.reading?.knownFurthest != null && s <= book.reading.knownFurthest)
@@ -491,15 +492,15 @@ function renderToc() {
     const list = [...S.k.terms].sort((a, b) => (a.section ?? 0) - (b.section ?? 0))
       .filter(t => !q || [t.term, t.definition, ...t.aliases].some(x => x.toLowerCase().includes(q)))
     body = `<input type="text" id="termSearch" placeholder="${esc(T('搜索术语…'))}" value="${esc(S.termQuery)}" style="margin-bottom:10px">` +
-      (list.length ? list.map(t => `<div class="card" data-locate="${t.section ?? ''}" data-quote="${esc(t.quote ?? '')}"><div class="head"><b style="color:var(--ink);font-size:14px">${esc(t.term)}</b>${t.aliases.length ? `<span>${esc(t.aliases.join(' / '))}</span>` : ''}<span style="flex:1"></span>${t.section != null ? `<span>${esc(where(t.section))}</span>` : ''}<button class="icon-btn" data-delterm="${t.id}" title="${T('删除')}" style="padding:0 4px">×</button></div><div>${esc(t.definition)}</div></div>`).join('')
+      (list.length ? list.map(t => `<div class="card" data-locate="${t.section ?? ''}" data-quote="${esc(t.quote ?? '')}"><div class="head"><b style="color:var(--ink);font-size:14px">${esc(t.term)}</b>${t.aliases.length ? `<span>${esc(t.aliases.join(' / '))}</span>` : ''}<span style="flex:1"></span>${t.section != null ? `<span>${esc(where(t.section))}</span>` : ''}<button class="icon-btn" data-delterm="${t.id}" title="${T('删除')}" style="padding:0 4px">${icon('x', { size: 14 })}</button></div><div>${esc(t.definition)}</div></div>`).join('')
         : `<div class="empty">${S.k.terms.length ? T('没有匹配的术语') : T('术语表还是空的。<br>Claude 读完一章时会顺手整理新概念。')}</div>`) +
       `<button class="link-btn" data-request="terms">${T('请 Claude 整理目前读过部分的术语')}</button>`
   } else if (S.tocView === 'marks') {
     const list = [...S.k.bookmarks].sort((a, b) => a.section - b.section)
-    body = list.length ? list.map(b => `<div class="toc-item" data-bookmark="${b.id}"><span>★</span><span style="flex:1">${esc(b.label || where(b.section))}</span><span class="num">${fmtTime(b.createdAt)}</span><button class="icon-btn" data-delbm="${b.id}" title="${T('删除')}" style="padding:0 4px">×</button></div>`).join('')
+    body = list.length ? list.map(b => `<div class="toc-item" data-bookmark="${b.id}"><span>${icon('star', { size: 14, fill: true })}</span><span style="flex:1">${esc(b.label || where(b.section))}</span><span class="num">${fmtTime(b.createdAt)}</span><button class="icon-btn" data-delbm="${b.id}" title="${T('删除')}" style="padding:0 4px">${icon('x', { size: 14 })}</button></div>`).join('')
       : `<div class="empty">${T('还没有书签。<br>点顶栏的 ☆ 在当前位置加书签。')}</div>`
   }
-  panel.innerHTML = head + body + `<div class="hint" style="margin:14px 0 4px;text-align:center"><a href="/book.html?id=${id}" style="color:var(--ink-3)" title="${esc(T('读了多久、留下了什么、收藏'))}">${T('这本书的纪念页 →')}</a></div>`
+  panel.innerHTML = head + body + `<div class="hint" style="margin:14px 0 4px;text-align:center"><a href="/book.html?id=${id}" style="color:var(--ink-3)" title="${esc(T('读了多久、留下了什么、收藏'))}">${T('这本书的纪念页')} ${icon('arrow-right', { size: 13 })}</a></div>`
   if (S.tocView === 'toc') panel.querySelector('.current')?.scrollIntoView({ block: 'center' })
   const input = $('#termSearch')
   if (input) input.oninput = () => { S.termQuery = input.value; const pos = input.selectionStart; renderPanel(); const n = $('#termSearch'); n.focus(); n.setSelectionRange(pos, pos) }
@@ -527,13 +528,13 @@ function companionByRow() {
 
 function missRow(u, depth = 0) {
   const pad = `style="margin-left:${8 + depth * 14}px"`
-  if (u.state === 'queued') return `<div class="toc-miss queued" ${pad}><span>${esc(unitLabel(u))} · ${T('等 Claude 上线后补发')}</span><button class="x" data-dismiss="${u.start}" title="${T('不用补了')}">×</button></div>`
+  if (u.state === 'queued') return `<div class="toc-miss queued" ${pad}><span>${esc(unitLabel(u))} · ${T('等 Claude 上线后补发')}</span><button class="x" data-dismiss="${u.start}" title="${T('不用补了')}">${icon('x', { size: 13 })}</button></div>`
   const why = [
     u.reason === 'quick' && u.active != null ? (u.inferred ? T('认真读了 {a}，按当时的规则要 {b} 才算读完', { a: dur(u.active), b: dur(u.need) }) : T('认真读了 {a}，要 {b} 才算读完', { a: dur(u.active), b: dur(u.need) })) : '',
     u.at ? (u.inferred ? T('读完于 {t}', { t: fmtTime(u.at) }) : `${fmtTime(u.at)}`) : '',
     u.inferred ? T('从以前的记录推断') : '',
   ].filter(Boolean).join(' · ')
-  return `<div class="toc-miss" ${pad} title="${esc(why)}"><span data-section="${u.start}" style="cursor:pointer">${esc(unitLabel(u))} · ${REASON[u.reason] ?? REASON.unknown}</span><button data-resend="${u.start}">${T('补发')}</button><button class="x" data-dismiss="${u.start}" title="${T('不用补了')}">×</button></div>`
+  return `<div class="toc-miss" ${pad} title="${esc(why)}"><span data-section="${u.start}" style="cursor:pointer">${esc(unitLabel(u))} · ${REASON[u.reason] ?? REASON.unknown}</span><button data-resend="${u.start}">${T('补发')}</button><button class="x" data-dismiss="${u.start}" title="${T('不用补了')}">${icon('x', { size: 13 })}</button></div>`
 }
 
 let resendAt = 0
@@ -666,7 +667,7 @@ function renderAnnotations() {
       const isFresh = fresh.has(a.id)
       const newTip = a.author === 'claude' && !a.replies.some(r => r.author === 'claude') ? T('Claude 新留的批注') : T('Claude 新写了回复')
       const divider = firsts.has(a.id) ? `<div class="batch-divider" title="${esc(T('这一批批注是 Claude 同一次随读写的'))}"><span>${esc(batchLabel(a))}</span></div>` : ''
-      return divider + `<div class="card${isFresh ? ' is-new' : ''}${open ? ' open' : ''}" data-ann="${a.id}" data-section="${a.section}"><div class="head">${avatar(a.author)}<span>${esc(where(a.section))}</span>${a.proactive ? `<span title="${esc(T('Claude 主动留下的'))}">· ${T('随读')}</span>` : ''}${readingTag(a)}${isFresh ? `<span class="new-tag" title="${esc(newTip)}">${T('新')}</span>` : ''}<span style="flex:1"></span>${a.replies.length ? `💬 ${a.replies.length}` : ''}${star(a.favoritedAt, `data-favann="${a.id}"`)}</div><div class="quote${open || S.expandAll ? ' full' : ''}" style="border-color:${lineColor(a.color)}">${esc(a.quote)}</div>${a.ocrUnmatched ? `<div class="hint" title="${esc(a.ocrQuote ?? a.quote)}">${T('这一页的文字顺序调整过，这条划线在页面上对不上了，内容都还在')}</div>` : ''}${a.note ? `<div class="md">${mdp(a.note)}</div>` : ''}${open ? expandBody(a) : ''}</div>`
+      return divider + `<div class="card${isFresh ? ' is-new' : ''}${open ? ' open' : ''}" data-ann="${a.id}" data-section="${a.section}"><div class="head">${avatar(a.author)}<span>${esc(where(a.section))}</span>${a.proactive ? `<span title="${esc(T('Claude 主动留下的'))}">· ${T('随读')}</span>` : ''}${readingTag(a)}${isFresh ? `<span class="new-tag" title="${esc(newTip)}">${T('新')}</span>` : ''}<span style="flex:1"></span>${a.replies.length ? `${icon('message-square', { size: 13 })} ${a.replies.length}` : ''}${star(a.favoritedAt, `data-favann="${a.id}"`)}</div><div class="quote${open || S.expandAll ? ' full' : ''}" style="border-color:${lineColor(a.color)}">${esc(a.quote)}</div>${a.ocrUnmatched ? `<div class="hint" title="${esc(a.ocrQuote ?? a.quote)}">${T('这一页的文字顺序调整过，这条划线在页面上对不上了，内容都还在')}</div>` : ''}${a.note ? `<div class="md">${mdp(a.note)}</div>` : ''}${open ? expandBody(a) : ''}</div>`
     }).join('')
       : `<div class="empty">${T('还没有批注。<br>选中文字就能划线，或者让 Claude 在书上留言。')}</div>`)
   if (focus) {
@@ -705,7 +706,7 @@ function renderFavorites() {
   items.sort(S.favSort === 'pos'
     ? (a, b) => (a.section ?? 1e9) - (b.section ?? 1e9) || a.at.localeCompare(b.at)
     : (a, b) => b.at.localeCompare(a.at))
-  const sorts = `<div class="chips">${[['pos', T('按位置')], ['time', T('按收藏时间')]].map(([k, l]) => `<button class="chip${S.favSort === k ? ' on' : ''}" data-favsort="${k}">${l}</button>`).join('')}<span style="flex:1"></span><a class="link-btn" href="/favorites.html" title="${esc(T('所有书的收藏'))}">${T('全部书 ›')}</a></div>`
+  const sorts = `<div class="chips">${[['pos', T('按位置')], ['time', T('按收藏时间')]].map(([k, l]) => `<button class="chip${S.favSort === k ? ' on' : ''}" data-favsort="${k}">${l}</button>`).join('')}<span style="flex:1"></span><a class="link-btn" href="/favorites.html" title="${esc(T('所有书的收藏'))}">${T('全部书')}${icon('chevron-right', { size: 14 })}</a></div>`
   panel.innerHTML = sorts + (items.length ? items.map(({ kind, item: x, section }) => {
     const pos = section != null ? `<span>${esc(where(section))}</span>` : ''
     if (kind === 'ann') {
@@ -719,7 +720,7 @@ function renderFavorites() {
 function renderNotes() {
   const sum = S.k.summary
   const mems = S.k.memories
-  panel.innerHTML = `<div style="display:flex;gap:6px;margin-bottom:10px"><button class="btn" id="newNote" style="flex:1">${T('＋ 写笔记')}</button><a class="btn" href="${base}/export.md" download title="${esc(T('导出这本书的摘要、大纲、术语、划线、笔记和对话'))}">${T('导出 Markdown')}</a></div><div id="noteForm"></div>` +
+  panel.innerHTML = `<div style="display:flex;gap:6px;margin-bottom:10px"><button class="btn" id="newNote" style="flex:1">${icon('plus', { size: 14 })} ${T('写笔记')}</button><a class="btn" href="${base}/export.md" download title="${esc(T('导出这本书的摘要、大纲、术语、划线、笔记和对话'))}">${T('导出 Markdown')}</a></div><div id="noteForm"></div>` +
     (sum ? `<div class="card summary" style="cursor:default"><div class="head">${avatar('claude')}<b style="color:var(--ink)">${T('学习进度摘要')}</b><span style="flex:1"></span><time>${fmtTime(sum.updatedAt)}</time></div><div class="md">${mdp(sum.content)}</div></div>` : '') +
     (mems.length ? `<details class="card" style="cursor:default"><summary class="head" style="cursor:pointer">${avatar('claude')}<b style="color:var(--ink)">${T('Claude 记住的 {n} 件事', { n: mems.length })}</b></summary>${[...mems].reverse().map(m => `<div class="mem"><span class="tag">${esc(KIND[m.kind] ?? m.kind)}</span>${esc(m.content)}<time> · ${fmtTime(m.createdAt)}</time></div>`).join('')}</details>` : '') +
     (S.notes.length ? [...S.notes].reverse().map(n => `<div class="card" style="cursor:default"><div class="head">${avatar(n.author)}<b style="color:var(--ink)">${esc(n.title || T('无题'))}</b><span style="flex:1"></span><time>${fmtTime(n.updatedAt)}</time></div><div class="md">${mdp(n.content)}</div></div>`).join('')
@@ -779,7 +780,7 @@ const find = { active: false, q: '', hits: [], total: 0, i: -1, jumped: false }
 const findBar = document.createElement('div')
 findBar.className = 'find-bar'
 findBar.hidden = true
-findBar.innerHTML = `<span class="q"></span><button data-find="-1" title="${esc(T('上一处（Shift+Enter）'))}">‹</button><span class="n"></span><button data-find="1" title="${esc(T('下一处（Enter）'))}">›</button><button data-find="close" title="${esc(T('关闭（Esc）'))}">×</button>`
+findBar.innerHTML = `<span class="q"></span><button data-find="-1" title="${esc(T('上一处（Shift+Enter）'))}">${icon('chevron-left', { size: 14 })}</button><span class="n"></span><button data-find="1" title="${esc(T('下一处（Enter）'))}">${icon('chevron-right', { size: 14 })}</button><button data-find="close" title="${esc(T('关闭（Esc）'))}">${icon('x', { size: 14 })}</button>`
 $('main').append(findBar)
 findBar.addEventListener('mousedown', e => e.preventDefault()) // 别把书里当前命中的选区点掉
 findBar.onclick = e => {
@@ -1287,7 +1288,7 @@ function renderSetupPanel() {
   else if (inst && !inst.finished) body = `<p class="stage"><span class="spin"></span>${SETUP_STAGES[inst.stage] ?? T('处理中')}</p>${lines}<p class="muted">${T('可以先关掉这个窗口继续读，装好后会提示。')}</p>`
   else if (inst?.stage === 'failed') body = `<p class="err">${T('没装成：{error}', { error: esc(inst.error) })}</p>${lines}<p class="muted">${T('也可以自己在命令行运行：')}<code>${cmd}</code></p><p class="row"><button class="btn primary" data-s="install">${T('再试一次')}</button></p>`
   else body = `<p>${T('扫描版要先装上本机的文字识别组件（RapidOCR），之后识别全程在本机，不联网、不上传。')}</p><p class="muted">${ocrSetup.python ? T('已找到 Python {version}，还缺 {missing}。', { version: esc(ocrSetup.python.version), missing: esc(ocrSetup.missing.join(', ')) }) : T('这台电脑还没有 Python，会先装 Python（约 30 MB）。')}${T('需要联网，大约下载 150 MB，几分钟。')}</p><p class="row"><button class="btn primary" data-s="install">${T('安装文字识别组件')}</button></p><p class="muted">${T('想自己装：')}<code>${cmd}</code></p>`
-  el.innerHTML = `<div class="hd"><b>${T('安装文字识别组件')}</b><button class="icon-btn" data-s="close" title="${T('关闭')}">✕</button></div>${body}`
+  el.innerHTML = `<div class="hd"><b>${T('安装文字识别组件')}</b><button class="icon-btn" data-s="close" title="${T('关闭')}">${icon('x', { size: 14 })}</button></div>${body}`
 }
 if (book.ocr && book.ocr.stage !== 'done' && isPdf) loadOcrSetup()
 
@@ -1323,7 +1324,7 @@ async function jump(fn) {
 function showBack() {
   const top = backStack.at(-1)
   if (!top) return
-  backBar.textContent = T('← 回到 {label}', { label: top.label })
+  backBar.innerHTML = icon('arrow-left', { size: 14 }) + ' ' + esc(T('回到 {label}', { label: top.label }))
   backBar.hidden = false
   backBar.classList.remove('fade')
   backShownAt = Date.now()
@@ -1429,7 +1430,7 @@ const KEYS = () => [
   ]],
 ]
 function renderHelp() {
-  helpBox.innerHTML = `<div class="help-card" role="dialog" aria-label="${esc(T('快捷键'))}"><div class="help-head"><b>${T('快捷键')}</b><span style="flex:1"></span><button class="icon-btn" data-help="close" title="${esc(T('关闭（Esc）'))}">×</button></div>` +
+  helpBox.innerHTML = `<div class="help-card" role="dialog" aria-label="${esc(T('快捷键'))}"><div class="help-head"><b>${T('快捷键')}</b><span style="flex:1"></span><button class="icon-btn" data-help="close" title="${esc(T('关闭（Esc）'))}">${icon('x', { size: 14 })}</button></div>` +
     KEYS().map(([title, rows]) => `<div class="help-title">${title}</div>` + rows.map(([k, d, plain]) => `<div class="help-row"><span class="keys">${plain ? esc(k) : k.split(' / ').map(x => `<kbd>${esc(x)}</kbd>`).join(' ')}</span><span>${esc(d)}</span></div>`).join('')).join('') +
     `<div class="help-title">${T('Ctrl+F 用来')}</div><div class="seg">${[['book', T('书内查找')], ['native', T('浏览器查找')]].map(([v, l]) => `<button class="${ctrlF === v ? 'on' : ''}" data-ctrlf="${v}">${l}</button>`).join('')}</div>` +
     `<div class="help-note">${T('单键快捷键在输入框里打字时不起作用。')}</div></div>`
@@ -1531,13 +1532,13 @@ if (!isPdf) {
   for (const [cls, fn] of [['left', () => viewer.prev()], ['right', () => viewer.next()]]) {
     const b = document.createElement('button')
     b.className = `nav-zone ${cls}`
-    b.textContent = cls === 'left' ? '‹' : '›'
+    b.innerHTML = icon(cls === 'left' ? 'chevron-left' : 'chevron-right', { size: 22 })
     b.onclick = fn
     $('main').append(b)
   }
 }
 // 「Aa」显示面板：字号、版式（pdf-view / epub-view 各自提供）、书的类型、主题。inline 的选项排成一行
-const sizeGroup = () => ({ key: 'fontSize', title: isPdf ? T('缩放') : T('字号'), inline: true, value: null, options: [['dec', 'A−'], ['reset', isPdf ? T('适应') : T('默认')], ['inc', 'A+']] })
+const sizeGroup = () => ({ key: 'fontSize', title: isPdf ? T('缩放') : T('字号'), inline: true, value: null, options: [['dec', icon('a-arrow-down', { size: 18 })], ['reset', isPdf ? T('适应') : T('默认')], ['inc', icon('a-arrow-up', { size: 18 })]] })
 const focusGroup = () => ({ key: 'focus', title: T('专注模式（按 F 随时收起 / 展开）'), inline: true, value: focusPref, options: [['off', T('关')], ['on', T('进书时收起顶栏和侧栏')]] })
 const themeGroup = () => ({ key: 'theme', title: T('主题'), inline: true, theme: true, value: moreadTheme.get(), options: THEMES.map(t => [t[0], t[2]]) })
 function renderDisplayMenu() {

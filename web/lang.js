@@ -1,3 +1,4 @@
+import { icon } from '/icons.js'
 // 读外文书：查词卡片、加入生词本、词下注释、段落翻译、「外语」侧栏。reader.js 只负责把选区和事件交给这里。
 // 这本书没有学习语言（读母语书）时 active() 为 false，选区工具条上不出现任何外语按钮，双击也不查词。
 
@@ -142,11 +143,11 @@ export async function initLang(ctx) {
       body = `<div class="dc-empty">${why}${sug}<div style="margin-top:8px">${ask}</div></div>`
     }
     const lemma = hit?.lemma ? `<span class="dc-note">${T('（按「{word}」查到）', { word: esc(hit.matched) })}</span>` : ''
-    card.innerHTML = `<div class="dc-head"><span class="dc-word" data-no-i18n>${esc(c.word)}</span>${showAi && ai.phonetic ? '' : ''}${lemma}<button class="icon-btn dc-x" data-dc="close" title="${T('关闭')}">×</button></div>
+    card.innerHTML = `<div class="dc-head"><span class="dc-word" data-no-i18n>${esc(c.word)}</span>${showAi && ai.phonetic ? '' : ''}${lemma}<button class="icon-btn dc-x" data-dc="close" title="${T('关闭')}">${icon('x', { size: 14 })}</button></div>
       ${tabs.length > 1 ? `<div class="dc-tabs" data-no-i18n>${tabs.map(t => `<button class="chip${t.i === c.tab ? ' on' : ''}" data-dctab="${t.i}" title="${esc(t.label)}">${esc(t.label)}</button>`).join('')}</div>` : ''}
       <div class="dc-body">${body}</div>
       <div class="dc-foot"><input type="text" id="dcGloss" placeholder="${T('释义（可选）')}" value="${esc(inVocab?.gloss ?? ai?.gloss ?? '')}">
-        <button class="btn${inVocab ? ' on' : ''}" data-dc="vocab">${inVocab ? (inVocab.mastered ? T('已掌握 ✓') : T('已在生词本 ✓')) : T('☆ 加入生词本')}</button>
+        <button class="btn${inVocab ? ' on' : ''}" data-dc="vocab">${inVocab ? (inVocab.mastered ? T('已掌握') : T('已在生词本')) + ' ' + icon('check', { size: 14 }) : icon('star', { size: 14 }) + ' ' + T('加入生词本')}</button>
         <span class="grow"></span><button class="btn" data-dc="ask">${T('问 Claude')}</button></div>`
     if (hit && !showAi) mountEntry(card.querySelector('iframe'), hit)
   }
@@ -233,7 +234,7 @@ export async function initLang(ctx) {
     if (!sel) return
     hideCard()
     cur = null
-    card.innerHTML = `<div class="dc-head"><span class="dc-word" style="font-size:14px">${T('译文')}</span><button class="icon-btn dc-x" data-dc="close">×</button></div><div class="dc-body"><div class="dc-ai md" data-no-i18n>${md(t.translation)}</div></div>`
+    card.innerHTML = `<div class="dc-head"><span class="dc-word" style="font-size:14px">${T('译文')}</span><button class="icon-btn dc-x" data-dc="close" title="${T('关闭')}">${icon('x', { size: 14 })}</button></div><div class="dc-body"><div class="dc-ai md" data-no-i18n>${md(t.translation)}</div></div>`
     card.hidden = false
     place(card, sel.rect)
   }
@@ -287,7 +288,7 @@ export async function initLang(ctx) {
         ${L.pendingTr ? `<div class="hint">${T('等待 Claude 翻译：{text}…', { text: '<span data-no-i18n>' + esc(L.pendingTr) + '</span>' })}</div>` : ''}
         ${trs.length ? [...trs].reverse().map(t => `<div class="lang-tr${t.hidden ? ' hid' : ''}" data-no-i18n><div class="src" data-trloc="${t.id}">${esc(t.text)}</div><div class="out md">${md(t.translation)}</div><div class="acts"><button class="link-btn" data-trhide="${t.id}">${t.hidden ? T('显示') : T('隐藏')}</button><button class="link-btn" data-trdel="${t.id}">${T('删除')}</button></div></div>`).join('') : ''}
       </div>
-      <div class="lang-sec"><a class="link-btn" href="/vocab.html">${T('打开生词本 →')}</a></div>` : ''}`
+      <div class="lang-sec"><a class="link-btn" href="/vocab.html">${T('打开生词本')} ${icon('arrow-right', { size: 13 })}</a></div>` : ''}`
   }
 
   function bindLangPanel(panel) {

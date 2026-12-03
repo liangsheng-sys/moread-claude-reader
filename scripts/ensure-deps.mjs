@@ -6,6 +6,7 @@ import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { L } from './cli-lang.mjs'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const nm = path.join(root, 'node_modules')
@@ -43,24 +44,24 @@ export function ensureDeps({ log = console.log } = {}) {
     if (stamp === depsFingerprint()) return 'ok'
   }
   log(missing.length && missing.length === Object.keys(readJson(path.join(root, 'package.json'))?.dependencies ?? {}).length
-    ? '第一次运行，正在安装 CC伴读 需要的组件（npm install，需要联网，大约一两分钟）…'
-    : '组件有更新，正在重新安装（npm install，需要联网，大约一两分钟）…')
+    ? L('第一次运行，正在安装 CC伴读 需要的组件（npm install，需要联网，大约一两分钟）…', 'First run: installing the components CC Reader needs (npm install, needs internet, a minute or two)…')
+    : L('组件有更新，正在重新安装（npm install，需要联网，大约一两分钟）…', 'Components changed, reinstalling (npm install, needs internet, a minute or two)…'))
   const r = spawnSync('npm install --no-audit --no-fund', { cwd: root, shell: true, stdio: 'inherit', windowsHide: true })
-  if (r.status !== 0) throw new Error(`npm install 没有成功（退出码 ${r.status ?? r.error?.code}）`)
+  if (r.status !== 0) throw new Error(L(`npm install 没有成功（退出码 ${r.status ?? r.error?.code}）`, `npm install failed (exit code ${r.status ?? r.error?.code})`))
   writeStamp()
-  log('组件装好了。')
+  log(L('组件装好了。', 'Components installed.'))
   return 'installed'
 }
 
 const [major] = process.versions.node.split('.').map(Number)
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   if (major < 18) {
-    console.error(`CC伴读 需要 Node.js 18 或更高，这台电脑上是 ${process.versions.node}。到 https://nodejs.org 下载 LTS 版安装后再试。`)
+    console.error(L(`CC伴读 需要 Node.js 18 或更高，这台电脑上是 ${process.versions.node}。到 https://nodejs.org 下载 LTS 版安装后再试。`, `CC Reader needs Node.js 18 or newer; this computer has ${process.versions.node}. Install the LTS version from https://nodejs.org and try again.`))
     process.exit(1)
   }
   try { ensureDeps() } catch (e) {
     console.error(`\n${e.message}`)
-    console.error('多半是网络问题：检查网络后重新双击即可，会接着装。还不行就把上面的输出发给开发者。')
+    console.error(L('多半是网络问题：检查网络后重新双击即可，会接着装。还不行就把上面的输出发给开发者。', 'Most likely a network problem: check your connection and double-click again to continue. If it keeps failing, send the output above to the developer.'))
     process.exit(1)
   }
 }

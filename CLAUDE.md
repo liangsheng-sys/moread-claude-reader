@@ -109,3 +109,4 @@
 - 调试时用 `MOREAD_DATA_DIR=<数据副本目录> MOREAD_PORT=18848 node server/index.js` 启动（需要换书库再加 `MOREAD_LIBRARY_DIR`），别动自己真实的 `data/`。**一定要换端口**：伴读监听会在 8848 上的服务停掉后立刻用真实数据重新拉起，测试请求会打进真实记录。
 - 调试伴读启动脚本用 `node scripts/companion.mjs --dry-run`（只生成文件、打印命令）。别在 worktree 或测试环境里真的启动伴读：伴读会话会连到 8848 上用户正在用的服务（0.8.0 起启动器不会再停掉别的目录启动的服务，但消息、批注会进真实记录）。
 - 调试：`node scripts/mcp-call.mjs <tool> '<json>'` 直接调工具；`node scripts/ui-check.mjs` / `ui-flow*.mjs` 用本机 Chrome 截图检查界面。
+- README 截图：`node scripts/make-demo.mjs <目录> --lang zh|en` 造演示库和演示数据（公版书 + 划线 / 批注 / 讨论 / 对话 / 足迹，内容在 `scripts/demo/`，测试服务用 18857 端口，只写该目录），再 `node scripts/shoot-readme.mjs <目录> --lang zh|en` 拍 6 张图（中文存 `docs/images/`，英文存 `docs/images/en/`；在数据副本上拍，演示目录可重复拍）。发版重拍：两种语言各跑这两条命令，拍完看图再提交。

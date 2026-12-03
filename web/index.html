@@ -157,7 +157,7 @@ const rereading = b => b.finished && b.progress && Date.parse(b.progress.updated
 const nth = b => (b.reading?.n ?? 1) > 1 ? T('第 {n} 遍', { n: b.reading.n }) : ''
 const doneText = b => (b.reading?.n ?? 1) > 1 ? T('第 {n} 遍读完', { n: b.reading.n }) : T('读完')
 const readText = b => b.shelved ? T('搁置') + (b.progress ? ' · ' + (nth(b) ? `${nth(b)} · ` : '') + T('读到 {n}%', { n: pct(b) }) : '') : b.finished ? (rereading(b) ? `${doneText(b)} · ${T('重翻到 {n}%', { n: pct(b) })}` : doneText(b)) : b.progress ? (nth(b) ? `${nth(b)} · ` : '') + T('读到 {n}%', { n: pct(b) }) : T('未开始')
-const etaLine = b => b.eta && !b.finished && !b.shelved && b.eta.bookMin > 0 ? `<div class="muted eta-line" title="${b.eta.real ? T('按你读这本书的速度估算') : T('读得还不多，先按默认速度估算')}">${T('本章还剩约 {time}', { time: fmtMinutes(b.eta.chapterMin) })}</div>` : ''
+const etaLine = b => b.eta && !b.finished && !b.shelved && b.eta.bookMin > 0 ? `<div class="muted eta-line" title="${b.eta.real ? T('按你读这本书的速度估算') : T('读得还不多，先按默认速度估算')}">${b.eta.chapterMin < 1 ? T('本章快读完了') : T('本章还剩约 {t}', { t: fmtMinutes(b.eta.chapterMin) })}</div>` : ''
 const bar = (b, style = '') => `<div class="bar${b.finished ? ' done' : ''}"${style}><i style="width:${b.finished ? 100 : pct(b)}%"></i></div>`
 const doneMark = b => !b.shelved && b.finished && statusText(b) === readText(b) ? icon('check', { size: 13 }) + ' ' : ''
 const statusText = b => {

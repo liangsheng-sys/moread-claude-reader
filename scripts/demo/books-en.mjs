@@ -7,12 +7,12 @@ export const books = [
       { title: 'Chapter 1', paras: [
         'It is a truth universally acknowledged, that a single man in possession of a good fortune, must be in want of a wife.',
         'However little known the feelings or views of such a man may be on his first entering a neighbourhood, this truth is so well fixed in the minds of the surrounding families, that he is considered the rightful property of some one or other of their daughters.',
-        '“My dear Mr. Bennet,” said his lady to him one day, “have you heard that Netherfield Park is let at last?”',
+        '"""My dear Mr. Bennet,""" said his lady to him one day, """have you heard that Netherfield Park is let at last?"""',
         'Mr. Bennet replied that he had not.',
-        '“But it is,” returned she; “for Mrs. Long has just been here, and she told me all about it.”',
+        '"""But it is,""" returned she; """for Mrs. Long has just been here, and she told me all about it."""',
         'Mr. Bennet made no answer.',
-        '“Do you not want to know who has taken it?” cried his wife impatiently.',
-        '“You want to tell me, and I have no objection to hearing it.”',
+        '"""Do you not want to know who has taken it?""" cried his wife impatiently.',
+        '"""You want to tell me, and I have no objection to hearing it."""',
         'This was invitation enough.',
       ] },
       { title: 'Chapter 3', paras: [
@@ -20,33 +20,33 @@ export const books = [
       ] },
       { title: 'Chapter 34', paras: [
         'He sat down for a few moments, and then getting up, walked about the room. Elizabeth was surprised, but said not a word. After a silence of several minutes, he came towards her in an agitated manner, and thus began:',
-        '“In vain have I struggled. It will not do. My feelings will not be repressed. You must allow me to tell you how ardently I admire and love you.”',
-        'Elizabeth’s astonishment was beyond expression. She stared, coloured, doubted, and was silent.',
+        '"""In vain have I struggled. It will not do. My feelings will not be repressed. You must allow me to tell you how ardently I admire and love you."""',
+        'Elizabeth\'s astonishment was beyond expression. She stared, coloured, doubted, and was silent.',
       ] },
     ],
   },
   {
-    key: 'alice', dir: 'Literature', file: 'Alice in Wonderland.epub', title: 'Alice’s Adventures in Wonderland', author: 'Lewis Carroll', lang: 'en',
-    cover: { title: 'Alice’s Adventures in Wonderland', subtitle: 'Lewis Carroll', author: 'Illustrated Edition', lang: 'en', bg: '#cfe3df', bg2: '#a9cbc6', fg: '#1d3b3a', accent: '#b8442f', layout: 'band' },
+    key: 'alice', dir: 'Literature', file: 'Alice in Wonderland.epub', title: 'Alice\'s Adventures in Wonderland', author: 'Lewis Carroll', lang: 'en',
+    cover: { title: 'Alice\'s Adventures in Wonderland', subtitle: 'Lewis Carroll', author: 'Illustrated Edition', lang: 'en', bg: '#cfe3df', bg2: '#a9cbc6', fg: '#1d3b3a', accent: '#b8442f', layout: 'center' },
     chapters: [
       { title: 'Chapter I. Down the Rabbit-Hole', paras: [
-        'Alice was beginning to get very tired of sitting by her sister on the bank, and of having nothing to do: once or twice she had peeped into the book her sister was reading, but it had no pictures or conversations in it, “and what is the use of a book,” thought Alice “without pictures or conversations?”',
+        'Alice was beginning to get very tired of sitting by her sister on the bank, and of having nothing to do: once or twice she had peeped into the book her sister was reading, but it had no pictures or conversations in it, """and what is the use of a book,""" thought Alice """without pictures or conversations?"""',
         'So she was considering in her own mind (as well as she could, for the hot day made her feel very sleepy and stupid), whether the pleasure of making a daisy-chain would be worth the trouble of getting up and picking the daisies, when suddenly a White Rabbit with pink eyes ran close by her.',
-        'There was nothing so very remarkable in that; nor did Alice think it so very much out of the way to hear the Rabbit say to itself, “Oh dear! Oh dear! I shall be late!” (when she thought it over afterwards, it occurred to her that she ought to have wondered at this, but at the time it all seemed quite natural); but when the Rabbit actually took a watch out of its waistcoat-pocket, and looked at it, and then hurried on, Alice started to her feet, for it flashed across her mind that she had never before seen a rabbit with either a waistcoat-pocket, or a watch to take out of it, and burning with curiosity, she ran across the field after it, and fortunately was just in time to see it pop down a large rabbit-hole under the hedge.',
+        'There was nothing so very remarkable in that; nor did Alice think it so very much out of the way to hear the Rabbit say to itself, """Oh dear! Oh dear! I shall be late!""" (when she thought it over afterwards, it occurred to her that she ought to have wondered at this, but at the time it all seemed quite natural); but when the Rabbit actually took a watch out of its waistcoat-pocket, and looked at it, and then hurried on, Alice started to her feet, for it flashed across her mind that she had never before seen a rabbit with either a waistcoat-pocket, or a watch to take out of it, and burning with curiosity, she ran across the field after it, and fortunately was just in time to see it pop down a large rabbit-hole under the hedge.',
         'In another moment down went Alice after it, never once considering how in the world she was to get out again.',
       ] },
       { title: 'Chapter V. Advice from a Caterpillar', paras: [
-        '“Who are you?” said the Caterpillar.',
-        'This was not an encouraging opening for a conversation. Alice replied, rather shyly, “I—I hardly know, sir, just at present—at least I know who I was when I got up this morning, but I think I must have been changed several times since then.”',
+        '"""Who are you?""" said the Caterpillar.',
+        'This was not an encouraging opening for a conversation. Alice replied, rather shyly, """I""�I hardly know, sir, just at present""�at least I know who I was when I got up this morning, but I think I must have been changed several times since then."""',
       ] },
       { title: 'Chapter VI. Pig and Pepper', paras: [
-        '“But I don’t want to go among mad people,” Alice remarked.',
-        '“Oh, you can’t help that,” said the Cat: “we’re all mad here. I’m mad. You’re mad.”',
-        '“How do you know I’m mad?” said Alice.',
-        '“You must be,” said the Cat, “or you wouldn’t have come here.”',
+        '"""But I don\'t want to go among mad people,""" Alice remarked.',
+        '"""Oh, you can\'t help that,""" said the Cat: """we\'re all mad here. I\'m mad. You\'re mad."""',
+        '"""How do you know I\'m mad?""" said Alice.',
+        '"""You must be,""" said the Cat, """or you wouldn\'t have come here."""',
       ] },
       { title: 'Chapter VII. A Mad Tea-Party', paras: [
-        'There was a table set out under a tree in front of the house, and the March Hare and the Hatter were having tea at it: a Dormouse was sitting between them, fast asleep, and the other two were using it as a cushion, resting their elbows on it, and talking over its head. “Very uncomfortable for the Dormouse,” thought Alice; “only, as it’s asleep, I suppose it doesn’t mind.”',
+        'There was a table set out under a tree in front of the house, and the March Hare and the Hatter were having tea at it: a Dormouse was sitting between them, fast asleep, and the other two were using it as a cushion, resting their elbows on it, and talking over its head. """Very uncomfortable for the Dormouse,""" thought Alice; """only, as it\'s asleep, I suppose it doesn\'t mind."""',
       ] },
     ],
   },
@@ -61,8 +61,8 @@ export const books = [
         'The general who wins a battle makes many calculations in his temple ere the battle is fought. The general who loses a battle makes but few calculations beforehand. Thus do many calculations lead to victory, and few calculations to defeat: how much more no calculation at all!',
       ] },
       { title: 'III. Attack by Stratagem', paras: [
-        'To fight and conquer in all your battles is not supreme excellence; supreme excellence consists in breaking the enemy’s resistance without fighting.',
-        'Thus the highest form of generalship is to balk the enemy’s plans; the next best is to prevent the junction of the enemy’s forces; the next in order is to attack the enemy’s army in the field; and the worst policy of all is to besiege walled cities.',
+        'To fight and conquer in all your battles is not supreme excellence; supreme excellence consists in breaking the enemy\'s resistance without fighting.',
+        'Thus the highest form of generalship is to balk the enemy\'s plans; the next best is to prevent the junction of the enemy\'s forces; the next in order is to attack the enemy\'s army in the field; and the worst policy of all is to besiege walled cities.',
         'Hence the saying: If you know the enemy and know yourself, you need not fear the result of a hundred battles. If you know yourself but not the enemy, for every victory gained you will also suffer a defeat. If you know neither the enemy nor yourself, you will succumb in every battle.',
       ] },
       { title: 'VI. Weak Points and Strong', paras: [
@@ -83,10 +83,10 @@ export const books = [
       ] },
       { title: 'Book IV', paras: [
         'Men seek retreats for themselves, houses in the country, sea-shores, and mountains; and thou too art wont to desire such things very much. But this is altogether a mark of the most common sort of men, for it is in thy power whenever thou shalt choose to retire into thyself. For nowhere either with more quiet or more freedom from trouble does a man retire than into his own soul.',
-        'Take away thy opinion, and then there is taken away the complaint, “I have been harmed.” Take away the complaint, “I have been harmed,” and the harm is taken away.',
+        'Take away thy opinion, and then there is taken away the complaint, """I have been harmed.""" Take away the complaint, """I have been harmed,""" and the harm is taken away.',
       ] },
       { title: 'Book V', paras: [
-        'In the morning when thou risest unwillingly, let this thought be present—I am rising to the work of a human being. Why then am I dissatisfied if I am going to do the things for which I exist and for which I was brought into the world? Or have I been made for this, to lie in the bed-clothes and keep myself warm?',
+        'In the morning when thou risest unwillingly, let this thought be present""�I am rising to the work of a human being. Why then am I dissatisfied if I am going to do the things for which I exist and for which I was brought into the world? Or have I been made for this, to lie in the bed-clothes and keep myself warm?',
       ] },
       { title: 'Book VI', paras: [
         'The best way of avenging thyself is not to become like the wrong doer.',

@@ -154,7 +154,7 @@ async function load() {
     : `<div class="empty">${T('还没有收藏。在批注或伴读消息上点 ☆ 收藏，喜欢的话会留在这里。')}</div>`
 
   $('#root').innerHTML = `
-    <div class="top">${cover(b)}<div><h1 data-no-i18n>${esc(b.title)}</h1>${b.author ? `<div class="muted" data-no-i18n>${esc(b.author)}</div>` : ''}<span class="badge${b.status === 'finished' ? ' done' : ''}">${esc(status)}</span>
+    <div class="top">${cover(b)}<div><h1 data-no-i18n>${esc(b.title)}</h1>${b.author ? `<div class="muted" data-no-i18n>${esc(b.author)}</div>` : ''}<span class="badge${b.status === 'finished' ? ' done' : ''}">${status}</span>
       <div class="links"><a class="btn primary" href="/reader.html?id=${encodeURIComponent(id)}">${b.status === 'finished' ? T('再翻翻这本书') : T('打开这本书')}</a>${b.ready && b.percent + (b.status === 'finished' ? 100 : 0) > 0 ? `<button class="btn${b.status === 'finished' ? '' : ' quiet'}" id="rereadBtn" title="${T('正式开始第 {n} 遍：章节进度从头算，旧批注照样显示', { n: rd.n + 1 })}">${icon('rotate-ccw', { size: 14 })} ${b.status === 'finished' ? T('再读一遍（第 {n} 遍）', { n: rd.n + 1 }) : T('从头再读（第 {n} 遍）', { n: rd.n + 1 })}</button>` : ''}<a class="btn" href="/stats.html">${T('去足迹看时间线')}</a></div>
       ${rd.canUndo ? `<div style="margin-top:8px"><button class="link-btn" id="undoReread" title="${T('刚开启的这一遍还没怎么读，可以撤回到原来的样子')}">${T('撤回这次重读（回到第 {n} 遍）', { n: rd.n - 1 })}</button></div>` : ''}
       <div id="rereadAsk"></div></div></div>

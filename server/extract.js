@@ -236,6 +236,24 @@ export async function readEpubImage(filePath, innerPath) {
   return { data: Buffer.from(bytes).toString('base64'), mime }
 }
 
+/** EPUB 的封面图：OPF 里 properties="cover-image"，或 <meta name="cover" content="id"> 指向的 manifest 项。没有就返回 null。 */
+export async function readEpubCover(filePath) {
+  const zip = unzipSync(new Uint8Array(await fs.readFile(filePath)), { filter: f => f.name.endsWith('.opf') || f.name === 'META-INF/container.xml' || /\.(jpe?g|png|gif|webp)$/i.test(f.name) })
+  const read = name => { const e = zip[name] ?? zip[decodeURIComponent(name)]; return e ? strFromU8(e) : null }
+  const opfPath = parseHtml(read('META-INF/container.xml') ?? '').querySelector('rootfile')?.getAttribute('full-path')
+  if (!opfPath) return null
+  const opfDir = path.posix.dirname(opfPath)
+  const opf = parseHtml(read(opfPath) ?? '')
+  const items = opf.querySelectorAll('manifest item')
+  const coverId = opf.querySelectorAll('metadata meta').find(m => m.getAttribute('name') === 'cover')?.getAttribute('content')
+  const item = items.find(i => (i.getAttribute('properties') ?? '').split(/\s+/).includes('cover-image')) ?? items.find(i => i.getAttribute('id') === coverId)
+  if (!item || !/^image\/(jpeg|png|gif|webp)/.test(item.getAttribute('media-type') ?? 'image/jpeg')) return null
+  const href = decodeURIComponent(item.getAttribute('href') ?? '')
+  const inner = path.posix.normalize(path.posix.join(opfDir === '.' ? '' : opfDir, href))
+  const bytes = zip[inner] ?? zip[href]
+  return bytes ? Buffer.from(bytes) : null
+}
+
 // 只对 PDF 里常见的「长得像汉字」的字符做 NFKC：康熙部首（⼯ U+2F2F）、部首补充、兼容汉字、
 // 全角字母数字。中文全角标点保持原样。阅读器端 anchor.js 用同一规则，保证引文能对上。
 const COMPAT = /[⺀-⿟豈-﫿０-９Ａ-Ｚａ-ｚ]/g

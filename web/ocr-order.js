@@ -1,3 +1,4 @@
+import { icon } from '/icons.js'
 // 扫描页「调整这一页的文字顺序」（服务端 server/ocr-order.js）。
 // 在页面上给识别出的每个文字块画框、标序号；右边一个小面板：
 //   - 依次点选：按想读的顺序一块块点下去，点到的排在前面，没点到的接在后面（或一键标为「不是正文」）；
@@ -113,7 +114,7 @@ export function createOcrOrderEditor({ api, base, esc, toast, getViewer, afterSa
       el.dataset.key = it.key
       el.title = (it.aside ? T('不是正文：{text}', { text: textOf(it).slice(0, 60) }) : T('第 {n} 块：{text}', { n: n + 1, text: textOf(it).slice(0, 60) }))
       Object.assign(el.style, { left: `${x0 * 100}%`, top: `${y0 * 100}%`, width: `${(x1 - x0) * 100}%`, height: `${(y1 - y0) * 100}%` })
-      el.innerHTML = `<span class="n">${it.aside ? '×' : ++n}</span>`
+      el.innerHTML = `<span class="n">${it.aside ? icon('x', { size: 11 }) : ++n}</span>`
       layer.append(el)
     })
     layer.addEventListener('click', e => {
@@ -169,7 +170,7 @@ export function createOcrOrderEditor({ api, base, esc, toast, getViewer, afterSa
     const banner = st.banner ? `<div class="oo-banner${st.banner.kind === 'err' ? ' err' : ''}">${esc(st.banner.text)}</div>` : ''
     const pending = st.pending ? `<div class="oo-banner">${st.pending.note ? T('Claude 之前整理过这一页：{note}。', { note: esc(st.pending.note) }) : T('Claude 之前整理过这一页。')}<button class="link-btn" data-act="use">${T('套用它的建议')}</button></div>` : ''
     let n = 0
-    const list = st.items.map((it, idx) => `<li data-key="${it.key}" class="${it.aside ? 'aside' : ''}"><span class="k">${it.aside ? '×' : ++n}</span><span class="t" title="${esc(textOf(it))}">${esc(textOf(it))}</span>${idx > 0 ? `<button data-act="up" title="${T('往前挪')}">↑</button>` : ''}${idx < st.items.length - 1 ? `<button data-act="down" title="${T('往后挪')}">↓</button>` : ''}${it.lines.length > 1 ? `<button data-act="split" title="${T('这一块里混进了别的字？拆成一行一块')}">${T('拆开')}</button>` : ''}<button data-act="toggle" title="${it.aside ? T('放回正文') : T('标为不是正文：装饰字、页码、图上的标签之类，不进正文，Claude 读这一页时也看不到')}">${it.aside ? T('放回') : T('不是正文')}</button></li>`).join('')
+    const list = st.items.map((it, idx) => `<li data-key="${it.key}" class="${it.aside ? 'aside' : ''}"><span class="k">${it.aside ? icon('x', { size: 11 }) : ++n}</span><span class="t" title="${esc(textOf(it))}">${esc(textOf(it))}</span>${idx > 0 ? `<button data-act="up" title="${T('往前挪')}">${icon('arrow-up', { size: 13 })}</button>` : ''}${idx < st.items.length - 1 ? `<button data-act="down" title="${T('往后挪')}">${icon('arrow-down', { size: 13 })}</button>` : ''}${it.lines.length > 1 ? `<button data-act="split" title="${T('这一块里混进了别的字？拆成一行一块')}">${T('拆开')}</button>` : ''}<button data-act="toggle" title="${it.aside ? T('放回正文') : T('标为不是正文：装饰字、页码、图上的标签之类，不进正文，Claude 读这一页时也看不到')}">${it.aside ? T('放回') : T('不是正文')}</button></li>`).join('')
     const seqBar = st.mode === 'seq'
       ? `<div class="oo-seq">${st.picked ? T('已按顺序点了 {n} 块，接着点下一块', { n: st.picked }) : T('按想读的顺序，在页面上一块一块点')}${st.picked ? ` · <button class="link-btn" data-act="restart">${T('重新点')}</button> · <button class="link-btn" data-act="rest-aside">${T('没点到的都不是正文')}</button>` : ''}</div>`
       : `<div class="oo-seq">${T('点页面上的框：划掉 / 放回')}</div>`
@@ -177,7 +178,7 @@ export function createOcrOrderEditor({ api, base, esc, toast, getViewer, afterSa
       ? `<span class="oo-hint" style="margin:0">${T('Claude 正在看这一页… {n} 秒', { n: job.elapsed ?? 0 })}</span><button class="link-btn" data-act="stop">${T('停止')}</button>`
       : `<button class="btn" data-act="claude" ${can ? '' : 'disabled'} title="${esc(can ? T('开一个单独的 Claude Code 会话（和伴读分开）看这一页的图片，给出顺序建议；用一点 Claude 额度，大约半分钟到两分钟') : (d.claude?.reason ?? T('Claude Code 不可用')))}">${T('让 Claude 整理')}</button>`
     st.panel.innerHTML = `
-      <div class="oo-head">${T('第 {n} 页 · 文字顺序', { n: st.page })}<span style="flex:1"></span><button class="icon-btn" data-act="cancel" title="${T('不保存，关掉')}">×</button></div>
+      <div class="oo-head">${T('第 {n} 页 · 文字顺序', { n: st.page })}<span style="flex:1"></span><button class="icon-btn" data-act="cancel" title="${T('不保存，关掉')}">${icon('x', { size: 14 })}</button></div>
       <div class="oo-body">
         <div class="oo-hint">${T('框是识别出的文字块，数字是读的顺序。图上的字、图注插进了正文时，在这里理顺；保存后查找、Claude 读这一页都按新顺序。')}${d.annotations ? T('这一页有 {n} 条划线，会自动跟着对位（先备份）。', { n: d.annotations }) : ''}</div>
         ${banner}${pending}

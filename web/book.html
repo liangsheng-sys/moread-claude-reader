@@ -15,7 +15,8 @@
   .top { display: flex; gap: 22px; align-items: flex-start; margin-bottom: 8px; }
   .cover { width: 104px; flex: none; aspect-ratio: 3 / 4; border-radius: 4px 8px 8px 4px; position: relative; overflow: hidden; box-shadow: 2px 3px 10px rgba(0,0,0,.15), inset 6px 0 8px -6px rgba(0,0,0,.35); display: flex; justify-content: center; padding: .9em 0 1.5em; }
   .cover .t { writing-mode: vertical-rl; font: 600 14px/1.3 var(--serif); letter-spacing: .12em; color: rgba(255,255,255,.92); max-height: 100%; overflow: hidden; }
-  .cover .fmt { position: absolute; right: 6px; bottom: 5px; font-size: 9px; letter-spacing: .1em; color: rgba(255,255,255,.7); text-transform: uppercase; }
+  .cover img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; }
+  .cover .fmt { z-index: 1; text-shadow: 0 1px 2px rgba(0,0,0,.6); position: absolute; right: 6px; bottom: 5px; font-size: 9px; letter-spacing: .1em; color: rgba(255,255,255,.7); text-transform: uppercase; }
   .top h1 { font: 600 24px/1.3 var(--serif); margin: 0 0 4px; }
   .badge { display: inline-block; font-size: 12px; border: 1px solid var(--line); border-radius: 10px; padding: 1px 9px; color: var(--ink-2); margin-top: 6px; }
   .badge.done { color: var(--ok); border-color: var(--ok); }
@@ -79,19 +80,22 @@
 <div class="tooltip" id="tip" hidden></div>
 <script type="module">
 import { thumbsHtml } from '/attach.js'
+import { icon } from '/icons.js'
 const $ = s => document.querySelector(s)
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c])
 const id = new URLSearchParams(location.search).get('id')
 const palette = ['#6b4f3a', '#3d5a6c', '#5b4a7a', '#4a6b52', '#7a4a4a', '#5a5a3d', '#3d4f6b', '#6b3d5a']
 const hue = s => palette[[...s].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7) % palette.length]
-const cover = b => `<div class="cover" style="background:linear-gradient(160deg, ${hue(b.title)}, #222 160%)"><span class="t">${esc(b.title.replace(/\.(pdf|epub|txt|md|markdown|mobi|azw3?|fb2|fbz|cbz)$/i, '').slice(0, 24))}</span><span class="fmt">${esc(b.format)}</span></div>`
+const cover = b => `<div class="cover" style="background:linear-gradient(160deg, ${hue(b.title)}, #222 160%)"><span class="t">${esc(b.title.replace(/\.(pdf|epub|txt|md|markdown|mobi|azw3?|fb2|fbz|cbz)$/i, '').slice(0, 24))}</span><span class="fmt">${esc(b.format)}</span>${b.id ? `<img src="/api/books/${b.id}/cover?v=${b.coverV ?? ''}" alt="" onerror="this.remove()">` : ''}</div>`
 const dur = s => s < 60 ? T('{n} 秒', { n: Math.round(s) }) : s < 3600 ? T('{n} 分钟', { n: Math.round(s / 60) }) : Math.round((s % 3600) / 60) ? T('{n} 小时 {m} 分', { n: Math.floor(s / 3600), m: Math.round((s % 3600) / 60) }) : T('{n} 小时', { n: Math.floor(s / 3600) })
 // 磁贴里的时长：中文去掉空格（「2小时5分」），其他语言保留
 const durTile = s => moreadLang.lang.startsWith('zh') ? dur(s).replace(/ /g, '') : dur(s)
 const ymd = day => { const [y, m, d] = day.split('-'); return new Date(Number(y), Number(m) - 1, Number(d)) }
 const md = day => moreadLang.date(ymd(day), { month: 'long', day: 'numeric' })
 const mdy = (day, today) => day.slice(0, 4) === today.slice(0, 4) ? md(day) : moreadLang.date(ymd(day), { year: 'numeric', month: 'long', day: 'numeric' })
-const tiles = list => `<div class="tiles">${list.map(([v, unit, k]) => `<div class="tile"><div class="v">${v}${unit ? `<small>${unit}</small>` : ''}</div><div class="k">${k}</div></div>`).join('')}</div>`
+// 单位给一个 n => T('{n} 天', { n }) 的函数：整串生成后去掉数字，剩下的是这个数该用的单位（英文分单复数）
+const unitOf = (u, v) => typeof u === 'function' ? u(v).replace(String(v), '').trim() : u
+const tiles = list => `<div class="tiles">${list.map(([v, unit, k]) => `<div class="tile"><div class="v">${v}${unit ? `<small>${unitOf(unit, v)}</small>` : ''}</div><div class="k">${k}</div></div>`).join('')}</div>`
 const STATUS = { unread: T('未读'), reading: T('在读'), finished: T('读完'), shelved: T('搁置') }
 
 const tip = $('#tip')
@@ -118,7 +122,7 @@ async function load() {
   document.title = T('{title} · 纪念页 · CC伴读', { title: b.title })
   const rd = k.reading ?? { n: 1 }
   const nth = rd.n > 1 ? T('第 {n} 遍', { n: rd.n }) + ' · ' : ''
-  const status = nth + (b.status === 'finished' ? `✓ ${T('读完')}${b.finished ? ` · ${mdy(new Date(b.finished.at).toLocaleDateString('sv'), today)}` : ''}` : `${STATUS[b.status] ?? ''}${b.percent ? ' · ' + T('读到 {n}%', { n: b.percent }) : ''}`)
+  const status = nth + (b.status === 'finished' ? `${icon('check', { size: 14 })} ${T('读完')}${b.finished ? ` · ${mdy(new Date(b.finished.at).toLocaleDateString('sv'), today)}` : ''}` : `${STATUS[b.status] ?? ''}${b.percent ? ' · ' + T('读到 {n}%', { n: b.percent }) : ''}`)
   const lead = rd.n > 1 ? T('第 {n} 遍', { n: rd.n }) : ''
   let hero
   if (!t) hero = `<div class="hero">${T('这本书还没有阅读时长的记录。读几页再回来看看。')}</div>`
@@ -130,13 +134,13 @@ async function load() {
     const x = r.time
     const span = !x ? T('没有阅读时长的记录') : r.current && !r.finishedAt ? (x.readDays ? T('{date} 开始 · 进行中 · 已读 {time}，{n} 天翻开过', { date: mdy(x.firstDay, today), time: dur(x.seconds), n: x.readDays }) : T('{date} 开始 · 进行中 · 已读 {time}', { date: mdy(x.firstDay, today), time: dur(x.seconds) }))
       : T('{from} → {to} · 跨 {span} 天，{days} 天翻开过，共 {time}', { from: mdy(x.firstDay, today), to: mdy(x.endDay, today), span: x.spanDays, days: x.readDays, time: dur(x.seconds) })
-    const end = r.finishedAt ? T('✓ 读完') : r.current ? '' : T('没读完就开始了下一遍')
+    const end = r.finishedAt ? icon('check', { size: 14 }) + ' ' + T('读完') : r.current ? '' : T('没读完就开始了下一遍')
     return `<div class="r"><b>${T('第 {n} 遍', { n: r.n })}</b><span>${span}</span>${end ? `<span class="muted">${end}</span>` : ''}</div>`
   }).join('')}</div>` : ''
 
-  const mine = [[k.mine.highlights, T('处'), T('你划的线')], [k.mine.annotationsWithNote, T('条'), T('你写了字的批注')], ...(k.mine.notes ? [[k.mine.notes, T('篇'), T('你的笔记')]] : [])]
-  const theirs = [[k.claude.annotations, T('条'), T('Claude 的批注')], [k.claude.rounds, T('轮'), T('和 Claude 聊过')], ...(k.claude.notes ? [[k.claude.notes, T('篇'), T('Claude 的笔记')]] : [])]
-  const extra = [...(k.vocab ? [[k.vocab, T('个'), T('生词本里的词')]] : []), ...(k.characters ? [[k.characters, T('位'), T('整理出的人物')]] : [])]
+  const mine = [[k.mine.highlights, n => T('{n} 处', { n }), T('你划的线')], [k.mine.annotationsWithNote, n => T('{n} 条', { n }), T('你写了字的批注')], ...(k.mine.notes ? [[k.mine.notes, n => T('{n} 篇', { n }), T('你的笔记')]] : [])]
+  const theirs = [[k.claude.annotations, n => T('{n} 条', { n }), T('Claude 的批注')], [k.claude.rounds, n => T('{n} 轮', { n }), T('和 Claude 聊过')], ...(k.claude.notes ? [[k.claude.notes, n => T('{n} 篇', { n }), T('Claude 的笔记')]] : [])]
+  const extra = [...(k.vocab ? [[k.vocab, n => T('{n} 个', { n }), T('生词本里的词')]] : []), ...(k.characters ? [[k.characters, n => T('{n} 位', { n }), T('整理出的人物')]] : [])]
   const maxPart = Math.max(...(k.dayparts ?? []).map(p => p.seconds), 1)
 
   const jump = f => {
@@ -151,11 +155,11 @@ async function load() {
 
   $('#root').innerHTML = `
     <div class="top">${cover(b)}<div><h1 data-no-i18n>${esc(b.title)}</h1>${b.author ? `<div class="muted" data-no-i18n>${esc(b.author)}</div>` : ''}<span class="badge${b.status === 'finished' ? ' done' : ''}">${esc(status)}</span>
-      <div class="links"><a class="btn primary" href="/reader.html?id=${encodeURIComponent(id)}">${b.status === 'finished' ? T('再翻翻这本书') : T('打开这本书')}</a>${b.ready && b.percent + (b.status === 'finished' ? 100 : 0) > 0 ? `<button class="btn${b.status === 'finished' ? '' : ' quiet'}" id="rereadBtn" title="${T('正式开始第 {n} 遍：章节进度从头算，旧批注照样显示', { n: rd.n + 1 })}">${b.status === 'finished' ? T('↻ 再读一遍（第 {n} 遍）', { n: rd.n + 1 }) : T('↻ 从头再读（第 {n} 遍）', { n: rd.n + 1 })}</button>` : ''}<a class="btn" href="/stats.html">${T('去足迹看时间线')}</a></div>
+      <div class="links"><a class="btn primary" href="/reader.html?id=${encodeURIComponent(id)}">${b.status === 'finished' ? T('再翻翻这本书') : T('打开这本书')}</a>${b.ready && b.percent + (b.status === 'finished' ? 100 : 0) > 0 ? `<button class="btn${b.status === 'finished' ? '' : ' quiet'}" id="rereadBtn" title="${T('正式开始第 {n} 遍：章节进度从头算，旧批注照样显示', { n: rd.n + 1 })}">${icon('rotate-ccw', { size: 14 })} ${b.status === 'finished' ? T('再读一遍（第 {n} 遍）', { n: rd.n + 1 }) : T('从头再读（第 {n} 遍）', { n: rd.n + 1 })}</button>` : ''}<a class="btn" href="/stats.html">${T('去足迹看时间线')}</a></div>
       ${rd.canUndo ? `<div style="margin-top:8px"><button class="link-btn" id="undoReread" title="${T('刚开启的这一遍还没怎么读，可以撤回到原来的样子')}">${T('撤回这次重读（回到第 {n} 遍）', { n: rd.n - 1 })}</button></div>` : ''}
       <div id="rereadAsk"></div></div></div>
     ${hero}
-    ${t && t.seconds ? tiles([[t.spanDays, T('天'), rd.n > 1 ? (t.finished ? T('这一遍从开读到读完') : T('这一遍从开读到今天')) : (t.finished ? T('从开读到读完') : T('从开读到今天'))], [t.readDays, T('天'), T('实际读书的日子')], [durTile(t.seconds), '', T('总时长')], [durTile(t.avgSeconds), '', T('每个读书日平均')], ...(t.longest ? [[durTile(t.longest.seconds), '', T('最长的一天 · {date}', { date: md(t.longest.day) })]] : [])]) : ''}
+    ${t && t.seconds ? tiles([[t.spanDays, n => T('{n} 天', { n }), rd.n > 1 ? (t.finished ? T('这一遍从开读到读完') : T('这一遍从开读到今天')) : (t.finished ? T('从开读到读完') : T('从开读到今天'))], [t.readDays, n => T('{n} 天', { n }), T('实际读书的日子')], [durTile(t.seconds), '', T('总时长')], [durTile(t.avgSeconds), '', T('每个读书日平均')], ...(t.longest ? [[durTile(t.longest.seconds), '', T('最长的一天 · {date}', { date: md(t.longest.day) })]] : [])]) : ''}
     ${k.chart ? `<div class="panel"><h3>${k.chart.unit === 'day' ? T('每天读了多久') : T('每周读了多久')}</h3>${chart(k.chart, today)}</div>` : ''}
     ${readingsPanel}
     ${k.dayparts ? `<div class="panel"><h3>${T('常在什么时段读')}</h3><div class="parts">${k.dayparts.map(p => `<div data-tip="${T(p.name)} · ${dur(p.seconds)}"><div class="bar"><i style="height:${p.seconds ? Math.max(4, p.seconds / maxPart * 100) : 0}%"></i></div>${T(p.name)}</div>`).join('')}</div></div>` : ''}

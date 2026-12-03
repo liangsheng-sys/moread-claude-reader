@@ -80,10 +80,11 @@
 </div>
 <div class="tooltip" id="tip" hidden></div>
 <script type="module">
+import { icon } from '/icons.js'
 const $ = s => document.querySelector(s)
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c])
 const dur = s => s < 60 ? T('{n} 秒', { n: Math.round(s) }) : s < 3600 ? T('{n} 分钟', { n: Math.round(s / 60) }) : T('{n} 小时', { n: (s / 3600).toFixed(s < 36000 ? 1 : 0) })
-const durTile = s => s < 3600 ? [Math.round(s / 60), T('分钟')] : [(s / 3600).toFixed(s < 36000 ? 1 : 0), T('小时')]
+const durTile = s => s < 3600 ? [Math.round(s / 60), n => T('{n} 分钟', { n })] : [(s / 3600).toFixed(s < 36000 ? 1 : 0), n => T('{n} 小时', { n })]
 const hm = iso => moreadLang.time(iso)
 const wk = (d, style) => d.toLocaleDateString(moreadLang.locale, { weekday: style })
 const dayLabel = (day, today) => {
@@ -149,7 +150,9 @@ function heatmap(cells) {
     <div class="legend">${T('少')}${LEVELS.map(([, l], i) => `<i style="background:var(--seq-${i})" title="${l}" data-tip="${l}"></i>`).join('')}${T('多')}</div>`
 }
 
-const tiles = list => `<div class="tiles">${list.map(([v, unit, k]) => `<div class="tile"><div class="v">${v}${unit ? `<small>${unit}</small>` : ''}</div><div class="k">${k}</div></div>`).join('')}</div>`
+// 单位给一个 n => T('{n} 天', { n }) 的函数：整串生成后去掉数字，剩下的是这个数该用的单位（英文分单复数）
+const unitOf = (u, v) => typeof u === 'function' ? u(v).replace(String(v), '').trim() : u
+const tiles = list => `<div class="tiles">${list.map(([v, unit, k]) => `<div class="tile"><div class="v">${v}${unit ? `<small>${unitOf(unit, v)}</small>` : ''}</div><div class="k">${k}</div></div>`).join('')}</div>`
 
 function timeline(days, titles, today) {
   if (!days.length) return `<div class="empty">${T('这段时间还没有一起读书的记录。')}</div>`
@@ -157,13 +160,13 @@ function timeline(days, titles, today) {
   const ev = e => {
     const t = `<time>${hm(e.at)}</time>`
     switch (e.type) {
-      case 'first': return `<div class="ev">${t}<span class="ic">✦</span><span>${e.bookId ? T('第一次和 Claude 聊书，在读{book}', { book: book(e.bookId) }) : T('第一次和 Claude 聊书')}</span></div>`
-      case 'session': return `<div class="ev">${t}<span class="ic">💬</span><span>${e.bookId ? T('一起读{book}，交流 {n} 轮', { book: book(e.bookId), n: e.rounds }) : T('聊了聊，交流 {n} 轮', { n: e.rounds })}${e.firstMeeting ? ' · ' + T('第一次一起读这本') : ''}<span class="muted">${e.sources.includes('terminal') ? ' · ' + T('终端') : ''}${e.sources.includes('reader') ? ' · ' + T('阅读器') : ''}</span></span></div>`
-      case 'chapter': return `<div class="ev">${t}<span class="ic">✓</span><span>${e.title ? T('读完{book}「{title}」', { book: book(e.bookId), title: `<span data-no-i18n>${esc(e.title)}</span>` }) : T('读完{book}一章', { book: book(e.bookId) })}</span></div>`
-      case 'marks': return `<div class="ev">${t}<span class="ic">✎</span><span>${T('Claude 在{book}留下{what}', { book: book(e.bookId), what: [e.annotations && T('{n} 条批注', { n: e.annotations }), e.notes && T('{n} 篇笔记', { n: e.notes })].filter(Boolean).join(T('、')) })}${e.proactive ? `<span class="muted">${T('（其中 {n} 条是随读时主动留的）', { n: e.proactive })}</span>` : ''}</span></div>`
-      case 'reread': return `<div class="ev">${t}<span class="ic">↻</span><span>${T('开始读第 {n} 遍{book}', { n: e.n, book: book(e.bookId) })}</span></div>`
-      case 'milestone': return `<div class="ev">${t}<span class="ic">★</span><span>${T('第 {n} 轮交流', { n: e.count })}</span></div>`
-      case 'memory': return `<div class="ev">${t}<span class="ic">◇</span><span>${T('Claude 记住了：{content}', { content: `<span data-no-i18n>${esc(e.content)}</span>` })}<span class="muted"> · ${esc(e.kind)}</span></span></div>`
+      case 'first': return `<div class="ev">${t}<span class="ic">${icon('sparkles', { size: 16 })}</span><span>${e.bookId ? T('第一次和 Claude 聊书，在读{book}', { book: book(e.bookId) }) : T('第一次和 Claude 聊书')}</span></div>`
+      case 'session': return `<div class="ev">${t}<span class="ic">${icon('message-square', { size: 16 })}</span><span>${e.bookId ? T('一起读{book}，交流 {n} 轮', { book: book(e.bookId), n: e.rounds }) : T('聊了聊，交流 {n} 轮', { n: e.rounds })}${e.firstMeeting ? ' · ' + T('第一次一起读这本') : ''}<span class="muted">${e.sources.includes('terminal') ? ' · ' + T('终端') : ''}${e.sources.includes('reader') ? ' · ' + T('阅读器') : ''}</span></span></div>`
+      case 'chapter': return `<div class="ev">${t}<span class="ic">${icon('check', { size: 16 })}</span><span>${e.title ? T('读完{book}「{title}」', { book: book(e.bookId), title: `<span data-no-i18n>${esc(e.title)}</span>` }) : T('读完{book}一章', { book: book(e.bookId) })}</span></div>`
+      case 'marks': return `<div class="ev">${t}<span class="ic">${icon('pencil', { size: 16 })}</span><span>${T('Claude 在{book}留下{what}', { book: book(e.bookId), what: [e.annotations && T('{n} 条批注', { n: e.annotations }), e.notes && T('{n} 篇笔记', { n: e.notes })].filter(Boolean).join(T('、')) })}${e.proactive ? `<span class="muted">${T('（其中 {n} 条是随读时主动留的）', { n: e.proactive })}</span>` : ''}</span></div>`
+      case 'reread': return `<div class="ev">${t}<span class="ic">${icon('rotate-ccw', { size: 16 })}</span><span>${T('开始读第 {n} 遍{book}', { n: e.n, book: book(e.bookId) })}</span></div>`
+      case 'milestone': return `<div class="ev">${t}<span class="ic">${icon('star', { size: 16, fill: true })}</span><span>${T('第 {n} 轮交流', { n: e.count })}</span></div>`
+      case 'memory': return `<div class="ev">${t}<span class="ic">${icon('bookmark', { size: 16 })}</span><span>${T('Claude 记住了：{content}', { content: `<span data-no-i18n>${esc(e.content)}</span>` })}<span class="muted"> · ${esc(e.kind)}</span></span></div>`
     }
     return ''
   }
@@ -187,13 +190,13 @@ async function load() {
   $('#root').innerHTML = `
     <h2>${T('陪伴足迹')}</h2>
     ${hero}
-    ${tiles([[f.rounds, T('轮'), T('有效交流')], [f.activeDays, T('天'), T('一起读书的日子')], [tv, tu, T('一起读的书上花的时间')], [f.claudeAnnotations, T('条'), T('Claude 留的批注')], [f.claudeNotes, T('篇'), T('Claude 写的笔记')], [f.memories, T('件'), T('Claude 记住的事')]])}
+    ${tiles([[f.rounds, n => T('{n} 轮', { n }), T('有效交流')], [f.activeDays, n => T('{n} 天', { n }), T('一起读书的日子')], [tv, tu, T('一起读的书上花的时间')], [f.claudeAnnotations, n => T('{n} 条', { n }), T('Claude 留的批注')], [f.claudeNotes, n => T('{n} 篇', { n }), T('Claude 写的笔记')], [f.memories, n => T('{n} 件', { n }), T('Claude 记住的事')]])}
     <div class="panel"><h3>${T('一天中什么时候聊书（交流轮数）')}</h3>${hourBars(f.roundsByHour, v => T('{n} 轮', { n: v }))}</div>
     <div class="panel"><h3>${T('时间线')}</h3>${timeline(f.days, s.titles, s.today)}</div>
 
     <h2>${T('阅读统计')}</h2>
     <div class="sub">${T('只计算阅读器在前台、窗口有焦点、最近 3 分钟内有操作的时间。')}${r.idleSeconds >= 60 ? T('另有 {time} 书开着但没在读（切到别处或长时间没操作），不计入。', { time: dur(r.idleSeconds) }) : ''}</div>
-    ${tiles([[rv, ru, T('{period}阅读', { period: pname })], [r.daysRead, T('天'), T('{period}读过书的日子', { period: pname })], [r.streak, T('天'), T('当前连续')], [r.longestStreak, T('天'), T('最长连续')], [r.totalDaysRead, T('天'), T('累计读书日')]])}
+    ${tiles([[rv, ru, T('{period}阅读', { period: pname })], [r.daysRead, n => T('{n} 天', { n }), T('{period}读过书的日子', { period: pname })], [r.streak, n => T('{n} 天', { n }), T('当前连续')], [r.longestStreak, n => T('{n} 天', { n }), T('最长连续')], [r.totalDaysRead, n => T('{n} 天', { n }), T('累计读书日')]])}
     <div class="panel"><h3>${T('近半年每天读了多久')}</h3>${heatmap(r.heatmap)}</div>
     <div class="panel"><h3>${T('一天中什么时候读书（阅读时长）')}</h3>${hourBars(r.hours, dur)}</div>
     <div class="panel books"><h3>${T('每本书花的时间')}<span class="muted" style="font-weight:400"> · ${T('点一本进它的纪念页')}</span></h3>${r.perBook.length ? (() => {
@@ -215,7 +218,7 @@ async function loadIssues() {
   if (!d.missed.length && !d.queued.length && !due.length && !d.errors.length) return ($('#issues').innerHTML = '')
   const groups = []
   if (d.missed.length || d.queued.length) {
-    const row = u => `<div class="issue"><span class="what">${bookLink(u.bookId, `&section=${u.start}`)}${range(u, d.formats[u.bookId])} · <span class="why">${u.state === 'queued' ? T('等 Claude 上线后补发') : REASON[u.reason] ?? REASON.unknown}</span></span>${u.at ? `<time>${when(u.at)}</time>` : ''}${u.state === 'missed' ? `<button data-resend="${u.bookId}:${u.start}">${T('补发')}</button>` : ''}<button class="x" data-dismiss="${u.bookId}:${u.start}" title="${T('不用补了')}">×</button></div>`
+    const row = u => `<div class="issue"><span class="what">${bookLink(u.bookId, `&section=${u.start}`)}${range(u, d.formats[u.bookId])} · <span class="why">${u.state === 'queued' ? T('等 Claude 上线后补发') : REASON[u.reason] ?? REASON.unknown}</span></span>${u.at ? `<time>${when(u.at)}</time>` : ''}${u.state === 'missed' ? `<button data-resend="${u.bookId}:${u.start}">${T('补发')}</button>` : ''}<button class="x" data-dismiss="${u.bookId}:${u.start}" title="${T('不用补了')}">${icon('x', { size: 13 })}</button></div>`
     const all = [...d.queued, ...d.missed]
     groups.push(`<div class="group">${all.slice(0, 6).map(row).join('')}${all.length > 6 ? `<details><summary>${T('还有 {n} 段', { n: all.length - 6 })}</summary>${all.slice(6).map(row).join('')}</details>` : ''}</div>`)
   }

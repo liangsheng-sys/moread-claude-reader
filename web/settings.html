@@ -76,6 +76,7 @@
 </div>
 <script type="module" src="/lang-settings.js"></script>
 <script type="module">
+import { icon } from '/icons.js'
 const $ = s => document.querySelector(s)
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c])
 const post = body => fetch('/api/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then(r => r.json())
@@ -156,8 +157,8 @@ function render() {
   <section>
     <h2>${T('阅读')}</h2>
     ${row(T('防剧透'), '', sw('spoilerGuard', settings.spoilerGuard))}
-    ${row(T('自选荧光笔颜色'), '', `<button class="btn" data-addcolor>${T('＋ 添加')}</button>`)}
-    ${(settings.highlightColors ?? []).map((c, i) => row(`<span style="display:inline-flex;gap:8px;align-items:center"><input type="color" data-color="${i}" value="${c.hex}"><input type="text" data-colorname="${i}" value="${esc(c.name)}" placeholder="${T('用途（可选）')}" maxlength="12" style="width:140px"></span>`, '', `<button class="icon-btn" data-delcolor="${i}" title="${T('删除')}">×</button>`, { sub: true })).join('')}
+    ${row(T('自选荧光笔颜色'), '', `<button class="btn" data-addcolor>${icon('plus', { size: 14 })} ${T('添加')}</button>`)}
+    ${(settings.highlightColors ?? []).map((c, i) => row(`<span style="display:inline-flex;gap:8px;align-items:center"><input type="color" data-color="${i}" value="${c.hex}"><input type="text" data-colorname="${i}" value="${esc(c.name)}" placeholder="${T('用途（可选）')}" maxlength="12" style="width:140px"></span>`, '', `<button class="icon-btn" data-delcolor="${i}" title="${T('删除')}">${icon('x', { size: 14 })}</button>`, { sub: true })).join('')}
     ${row(T('主题'), '', `<select id="theme"><option value="system"${theme === 'system' ? ' selected' : ''}>${T('跟随系统')}</option><option value="light"${theme === 'light' ? ' selected' : ''}>${T('浅色')}</option><option value="sepia"${theme === 'sepia' ? ' selected' : ''}>${T('米黄（护眼）')}</option><option value="green"${theme === 'green' ? ' selected' : ''}>${T('豆沙绿（护眼）')}</option><option value="dark"${theme === 'dark' ? ' selected' : ''}>${T('深色')}</option></select>`)}
     ${row(T('深色主题下的 PDF 页面'), T('反色（默认）适合纯文字；带图的书选「原样」或「调暗」。'), `<select id="pdfDark">${[['invert', T('反色（默认）')], ['none', T('原样')], ['dim', T('调暗')]].map(([v, l]) => `<option value="${v}"${pdfDark === v ? ' selected' : ''}>${l}</option>`).join('')}</select>`)}
   </section>
@@ -177,7 +178,7 @@ function render() {
   <section>
     <h2>${T('Claude 记住的事')}</h2>
     
-    ${memories.memories.length ? [...memories.memories].reverse().map(m => `<div class="mem"><span class="tag">${esc(memories.kinds[m.kind] ?? m.kind)}</span><div class="c" data-no-i18n>${esc(m.content)}<small>${m.bookTitle ? `${T('《{title}》', { title: esc(m.bookTitle) })} · ` : ''}${moreadLang.date(m.createdAt)}</small></div><button class="icon-btn" data-delmem="${m.id}" title="${T('删除')}">×</button></div>`).join('') : `<div class="row"><div class="label muted">${T('还没有。')}</div></div>`}
+    ${memories.memories.length ? [...memories.memories].reverse().map(m => `<div class="mem"><span class="tag">${esc(memories.kinds[m.kind] ?? m.kind)}</span><div class="c" data-no-i18n>${esc(m.content)}<small>${m.bookTitle ? `${T('《{title}》', { title: esc(m.bookTitle) })} · ` : ''}${moreadLang.date(m.createdAt)}</small></div><button class="icon-btn" data-delmem="${m.id}" title="${T('删除')}">${icon('x', { size: 14 })}</button></div>`).join('') : `<div class="row"><div class="label muted">${T('还没有。')}</div></div>`}
   </section>`
 }
 

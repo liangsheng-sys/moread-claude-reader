@@ -31,7 +31,7 @@ async function openPdf(file) {
  * 渲染一页（或其中一块）为 JPEG。maxSide：输出图长边像素。
  * region: { x, y, w, h }，相对页面左上角的比例（0~1）。
  */
-export async function renderPdfPage(file, pageNumber, { region, maxSide = 1400 } = {}) {
+export async function renderPdfPage(file, pageNumber, { region, maxSide = 1400, quality = 85 } = {}) {
   const pdf = await openPdf(file)
   if (pageNumber < 1 || pageNumber > pdf.numPages) throw new Error(`页码超出范围（共 ${pdf.numPages} 页）`)
   const page = await pdf.getPage(pageNumber)
@@ -49,6 +49,6 @@ export async function renderPdfPage(file, pageNumber, { region, maxSide = 1400 }
   context.fillRect(0, 0, w, h)
   await page.render({ canvasContext: context, viewport, transform: [1, 0, 0, 1, -x0 * viewport.width, -y0 * viewport.height] }).promise
   page.cleanup()
-  const data = await canvas.encode('jpeg', 85)
+  const data = await canvas.encode('jpeg', quality)
   return { data: Buffer.from(data).toString('base64'), mimeType: 'image/jpeg', width: w, height: h }
 }

@@ -209,6 +209,7 @@ export function summary(book) {
     author: m?.author ?? '',
     format: m?.sourceFormat ?? m?.format ?? (CONVERT_FORMATS[path.extname(book.rel).toLowerCase()] ?? path.extname(book.rel).slice(1).toLowerCase()),
     path: book.file,
+    coverV: book.mtime,
     sectionCount: m?.sectionCount ?? null,
     sectionBase: m?.sectionBase ?? null,
     sectionUnit: m?.sectionUnit ?? '',

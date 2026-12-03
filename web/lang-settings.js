@@ -1,3 +1,4 @@
+import { icon } from '/icons.js'
 // 设置页「读外文书」一节：词典目录与已装词典（启用 / 排序）、译文目标语言、查词与词条的开关。
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c])
 const api = (url, body) => fetch(url, { method: body ? 'POST' : 'GET', headers: { 'Content-Type': 'application/json' }, body: body && JSON.stringify(body) }).then(r => r.json())
@@ -26,7 +27,7 @@ function render() {
     <div id="dictList">${d.dictionaries.length ? d.dictionaries.map((x, i) => `<div class="row sub dict-row${x.enabled ? '' : ' dim'}" data-dict="${x.id}" draggable="true">
         <span class="grip" title="${T('拖动排序')}">⠿</span>
         <div class="label" data-no-i18n>${esc(x.title)}<small>${esc(x.relative)} · ${fmt(x.size)}${x.resources ? ` · ${T('{n} 个资源包（图片 / 样式）', { n: x.resources })}` : ''}${x.css ? ` · ${T('带样式表')}` : ''}${x.error ? ` · <span style="color:var(--me)">${T('读不了：{error}', { error: esc(x.error) })}</span>` : ''}</small></div>
-        <button class="icon-btn" data-up="${x.id}" title="${T('上移')}"${i === 0 ? ' disabled' : ''}>↑</button><button class="icon-btn" data-down="${x.id}" title="${T('下移')}"${i === d.dictionaries.length - 1 ? ' disabled' : ''}>↓</button>
+        <button class="icon-btn" data-up="${x.id}" title="${T('上移')}"${i === 0 ? ' disabled' : ''}>${icon('arrow-up', { size: 14 })}</button><button class="icon-btn" data-down="${x.id}" title="${T('下移')}"${i === d.dictionaries.length - 1 ? ' disabled' : ''}>${icon('arrow-down', { size: 14 })}</button>
         <label class="switch"><input type="checkbox" data-dictsw="${x.id}"${x.enabled ? ' checked' : ''}${x.error ? ' disabled' : ''}><span></span></label></div>`).join('') : `<div class="foot">${T('这个目录里还没有 .mdx 词典。')}</div>`}</div>
     <div class="foot">${T('拖动左边的 ⠿ 排序，靠前的先显示。词形会自动还原（英文的复数、过去式、进行时等）。词条里的脚本不会运行，样式只在词典卡片里生效。')}</div>
   </section>`

@@ -1,3 +1,4 @@
+import { icon } from '/icons.js'
 // 输入框里粘贴 / 拖入图片：缩放压缩 → 上传到这本书的附件目录 → 输入框上方显示缩略图。
 const MAX_SIDE = 1568, MAX_BYTES = 2 * 1024 * 1024, MAX_IMAGES = 4
 
@@ -37,7 +38,7 @@ export function attach({ textarea, strip, base, toast, onChange = () => {} }) {
   const items = [] // { meta?, url, error? , promise }
   const draw = () => {
     strip.hidden = !items.length
-    strip.innerHTML = items.map((it, i) => `<span class="th${it.meta ? '' : ' busy'}"><img src="${it.url}" alt="">${it.meta ? '' : '<i>…</i>'}<button type="button" data-rmimg="${i}" title="${T('去掉')}">×</button></span>`).join('')
+    strip.innerHTML = items.map((it, i) => `<span class="th${it.meta ? '' : ' busy'}"><img src="${it.url}" alt="">${it.meta ? '' : '<i>…</i>'}<button type="button" data-rmimg="${i}" title="${T('去掉')}">${icon('x', { size: 12 })}</button></span>`).join('')
     onChange()
   }
   const onStripClick = e => {
@@ -112,7 +113,7 @@ export function showBig(src) {
     box = document.createElement('div')
     box.id = 'imgBox'
     box.hidden = true
-    box.innerHTML = '<img alt=""><button type="button" title="' + T('关闭（Esc）') + '">×</button>'
+    box.innerHTML = '<img alt=""><button type="button" title="' + T('关闭（Esc）') + '">' + icon('x', { size: 16 }) + '</button>'
     box.addEventListener('click', () => { box.hidden = true })
     document.body.append(box)
     document.addEventListener('keydown', e => {

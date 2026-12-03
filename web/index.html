@@ -32,9 +32,14 @@
   .meta .name { font-weight: 600; line-height: 1.35; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
   .bar { height: 3px; background: var(--line); border-radius: 2px; margin-top: 6px; overflow: hidden; }
   .bar i { display: block; height: 100%; background: var(--accent); }
-  .bar.done i { background: var(--ok); }
-  .status { font-size: 12px; color: var(--ink-3); margin-top: 3px; }
-  .ocr-btn { margin-top: 6px; font-size: 12px; border: 1px solid var(--accent); color: var(--accent); background: none; border-radius: 12px; padding: 1px 10px; }
+  .status { font-size: 12px; color: var(--ink-3); margin-top: 3px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .book .meta .name { display: block; white-space: nowrap; text-overflow: ellipsis; }
+  .book .meta .au { font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .book .meta .bar { margin-top: 5px; }
+  .cover img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; }
+  .cover .fmt { z-index: 1; text-shadow: 0 1px 2px rgba(0,0,0,.6); }
+  .cover .cbadge { position: absolute; left: 6px; bottom: 5px; z-index: 1; font-size: 10px; line-height: 16px; padding: 0 6px; border-radius: 8px; background: rgba(0,0,0,.55); color: #fff; white-space: nowrap; }
+  .ocr-btn { margin-top: 6px; font-size: 11px; border: 1px solid var(--accent); color: var(--accent); background: none; border-radius: 12px; padding: 1px 10px; }
   .ocr-btn:hover { background: var(--accent-soft); }
   .book { position: relative; }
   .book .more { position: absolute; top: 6px; right: 6px; z-index: 2; width: 26px; height: 26px; border: 0; border-radius: 50%; background: rgba(0,0,0,.35); color: #fff; font-size: 15px; line-height: 1; opacity: 0; transition: opacity .15s; }
@@ -53,8 +58,8 @@
   .menu input[type=text] { padding: 4px 8px; }
   .menu .act { display: block; width: 100%; text-align: left; border: 0; background: none; padding: 5px 6px; border-radius: 6px; }
   .menu .act:hover { background: var(--line); }
-  .menu .act::before { content: '○ '; color: var(--ink-3); }
-  .menu .act.on::before { content: '✓ '; color: var(--ok); }
+  .menu .act::before { content: ''; display: inline-block; width: 14px; height: 14px; margin-right: 6px; vertical-align: -0.15em; background: var(--ink-3); -webkit-mask: var(--ic-circle) center / contain no-repeat; mask: var(--ic-circle) center / contain no-repeat; --ic-circle: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='12' r='9'/%3E%3C/svg%3E"); }
+  .menu .act.on::before { background: var(--ok); -webkit-mask-image: var(--ic-check); mask-image: var(--ic-check); --ic-check: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6 9 17l-5-5'/%3E%3C/svg%3E"); }
   .menu .mlink { display: block; padding: 5px 6px; margin-bottom: 8px; border-radius: 6px; color: var(--accent); text-decoration: none; background: var(--accent-soft); }
   .menu .mlink:hover { filter: brightness(.97); }
   .recap { position: relative; display: flex; align-items: center; gap: 14px; background: var(--accent-soft); border: 1px solid var(--line); border-radius: 14px; padding: 12px 40px 12px 18px; margin: 20px 0 -8px; font-size: 14px; line-height: 1.7; }
@@ -64,7 +69,7 @@
   .recap .l2 { font-size: 13px; color: var(--ink-2); }
   .menu .hint { font-size: 12px; color: var(--ink-3); }
   .menu .act.again { color: var(--accent); }
-  .menu .act.again::before { content: '↻ '; color: var(--accent); }
+  .menu .act.again::before { background: var(--accent); -webkit-mask-image: var(--ic-redo); mask-image: var(--ic-redo); --ic-redo: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8'/%3E%3Cpath d='M3 3v5h5'/%3E%3C/svg%3E"); }
   .menu .act.again.quiet { color: inherit; }
   .menu .act.again.quiet::before { color: var(--ink-3); }
   .menu .confirm { background: var(--accent-soft); border-radius: 8px; padding: 8px 10px; margin: 4px 0; line-height: 1.6; }
@@ -138,21 +143,23 @@
 <script type="module">
 import { fmtMinutes } from '/eta.js'
 import { pinyinInitials } from '/pinyin.js'
+import { icon } from '/icons.js'
 const $ = s => document.querySelector(s)
 const palette = ['#6b4f3a', '#3d5a6c', '#5b4a7a', '#4a6b52', '#7a4a4a', '#5a5a3d', '#3d4f6b', '#6b3d5a']
 const hue = s => palette[[...s].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7) % palette.length]
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c])
 
-const cover = b => `<div class="cover" style="background:linear-gradient(160deg, ${hue(b.title)}, #222 160%)"><span class="t">${esc(b.title.replace(/\.(pdf|epub|txt|md|markdown|mobi|azw3?|fb2|fbz|cbz)$/i, '').slice(0, 24))}</span><span class="fmt">${b.format}</span></div>`
+const cover = (b, badge = '') => `<div class="cover" style="background:linear-gradient(160deg, ${hue(b.title)}, #222 160%)"><span class="t">${esc(b.title.replace(/\.(pdf|epub|txt|md|markdown|mobi|azw3?|fb2|fbz|cbz)$/i, '').slice(0, 24))}</span><span class="fmt">${b.format}</span>${b.id ? `<img src="/api/books/${b.id}/cover?v=${b.coverV ?? ''}" loading="lazy" alt="" onerror="this.remove()">` : ''}${badge}</div>`
 const pct = b => Math.round((b.progress?.fraction ?? 0) * 100)
 // 读完之后重翻：进度条保持满格，文字写「已读完 · 重读到 x%」
 const rereading = b => b.finished && b.progress && Date.parse(b.progress.updatedAt) > Date.parse(b.finished.at) + 60000 && pct(b) < 100
 // 第 n 遍（用户手动开启的正式重读）：「第 2 遍 · 读到 x%」
 const nth = b => (b.reading?.n ?? 1) > 1 ? T('第 {n} 遍', { n: b.reading.n }) : ''
-const doneText = b => (b.reading?.n ?? 1) > 1 ? T('第 {n} 遍读完', { n: b.reading.n }) : T('已读完')
-const readText = b => b.shelved ? T('搁置') + (b.progress ? ' · ' + (nth(b) ? `${nth(b)} · ` : '') + T('读到 {n}%', { n: pct(b) }) : '') : b.finished ? (rereading(b) ? `✓ ${doneText(b)} · ${T('重翻到 {n}%', { n: pct(b) })}` : `✓ ${doneText(b)}`) : b.progress ? (nth(b) ? `${nth(b)} · ` : '') + T('读到 {n}%', { n: pct(b) }) : T('未开始')
+const doneText = b => (b.reading?.n ?? 1) > 1 ? T('第 {n} 遍读完', { n: b.reading.n }) : T('读完')
+const readText = b => b.shelved ? T('搁置') + (b.progress ? ' · ' + (nth(b) ? `${nth(b)} · ` : '') + T('读到 {n}%', { n: pct(b) }) : '') : b.finished ? (rereading(b) ? `${doneText(b)} · ${T('重翻到 {n}%', { n: pct(b) })}` : doneText(b)) : b.progress ? (nth(b) ? `${nth(b)} · ` : '') + T('读到 {n}%', { n: pct(b) }) : T('未开始')
 const etaLine = b => b.eta && !b.finished && !b.shelved && b.eta.bookMin > 0 ? `<div class="muted eta-line" title="${b.eta.real ? T('按你读这本书的速度估算') : T('读得还不多，先按默认速度估算')}">${T('本章还剩约 {time}', { time: fmtMinutes(b.eta.chapterMin) })}</div>` : ''
 const bar = (b, style = '') => `<div class="bar${b.finished ? ' done' : ''}"${style}><i style="width:${b.finished ? 100 : pct(b)}%"></i></div>`
+const doneMark = b => !b.shelved && b.finished && statusText(b) === readText(b) ? icon('check', { size: 13 }) + ' ' : ''
 const statusText = b => {
   const s = b.status
   if (s.stage === 'queued') return T('等待解析')
@@ -166,8 +173,13 @@ const statusText = b => {
   if (o.stage === 'running') return T('本机识别文字 {done}/{total} 页', { done: o.done, total: o.total })
   if (o.stage === 'paused') return T('已识别 {done}/{total} 页 · 已暂停', { done: o.done, total: b.sectionCount })
   if (o.stage === 'error') return T('识别失败：{error}', { error: o.error ?? '' })
-  if (o.stage === 'done') return `${read} · ${T('文字由本机识别')}`
-  return b.progress ? `${read} · ${T('扫描版，无文字层')}` : T('扫描版 · 无文字层')
+  return read
+}
+// 扫描版 / 本机识别：封面左下角的小徽标，完整说明放在 title 里
+const coverBadge = b => {
+  if (!b.ocr || b.status.stage === 'error') return ''
+  const [label, tip] = b.ocr.stage === 'done' ? [T('本机识别'), T('文字由本机识别')] : [T('扫描版'), T('扫描版，无文字层')]
+  return `<span class="cbadge" title="${esc(tip)}">${label}</span>`
 }
 // 扫描版的识别按钮：文字识别全程在本机运行，不上传
 const ocrButton = b => {
@@ -205,7 +217,7 @@ const textMatch = (title, author) => {
 const match = b => (filter.status === 'all' || b.readStatus === filter.status)
   && (!filter.tag || (filter.tag.startsWith('cat:') ? b.category === filter.tag.slice(4) : b.tags.includes(filter.tag.slice(4))))
   && textMatch(b.title, b.author)
-const tagLine = b => (b.category || b.tags.length || b.kind === 'fiction') ? `<div class="tags" data-no-i18n>${[b.kind === 'fiction' && T('小说'), b.category && '📁 ' + esc(b.category), ...b.tags.map(t => '#' + esc(t))].filter(Boolean).join(' ')}</div>` : ''
+const tagLine = b => (b.category || b.tags.length || b.kind === 'fiction') ? `<div class="tags" data-no-i18n>${[b.kind === 'fiction' && T('小说'), b.category && icon('folder', { size: 13 }) + ' ' + esc(b.category), ...b.tags.map(t => '#' + esc(t))].filter(Boolean).join(' ')}</div>` : ''
 // ---------- 排序 ----------
 const SORTS = [['recent', T('最近阅读')], ['added', T('加入书库时间')], ['title', T('书名')], ['author', T('作者')], ['progress', T('阅读进度')], ['time', T('阅读时长')], ['list', T('书单顺序')]]
 const zh = (a, b) => String(a).localeCompare(String(b), 'zh-Hans-CN')
@@ -240,7 +252,7 @@ function renderFilters(books, allLists, L) {
   const sortOpts = SORTS.filter(([k]) => k !== 'list' || L).map(([k, label]) => `<option value="${k}"${sort === k ? ' selected' : ''}>${label}</option>`).join('')
   $('#filters').innerHTML = !books.length ? '' : `<div class="row">${STATUS.map(([k, label]) => `<button class="chip${filter.status === k ? ' on' : ''}" data-status="${k}">${label}<span class="n">${count(k)}</span></button>`).join('')}<select class="sortsel" id="sort" title="${T('排序')}" aria-label="${T('排序')}">${sortOpts}</select></div>`
     + (lists.length ? `<div class="row"><span class="label">${T('书单')}</span>${lists.map(l => `<button class="chip${filter.list === l.id ? ' on' : ''}" data-list-filter="${l.id}" title="${T('按这个书单的顺序读')}">${esc(l.name)}<span class="n">${l.done}/${l.items.length}</span></button>`).join('')}${L ? `<a class="chip edit" href="/lists.html?id=${L.id}">${T('编辑书单')}</a>` : ''}</div>` : '')
-    + (all.length ? `<div class="row"><span class="label">${T('分类 / 标签')}</span>${all.map(t => `<button class="chip${filter.tag === tagKey(t) ? ' on' : ''}" data-tag="${esc(tagKey(t))}" title="${t.cat ? T('书库里的文件夹') : T('标签')}">${t.cat ? '📁 ' : '#'}${esc(t.name)}<span class="n">${t.n}</span></button>`).join('')}</div>` : '')
+    + (all.length ? `<div class="row"><span class="label">${T('分类 / 标签')}</span>${all.map(t => `<button class="chip${filter.tag === tagKey(t) ? ' on' : ''}" data-tag="${esc(tagKey(t))}" title="${t.cat ? T('书库里的文件夹') : T('标签')}">${t.cat ? icon('folder', { size: 13 }) + ' ' : '#'}${esc(t.name)}<span class="n">${t.n}</span></button>`).join('')}</div>` : '')
 }
 
 // ---------- 每本书的「⋯」菜单：标签、搁置、读完、加入书单 ----------
@@ -253,8 +265,8 @@ async function openMenu(id, anchor) {
   const known = [...new Set(books.flatMap(x => x.tags))].filter(t => !b.tags.includes(t))
   const m = $('#menu')
   m.dataset.tags = JSON.stringify(b.tags)
-  m.innerHTML = `<a class="mlink" href="/book.html?id=${id}" title="${T('读了多久、留下了什么、收藏')}">${T('📖 这本书的纪念页')}</a><h4>${T('标签')}${b.category ? ` <span class="hint">· ${T('分类 📁 {name}（文件夹）', { name: esc(b.category) })}</span>` : ''}</h4>
-    <div class="tagset">${b.tags.map(t => `<button class="chip on" data-untag="${esc(t)}" title="${T('去掉这个标签')}">#${esc(t)} ×</button>`).join('') || `<span class="hint">${T('还没有标签')}</span>`}</div>
+  m.innerHTML = `<a class="mlink" href="/book.html?id=${id}" title="${T('读了多久、留下了什么、收藏')}">${icon('book-open', { size: 14 })} ${T('这本书的纪念页')}</a><h4>${T('标签')}${b.category ? ` <span class="hint">· ${T('分类 {icon}{name}（文件夹）', { icon: icon('folder', { size: 13 }) + ' ', name: esc(b.category) })}</span>` : ''}</h4>
+    <div class="tagset">${b.tags.map(t => `<button class="chip on" data-untag="${esc(t)}" title="${T('去掉这个标签')}">#${esc(t)} ${icon('x', { size: 12 })}</button>`).join('') || `<span class="hint">${T('还没有标签')}</span>`}</div>
     ${known.length ? `<div class="tagset">${known.slice(0, 12).map(t => `<button class="chip sug" data-addtag="${esc(t)}" title="${T('加上')}">+ ${esc(t)}</button>`).join('')}</div>` : ''}
     <input type="text" id="newTag" placeholder="${T('新标签，回车添加')}">
     <h4>${T('类型')}${b.kind !== 'fiction' && b.kindHint === 'fiction' ? ` <span class="hint">· ${T('看起来像小说')}</span>` : ''}</h4>
@@ -362,7 +374,7 @@ async function reread(step, id) {
 addEventListener('keydown', e => e.key === 'Escape' && menuFor && closeMenu())
 addEventListener('scroll', () => menuFor && closeMenu(), { passive: true })
 
-const card = (b, n, extra = '') => `<div class="book${extra}" data-id="${b.id}"><button class="more" data-menu="${b.id}" title="${T('类型、标签、搁置、加入书单')}" aria-label="${T('整理这本书')}">⋯</button>${n ? `<span class="no">${n}</span>` : ''}${cover(b)}<div class="meta"><div class="name" data-no-i18n>${esc(b.title)}</div>${b.author ? `<div class="muted" style="font-size:12px" data-no-i18n>${esc(b.author)}</div>` : ''}${tagLine(b)}${bar(b)}<div class="status">${esc(statusText(b))}</div>${ocrButton(b)}</div></div>`
+const card = (b, n, extra = '') => `<div class="book${extra}" data-id="${b.id}"><button class="more" data-menu="${b.id}" title="${T('类型、标签、搁置、加入书单')}" aria-label="${T('整理这本书')}">${icon('ellipsis', { size: 18 })}</button>${n ? `<span class="no">${n}</span>` : ''}${cover(b, coverBadge(b))}<div class="meta"><div class="name" title="${esc(b.title)}" data-no-i18n>${esc(b.title)}</div>${b.author ? `<div class="muted au" title="${esc(b.author)}" data-no-i18n>${esc(b.author)}</div>` : ''}${tagLine(b)}${bar(b)}<div class="status" title="${esc(statusText(b))}">${doneMark(b)}${esc(statusText(b))}</div>${ocrButton(b)}</div></div>`
 const ghost = (it, n, L, next) => `<div class="book missing${next ? ' next' : ''}" data-list-page="${L.id}" title="${T('还不在书库里，放进书库文件夹会自动对上')}"><span class="no">${n}</span><div class="cover"><span class="t">${esc(it.title.slice(0, 24))}</span></div><div class="meta" data-no-i18n><div class="name">${esc(it.title)}</div>${it.author ? `<div class="muted" style="font-size:12px">${esc(it.author)}</div>` : ''}<div class="status">${T('不在书库')}</div></div></div>`
 
 // 书单选中时，顶上的大卡片是这个书单的「下一本」
@@ -394,7 +406,7 @@ function recapHtml(s) {
   const l1 = [T('刚才在《{title}》读了 {n} 分钟', { title: esc(s.title), n: s.minutes }), pages, s.highlights ? T('划了 {n} 处', { n: s.highlights }) : '', s.rounds ? T('和 Claude 聊了 {n} 轮', { n: s.rounds }) : ''].filter(Boolean).join(' · ')
   const l2 = [T('今天一共读了 {n} 分钟', { n: Math.max(s.todayMinutes, s.minutes) }), s.streak ? T('已经连续 {n} 天翻开书', { n: s.streak }) : ''].join(' · ')
   const fin = s.finishedNow ? `<div>${T('🎉 今天读完了这本书。<a href="/book.html?id={id}">看看纪念页</a>', { id: s.bookId })}</div>` : ''
-  return `<div class="recap" data-key="${esc(s.key)}"><div>${fin}<div>${l1}</div><div class="l2">${l2}</div></div><button class="x" title="${T('关掉')}" aria-label="${T('关掉小结')}">×</button></div>`
+  return `<div class="recap" data-key="${esc(s.key)}"><div>${fin}<div>${l1}</div><div class="l2">${l2}</div></div><button class="x" title="${T('关掉')}" aria-label="${T('关掉小结')}">${icon('x', { size: 15 })}</button></div>`
 }
 async function renderRecap() {
   let s = null

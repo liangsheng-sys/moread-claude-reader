@@ -103,7 +103,7 @@
   .toc-item:hover { background: var(--paper); }
   .toc-item.current { background: var(--accent-soft); font-weight: 600; }
   .toc-item .num { margin-left: auto; font-size: 11px; color: var(--ink-3); }
-  .toc-item.read::before { content: "✓"; color: var(--accent); font-size: 11px; }
+  .toc-item.read::before { content: ""; width: 12px; height: 12px; flex: none; background: var(--accent); -webkit-mask: var(--ic-check) center / contain no-repeat; mask: var(--ic-check) center / contain no-repeat; }
   /* 陪读记录：Claude 随读评过的段落只是标题后一个小点；没派出去的段落另起一行，可以补发 */
   .toc-item .cm { width: 5px; height: 5px; border-radius: 50%; background: var(--accent); opacity: .55; flex: none; align-self: center; }
   .toc-miss { display: flex; align-items: center; gap: 6px; margin: 1px 0 4px; padding: 3px 6px 3px 8px; border-radius: 6px; font-size: 12px; color: var(--me); background: color-mix(in srgb, var(--me) 10%, transparent); }
@@ -140,7 +140,8 @@
   #displayMenu { position: fixed; z-index: 50; min-width: 200px; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; box-shadow: var(--shadow); padding: 4px 0; }
   #displayMenu button { display: flex; align-items: center; width: 100%; border: 0; background: none; padding: 7px 14px 7px 30px; text-align: left; position: relative; color: var(--ink); }
   #displayMenu button:hover { background: var(--paper); }
-  #displayMenu button.on::before { content: "✓"; position: absolute; left: 11px; color: var(--accent); }
+  #displayMenu button.on::before { content: ""; position: absolute; left: 11px; width: 14px; height: 14px; background: var(--accent); -webkit-mask: var(--ic-check) center / contain no-repeat; mask: var(--ic-check) center / contain no-repeat; }
+  :root { --ic-check: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6 9 17l-5-5'/%3E%3C/svg%3E"); }
   #displayMenu hr { border: 0; border-top: 1px solid var(--line); margin: 4px 0; }
   #displayMenu .menu-title { padding: 4px 14px 2px; font-size: 11px; color: var(--ink-3); }
   #selbar, #popover { position: fixed; z-index: 50; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; box-shadow: var(--shadow); }
@@ -237,22 +238,22 @@
 <body>
 <header>
   <div id="progressBar"><i></i></div>
-  <a class="icon-btn" href="/" title="返回书库">← 书库</a>
+  <a class="icon-btn" href="/" title="返回书库"><i data-icon="arrow-left" data-size="16"></i> 书库</a>
   <span class="title" id="title" data-no-i18n></span>
   <span class="where" id="where" data-no-i18n></span>
   <span class="eta" id="eta" hidden></span>
   <span class="ocr" id="ocr" hidden></span>
   <button class="icon-btn" id="finished"></button>
   <span class="grow"></span>
-  <button class="icon-btn" id="zoomOut" title="缩小">A−</button>
-  <button class="icon-btn" id="zoomFit" title="适应宽度 / 默认字号">⤢</button>
-  <button class="icon-btn" id="zoomIn" title="放大">A+</button>
+  <button class="icon-btn" id="zoomOut" title="缩小"><i data-icon="a-arrow-down" data-size="18"></i></button>
+  <button class="icon-btn" id="zoomFit" title="适应宽度 / 默认字号"><i data-icon="maximize" data-size="16"></i></button>
+  <button class="icon-btn" id="zoomIn" title="放大"><i data-icon="a-arrow-up" data-size="18"></i></button>
   <button class="icon-btn" id="display" title="页面显示" aria-haspopup="true">Aa</button>
   <span class="presence" id="presence"></span>
-  <button class="icon-btn" id="searchBtn" title="在书中查找（Ctrl+F）">⌕</button>
-  <button class="icon-btn" id="bookmark" title="书签">☆</button>
-  <button class="icon-btn" id="theme" title="主题">◐</button>
-  <button class="icon-btn" id="toggleSide" title="侧栏（[）；按 ? 看全部快捷键">☰</button>
+  <button class="icon-btn" id="searchBtn" title="在书中查找（Ctrl+F）"><i data-icon="search" data-size="17"></i></button>
+  <button class="icon-btn" id="bookmark" title="书签"><i data-icon="star" data-size="17"></i></button>
+  <button class="icon-btn" id="theme" title="主题"><i data-icon="sun-moon" data-size="17"></i></button>
+  <button class="icon-btn" id="toggleSide" title="侧栏（[）；按 ? 看全部快捷键"><i data-icon="menu" data-size="17"></i></button>
 </header>
 <main>
   <div id="stage"><div class="loading">正在打开…</div></div>

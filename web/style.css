@@ -10,8 +10,9 @@
   --me: #b8860b;
   --shadow: 0 6px 24px rgba(40, 32, 20, .12);
   --radius: 10px;
-  --serif: "Songti SC", "Noto Serif SC", "Source Han Serif SC", SimSun, serif;
-  --sans: system-ui, "PingFang SC", "Microsoft YaHei", sans-serif;
+  /* 衬线：拉丁字母和数字先用 Cambria / Georgia（Cambria 的数字和汉字齐平；Windows 的宋体里拉丁字母是等宽的，很难看），汉字再落到宋体类 */
+  --serif: Cambria, Georgia, "Noto Serif SC", "Source Han Serif SC", "Songti SC", STSong, SimSun, serif;
+  --sans: system-ui, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
   --title-spacing: .05em;
   --hl-yellow: rgba(250, 210, 60, .38);
   --hl-green: rgba(110, 200, 120, .35);
@@ -96,21 +97,21 @@ a.btn { text-decoration: none; color: inherit; display: inline-block; }
 /* 各语言的界面字体（web/i18n.js 设置 <html lang>）。都用系统自带字体，不额外下载。
    书的正文字体由阅读器排版设置决定，这里只管界面。 */
 html:lang(zh-TW) {
-  --serif: "Songti TC", "Noto Serif TC", "Source Han Serif TC", PMingLiU, serif;
+  --serif: Cambria, Georgia, "Noto Serif TC", "Source Han Serif TC", "Songti TC", PMingLiU, serif;
   --sans: system-ui, "PingFang TC", "Microsoft JhengHei", sans-serif;
 }
 html:lang(ja) {
-  --serif: "Hiragino Mincho ProN", "Yu Mincho", "Noto Serif JP", "MS Mincho", serif;
+  --serif: Cambria, Georgia, "Hiragino Mincho ProN", "Yu Mincho", "Noto Serif JP", "MS Mincho", serif;
   --sans: system-ui, "Hiragino Sans", "Yu Gothic UI", Meiryo, sans-serif;
   --title-spacing: .03em;
 }
 html:lang(ko) {
-  --serif: "AppleMyungjo", "Noto Serif KR", Batang, serif;
+  --serif: Cambria, Georgia, "AppleMyungjo", "Noto Serif KR", Batang, serif;
   --sans: system-ui, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
   --title-spacing: 0;
 }
 html:lang(en) {
-  --serif: Georgia, "Times New Roman", "Noto Serif", serif;
+  --serif: Cambria, Georgia, "Times New Roman", "Noto Serif", serif;
   --sans: system-ui, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   --title-spacing: 0;
 }

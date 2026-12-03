@@ -210,8 +210,8 @@ function renderEta() {
   if (!e) { el.hidden = true; return }
   el.hidden = false
   const tip = e.real ? T('按你读这本书的速度估算') : T('读得还不多，先按默认速度估算')
-  if (etaMode === 'chapter') { el.textContent = T('本章还剩约 {t}', { t: fmtMinutes(e.chapterMin) }); el.title = T('{tip}。点击切换：全书剩余 / 不显示', { tip }) }
-  else if (etaMode === 'book') { el.textContent = T('全书还剩约 {t}', { t: fmtMinutes(e.bookMin) }); el.title = T('{tip}。点击切换：不显示 / 本章剩余', { tip }) }
+  if (etaMode === 'chapter') { el.textContent = e.chapterMin < 1 ? T('本章快读完了') : T('本章还剩约 {t}', { t: fmtMinutes(e.chapterMin) }); el.title = T('{tip}。点击切换：全书剩余 / 不显示', { tip }) }
+  else if (etaMode === 'book') { el.textContent = e.bookMin < 1 ? T('全书快读完了') : T('全书还剩约 {t}', { t: fmtMinutes(e.bookMin) }); el.title = T('{tip}。点击切换：不显示 / 本章剩余', { tip }) }
   else { el.innerHTML = icon('timer', { size: 14 }); el.title = T('剩余时间已隐藏，点击显示本章剩余') }
   el.classList.toggle('off', etaMode === 'off')
 }
@@ -943,6 +943,7 @@ function noteForm() {
   }
 }
 
+$('#chatInput').placeholder = T('和 Claude 说点什么…（Ctrl+Enter 发送；可粘贴图片）')   // 静态 HTML 里的 placeholder 提取不到，这里包一层
 const chatAtt = attach({ textarea: $('#chatInput'), strip: $('#chatStrip'), base, toast })
 async function sendChat() {
   await chatAtt.wait()

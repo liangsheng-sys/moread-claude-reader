@@ -76,7 +76,8 @@ function unwrapped(code, file, startLine = 1) {
 function collect() {
   const keys = new Map()   // key → [位置]
   const bad = [], unwrappedWeb = []
-  const add = (k, where) => { if (!k || !CJK.test(k)) return; if (!keys.has(k)) keys.set(k, []); keys.get(k).push(where) }
+  // 只有中文标点的键（《{title}》、：、、）也要收：各语言写法不同
+  const add = (k, where) => { if (!k || !(CJK.test(k) || /[　-〿＀-￯]/.test(k))) return; if (!keys.has(k)) keys.set(k, []); keys.get(k).push(where) }
   for (const f of [...webFiles, ...serverFiles]) {
     const text = fs.readFileSync(f, 'utf8')
     let code = text, scriptsOffset = 1

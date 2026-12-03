@@ -100,7 +100,7 @@ function render() {
   const langOpts = (cur, first) => [first, ...moreadLang.supported.map(l => [l, moreadLang.names[l]])].map(([v, l]) => `<option value="${v}"${cur === v ? ' selected' : ''}>${l}</option>`).join('')
   $('#root').innerHTML = `
   <section>
-    <h2>${T('语言')} · Language</h2>
+    <h2>${moreadLang.lang === 'en' ? 'Language' : `${T('语言')} · Language`}</h2>
     ${row(T('界面语言'), T('「跟随系统」按浏览器的语言选；没有的语言用英文'), `<select id="uiLang">${langOpts(moreadLang.get(), ['auto', T('跟随系统')])}</select>`)}
     ${row(T('Claude 和你说话用的语言'), T('伴读时 Claude 的回答、批注、笔记用这种语言写；书里的原文照原样引用。改了之后下一条消息就生效'), `<select data-path="companion.replyLang">${langOpts(settings.companion?.replyLang ?? 'ui', ['ui', T('和界面语言一样')])}</select>`)}
   </section>

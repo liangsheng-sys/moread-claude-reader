@@ -44,8 +44,8 @@
     set: v => { try { localStorage.setItem('moread.lang', v) } catch {} location.reload() },
     // 日期时间：和以前一样的格式，换成当前语言
     date: (d, opts = { year: 'numeric', month: 'numeric', day: 'numeric' }) => new Date(d).toLocaleDateString(lang, opts),
-    time: (d, opts = { hour: '2-digit', minute: '2-digit' }) => new Date(d).toLocaleTimeString(lang, opts),
-    dateTime: (d, opts = { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) => new Date(d).toLocaleString(lang, opts),
+    time: (d, opts = { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }) => new Date(d).toLocaleTimeString(lang, opts),
+    dateTime: (d, opts = { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }) => new Date(d).toLocaleString(lang, opts),
   }
 
   // 告诉服务端（服务端的提示文字、Claude 回复用的语言）。只在变了时报

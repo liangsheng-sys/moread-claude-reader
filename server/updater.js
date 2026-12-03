@@ -12,6 +12,7 @@ import path from 'node:path'
 import { root } from './config.js'
 import { dataDir, ensureServer, stopServer, alive, updateLock } from './launcher.js'
 import { writeStamp } from '../scripts/ensure-deps.mjs'
+import { L } from '../scripts/cli-lang.mjs'
 
 export const REPO_URL = 'https://github.com/liangsheng-sys/moread-claude-reader'
 const CHECK_FILE = path.join(dataDir, 'update-check.json')
@@ -145,31 +146,31 @@ export async function apply({ log = console.log } = {}) {
   const prev = await git(['rev-parse', 'HEAD'])
   let npmRan = false
   const rollback = async (why, i18n) => {
-    log(`更新没有成功：${why}`)
-    log('正在退回更新前的版本…')
+    log(L(`更新没有成功：${why}`, `Update failed: ${why}`))
+    log(L('正在退回更新前的版本…', 'Rolling back to the previous version…'))
     result.error = why
     result.errorCode = i18n?.[0]; result.errorVars = i18n?.[1]   // 给界面翻译用（server/index.js 的 updateText）
     try {
       await git(['reset', '--keep', prev])
-      if (npmRan) { log('把依赖也装回更新前的样子…'); await npmInstall(log); writeStamp() }
+      if (npmRan) { log(L('把依赖也装回更新前的样子…', 'Restoring the previous dependencies…')); await npmInstall(log); writeStamp() }
       result.rolledBack = true
-      log(`已退回 ${result.from}`)
+      log(L(`已退回 ${result.from}`, `Rolled back to ${result.from}`))
     } catch (e) {
-      log(`退回失败：${e.message}`)
+      log(L(`退回失败：${e.message}`, `Rollback failed: ${e.message}`))
       result.error += `；退回也失败了：${e.message}`
       result.rollbackError = e.message
     }
   }
 
   try {
-    log('停止阅读器服务…')
+    log(L('停止阅读器服务…', 'Stopping the reader service…'))
     const wasRunning = await alive()
     if (!await stopServer()) throw Object.assign(new Error('阅读器服务停不下来（或者这个端口上跑的是另一个目录里的 CC伴读）'), { i18n: ['stopFail'] })
     for (const f of GENERATED) await git(['checkout', '--', f]).catch(() => {})
-    log(`取新版本 ${result.to}…`)
+    log(L(`取新版本 ${result.to}…`, `Fetching version ${result.to}…`))
     await git(['merge', '--ff-only', '--quiet', '@{u}'], { timeout: 120000 })
     if (await depsChanged(prev, 'HEAD')) {
-      log('依赖有变化，正在安装（需要联网，可能要一两分钟）…')
+      log(L('依赖有变化，正在安装（需要联网，可能要一两分钟）…', 'Dependencies changed, installing (needs internet, a minute or two)…'))
       npmRan = true
       await npmInstall(log); writeStamp()
     }
@@ -180,7 +181,7 @@ export async function apply({ log = console.log } = {}) {
   }
 
   fs.rmSync(updateLock, { force: true })
-  log(result.ok ? '用新版本启动阅读器服务…' : '重新启动阅读器服务…')
+  log(result.ok ? L('用新版本启动阅读器服务…', 'Starting the reader service on the new version…') : L('重新启动阅读器服务…', 'Restarting the reader service…'))
   result.serverStarted = await ensureServer({ ignoreUpdateLock: true })
   if (result.ok && !result.serverStarted) {
     // 新代码起不来：退回旧版本再起
@@ -191,7 +192,7 @@ export async function apply({ log = console.log } = {}) {
     fs.rmSync(updateLock, { force: true })
     result.serverStarted = await ensureServer({ ignoreUpdateLock: true })
   }
-  if (result.ok) log(`已更新到 ${result.to}`)
+  if (result.ok) log(L(`已更新到 ${result.to}`, `Updated to ${result.to}`))
   return finish()
 }
 

@@ -31,7 +31,7 @@ import { startImport, getJob, parseBookmarks, extractUrls } from './web-import.j
 import { createLangRouter } from './lang-routes.js'
 import { errorReport, initErrors, listErrors, makeRedactor, recordError } from './errors.js'
 import { libraryOpsRouter } from './library-ops.js'
-import { initTagSuggest, tagSuggestRouter } from './tag-suggest.js'
+import { initTagSuggest, pokeTagSuggest, stopTagSuggest, tagSuggestRouter } from './tag-suggest.js'
 import { fictionRouter } from './fiction-routes.js'
 import { ocrOrderRouter } from './ocr-order.js'
 import { ocrSetupRouter } from './ocr-setup.js'
@@ -547,6 +547,7 @@ app.post('/api/settings', (req, res) => {
   const settings = updateSettings(req.body)
   if (req.body?.reminders && !!settings.reminders?.enabled !== wasOn) syncRemindTask()   // 开关提醒：注册 / 删掉计划任务和 ccreader:// 协议
   if (req.body?.companion) events.emit('change', { type: 'status' })
+  if (req.body?.tags && 'autoSuggest' in req.body.tags) pokeTagSuggest()
   if (req.body?.reminders) { try { reminderEngine()?.replan() } catch (e) { recordError('reminders', e, { where: 'replan' }) } }   // 显示 / 隐藏模型，打开着的阅读器跟着变
   res.json({ settings, quota: proactive.quotaStatus() })
 })
@@ -830,8 +831,8 @@ proactive.setSectionsLoader(id => loadBook(id)?.sections)
 proactive.restoreSessions(listBooks().map(b => b.id))
 initOcr(config.ocr)
 setInterval(() => { try { scan() } catch (e) { console.error(e); recordError('library', e, { where: 'scan' }) } }, 30000)
-for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => { flushAll(); process.exit(0) })
-process.on('exit', flushAll)
+for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => { stopTagSuggest(); flushAll(); process.exit(0) })
+process.on('exit', () => { stopTagSuggest(); flushAll() })
 
 startReminders({ port: config.port, companionOnline: () => proactive.channelOnline() })
 // 读书提醒的计划任务和 ccreader:// 协议跟着开关走；从 1.1 升级上来、提醒开着的，在这里补注册

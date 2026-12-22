@@ -19,7 +19,7 @@ export function initTagAi(c) {
   onServerEvent(e => { if (e.type === 'tag-suggest') refresh() })
   ctx.panel.addEventListener('click', onClick)
   ctx.notice.addEventListener('click', e => {
-    if (e.target.closest('[data-tn-open]')) return openTagAi()
+    if (e.target.closest('[data-tn-open]')) { e.preventDefault(); return openTagAi() }
     if (e.target.closest('[data-tn-x]')) { try { localStorage.setItem(SEEN, sig()) } catch {} draw() }
   })
 }
@@ -64,13 +64,14 @@ function draw() {
   const sel = ctx.selection().length
   const opt = (name, val, label, n, dis) => `<label class="tgopt${dis ? ' dis' : ''}"><input type="radio" name="${name}" value="${val}"${(name === 'tgscope' ? scope : scheme) === val ? ' checked' : ''}${dis || running ? ' disabled' : ''}> ${label}${n != null ? ` <span class="muted">${n}</span>` : ''}</label>`
   const claudeBad = view && view.claude && !view.claude.ok
-  const lastErr = err || (job?.stage === 'error' ? job.error : '') || (!running && view?.lastError?.source === 'auto' ? view.lastError.message : '')
+  const interrupted = !running && view?.interrupted ? T('上次整理被中断了（还有 {n} 本没整理），可以重新开始。', { n: view.interrupted.n }) : ''
+  const lastErr = interrupted || err || (job?.stage === 'error' ? job.error : '') || (!running && view?.lastError?.source === 'auto' ? view.lastError.message : '')
   const ctl = `<div class="tgrow"><span class="tglabel">${T('方式')}</span>${opt('tgscheme', 'mine', T('我的标签'))}${opt('tgscheme', 'clc', T('按中图法'))}<span class="muted tghint">${scheme === 'clc' ? T('标签写成「K24 宋史」这样的类号 + 类名，只到二级类目，不求严谨') : T('优先沿用你已有的标签，不造近义词')}</span></div>
     <div class="tgrow"><span class="tglabel">${T('范围')}</span>${opt('tgscope', 'untagged', T('还没打标签的'), counts.untagged)}${opt('tgscope', 'all', T('全部'), counts.all)}${opt('tgscope', 'selected', T('当前选中的'), sel, !sel)}</div>
-    <div class="tgrow"><button class="btn primary" data-tg="run"${running || busy || claudeBad ? ' disabled' : ''}>${T('开始整理')}</button><span class="muted tghint">${T('Claude 只看书名、作者、目录，不读正文；整理完先给你看建议，你确认了才会加上。')}</span></div>`
+    <div class="tgrow"><button class="btn primary" data-tg="run"${running || busy || claudeBad ? ' disabled' : ''}>${T('开始整理')}</button><span class="muted tghint">${T('Claude 会看到书名、作者、书的类型、所在的分类文件夹、目录前几条和你已有的标签，不读正文；整理完先给你看建议，你确认了才会加上。')}</span></div>`
   const prog = running ? `<div class="tgrow"><progress max="${job.total}" value="${job.done}"></progress><span>${T('正在整理 {done}/{total} 本…', { done: job.done, total: job.total })}</span><button class="btn" data-tg="cancel">${T('取消')}</button></div>` : ''
   const list = pend.length ? `<div class="tghead"><b>${T('待确认的建议（{n} 本）', { n: pend.length })}</b><span style="flex:1"></span><button class="btn primary" data-tg="apply">${T('采纳勾选的')}</button><button class="btn" data-tg="dismissall">${T('全部忽略')}</button></div>
-    <div class="tglist">${pend.map(p => `<div class="tgitem" data-id="${p.id}"><div class="tgbook" data-no-i18n><span class="tgt">${esc(p.title)}</span>${p.author ? ` <span class="muted">${esc(p.author)}</span>` : ''}${p.existing.length ? ` <span class="muted">${p.existing.map(t => '#' + esc(t)).join(' ')}</span>` : ''}</div>
+    <div class="tglist">${pend.map(p => `<div class="tgitem" data-tg-id="${p.id}" data-tg-v="${esc(p.v)}"><div class="tgbook" data-no-i18n><span class="tgt">${esc(p.title)}</span>${p.author ? ` <span class="muted">${esc(p.author)}</span>` : ''}${p.existing.length ? ` <span class="muted">${p.existing.map(t => '#' + esc(t)).join(' ')}</span>` : ''}</div>
       <div class="tgtags">${p.tags.map(t => `<label class="chip sug${off.has(p.id + '|' + t.name) ? ' offc' : ''}${tagCls(t.name)}"><input type="checkbox" data-tg-tag="${esc(t.name)}"${off.has(p.id + '|' + t.name) ? '' : ' checked'}> <span data-no-i18n>${esc(t.name)}</span>${t.isNew ? ` <i class="tgnew" title="${T('书库里还没有这个标签')}">${T('新')}</i>` : ''}</label>`).join('')}<button class="btn tgi" data-tg="apply1">${T('采纳这本')}</button><button class="btn tgi" data-tg="dismiss1">${T('忽略')}</button></div></div>`).join('')}</div>` : ''
   ctx.panel.innerHTML = `<div class="tgtop"><b>${T('请 Claude 整理标签')}</b><span style="flex:1"></span><button class="x" data-tg="close" title="${T('关闭')}" aria-label="${T('关闭')}">${icon('x', { size: 15 })}</button></div>
     ${claudeBad ? `<div class="tgerr">${esc(view.claude.reason)}</div>` : ''}${lastErr ? `<div class="tgerr">${esc(lastErr)}</div>` : ''}
@@ -82,10 +83,10 @@ async function onClick(e) {
   const radio = e.target.closest('input[type=radio]')
   if (radio) { if (radio.name === 'tgscope') scope = radio.value; else scheme = radio.value; return draw() }
   const cb = e.target.closest('input[data-tg-tag]')
-  if (cb) { const k = cb.closest('.tgitem').dataset.id + '|' + cb.dataset.tgTag; cb.checked ? off.delete(k) : off.add(k); return cb.closest('.chip').classList.toggle('offc', !cb.checked) }
+  if (cb) { const k = cb.closest('.tgitem').dataset.tgId + '|' + cb.dataset.tgTag; cb.checked ? off.delete(k) : off.add(k); return cb.closest('.chip').classList.toggle('offc', !cb.checked) }
   if (!t) return
   const act = t.dataset.tg
-  const item = t.closest('.tgitem')?.dataset.id
+  const item = t.closest('.tgitem')?.dataset.tgId
   try {
     busy = true
     if (act === 'close') { open = false; return draw() }
@@ -95,13 +96,13 @@ async function onClick(e) {
       view = await api('/api/tag-suggest/run', { scope, scheme, ids: scope === 'selected' ? ctx.selection() : undefined })
       lastJob = view.job
     } else if (act === 'apply' || act === 'apply1') {
-      const items = (view.pending).filter(p => !item || p.id === item).map(p => ({ id: p.id, tags: p.tags.map(x => x.name).filter(n => !off.has(p.id + '|' + n)) }))
+      const items = (view.pending).filter(p => !item || p.id === item).map(p => ({ id: p.id, v: p.v, tags: p.tags.map(x => x.name).filter(n => !off.has(p.id + '|' + n)) }))
       const r = await api('/api/tag-suggest/apply', { items })
       view = r
-      ctx.toast(r.applied ? T('已给 {books} 本书加上 {n} 个标签', { books: r.books, n: r.applied }) : T('没有加标签'))
+      ctx.toast(r.stale ? T('有 {n} 本书的建议刚刚换了新的，请看过再采纳', { n: r.stale }) : r.applied ? T('已给 {books} 本书加上 {n} 个标签', { books: r.books, n: r.applied }) : T('没有加标签'))
       await ctx.applied()
-    } else if (act === 'dismissall') view = await api('/api/tag-suggest/dismiss', { all: true })
-    else if (act === 'dismiss1') view = await api('/api/tag-suggest/dismiss', { ids: [item] })
+    } else if (act === 'dismissall') view = await api('/api/tag-suggest/dismiss', { items: view.pending.map(p => ({ id: p.id, v: p.v })) })
+    else if (act === 'dismiss1') view = await api('/api/tag-suggest/dismiss', { items: view.pending.filter(p => p.id === item).map(p => ({ id: p.id, v: p.v })) })
   } catch (x) { err = x.message } finally { busy = false }
   if (act !== 'close') counts = (await api('/api/tag-suggest/count').catch(() => ({ scopes: counts }))).scopes
   draw()

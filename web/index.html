@@ -576,7 +576,7 @@ document.addEventListener('click', async e => {
     await fetch(`/api/books/${ocr.dataset.book}/ocr`, { method: ocr.dataset.ocr === 'start' ? 'POST' : 'DELETE' })
     return render()
   }
-  const el = e.target.closest('[data-id]')
+  const el = e.target.closest('.book[data-id], .continue[data-id]')
   if (el) location.href = `/reader.html?id=${el.dataset.id}${el.dataset.section ? `&section=${el.dataset.section}` : ''}`
 })
 $('#filters').addEventListener('change', e => { if (e.target.id === 'sort') { sort = e.target.value; saveFilter(); render() } })

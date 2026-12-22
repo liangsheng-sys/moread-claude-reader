@@ -1,0 +1,445 @@
+// 朗读（听书）：只用浏览器 / 系统自带的语音（Web Speech API），不接任何在线服务。
+// 句子由阅读视图提供（EPUB 用 foliate 的 tts.js 切句，PDF 用文字层，见 epub-view.js / pdf-view.js 的 ttsSource），
+// 这里管：播放 / 暂停、上一句 / 下一句、语速、语音、定时、挂后台不断、系统媒体键。
+//
+// 稳妥做法（Chrome 的 speechSynthesis 有几个老毛病）：
+// - 一次只排一句（长句再切成 160 字以内的小段），onend 再排下一句，不把整章塞进队列；
+// - 暂停 = 取消当前句、记住位置，继续时从这句开头重读（pause()/resume() 在 Chrome 上不可靠）；
+// - 看门狗：每秒查一次，句子「说完了却没收到 onend」「15 秒左右悄悄停掉」「迟迟没开口」都当作这一句结束，接着读；
+//   在线语音（localService 为 false）每 10 秒 pause()+resume() 一下，避开 15 秒自动停；
+// - 播放时同时放一段静音循环音频，让浏览器把这个标签页当成「在播放媒体」（不被后台冻结），并接上系统媒体键 / 锁屏控件。
+import { icon } from './icons.js'
+
+const KEY = 'moread.tts'
+const BCP = { zh: 'zh-CN', en: 'en-US', ja: 'ja-JP', ko: 'ko-KR', fr: 'fr-FR', de: 'de-DE', es: 'es-ES', it: 'it-IT', pt: 'pt-BR', ru: 'ru-RU' }
+const MINUTE = () => Number(localStorage.getItem('moread.tts.minuteMs')) || 60000 // 测试时可以改短
+const CHUNK = 160
+const TIMERS = [['0', () => T('不定时')], ['15', () => T('15 分钟')], ['30', () => T('30 分钟')], ['60', () => T('60 分钟')], ['chapter', () => T('读完本章')]]
+
+const CSS = `
+.tts-bar { position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%); z-index: 5; display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 2px 6px; max-width: calc(100% - 110px); width: max-content; padding: 3px 10px; border: 1px solid var(--line); border-radius: 22px; background: var(--surface); color: var(--ink-2); box-shadow: var(--shadow); font-size: 12px; }
+.tts-bar[hidden] { display: none; }
+.tts-bar .grp { display: flex; align-items: center; gap: 2px; }
+.tts-bar button { border: 0; background: none; padding: 5px 7px; border-radius: 14px; color: var(--ink-2); line-height: 1; }
+.tts-bar button:hover { background: var(--line); color: var(--ink); }
+.tts-bar button.play { background: var(--accent); color: #fff; padding: 7px 9px; }
+.tts-bar button.play:hover { filter: brightness(1.08); background: var(--accent); }
+.tts-bar button.chip { border: 1px solid var(--accent); color: var(--accent); padding: 3px 10px; font-size: 12px; }
+.tts-bar button.chip:hover { background: var(--accent-soft); }
+.tts-bar select { font-size: 12px; max-width: 168px; border: 1px solid var(--line); border-radius: 10px; background: var(--paper); color: var(--ink); padding: 2px 4px; }
+.tts-bar input[type=range] { width: 76px; accent-color: var(--accent); }
+.tts-bar .rate { min-width: 2.7em; text-align: center; font-variant-numeric: tabular-nums; color: var(--ink); cursor: pointer; }
+.tts-bar .left { color: var(--accent); font-variant-numeric: tabular-nums; }
+.tts-bar .sep { width: 1px; height: 18px; background: var(--line); margin: 0 2px; }
+#ttsBtn.on { color: var(--accent); background: var(--accent-soft); }
+main.tts-on .back-bar, main.tts-on .find-bar { bottom: 60px; }
+`
+
+/** 1 秒的静音 WAV（8kHz 8 位单声道），循环播放用 */
+function silentUrl() {
+  const n = 8000, buf = new Uint8Array(44 + n), dv = new DataView(buf.buffer)
+  const str = (o, s) => { for (let i = 0; i < s.length; i++) buf[o + i] = s.charCodeAt(i) }
+  str(0, 'RIFF'); dv.setUint32(4, 36 + n, true); str(8, 'WAVE'); str(12, 'fmt ')
+  dv.setUint32(16, 16, true); dv.setUint16(20, 1, true); dv.setUint16(22, 1, true)
+  dv.setUint32(24, 8000, true); dv.setUint32(28, 8000, true); dv.setUint16(32, 1, true); dv.setUint16(34, 8, true)
+  str(36, 'data'); dv.setUint32(40, n, true); buf.fill(128, 44)
+  return URL.createObjectURL(new Blob([buf], { type: 'audio/wav' }))
+}
+
+/** 长句切成小段：优先在标点后断开，实在没有标点就按长度硬切 */
+export function splitChunks(text, max = CHUNK) {
+  if (text.length <= max) return [text]
+  const parts = text.split(/(?<=[，,；;：:、。！？.!?…])\s*/u).filter(Boolean)
+  const out = []
+  let cur = ''
+  const push = s => { if (s.trim()) out.push(s.trim()) }
+  for (const p of parts) {
+    if (cur && (cur + p).length > max) { push(cur); cur = '' }
+    if (p.length > max) {
+      for (let i = 0; i < p.length; i += max) push(p.slice(i, i + max))
+    } else cur += p
+  }
+  push(cur)
+  return out
+}
+
+export async function initTts(ctx) {
+  const { api, base, book, getViewer, toast, chapterEnd, titleAt } = ctx
+  const synth = window.speechSynthesis
+  const supported = !!synth && typeof SpeechSynthesisUtterance !== 'undefined'
+  document.head.insertAdjacentHTML('beforeend', `<style>${CSS}</style>`)
+
+  let cfg = { rate: 1, voices: {} }
+  try { Object.assign(cfg, JSON.parse(localStorage.getItem(KEY) ?? '{}')) } catch {}
+  const save = () => { try { localStorage.setItem(KEY, JSON.stringify(cfg)) } catch {} }
+
+  // ---- 状态 ----
+  let state = 'idle'            // idle / playing / paused
+  let src = null                // 阅读视图给的句子来源
+  let cur = null                // 正在读（或暂停在）的句子 { text, section }
+  let gen = 0                   // 每次开读 / 取消 +1，过期的回调一律丢掉
+  let chain = Promise.resolve() // 动句子来源的操作排队，免得用户连点上一句 / 下一句时错位
+  let live = null               // 正在说的那一小段
+  let detached = false          // 用户手动翻页 / 跳转后，页面不再跟着朗读走
+  let L = null                  // { code, bcp }
+  let timer = { kind: '0', until: 0, section: null, softStop: false }
+  let playMs = 0, lastTick = Date.now()
+  let lastKeep = 0
+
+  const mainEl = document.querySelector('main')
+  const bar = document.createElement('div')
+  bar.className = 'tts-bar'
+  bar.hidden = true
+  bar.setAttribute('data-no-i18n', '')
+  mainEl.append(bar)
+  const btn = document.querySelector('#ttsBtn')
+
+  // ---- 语言与语音 ----
+  async function bookLang() {
+    if (L) return L
+    const info = await api(`${base}/lang`).catch(() => null)
+    const code = info?.effective || info?.detected || 'zh'
+    L = { code, bcp: BCP[code] ?? code }
+    return L
+  }
+  const allVoices = () => (supported ? synth.getVoices() : [])
+  const baseOf = lang => (lang ?? '').toLowerCase().replace('_', '-').split('-')[0]
+  const score = (v, bcp) => (/natural|neural|online/i.test(v.name) ? 4 : 0) + (v.localService ? 2 : 0) - (/google/i.test(v.name) ? 3 : 0) + (v.lang.replace('_', '-').toLowerCase() === bcp.toLowerCase() ? 2 : 0)
+  const matching = () => (L ? allVoices().filter(v => baseOf(v.lang) === L.code).sort((a, b) => score(b, L.bcp) - score(a, L.bcp)) : [])
+  function chooseVoice() {
+    if (!L) return null
+    const saved = cfg.voices[L.code]
+    const all = allVoices()
+    return all.find(v => v.voiceURI === saved) ?? matching()[0] ?? null
+  }
+
+  // ---- 说话（一次一小段） ----
+  function dropLive() {
+    if (live) { live.done = true; live.u.onend = live.u.onerror = live.u.onstart = live.u.onboundary = null }
+    live = null
+  }
+  function speak(sent) {
+    cur = sent
+    const my = ++gen
+    dropLive()
+    const chunks = splitChunks(sent.text)
+    let i = 0
+    const next = () => {
+      if (my !== gen || state !== 'playing') return
+      if (i >= chunks.length) return advance(my)
+      const text = chunks[i++]
+      const u = new SpeechSynthesisUtterance(text)
+      const v = chooseVoice()
+      if (v) { u.voice = v; u.lang = v.lang } else u.lang = L?.bcp ?? 'zh-CN'
+      u.rate = cfg.rate
+      const l = { u, my, done: false, started: false, t: Date.now(), len: text.length, local: v ? v.localService : true, retried: false, text }
+      const finish = () => { if (l.done || my !== gen) return; l.done = true; live = null; next() }
+      l.finish = finish
+      u.onstart = () => { l.started = true; l.t = Date.now() }
+      u.onboundary = () => { l.t = Date.now() }
+      u.onend = finish
+      u.onerror = e => {
+        if (l.done || my !== gen) return
+        if (e.error === 'canceled' || e.error === 'interrupted') return
+        console.warn('[朗读] 语音出错', e.error)
+        finish()
+      }
+      live = l
+      try { synth.speak(u) } catch (e) { console.warn('[朗读]', e); finish() }
+    }
+    next()
+  }
+
+  /** 这一句读完：取下一句（排队，过期就丢） */
+  function advance(my) {
+    run(async () => {
+      if (my !== gen || state !== 'playing') return
+      const stopWhy = timeUpWhy()
+      if (stopWhy) return stop({ say: stopWhy })
+      const s = await src.next().catch(e => { console.warn('[朗读] 取下一句失败', e); return null })
+      if (my !== gen || state !== 'playing') return
+      if (!s) return stop({ say: T('读完了'), end: true })
+      if (timer.kind === 'chapter' && timer.section != null && s.section > timer.section) return stop({ say: T('本章读完了，已停止朗读') })
+      render()
+      speak(s)
+    })
+  }
+  const run = fn => { chain = chain.then(fn).catch(e => console.warn('[朗读]', e)); return chain }
+
+  // ---- 定时 ----
+  function timeUpWhy() {
+    if (timer.kind === 'chapter' || timer.kind === '0') return null
+    return playMs >= Number(timer.kind) * MINUTE() ? T('定时到了，已停止朗读') : null
+  }
+  function setTimer(kind) {
+    timer = { kind, section: null }
+    playMs = 0
+    if (kind === 'chapter') timer.section = chapterEnd(cur?.section ?? getViewer()?.getPosition?.()?.section ?? 0)
+    render()
+  }
+  const leftText = () => {
+    if (timer.kind === 'chapter') return T('读完本章')
+    if (timer.kind === '0') return ''
+    const left = Math.max(0, Math.ceil((Number(timer.kind) * MINUTE() - playMs) / 1000))
+    return `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`
+  }
+
+  // ---- 看门狗 ----
+  setInterval(() => {
+    const now = Date.now()
+    if (state === 'playing') playMs += now - lastTick
+    lastTick = now
+    if (state !== 'playing') return
+    const l = live
+    if (l && !l.done) {
+      const age = now - l.t
+      if (l.started && !synth.speaking && !synth.pending && age > 1200) { console.debug('[朗读] 看门狗：没收到 onend，接着读'); l.finish() }
+      else if (synth.paused) synth.resume()
+      else if (age > (l.started ? 8000 + l.len * 450 / cfg.rate : 6000)) {
+        // 迟迟不开口 / 说到一半没了动静：重试一次，还不行就跳过这一小段
+        console.debug('[朗读] 看门狗：卡住了', l.started ? '' : '（没开口）')
+        if (!l.started && !l.retried) {
+          l.retried = true; l.t = now
+          try { synth.cancel(); synth.resume() } catch {}
+          const u = l.u
+          setTimeout(() => { if (!l.done && live === l) try { synth.speak(u) } catch {} }, 80)
+        } else { try { synth.cancel() } catch {} l.finish() }
+      } else if (!l.local && now - lastKeep > 10000 && synth.speaking) {
+        // Chrome 的在线语音讲满 15 秒左右会自己停：隔一会儿 pause + resume 一下
+        lastKeep = now
+        synth.pause(); synth.resume()
+      }
+    }
+    renderTimer()
+    if (!l && timeUpWhy() && !timer.softStop) { timer.softStop = true }
+  }, 1000)
+
+  // ---- 控制 ----
+  async function start() {
+    if (!supported) return toast(T('这个浏览器不支持朗读'))
+    if (state !== 'idle') return
+    const viewer = getViewer()
+    if (!viewer?.ttsSource) return toast(T('这本书暂时不支持朗读'))
+    await bookLang()
+    if (!allVoices().length) await new Promise(r => { synth.addEventListener('voiceschanged', r, { once: true }); setTimeout(r, 1200) })
+    if (!matching().length && L.code !== 'zh') toast(T('没有找到{lang}的语音，用默认语音读；可以在系统设置里添加语音包', { lang: langName(L.code) }))
+    src = viewer.ttsSource({ onDetach: () => { if (state === 'idle' || detached) return; detached = true; render() }, note: toast, lang: L.code })
+    state = 'playing'
+    detached = false
+    timer.softStop = false
+    playMs = 0; lastTick = Date.now()
+    try { synth.cancel(); synth.resume() } catch {}
+    startMedia()
+    render()
+    const my = ++gen
+    run(async () => {
+      const s = await src.begin().catch(e => { console.warn('[朗读] 开始失败', e); return null })
+      if (my !== gen || state !== 'playing') return
+      if (!s) { toast(src.why?.() || T('这里没有可朗读的文字')); return stop({}) }
+      if (timer.kind === 'chapter') timer.section = chapterEnd(s.section)
+      render()
+      speak(s)
+    })
+  }
+  function pause() {
+    if (state !== 'playing') return
+    state = 'paused'
+    gen++
+    dropLive()
+    try { synth.cancel() } catch {}
+    setMedia('paused')
+    render()
+  }
+  function resume() {
+    if (state !== 'paused') return
+    state = 'playing'
+    lastTick = Date.now()
+    setMedia('playing')
+    audio?.play().catch(() => {})
+    render()
+    if (cur) speak(cur)
+  }
+  function stop({ say, end } = {}) {
+    if (state === 'idle') return
+    state = 'idle'
+    gen++
+    dropLive()
+    try { synth.cancel() } catch {}
+    src?.clear?.()
+    src = null
+    cur = null
+    detached = false
+    stopMedia()
+    render()
+    if (say) toast(say)
+  }
+  /** 重新读当前这句（改语速 / 换语音后） */
+  function restartCurrent() {
+    if (state !== 'playing' || !cur) return
+    gen++
+    dropLive()
+    try { synth.cancel() } catch {}
+    const s = cur
+    setTimeout(() => state === 'playing' && cur === s && speak(s), 30)
+  }
+  function step(dir) {
+    if (state === 'idle' || !src) return
+    const wasPaused = state === 'paused'
+    const my = ++gen
+    dropLive()
+    try { synth.cancel() } catch {}
+    run(async () => {
+      if (my !== gen) return
+      const s = await (dir > 0 ? src.next() : src.prev()).catch(() => null)
+      if (my !== gen) return
+      if (!s) return toast(dir > 0 ? T('已经是最后一句了') : T('已经是第一句了'))
+      cur = s
+      render()
+      if (!wasPaused) setTimeout(() => state === 'playing' && cur === s && my === gen && speak(s), 30)
+    })
+  }
+  /** 手动翻页之后「从这里读」：从现在看到的页（或选中的文字）重新开始 */
+  function readHere() {
+    if (state === 'idle' || !src) return
+    if (state === 'paused') { state = 'playing'; setMedia('playing'); audio?.play().catch(() => {}) }
+    detached = false
+    src.setFollow?.(true)
+    const my = ++gen
+    dropLive()
+    try { synth.cancel() } catch {}
+    render()
+    run(async () => {
+      const s = await src.begin().catch(() => null)
+      if (my !== gen) return
+      if (!s) return toast(src.why?.() || T('这里没有可朗读的文字'))
+      if (timer.kind === 'chapter') timer.section = chapterEnd(s.section)
+      speak(s)
+    })
+  }
+  function backToReading() {
+    detached = false
+    src?.setFollow?.(true)
+    src?.reveal?.()
+    render()
+  }
+  const toggle = () => { if (state === 'idle') start(); else if (state === 'playing') pause(); else resume() }
+
+  // ---- 系统媒体键 / 锁屏控件 + 静音循环音频 ----
+  let audio = null
+  function startMedia() {
+    try {
+      audio ??= Object.assign(new Audio(silentUrl()), { loop: true, volume: 0.05 })
+      audio.play().catch(() => {})
+      if ('mediaSession' in navigator) {
+        const ms = navigator.mediaSession
+        ms.metadata = new MediaMetadata({ title: book.title, artist: T('朗读'), album: T('CC伴读'), artwork: [{ src: `${base}/cover` }] })
+        const h = (a, f) => { try { ms.setActionHandler(a, f) } catch {} }
+        h('play', resume); h('pause', pause); h('stop', () => stop({}))
+        h('previoustrack', () => step(-1)); h('nexttrack', () => step(1))
+        ms.playbackState = 'playing'
+      }
+    } catch (e) { console.debug('[朗读] 媒体会话', e) }
+  }
+  function setMedia(s) {
+    try { if ('mediaSession' in navigator) navigator.mediaSession.playbackState = s; if (s === 'paused') audio?.pause() } catch {}
+  }
+  function stopMedia() {
+    try {
+      audio?.pause()
+      if ('mediaSession' in navigator) {
+        navigator.mediaSession.playbackState = 'none'
+        for (const a of ['play', 'pause', 'stop', 'previoustrack', 'nexttrack']) try { navigator.mediaSession.setActionHandler(a, null) } catch {}
+        navigator.mediaSession.metadata = null
+      }
+    } catch {}
+  }
+  document.addEventListener('visibilitychange', () => {
+    // 回到前台：页面跟着朗读追上来
+    if (document.visibilityState === 'visible' && state !== 'idle' && !detached) src?.reveal?.()
+  })
+  addEventListener('pagehide', () => { try { synth?.cancel() } catch {} })
+
+  // ---- 界面 ----
+  const langName = code => ({ zh: T('中文'), en: T('英语'), ja: T('日语'), ko: T('韩语'), fr: T('法语'), de: T('德语'), es: T('西班牙语'), it: T('意大利语'), pt: T('葡萄牙语'), ru: T('俄语') })[code] ?? code
+  const ib = (name, size = 16, fill = false) => icon(name, { size, fill })
+  function voiceOptions() {
+    const cv = chooseVoice()
+    const opt = v => `<option value="${v.voiceURI.replace(/"/g, '&quot;')}"${cv && v.voiceURI === cv.voiceURI ? ' selected' : ''}>${v.name.replace(/</g, '&lt;')}</option>`
+    const m = matching()
+    const others = allVoices().filter(v => !m.includes(v))
+    if (!allVoices().length) return `<option>${T('系统默认语音')}</option>`
+    return (m.length ? m.map(opt).join('') : `<option value="" selected>${T('没有{lang}语音（用系统默认）', { lang: langName(L?.code) })}</option>`) +
+      (others.length ? `<optgroup label="${T('其他语言')}">${others.map(opt).join('')}</optgroup>` : '')
+  }
+  function render() {
+    const on = state !== 'idle'
+    bar.hidden = !on
+    mainEl.classList.toggle('tts-on', on)
+    btn?.classList.toggle('on', on)
+    if (btn) btn.title = on ? T('朗读中（R 暂停 / 继续）') : T('朗读（R）')
+    if (!on) { bar.innerHTML = ''; return }
+    // 控件在朗读过程中保持不重画（拖语速条时不能被打断）：只在骨架不存在时建
+    if (!bar.querySelector('.play')) buildBar()
+    const play = bar.querySelector('.play')
+    play.innerHTML = ib(state === 'playing' ? 'pause' : 'play', 16, true)
+    play.title = state === 'playing' ? T('暂停（R）') : T('继续（R）')
+    bar.querySelector('.here').hidden = !detached
+    bar.querySelector('.back').hidden = !detached
+    renderTimer()
+  }
+  function renderTimer() {
+    const el = bar.querySelector('.left')
+    if (el) el.textContent = timer.kind === 'chapter' ? '' : leftText()
+    if (bar.querySelector('.tm') && bar.querySelector('.tm').value !== timer.kind) bar.querySelector('.tm').value = timer.kind
+  }
+  function buildBar() {
+    bar.innerHTML = `
+      <span class="grp">
+        <button class="prev" title="${T('上一句')}">${ib('skip-back', 15, true)}</button>
+        <button class="play"></button>
+        <button class="next" title="${T('下一句')}">${ib('skip-forward', 15, true)}</button>
+        <button class="stop" title="${T('停止朗读')}">${ib('square', 14, true)}</button>
+      </span>
+      <button class="chip here" hidden title="${T('从现在看到的这一页（或选中的文字）开始读')}">${T('从这里读')}</button>
+      <button class="chip back" hidden title="${T('回到正在朗读的位置')}">${T('回到朗读处')}</button>
+      <span class="sep"></span>
+      <span class="grp" title="${T('语速')}"><input type="range" class="rate-in" min="0.5" max="2" step="0.05"><span class="rate" title="${T('点一下恢复 1.0×')}"></span></span>
+      <select class="voice" title="${T('语音')}"></select>
+      <span class="grp"><select class="tm" title="${T('定时停止')}">${TIMERS.map(([v, f]) => `<option value="${v}">${f()}</option>`).join('')}</select><span class="left"></span></span>`
+    const q = s => bar.querySelector(s)
+    q('.prev').onclick = () => step(-1)
+    q('.next').onclick = () => step(1)
+    q('.play').onclick = toggle
+    q('.stop').onclick = () => stop({})
+    q('.here').onclick = readHere
+    q('.back').onclick = backToReading
+    const rateIn = q('.rate-in'), rateLbl = q('.rate')
+    const showRate = () => { rateLbl.textContent = `${Number(rateIn.value).toFixed(2).replace(/0$/, '')}×` }
+    rateIn.value = cfg.rate
+    showRate()
+    rateIn.oninput = showRate
+    rateIn.onchange = () => { cfg.rate = Number(rateIn.value); save(); showRate(); restartCurrent() }
+    rateLbl.onclick = () => { rateIn.value = 1; rateIn.onchange() }
+    const vs = q('.voice')
+    vs.innerHTML = voiceOptions()
+    vs.onchange = () => { cfg.voices[L.code] = vs.value; save(); restartCurrent() }
+    q('.tm').onchange = e => setTimer(e.target.value)
+    q('.tm').value = timer.kind
+    // 语音列表是浏览器异步加载的：加载好后刷新下拉框
+    synth.onvoiceschanged = () => { if (state !== 'idle' && bar.querySelector('.voice')) bar.querySelector('.voice').innerHTML = voiceOptions() }
+  }
+  // 朗读时不让按钮抢走焦点（否则空格 / 方向键会落在按钮上）
+  bar.addEventListener('mousedown', e => { if (!e.target.closest('select, input')) e.preventDefault() })
+
+  if (btn) btn.onclick = () => toggle()
+
+  return {
+    supported,
+    /** 朗读中（不含暂停）：阅读时长统计据此把这段时间记作「开着没读」，见 reader.js 的 beat() */
+    isPlaying: () => state === 'playing',
+    active: () => state !== 'idle',
+    toggle, start, stop: () => stop({}), pause, resume,
+    // 测试 / 调试用
+    _state: () => ({ state, cur, detached, timer, playMs, voice: chooseVoice()?.name }),
+  }
+}

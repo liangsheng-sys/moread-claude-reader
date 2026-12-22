@@ -6,6 +6,8 @@
 import { events, getState, load, newId, now, readingNo, save } from './store.js'
 import { getBook, listBooks } from './library.js'
 import { T } from './i18n.js'
+import { getSettings } from './settings.js'
+import { sectionInfo } from './eta.js'
 
 const data = () => {
   const d = load(null, 'shelf', null) ?? {}
@@ -416,35 +418,82 @@ export function removeItems(listId, itemIds) {
 
 // ---------- 分册的进度：每次翻页都过一遍 ----------
 
+/** 一段分册至少要认真读多少秒才算读完：和随读段评的「读完一章」一样按篇幅（默认每 10 页 1 分钟，EPUB 每 6000 字算 10 页），至少 20 秒。 */
+export const PART_MIN_SECONDS = 20
+export function partNeedSeconds(bookId, p) {
+  const per10 = getSettings().proactive?.minMinutesPer10Pages ?? 1
+  const book = getBook(bookId)
+  let tens
+  if (book?.meta?.format === 'pdf') tens = (p.end - p.from + 1) / 10
+  else {
+    const chars = sectionInfo(bookId)?.sectionChars
+    tens = chars ? chars.slice(p.from, p.end + 1).reduce((x, y) => x + y, 0) / 6000 : (p.end - p.from + 1) / 10
+  }
+  return Math.max(PART_MIN_SECONDS, Math.round(tens * per10 * 60))
+}
+
+/** 读到结尾、且认真读够了时间：标记这一段这一遍读完。返回是否刚标上。 */
+function settlePart(bookId, p, n) {
+  const r = p.reach
+  if (!r?.atEnd || r.n !== n || p.done?.n === n) return false
+  if ((r.active ?? 0) < partNeedSeconds(bookId, p)) return false
+  p.done = { n, at: now(), by: 'auto' }
+  return true
+}
+
 /**
- * 阅读器上报进度时调用（index.js）：更新这本书各分册条目在这一遍里读到哪，读到某一段结尾时标记读完。
+ * 阅读器上报进度时调用（index.js）：更新这本书各分册条目在这一遍里读到哪。
  * prev：上一次的节号；secEnd：这一节看到了多少（0~1，EPUB 才有；没有就按整节算，PDF 一页就是一节）。
  * 读到结尾 = 落在这一段最后一节、且这一节看到了 95% 以上；或者这一遍读到过最后一节、从那里接着翻到了下一节（最后一屏没停够 1.5 秒）。
- * 从别处直接跳过来、跳到更后面、重读刚开始时的位置都不算。返回这次新读完的分册 [{ listId, itemId, title, bookTitle }]。
+ * 从别处直接跳过来、跳到更后面、重读刚开始时的位置都不算。
+ * 读到结尾还不够：这一遍在这一段里认真读的时间（notePartActive 累计）也要够 partNeedSeconds，免得一屏的短篇一打开就算读完；
+ * 时间不够时先记下「到过结尾」，之后接着停留或翻回来读，攒够了再算。
+ * 返回这次新读完的分册 [{ listId, itemId, title, bookTitle }]。
  */
 export function notePartProgress(bookId, prev, section, secEnd) {
   if (!Number.isInteger(section)) return []
+  return eachPart(bookId, (p, n, r) => {
+    let hit = null, hf = null
+    if (section >= p.from && section <= p.end) { hit = section; hf = f(secEnd) }
+    // 这一遍已经读到这一段最后一节、又从那里翻到了下一节：最后一屏没停够就翻走了，也算读到结尾
+    else if (section === p.end + 1 && prev === p.end && r?.section === p.end) { hit = p.end; hf = 1 }
+    if (hit == null) return false
+    let changed = false
+    if (!r) { p.reach = { n, section: hit, ...(hf != null && { f: hf }), active: 0 }; changed = true }
+    else if (hit > r.section || (hit === r.section && hf != null && r.f != null && hf > r.f)) {
+      r.section = hit
+      if (hf != null) r.f = hf; else delete r.f
+      changed = true
+    }
+    if (hit >= p.end && (hf == null || hf >= 0.95) && !p.reach.atEnd) { p.reach.atEnd = true; changed = true }
+    return changed
+  })
+}
+const f = x => typeof x === 'number' && x >= 0 ? Math.min(1, Math.round(x * 1000) / 1000) : null
+
+/** 阅读心跳（认真读了 seconds 秒，此刻在 section）：落在哪段分册里就记到那一段这一遍的读书时间上。返回新读完的分册，同上。 */
+export function notePartActive(bookId, section, seconds) {
+  if (!Number.isInteger(section) || !(seconds > 0)) return []
+  return eachPart(bookId, (p, n, r) => {
+    if (section < p.from || section > p.end) return false
+    if (!r) p.reach = { n, section, active: 0 }
+    p.reach.active = (p.reach.active ?? 0) + Math.min(seconds, 120)
+    return true
+  })
+}
+
+/** 这本书的每个分册条目（这一遍还没读完的）跑一遍 fn(part, n, 这一遍的 reach)，有改动就存盘；最后统一判断读完。 */
+function eachPart(bookId, fn) {
   const d = data()
   let n = null, changed = false
   const done = []
-  const f = typeof secEnd === 'number' && secEnd >= 0 ? Math.min(1, Math.round(secEnd * 1000) / 1000) : null
   for (const l of d.lists) for (const it of l.items) {
     const p = it.part
     if (!p || it.bookId !== bookId) continue
     n ??= readingNo(getState(bookId))
     if (p.done?.n === n) continue
-    const r = p.reach?.n === n ? p.reach : null
-    let hit = null, hf = null
-    if (section >= p.from && section <= p.end) { hit = section; hf = f }
-    // 这一遍已经读到这一段最后一节、又从那里翻到了下一节：最后一屏没停够就翻走了，也算读到结尾
-    else if (section === p.end + 1 && prev === p.end && r?.section === p.end) { hit = p.end; hf = 1 }
-    if (hit == null) continue
-    if (!r || hit > r.section || (hit === r.section && hf != null && r.f != null && hf > r.f)) {
-      p.reach = { n, section: hit, ...(hf != null && { f: hf }) }
-      changed = true
-    }
-    if (hit >= p.end && (hf == null || hf >= 0.95)) {
-      p.done = { n, at: now(), by: 'auto' }
+    if (fn(p, n, p.reach?.n === n ? p.reach : null)) changed = true
+    if (settlePart(bookId, p, n)) {
       changed = true
       done.push({ listId: l.id, itemId: it.id, title: it.title, bookTitle: p.bookTitle })
     }

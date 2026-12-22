@@ -173,7 +173,7 @@ try {
     assert.ok(p2.fraction > 0.5 && p2.fraction < 1)
   })
   await check('读到分册结尾：这一条读完，返回下一本；同书别的分册不受影响；整本书状态不变', async () => {
-    const r = await progress(gw.id, 2, { secEnd: 1 })
+    const r = await progress(gw.id, 2, { secEnd: 1, activeSeconds: 120 })
     assert.equal(r.finished, false)
     assert.equal(r.partsDone.length, 1)
     assert.equal(r.partsDone[0].itemId, P2.id)
@@ -196,7 +196,7 @@ try {
     let r = await progress(gw.id, 3, { secEnd: 0.1 })
     assert.equal(r.partsDone, undefined)
     assert.equal((await item(P1.id)).status, 'reading')
-    await progress(gw.id, 0, { secEnd: 0.6 })
+    await progress(gw.id, 0, { secEnd: 0.6, activeSeconds: 120 })
     r = await progress(gw.id, 1, { secEnd: 0.05 })
     assert.equal(r.partsDone?.[0]?.itemId, P1.id)
     assert.equal(r.partsDone[0].next.bookId, lunyu.id, '唐宋两篇已读完，下一本跳过它')
@@ -230,7 +230,7 @@ try {
     let r = await progress(gw.id, 1, { secEnd: 1, ...s })
     assert.equal(r.partsDone, undefined)
     assert.equal((await item(P2.id)).status, 'reading')
-    r = await progress(gw.id, 2, { secEnd: 1, ...s })
+    r = await progress(gw.id, 2, { secEnd: 1, activeSeconds: 120, ...s })
     assert.equal(r.partsDone?.[0]?.itemId, P2.id)
     const raw = (await rawShelf()).lists.find(l => l.id === P.id).items.find(i => i.id === P2.id)
     assert.equal(raw.part.done.n, 2)
@@ -259,9 +259,35 @@ try {
     assert.deepEqual([g.part.from, g.part.end], [4, 5])
     let r = await progress(gitPdf.id, 4)
     assert.equal(r.partsDone, undefined)
-    r = await progress(gitPdf.id, 5)
+    r = await progress(gitPdf.id, 5, { activeSeconds: 120 })
     assert.equal(r.partsDone?.[0]?.itemId, g.id)
     assert.equal(r.partsDone[0].next, null)
+  })
+
+  console.log('读完要认真读够时间')
+  await check('一屏短篇打开就到结尾、马上离开：不算读完；回来停够了才算', async () => {
+    const nh = byTitle('呐喊')
+    const H = await api('/api/lists', { name: '测试：短篇' })
+    // 呐喊：自序(0) 狂人日记(1) 孔乙己(2) 一件小事(3) 故乡(4)
+    const { added: [h] } = await api(`/api/lists/${H.id}/items`, { part: { bookId: nh.id, from: 2, to: 2 } })
+    const st = async () => (await list(H.id)).items[0].status
+    let r = await progress(nh.id, 2, { secEnd: 1 })
+    assert.equal(r.partsDone, undefined, '打开就在结尾，没读时间不算')
+    r = await progress(nh.id, 3, { secEnd: 0.1 })
+    assert.equal(r.partsDone, undefined, '马上翻走也不算')
+    r = await api(`/api/books/${nh.id}/progress`, { activeSeconds: 30 })
+    assert.equal(r.partsDone, undefined, '在别的地方读的时间不算这一段的')
+    assert.equal(await st(), 'reading')
+    await progress(nh.id, 2, { secEnd: 1 })
+    r = await api(`/api/books/${nh.id}/progress`, { activeSeconds: 10 })
+    assert.equal(r.partsDone, undefined, '不到 20 秒不算')
+    let beats = 1
+    while (!r.partsDone && beats < 40) { r = await api(`/api/books/${nh.id}/progress`, { activeSeconds: 10 }); beats++ }
+    assert.equal(r.partsDone?.[0]?.itemId, h.id, '停够了在心跳时算读完')
+    assert.ok(beats >= 2)
+    assert.equal(await st(), 'finished')
+    const raw = (await rawShelf()).lists.find(l => l.id === H.id).items[0].part
+    assert.ok(raw.reach.active >= 20)
   })
 
   console.log('MCP 工具')

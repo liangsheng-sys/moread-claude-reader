@@ -280,7 +280,8 @@ setInterval(() => {
   const secs = Math.min(120, Math.round((Date.now() - tick) / 1000))
   tick = Date.now()
   const active = focused() && Date.now() - lastActive < 3 * 60000
-  api(`${base}/progress`, { method: 'POST', body: active ? { activeSeconds: secs } : { idleSeconds: secs } }).catch(() => {})
+  // 书单里的分册读到结尾后还要认真读够时间才算读完，可能在心跳时才凑够
+  api(`${base}/progress`, { method: 'POST', body: active ? { activeSeconds: secs } : { idleSeconds: secs } }).then(r => { if (r?.partsDone?.length) celebratePart(r.partsDone[0]) }).catch(() => {})
 }, 30000)
 // 离开阅读器（回书库、关标签页）时补报最后不到 30 秒，书库的「刚才读了多久」才对得上
 addEventListener('pagehide', () => {

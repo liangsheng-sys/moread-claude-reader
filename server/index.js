@@ -185,6 +185,8 @@ app.post('/api/books/:id/progress', (req, res) => {
   }
   if (activeSeconds) {
     store.addReadingTime(book.id, activeSeconds)
+    // 分册要在那一段里认真读够时间才算读完：心跳时记到所在的那一段上
+    try { partsDone.push(...shelf.notePartActive(book.id, store.getState(book.id).progress?.section, activeSeconds).map(p => ({ ...p, next: shelf.nextBookInLists(book.id, p.itemId) }))) } catch (e) { recordError('shelf', e, { where: 'notePartActive', bookId: book.id }) }
     try { proactive.onHeartbeat(book.id, Math.min(activeSeconds, 120)) } catch (e) { recordError('proactive', e, { where: 'onHeartbeat', bookId: book.id }) }
     try { companionContext.onHeartbeat(book.id, Math.min(activeSeconds, 120)) } catch (e) { recordError('companion', e, { where: 'context.onHeartbeat', bookId: book.id }) }
   }

@@ -281,16 +281,20 @@ export async function createEpubViewer({ stage, url, initial, onRelocate, onSele
 
 
   // ---- 朗读：句子来自 foliate 的 tts.js（按句切分、给每句标记），高亮画在叠加层 SVG 里单独一个元素，
-  // 不进叠加层的登记表，所以不会和批注高亮抢点击；朗读时页面跟着句子翻（翻页 / 跨章），用户自己翻页就不再跟 ----
+  // 不进叠加层的登记表，所以不会和批注高亮抢点击；朗读时页面跟着句子翻（翻页 / 跨章），用户自己翻页就不再跟。
+  // 朗读的位置（哪一章、哪个文档、读到第几句）自己记着（own），不从当前视图现取：用户跳到别的章看，
+  // 朗读照旧接着原来那章读，读完了从书里另取下一章的文档来读，不去翻动用户正在看的页面 ----
   function ttsSource({ onDetach, note, lang }) {
     const BLOCK_NS = 'http://www.w3.org/2001/10/synthesis'
     let sents = [], idx = -1, following = true, hlRange = null, hlEl = null, busy = 0, why = '', limit = Infinity, limited = false
+    let own = null   // { tts, doc, sec }：朗读所在的文档（跟随时就是视图里的那个）
     const content = () => r.getContents()[0]
+    const onView = () => !!own && content()?.doc === own.doc
     const clear = () => { hlEl?.remove(); hlEl = null }
     function draw() {
       clear()
       const ov = content()?.overlayer
-      if (!ov || !hlRange) return
+      if (!ov || !hlRange || hlRange.startContainer.ownerDocument !== content()?.doc) return
       let rects
       try { rects = [...hlRange.getClientRects()] } catch { return }
       const g = document.createElementNS(NS, 'g')
@@ -312,11 +316,11 @@ export async function createEpubViewer({ stage, url, initial, onRelocate, onSele
       try { return range.compareBoundaryPoints(Range.START_TO_START, v) >= 0 && range.compareBoundaryPoints(Range.END_TO_END, v) <= 0 } catch { return false }
     }
     async function follow() {
-      if (!hlRange || !following) return
-      if (!visible(hlRange)) { try { await r.scrollToAnchor(hlRange, true) } catch {} } // reason 为 selection，onReloc 不会当成用户翻页
+      if (!hlRange || !following || !onView()) return draw()
+      if (!visible(hlRange)) { busy++; try { await r.scrollToAnchor(hlRange, true) } catch {} finally { setTimeout(() => busy--, 300) } }
       draw()
     }
-    // 用户自己翻页 / 跳转：不再跟随（控制条出现「从这里读」）。我们自己的滚动 reason 是 selection / anchor
+    // 用户自己翻页 / 跳转：不再跟随（控制条出现「从这里读」）。我们自己的翻页 / 滚动在 busy 期间，或 reason 为 selection / anchor
     const onReloc = e => {
       const reason = e.detail?.reason
       if (busy > 0 || reason === 'selection' || reason === 'anchor') return draw()
@@ -325,11 +329,27 @@ export async function createEpubViewer({ stage, url, initial, onRelocate, onSele
     }
     r.addEventListener('relocate', onReloc)
     const hl = range => { hlRange = range }
-    async function ensure() {
+    const setLang = doc => { if (doc && !doc.documentElement.lang) doc.documentElement.lang = lang || 'zh' }
+    /** 视图里当前这一章的 tts。foliate 对同一个文档会复用旧的 tts 实例，高亮回调还指着上一次朗读：每次都重新绑上 */
+    async function viewOwn() {
       const c = content()
-      if (c?.doc && !c.doc.documentElement.lang) c.doc.documentElement.lang = lang || 'zh'
+      setLang(c?.doc)
       await view.initTTS('sentence', hl)
-      return view.tts
+      view.tts.highlight = hl
+      return { tts: view.tts, doc: c.doc, sec: c.index }
+    }
+    /** 不在视图里的一章：另取一份文档来读，不动视图 */
+    async function loadOwn(sec) {
+      const { TTS } = await import('/vendor/foliate/tts.js')
+      const { textWalker } = await import('/vendor/foliate/text-walker.js')
+      const doc = await view.book.sections[sec].createDocument()
+      setLang(doc)
+      return { tts: new TTS(doc, textWalker, hl, 'sentence'), doc, sec }
+    }
+    const adjacent = (sec, dir) => {
+      const S = view.book.sections
+      for (let i = sec + dir; i >= 0 && i < S.length; i += dir) if (S[i]?.linear !== 'no') return i
+      return null
     }
     const clean = t => t.replace(/\s+/g, ' ').trim().replace(/([\u3000-\u9fff\uff00-\uffef]) (?=[\u3000-\u9fff\uff00-\uffef])/g, '$1')
     function parse(ssml) {
@@ -352,30 +372,33 @@ export async function createEpubViewer({ stage, url, initial, onRelocate, onSele
       flush()
       return out
     }
-    const section = () => content()?.index ?? 0
     const show = () => {
       const s = sents[idx]
-      view.tts.setMark(s.mark)
+      own.tts.setMark(s.mark)
       follow()
-      return { text: s.text, section: section() }
+      return { text: s.text, section: own.sec }
     }
+    /** 朗读换到相邻的一章：跟随且视图就在朗读的这章时翻视图，否则另取文档 */
     async function goSection(dir) {
-      const before = section()
-      busy++
-      try { await (dir > 0 ? r.nextSection() : r.prevSection()) } catch { /* 到头了 */ }
-      finally { setTimeout(() => busy--, 300) }
-      if (section() === before) return false
-      await ensure()
+      const to = adjacent(own.sec, dir)
+      if (to == null) return false
+      if (following && onView()) {
+        busy++
+        try { await (dir > 0 ? r.nextSection() : r.prevSection()) } catch { /* 到头了 */ }
+        finally { setTimeout(() => busy--, 300) }
+        if (content()?.index === to) { own = await viewOwn(); return true }
+      }
+      own = await loadOwn(to)
       return true
     }
-    /** 载入下一块有字的 SSML；section 到头就翻到下一章 */
+    /** 载入下一块有字的 SSML；section 到头就换到下一章 */
     async function loadForward() {
       for (let guard = 0; guard < 300; guard++) {
-        let ssml = view.tts.next()
+        let ssml = own.tts.next()
         if (!ssml) {
-          if (section() >= limit) { limited = true; return false } // 「读完本章」：不再翻到下一章
+          if (own.sec >= limit) { limited = true; return false } // 「读完本章」：不再换到下一章
           if (!(await goSection(1))) return false
-          ssml = view.tts.start()
+          ssml = own.tts.start()
         }
         const p = parse(ssml)
         if (p.length) { sents = p; idx = 0; return true }
@@ -384,59 +407,87 @@ export async function createEpubViewer({ stage, url, initial, onRelocate, onSele
     }
     async function loadBackward() {
       for (let guard = 0; guard < 300; guard++) {
-        let ssml = view.tts.prev()
+        let ssml = own.tts.prev()
         if (!ssml) {
           if (!(await goSection(-1))) return false
-          while (view.tts.next()) { /* 走到本章最后一块 */ }
-          ssml = view.tts.resume()
+          while (own.tts.next()) { /* 走到本章最后一块 */ }
+          ssml = own.tts.resume()
         }
         const p = parse(ssml)
         if (p.length) { sents = p; idx = p.length - 1; return true }
       }
       return false
     }
-    const markRange = mark => { let got = null; const old = hlRange; view.tts.highlight = rg => { got = rg }; try { view.tts.setMark(mark) } finally { view.tts.highlight = hl } hlRange = old; return got }
+    const markRange = mark => { let got = null; const old = hlRange; own.tts.highlight = rg => { got = rg }; try { own.tts.setMark(mark) } finally { own.tts.highlight = hl } hlRange = old; return got }
+    /** 用视图里这一章、从 range（没有就从开头）处定位到那一句。返回是否找到有字的句子 */
+    async function seek(range, exact = false) {
+      own = await viewOwn()
+      let ssml = null
+      try { ssml = range ? own.tts.from(range) : own.tts.start() } catch { ssml = null }
+      if (!ssml) { try { ssml = own.tts.start() } catch { ssml = null } }
+      const first = /<mark name="([^"]*)"/.exec(ssml ?? '')?.[1]
+      // 从块的开头重新取一遍整块（from 返回的是从选中处切掉前半的版本），好支持「上一句」
+      let full
+      try { full = own.tts.resume() } catch { full = ssml }
+      sents = parse(full)
+      if (!sents.length) return loadForward()
+      if (exact) {
+        // 选中处所在的那一句（选在句子中间也从这一句读起）
+        const i = sents.findIndex(s => { const rg = s.mark != null && markRange(s.mark); return rg && rg.comparePoint(range.startContainer, range.startOffset) <= 0 })
+        idx = i >= 0 ? i : 0
+      } else {
+        const i = first != null ? sents.findIndex(s => s.mark === first) : 0
+        idx = i >= 0 ? i : 0
+      }
+      return true
+    }
+    /** 视图翻到朗读的那一章、那一句，并改用视图里的文档接着读（之后的高亮、翻页都在视图上） */
+    async function sync() {
+      if (!own || onView() || !hlRange) return follow()
+      const cfi = view.getCFI(own.sec, hlRange)
+      const at = sents[idx]?.text
+      busy++
+      try {
+        await view.goTo(cfi)
+        const c = content()
+        const rg = c?.index === own.sec ? view.resolveCFI(cfi).anchor(c.doc) : null
+        if (rg && await seek(rg)) { const i = sents.findIndex(s => s.text === at); if (i >= 0) idx = i; show() }
+      } catch (e) { console.warn('[朗读] 回到朗读处', e) } finally { setTimeout(() => busy--, 300) }
+    }
+    /** 换句：到头了（全书首尾 / 读完本章）就留在原来那一句，途中翻走的视图翻回来 */
+    async function step(load) {
+      const saved = { own, sents, idx }
+      if (await load()) return show()
+      const moved = own !== saved.own
+      ;({ own, sents, idx } = saved)
+      if (moved && following && !onView()) await sync()
+      return null
+    }
     return {
       why: () => why,
       limited: () => limited,
       setFollow: b => { following = b },
-      reveal: () => { following = true; follow() },
+      // 回到朗读处：朗读的那章不在视图里（用户跳走了，或朗读已经另取文档读到了下一章）就先把视图翻过去
+      reveal: () => { following = true; return sync() },
       clear: () => { clear(); hlRange = null; r.removeEventListener('relocate', onReloc) },
       async begin() {
         following = true
         why = T('这一页没有可朗读的文字')
-        const tts = await ensure()
         const c = content()
         const sel = c.doc.getSelection()
         const selRange = sel && !sel.isCollapsed && sel.toString().trim() ? sel.getRangeAt(0).cloneRange() : null
-        const from = selRange ?? view.lastLocation?.range
-        let ssml = null
-        try { ssml = from ? tts.from(from) : tts.start() } catch { ssml = null }
-        if (!ssml) { try { ssml = tts.start() } catch { ssml = null } }
-        let first = /<mark name="([^"]*)"/.exec(ssml ?? '')?.[1]
-        // 从块的开头重新取一遍整块（from 返回的是从选中处切掉前半的版本），好支持「上一句」
-        let full
-        try { full = tts.resume() } catch { full = ssml }
-        sents = parse(full)
-        if (!sents.length) { if (!(await loadForward())) return null }
-        else if (selRange) {
-          // 选中处所在的那一句（选在句子中间也从这一句读起）
-          const i = sents.findIndex(s => { const rg = s.mark != null && markRange(s.mark); return rg && rg.comparePoint(selRange.startContainer, selRange.startOffset) <= 0 })
-          idx = i >= 0 ? i : 0
-        } else {
-          const i = first != null ? sents.findIndex(s => s.mark === first) : 0
-          idx = i >= 0 ? i : 0
-        }
+        if (!(await seek(selRange ?? view.lastLocation?.range ?? null, !!selRange))) return null
         return show()
       },
       async next(stopAfter = Infinity) {
         limit = stopAfter
+        limited = false
         if (idx + 1 < sents.length) { idx++; return show() }
-        return (await loadForward()) ? show() : null
+        return step(loadForward)
       },
       async prev() {
         if (idx > 0) { idx--; return show() }
-        return (await loadBackward()) ? show() : null
+        return step(loadBackward)
       },
     }
   }

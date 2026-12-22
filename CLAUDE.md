@@ -73,6 +73,7 @@
 - 用户请你给书分类时用 `set_book_tags`，沿用已有标签，别造近义词。没被要求时不要主动打标签。
 - **书单**是有顺序的学习路径，可以列书库里还没有的书。用户问「接下来读什么」、想系统地学一个领域、或让你推荐书时，先 `list_reading_lists`；推荐的书直接用 `save_reading_list` 加进书单（新领域就新建一个），按先后排好，每本的 note 写清为什么读、读到哪一步读它。推荐要真实存在的书，书名作者写准确。
 - `get_reading_progress` 会告诉你这本书在哪个书单里、下一本是什么；读完一本时任务正文也会提到，顺势把两本书联系起来说一句。
+- 书单条目可以有**替换版本**（同一本书的其他译本 / 版本 / 文件，读哪本都算）和**分册**（只读某本合集、全集里的一篇或一册，进度和读完只按那一部分算）。用户书库里同一本书有几个版本时，用 `save_reading_list` 的 `alts` / `edit_items.add_alts` 挂上，别列成两条；书单该读的是合集里的一部分时，先 `list_chapters` 看目录，再用 `part`（`chapter_from` / `chapter_to` 照目录标题写）。
 
 ## 读外文书：词条、词下注释、翻译、生词本
 
@@ -98,7 +99,7 @@
 - 伴读角色卡 / 世界书在 `server/persona.js`、`server/worldinfo.js`（接口 `server/persona-api.js`，页面 `web/personas.html`），阅读风格与启动在 `server/companion-style.js`、`scripts/companion.mjs`。`companion.mjs` 同时是守护进程：按设置设 `CLAUDE_CODE_AUTO_COMPACT_WINDOW`，换书时（判定在 `server/companion-context.js`）等空闲后压缩（`claude -p --resume <id> "/compact …"`）或换新会话并重启；测试可用 `MOREAD_TEST_CLAUDE` 换掉 claude，自检 `scripts/test-companion-context.mjs`。
 - 第 n 遍重读的开启 / 撤销在 `server/readings.js`，「这一遍读到哪」（furthest）和「用户读到过哪」（`store.knownFurthest`）的区分见 `server/store.js`「第几遍」。
 - 读书提醒 `server/reminders.js`（每天一条 Windows 通知、随机 / 固定时刻、被忽略时退让、久未读时一次性 `claude -p` 写一句，状态存 `reminders.json`；核心是可注入时钟的 `createEngine`，自检 `scripts/test-reminders.mjs`）。不依赖阅读器运行（1.2）：`server/scheduler.js` 随提醒开关注册 / 删除当前用户的计划任务「CCReader Reminders」（每 15 分钟经 `scripts/hidden.vbs` 隐藏运行 `scripts/remind-tick.mjs`：服务开着就 `POST /api/reminders/tick` 请服务做，没开就只读数据目录自己发；`reminders.lock` 跨进程锁保证只发一条）和 `ccreader://` 协议（通知点开走 `scripts/open-book.mjs`：先 `ensureServer` 再开书，只认书 id 字符集）；服务启动时补注册；手动清理 `node scripts/remind-tick.mjs --uninstall`。测试环境（设了 `MOREAD_DATA_DIR` / `MOREAD_PORT`）默认不注册，要真测就同时设 `MOREAD_REMIND_TASK` 和 `MOREAD_PROTOCOL` 换成测试名，测完关掉提醒或 `--uninstall`。通知 `server/notify.js`（PowerShell + WinRT toast，来源名登记在 `HKCU\Software\Classes\AppUserModelId\CCReader.Moread`；测试用 `MOREAD_TEST_NOTIFY=<文件>` 不真弹，`MOREAD_TEST_CLAUDE` 换掉 claude）。开机启动：「启动」文件夹快捷方式 → `scripts/autostart.vbs`（隐藏窗口）→ `scripts/autostart.mjs`，建 / 删在 `scripts/shortcuts.mjs` 的 `setStartup`（测试同样用 `MOREAD_SHORTCUT_DIR`）。
-- 主动陪读在 `server/proactive.js`，设置 `server/settings.js`，足迹统计 `server/stats.js`，记忆 `server/memory.js`，标签 / 书单 `server/shelf.js`，大纲 / 术语 / 书签 `server/knowledge.js`。
+- 主动陪读在 `server/proactive.js`，设置 `server/settings.js`，足迹统计 `server/stats.js`，记忆 `server/memory.js`，标签 / 书单 `server/shelf.js`（替换版本、合集分册的进度判断 `notePartProgress`，自检 `scripts/test-lists.mjs <演示目录>`），大纲 / 术语 / 书签 `server/knowledge.js`。
 - 小说：书的类型和「我不怕剧透」在 `server/shelf.js`，人物 / 伏笔 / 剧情摘要和角色卡导出 `server/fiction.js`，接口 `server/fiction-routes.js`，MCP 工具 `server/mcp-fiction.js`，陪读任务正文 `server/fiction-tasks.js`，阅读器「人物」页 `web/fiction.js`。
 - 读外文书：词典 `server/dictionary.js` + `server/mdict.js`（MDX 解析，自己实现）+ `server/lemma.js`，生词本 `server/vocab.js`，Claude 写词条 / 注释 / 翻译 `server/lang-ai.js`，学习语言与设置 `server/lang-settings.js`，接口 `server/lang-routes.js`，MCP 工具 `server/lang-mcp.js`；前端 `web/lang.js`、`web/vocab.html`、`web/lang-settings.js`。
 - 扫描版 PDF：本机识别 `server/ocr.js`（排队、文字层），阅读顺序 `server/ocr-layout.js`；用户手动调整某页的文字顺序 / 请 Claude 整理在 `server/ocr-order.js`（存 `ocr-order.json`，Claude 走独立的一次性 `claude -p --safe-mode`，可在 `config.local.json` 的 `ocrOrder` 里改 `command` / `model` / `timeoutSec`），前端 `web/ocr-order.js`。

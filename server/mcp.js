@@ -139,10 +139,13 @@ export function createMcpServer() {
     return text(`《${summary(book).title}》现在的标签：${tags.join('、') || '（无）'}`)
   })
 
-  const listLine = (it, n, nextId) => `${n + 1}. 《${it.title}》${it.author ? ` ${it.author}` : ''} · ${it.inLibrary ? `${READ_STATUS[it.status]}${it.status === 'reading' ? ` ${Math.round(it.fraction * 100)}%` : ''} · book_id=${it.bookId}` : '不在书库'}${it.id === nextId ? ' ← 下一本' : ''}${it.addedBy === 'claude' ? '（你推荐的）' : ''}  [item_id=${it.id}]${it.note ? `\n   ${it.note}` : ''}`
+  const listLine = (it, n, nextId) => `${n + 1}. ${it.part ? `《${it.part.bookTitle}》里的「${it.title}」（分册：${it.part.fromTitle === it.part.toTitle ? it.part.fromTitle : `${it.part.fromTitle} 至 ${it.part.toTitle}`}，只按这一部分算进度）` : `《${it.title}》`}${it.author ? ` ${it.author}` : ''} · ${it.inLibrary ? `${READ_STATUS[it.status]}${it.status === 'reading' ? ` ${Math.round(it.fraction * 100)}%` : ''} · book_id=${it.openId}` : '不在书库'}${it.id === nextId ? ' ← 下一本' : ''}${it.addedBy === 'claude' ? '（你推荐的）' : ''}  [item_id=${it.id}]`
+    + (it.alts?.length ? `\n   替换版本：${it.alts.map(a => `《${a.title}》${a.inLibrary ? `（${READ_STATUS[a.status]}${a.status === 'reading' ? ` ${Math.round(a.fraction * 100)}%` : ''}，book_id=${a.bookId}）` : '（不在书库）'}`).join('、')}${it.openId && it.openId !== it.bookId ? `；用户在读的是 book_id=${it.openId}` : ''}` : '')
+    + (it.note ? `\n   ${it.note}` : '')
 
   server.registerTool('list_reading_lists', {
-    description: '查看用户的书单（有顺序的读书计划，可以包含书库里还没有的书）：每本书的阅读状态、下一本该读哪本。用户问「接下来读什么」「我的书单」时先看这个。',
+    description: '查看用户的书单（有顺序的读书计划，可以包含书库里还没有的书）：每本书的阅读状态、下一本该读哪本。用户问「接下来读什么」「我的书单」时先看这个。'
+      + '条目可能带「替换版本」（同一本书的其他译本 / 版本，读哪本都算，状态取进度最好的那本），也可能是「分册」（只读某本合集里的一部分，进度、读完只按那一部分算）。',
     inputSchema: { list_id: z.string().optional().describe('书单 id 或名字；省略则列出全部书单') },
   }, async ({ list_id }) => {
     const lists = list_id ? [shelf.getList(shelf.findList(list_id)?.id)].filter(Boolean) : shelf.listLists()
@@ -156,7 +159,10 @@ export function createMcpServer() {
 
   server.registerTool('save_reading_list', {
     description: '新建书单，或往已有书单里加书、改名、改说明、调整顺序。用户请你推荐一个领域的入门书单、或说「把这本加进书单」时用；推荐的书直接加进去（不必在书库里），用户可以自己删。'
-      + '书单是有顺序的学习路径：按「先读什么、再读什么」排，note 写一句为什么读它、读到哪一步读它。书单里已经有的书会自动跳过。',
+      + '书单是有顺序的学习路径：按「先读什么、再读什么」排，note 写一句为什么读它、读到哪一步读它。书单里已经有的书会自动跳过。'
+      + '替换版本：用户书库里同一本书有几个译本 / 版本 / 文件时，主书放 book_id（或 title），其余放 alts，读哪本都算这一条。'
+      + '分册：只该读合集 / 全集 / 多卷本里的一篇或一册时，给 part（book_id 是那本合集，chapter_from / chapter_to 照 list_chapters 里的目录标题写），title 写这一部分的名字；同一本合集可以按不同分册出现多次。'
+      + '已有条目用 edit_items 改：add_alts / remove_alts / make_main 管替换版本，part 设成分册、part: null 改回整本。',
     inputSchema: {
       list_id: z.string().optional().describe('已有书单的 id 或名字；省略则新建（这时 name 必填）'),
       name: z.string().optional().describe('书单名，如「UI/UX 入门」'),
@@ -166,13 +172,27 @@ export function createMcpServer() {
         author: z.string().optional(),
         note: z.string().optional().describe('为什么读、读到哪一步读它，一两句'),
         book_id: z.string().optional().describe('书库里已有的书传它的 id'),
+        alts: z.array(z.string()).optional().describe('替换版本：书库里同一本书的其他版本，传 book_id 或书名'),
+        part: z.object({
+          book_id: z.string().describe('合集那本书的 book_id'),
+          chapter_from: z.string().describe('从哪个目录项开始（list_chapters 里的标题）'),
+          chapter_to: z.string().optional().describe('到哪个目录项为止（含）；省略则只有 chapter_from 这一项'),
+        }).optional().describe('分册：这一条只读这本书里的一部分；title 写这一部分的名字（省略就用目录项标题）'),
       })).optional(),
+      edit_items: z.array(z.object({
+        item_id: z.string(),
+        add_alts: z.array(z.string()).optional().describe('加替换版本：book_id 或书名（必须在书库里）'),
+        remove_alts: z.array(z.string()).optional().describe('移除替换版本的 book_id'),
+        make_main: z.string().optional().describe('把这个替换版本（book_id）换成主书'),
+        part: z.object({ book_id: z.string().optional(), chapter_from: z.string(), chapter_to: z.string().optional(), title: z.string().optional() }).nullable().optional().describe('设成分册（book_id 省略则用条目现在的书）；null 改回整本书'),
+        note: z.string().optional(),
+      })).optional().describe('改已有条目（item_id 见 list_reading_lists）'),
       position: z.number().int().min(1).optional().describe('items 插到第几位（从 1 开始），省略则加在末尾'),
       move: z.array(z.object({ item_id: z.string(), position: z.number().int().min(1) })).optional().describe('调整条目的位置（在删除、加书之后执行，position 按那时的顺序算）'),
       remove_item_ids: z.array(z.string()).optional().describe('从书单里删掉的条目（item_id 见 list_reading_lists）'),
       message: z.string().optional().describe('给用户的一段话，显示在书单顶部（用户在书单页请你推荐时用它回答，不要用 say）'),
     },
-  }, async ({ list_id, name, description, items = [], position, move = [], remove_item_ids = [], message }) => {
+  }, async ({ list_id, name, description, items = [], position, move = [], remove_item_ids = [], edit_items = [], message }) => {
     let l = list_id ? shelf.findList(list_id) : null
     if (list_id && !l) return fail(`找不到书单 ${list_id}。用 list_reading_lists 看看有哪些，或省略 list_id 新建。`)
     if (!l) {
@@ -180,12 +200,27 @@ export function createMcpServer() {
       l = shelf.createList({ name, description, by: 'claude' })
     } else if (name != null || description != null) shelf.updateList(l.id, { name, description })
     if (remove_item_ids.length) shelf.removeItems(l.id, remove_item_ids)
-    const r = items.length ? shelf.addItems(l.id, items.map(i => ({ ...i, bookId: i.book_id })), { position: position != null ? position - 1 : undefined, by: 'claude' }) : { added: [], skipped: [] }
+    const partSpec = p => p && { bookId: p.book_id, fromTitle: p.chapter_from, toTitle: p.chapter_to ?? p.chapter_from }
+    const r = items.length ? shelf.addItems(l.id, items.map(i => ({ ...i, bookId: i.book_id ?? i.part?.book_id, part: partSpec(i.part) })), { position: position != null ? position - 1 : undefined, by: 'claude' }) : { added: [], skipped: [] }
+    const errors = [...(r.errors ?? [])]
+    for (const e of edit_items) {
+      const steps = [
+        ...(e.add_alts ?? []).map(a => ({ addAlt: a })), ...(e.remove_alts ?? []).map(a => ({ removeAlt: a })),
+        ...(e.make_main ? [{ makeMain: e.make_main }] : []),
+        ...(e.part !== undefined ? [{ part: e.part && partSpec(e.part), ...(e.part?.title && { title: e.part.title }) }] : []),
+        ...(e.note != null ? [{ note: e.note }] : []),
+      ]
+      for (const p of steps) {
+        const x = shelf.updateItem(l.id, e.item_id, p)
+        if (!x) { errors.push(`找不到条目 ${e.item_id}`); break }
+        if (x.error) errors.push(`${e.item_id}：${x.error}`)
+      }
+    }
     for (const m of move) shelf.updateItem(l.id, m.item_id, { position: m.position - 1 })
     if (message != null) shelf.updateList(l.id, { reply: message })
     const v = shelf.getList(l.id)
     return text([
-      `书单「${v.name}」（list_id=${v.id}）已保存${r.added.length ? `，新加 ${r.added.length} 本` : ''}${r.skipped.length ? `，${r.skipped.map(t => `《${t}》`).join('')}已经在书单里，跳过` : ''}。现在的顺序：`,
+      `书单「${v.name}」（list_id=${v.id}）已保存${r.added.length ? `，新加 ${r.added.length} 本` : ''}${r.skipped.length ? `，${r.skipped.map(t => `《${t}》`).join('')}已经在书单里，跳过` : ''}。${errors.length ? `\n没做成的：${errors.join('；')}\n` : ''}现在的顺序：`,
       ...v.items.map((it, n) => listLine(it, n, v.nextItemId)),
     ].join('\n'))
   })
@@ -209,7 +244,7 @@ export function createMcpServer() {
       current: p ? { section: p.section, where: sectionName(meta, p.section), label: p.label, chapter: p.tocLabel ?? tocItemFor(meta, p.section), percent: Math.round((p.fraction ?? 0) * 100), updated_at: p.updatedAt } : null,
       chapter_range: p && chapterAt(meta, p.section) ? (({ title, start, end }) => ({ title, start, end }))(chapterAt(meta, p.section)) : undefined,
       learning_summary: getBookSummary(id) ?? undefined,
-      reading_lists: (l => l.length ? l.map(x => `「${x.name}」第 ${x.position}/${x.total} 本${x.next ? `，下一本《${x.next.title}》` : ''}`) : undefined)(shelf.listsWithBook(id)),
+      reading_lists: (l => l.length ? l.map(x => `「${x.name}」第 ${x.position}/${x.total} 本${x.item?.part ? `（书单里是其中的「${x.item.title}」）` : ''}${x.next ? `，下一本${shelf.itemLabel(x.next)}` : ''}`) : undefined)(shelf.listsWithBook(id)),
       furthest_read: state.furthest != null ? sectionName(meta, state.furthest) : null,
       ...readingLines(meta, state),
       selection: selection ? { section: selection.section, text: selection.text, at: selection.at } : null,

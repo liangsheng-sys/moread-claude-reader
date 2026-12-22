@@ -160,8 +160,8 @@ app.get('/api/books/:id/cover', async (req, res) => {
 app.post('/api/books/:id/progress', (req, res) => {
   const book = bookOr404(req, res)
   if (!book) return
-  const { section, fraction, label, tocLabel, cfi, offset, activeSeconds, idleSeconds } = req.body
-  let finished = false
+  const { section, fraction, label, tocLabel, cfi, offset, activeSeconds, idleSeconds, secEnd } = req.body
+  let finished = false, partsDone = []
   // 开启 / 撤回第 n 遍之后，还开着的旧阅读页会把旧位置写回来（立刻又判读完）：位置不是这一遍的就丢掉，时长照记
   const stale = Number.isInteger(section) && staleReading(store.getState(book.id), req.body)
   if (Number.isInteger(section) && !stale) {
@@ -175,6 +175,8 @@ app.post('/api/books/:id/progress', (req, res) => {
     if (before.shelved && prev != null && section !== prev) setShelved(book.id, false)
     // 主动陪读出错不能连累进度保存
     try { proactive.onProgress(book.id, prev, section) } catch (e) { recordError('proactive', e, { where: 'onProgress', bookId: book.id }) }
+    // 书单里指向这本书某一部分的条目（合集分册）：读到那一段的结尾就算这一条读完，问一句下一本
+    try { partsDone = shelf.notePartProgress(book.id, prev, section, secEnd).map(p => ({ ...p, next: shelf.nextBookInLists(book.id, p.itemId) })) } catch (e) { recordError('shelf', e, { where: 'notePartProgress', bookId: book.id }) }
     if (checkFinished(book.id, prevFurthest)) {
       finished = true
       store.logExchange({ role: 'system', kind: 'book_done', bookId: book.id, title: book.meta?.title })
@@ -188,7 +190,7 @@ app.post('/api/books/:id/progress', (req, res) => {
   }
   // 书开着但没在读（切到别的窗口、标签页在后台、长时间没操作）：单独记，不算阅读时长
   if (idleSeconds) store.addIdleTime(book.id, idleSeconds)
-  res.json({ ok: true, finished, ...(stale && { stale: true }) })
+  res.json({ ok: true, finished, ...(partsDone.length && { partsDone }), ...(stale && { stale: true }) })
 })
 
 /** 这次进度上报是不是来自别的一遍（旧标签页）。带了 reading / readingSince 就对照；没带（老页面）时只在第 2 遍及以后拒收，第 1 遍照旧。 */
@@ -444,7 +446,7 @@ app.patch('/api/lists/:list/items/:item', (req, res) => {
   const l = listOr404(req, res)
   if (!l) return
   const it = shelf.updateItem(l.id, req.params.item, req.body)
-  it ? res.json(it) : res.status(404).end()
+  !it ? res.status(404).end() : it.error ? res.status(400).json(it) : res.json(it)
 })
 app.delete('/api/lists/:list/items/:item', (req, res) => {
   const l = listOr404(req, res)

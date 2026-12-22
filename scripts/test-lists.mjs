@@ -32,13 +32,17 @@ fs.writeFileSync(shelfFile, JSON.stringify(shelf0, null, 1))
 
 // 端口上已经有服务（上次没关掉的测试服务）就别跑：请求会打到它那里
 if (await fetch(`http://127.0.0.1:${port}/api/books`).then(() => true, () => false)) throw new Error(`端口 ${port} 已被占用，先关掉那个服务或换 MOREAD_TEST_PORT`)
-const server = spawn(process.execPath, [path.join(root, 'server/index.js')], {
-  cwd: root, stdio: ['ignore', 'pipe', 'pipe'],
-  env: { ...process.env, MOREAD_DATA_DIR: dataDir, MOREAD_LIBRARY_DIR: libDir, MOREAD_PORT: String(port) },
-})
 let log = ''
-server.stdout.on('data', d => { log += d })
-server.stderr.on('data', d => { log += d })
+const startServer = () => {
+  const s = spawn(process.execPath, [path.join(root, 'server/index.js')], {
+    cwd: root, stdio: ['ignore', 'pipe', 'pipe'],
+    env: { ...process.env, MOREAD_DATA_DIR: dataDir, MOREAD_LIBRARY_DIR: libDir, MOREAD_PORT: String(port) },
+  })
+  s.stdout.on('data', d => { log += d })
+  s.stderr.on('data', d => { log += d })
+  return s
+}
+let server = startServer()
 const base = `http://127.0.0.1:${port}`
 const api = async (url, body, method = body ? 'POST' : 'GET') => {
   const r = await fetch(base + url, { method, headers: { 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined })
@@ -444,6 +448,38 @@ try {
   await check('get_reading_progress 的书单信息认识分册', async () => {
     const out = await mcp('get_reading_progress', { book_id: gw.id })
     assert.match(out, /书单里是其中的/)
+  })
+
+  console.log('第三轮审查')
+  await check('3 25 秒读完分册甲，隔一阵在同书别处读 2 分钟：小结是普通小结，不再祝贺读完甲', async () => {
+    const twin = books.filter(b => b.title === byTitle('呐喊').title)[1]
+    const K = (await api('/api/lists')).find(l => l.name === '测试：短篇小结')
+    const k2 = K.items[1]
+    await progress(twin.id, 3, { secEnd: 1 })
+    const r = await beat(twin.id, 3, 25)
+    assert.equal(r.partsDone?.[0]?.itemId, k2.id)
+    assert.equal((await api('/api/session-summary')).summary?.partDone?.title, k2.title, '前提：刚读完时祝贺')
+    // 关服务，把这本书所有分册的读完时间和那一段阅读都往前挪 15 分钟（超过 10 分钟的段间隔），再起服务
+    await new Promise(r => setTimeout(r, 800))
+    server.kill()
+    await new Promise(r => server.once('exit', r))
+    const shift = iso => new Date(Date.parse(iso) - 15 * 60000).toISOString()
+    const sh = JSON.parse(fs.readFileSync(shelfFile, 'utf8'))
+    for (const l of sh.lists) for (const it of l.items) if (it.part && it.bookId === twin.id) for (const run of Object.values(it.part.runs ?? {})) if (run.done) run.done.at = shift(run.done.at)
+    fs.writeFileSync(shelfFile, JSON.stringify(sh))
+    const stFile = path.join(dataDir, 'books', twin.id, 'state.json')
+    const st = JSON.parse(fs.readFileSync(stFile, 'utf8'))
+    for (const k of ['lastRun', 'runDraft']) if (st[k]) { st[k].start -= 15 * 60000; st[k].lastBeat -= 15 * 60000 }
+    fs.writeFileSync(stFile, JSON.stringify(st))
+    server = startServer()
+    for (let i = 0; ; i++) { try { if ((await fetch(`${base}/api/books`)).ok) break } catch {} if (i > 100) throw new Error('重启没起来'); await new Promise(r => setTimeout(r, 200)) }
+    await progress(twin.id, 0, { secEnd: 0.3 })
+    await beat(twin.id, 0, 120)
+    const sum = (await api('/api/session-summary')).summary
+    assert.equal(sum?.bookId, twin.id, JSON.stringify(sum))
+    assert.equal(sum.partDone, undefined, JSON.stringify(sum))
+    assert.ok(Date.parse(sum.start) > Date.now() - 5 * 60000, '小结只算这一段，不往回扩到读完甲的时候：' + sum.start)
+    assert.ok(sum.minutes >= 2 && !String(sum.key).includes(':part:'))
   })
 
   console.log(`\n全部通过（${ok} 项）`)

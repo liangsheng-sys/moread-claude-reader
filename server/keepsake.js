@@ -287,9 +287,14 @@ export function sessionSummary(id) {
   }
 }
 
-/** 今天（这一遍里）最近读完书单上这本书某个分册的时间（毫秒），没有则 null。 */
+/**
+ * 最近一段阅读里读完书单上这本书某个分册的时间（毫秒），没有则 null。只认今天、并且落在最近一段阅读（state.lastRun）
+ * 里的：读完分册甲之后又在同书别处读了一段，那一段的小结就是普通小结，不再祝贺读完甲。
+ */
 function partDoneToday(id) {
-  const t = partsDoneSince(id, new Date(Date.now() - 36 * 3600000).toISOString()).map(p => Date.parse(p.at)).find(x => dayOf(x) === store.today())
+  const run = store.getState(id).lastRun
+  const inRun = x => !run || x >= run.start - 1000   // 读完之后另起了一段（隔了 10 分钟以上）就不算
+  const t = partsDoneSince(id, new Date(Date.now() - 36 * 3600000).toISOString()).map(p => Date.parse(p.at)).find(x => dayOf(x) === store.today() && inRun(x))
   return t ?? null
 }
 

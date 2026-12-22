@@ -127,6 +127,21 @@ export async function initTts(ctx) {
     return L
   }
   const allVoices = () => (supported ? synth.getVoices() : [])
+  // 语音使用次数：每次开始朗读记一次当时用的语音（cfg.voiceUse[voiceURI] = { n, last }），旧配置没有这个字段也照常工作
+  function countUse(v) {
+    if (!v) return
+    if (!cfg.voiceUse || typeof cfg.voiceUse !== 'object') cfg.voiceUse = {}
+    const u = cfg.voiceUse[v.voiceURI]
+    cfg.voiceUse[v.voiceURI] = { n: (Number(u?.n) || 0) + 1, last: Date.now() }
+    save()
+  }
+  /** 当前语言里用过的语音：次数多的在前，次数相同按最近使用排，最多 4 个 */
+  function topUsed() {
+    const use = cfg.voiceUse && typeof cfg.voiceUse === 'object' ? cfg.voiceUse : {}
+    const n = v => Number(use[v.voiceURI]?.n) || 0
+    const last = v => Number(use[v.voiceURI]?.last) || 0
+    return matching().filter(v => n(v) > 0).sort((a, b) => n(b) - n(a) || last(b) - last(a)).slice(0, 4)
+  }
   const baseOf = lang => (lang ?? '').toLowerCase().replace('_', '-').split('-')[0]
   const score = (v, bcp) => (/natural|neural|online/i.test(v.name) ? 4 : 0) + (v.localService ? 2 : 0) - (/google/i.test(v.name) ? 3 : 0) + (v.lang.replace('_', '-').toLowerCase() === bcp.toLowerCase() ? 2 : 0)
   const matching = () => (L ? allVoices().filter(v => baseOf(v.lang) === L.code).sort((a, b) => score(b, L.bcp) - score(a, L.bcp)) : [])
@@ -283,6 +298,7 @@ export async function initTts(ctx) {
       if (!allVoices().length) await new Promise(r => { synth.addEventListener('voiceschanged', r, { once: true }); setTimeout(r, 1200) })
     } finally { if (starting === tok) starting = 0 }
     if (tok !== startTok || state !== 'idle') return   // 准备期间点了停止（或又开了一次）
+    countUse(chooseVoice())
     if (!matching().length && L.code !== 'zh') toast(T('没有找到{lang}的语音，用默认语音读；可以在系统设置里添加语音包', { lang: langName(L.code) }))
     const from = src = viewer.ttsSource({ onDetach: () => { if (state === 'idle' || detached || src !== from) return; detached = true; render() }, note: toast, lang: L.code })
     setState('playing')
@@ -426,12 +442,21 @@ export async function initTts(ctx) {
   const ib = (name, size = 16, fill = false) => icon(name, { size, fill })
   function voiceOptions() {
     const cv = chooseVoice()
-    const opt = v => `<option value="${v.voiceURI.replace(/"/g, '&quot;')}"${cv && v.voiceURI === cv.voiceURI ? ' selected' : ''}>${v.name.replace(/</g, '&lt;')}</option>`
+    let picked = false   // 同一个语音可能在「常用」和「全部语音」里都有，只标一次 selected
+    const opt = v => {
+      const sel = !picked && !!cv && v.voiceURI === cv.voiceURI
+      if (sel) picked = true
+      return `<option value="${v.voiceURI.replace(/"/g, '&quot;')}"${sel ? ' selected' : ''}>${v.name.replace(/</g, '&lt;')}</option>`
+    }
     const m = matching()
     const others = allVoices().filter(v => !m.includes(v))
     if (!allVoices().length) return `<option>${T('系统默认语音')}</option>`
-    return (m.length ? m.map(opt).join('') : `<option value="" selected>${T('没有{lang}语音（用系统默认）', { lang: langName(L?.code) })}</option>`) +
-      (others.length ? `<optgroup label="${T('其他语言')}">${others.map(opt).join('')}</optgroup>` : '')
+    const top = topUsed()
+    const common = top.length ? `<optgroup label="${T('常用')}" data-g="common">${top.map(opt).join('')}</optgroup>` : ''
+    const all = m.length
+      ? `<optgroup label="${T('全部语音')}" data-g="all">${m.map(opt).join('')}</optgroup>`
+      : `<option value="" selected>${T('没有{lang}语音（用系统默认）', { lang: langName(L?.code) })}</option>`
+    return common + all + (others.length ? `<optgroup label="${T('其他语言')}">${others.map(opt).join('')}</optgroup>` : '')
   }
   function render() {
     const on = state !== 'idle'

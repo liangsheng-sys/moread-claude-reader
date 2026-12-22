@@ -30,6 +30,7 @@ import { loadConfig, root } from './config.js'
 import { startImport, getJob, parseBookmarks, extractUrls } from './web-import.js'
 import { createLangRouter } from './lang-routes.js'
 import { errorReport, initErrors, listErrors, makeRedactor, recordError } from './errors.js'
+import { libraryOpsRouter } from './library-ops.js'
 import { fictionRouter } from './fiction-routes.js'
 import { ocrOrderRouter } from './ocr-order.js'
 import { ocrSetupRouter } from './ocr-setup.js'
@@ -104,6 +105,7 @@ const bookOr404 = (req, res) => {
 }
 
 app.get('/api/books', (req, res) => res.json({ libraryDir: getLibraryDir(), books: listBooks() }))
+app.use(libraryOpsRouter())   // 加书、批量操作（server/library-ops.js）
 app.post('/api/rescan', (req, res) => res.json({ books: scan(true) }))
 
 app.get('/api/books/:id', (req, res) => {

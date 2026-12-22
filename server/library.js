@@ -82,13 +82,16 @@ export function initLibrary(dir) {
 
 export const getLibraryDir = () => libraryDir
 
+/** 书库认的文件扩展名（扫描、加书共用）。 */
+export const BOOK_EXT = /\.(pdf|epub|txt|md|markdown|mobi|azw3|azw|fb2|fbz|cbz)$/i
+
 export function scan(retryVectors = false) {
   const found = []
   const walk = dir => {
     for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
       const full = path.join(dir, e.name)
       if (e.isDirectory()) walk(full)
-      else if (/\.(pdf|epub|txt|md|markdown|mobi|azw3|azw|fb2|fbz|cbz)$/i.test(e.name)) found.push(full)
+      else if (BOOK_EXT.test(e.name)) found.push(full)
     }
   }
   walk(libraryDir)
@@ -142,6 +145,23 @@ function movedFrom(paths, rels, rel, size) {
   console.log(`[书库] ${oldRel} → ${rel}，沿用原来的阅读记录`)
   return v
 }
+/**
+ * 把书文件挪进另一个分类文件夹（dirAbs 是已校验过的目标目录），沿用原 id：先把 paths.json 里的路径改过去，再重新扫描。
+ * 返回 { ok } 或 { error }。
+ */
+export function moveBookFile(id, dirAbs) {
+  const book = books.get(id)
+  if (!book) return { error: T('书籍不存在') }
+  const dest = path.join(dirAbs, path.basename(book.file))
+  if (path.resolve(dest) === path.resolve(book.file)) return { ok: true, same: true }
+  if (fs.existsSync(dest)) return { error: T('目标分类里已有同名文件') }
+  try { fs.renameSync(book.file, dest) } catch (e) { return { error: T('移动失败：{reason}', { reason: e.code === 'EBUSY' || e.code === 'EPERM' ? T('文件正被占用') : e.message }) } }
+  const paths = load(null, 'paths', {})
+  const oldRel = book.rel, newRel = relOf(dest)
+  if (paths[oldRel]) { paths[newRel] = paths[oldRel]; delete paths[oldRel]; save(null, 'paths', paths) }
+  return { ok: true }
+}
+
 /** 所在文件夹就是默认分类（书库根目录下的书没有分类）。 */
 export const categoryOf = rel => rel.includes('/') ? rel.split('/').slice(0, -1).join(' / ') : ''
 

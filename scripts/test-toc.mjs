@@ -38,7 +38,8 @@ check('只有 toc.ncx 的 EPUB 读出目录', book.toc.length === nav.length, `$
 check('带锚点的目录项指向对的节', book.toc.find(t => t.title === '第二节 制度')?.section === 2)
 
 const meta = { ...book, sections: undefined }
-const { bookDir } = await import('../server/store.js')
+const { bookDir, initStore } = await import('../server/store.js')
+initStore(process.env.MOREAD_DATA_DIR)   // store.js 默认用项目里的 ./data，只有 index.js 会切换：不切就写进真实数据目录
 const putSections = (id, sections) => { fs.mkdirSync(bookDir(id), { recursive: true }); fs.writeFileSync(path.join(bookDir(id), 'sections.json'), JSON.stringify(sections)) }
 putSections('e1', book.sections)
 const chapters = chaptersOf(meta, 10)

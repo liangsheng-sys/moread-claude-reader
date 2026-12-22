@@ -487,9 +487,10 @@ async function processBook(book) {
     // 分块和上次一模一样（比如 1.3.1 只修了目录）：向量照用，不重算（大书要算好几分钟）
     const chunksJson = JSON.stringify(chunks)
     let sameChunks = false
-    try { sameChunks = prev?.status?.vectors === true && prev.status.dim > 0 && fs.statSync(path.join(dir, 'vectors.bin')).size === chunks.length * prev.status.dim * 4 && fs.readFileSync(path.join(dir, 'chunks.json'), 'utf8') === chunksJson } catch {}
-    fs.writeFileSync(path.join(dir, 'chunks.json'), chunksJson)
+    try { sameChunks = prev?.status?.vectors === true && Number.isInteger(prev.status.dim) && prev.status.dim > 0 && fs.statSync(path.join(dir, 'vectors.bin')).size === chunks.length * prev.status.dim * 4 && fs.readFileSync(path.join(dir, 'chunks.json'), 'utf8') === chunksJson } catch {}
+    // 先作废旧向量再写新分块：中途断电也不会留下「新分块 + 旧向量」
     if (!sameChunks) fs.rmSync(path.join(dir, 'vectors.bin'), { force: true })
+    fs.writeFileSync(path.join(dir, 'chunks.json'), chunksJson)
     const { sections, ...rest } = data
     if (ocr) rest.ocr = ocrMeta(ocr)
     fixTitle(rest, book.file)

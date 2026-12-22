@@ -62,7 +62,8 @@ export function chaptersOf(meta, fallbackStep = getSettings().proactive.segmentP
     const depth = Number(Object.entries(count).sort((a, b) => b[1] - a[1] || a[0] - b[0])[0][0])
     const first = Math.min(...named.filter(t => t.depth === depth).map(t => t.section))
     // 有的书目录是平铺的：「第一章」「第一节」「第二节」或「一、」「二、」排在同一级（1.3.1 发现的《宋朝简史》《生于大宋》），小节不算章
-    // 只有小节编号在两章以上「重新开始」时才算平铺目录（否则可能是后半本换了编号的真章）
+    // 启发式：至少两个「第X章」后面紧跟着小节样式的条目，才当作章节平铺的目录（只在一章后面出现的「一、」可能是后半本换了编号的真章）。
+    // 不核对编号是否真从「一」重新开始。
     const level = entries.filter(t => t.depth === depth)
     const owners = new Set()
     let owner = null
@@ -334,6 +335,9 @@ export function onProgress(bookId, prevSection, section) {
 const TINY_CHARS = 150, TINY_BOOK_CHARS = 3000
 const prefixCache = new WeakMap()
 export function isTinyUnit(bookId, meta, ch) {
+  const pages = ch.end - ch.start + 1
+  // PDF 只看单页：扫描页没识别时没有文字，两页以上的章可能是正文
+  if (meta.format === 'pdf' && pages !== 1) return false
   const info = sectionInfo(bookId)
   if (!info) return false
   let pre = prefixCache.get(info)
@@ -342,11 +346,7 @@ export function isTinyUnit(bookId, meta, ch) {
   if (meta.format !== 'pdf' && pre.at(-1) < TINY_BOOK_CHARS) return false
   const lo = Math.max(0, ch.start - meta.sectionBase), hi = Math.min(info.sectionChars.length, ch.end - meta.sectionBase + 1)
   if (hi <= lo) return false
-  const chars = pre[hi] - pre[lo]
-  const pages = ch.end - ch.start + 1
-  // PDF 只看单页：扫描页没识别时没有文字，两页以上的章可能是正文
-  if (meta.format === 'pdf') return pages === 1 && chars < TINY_CHARS
-  return chars < TINY_CHARS
+  return pre[hi] - pre[lo] < TINY_CHARS
 }
 
 /** 一段至少要认真读多少秒才算「读完」：按篇幅（默认每 10 页 1 分钟）或固定时长（0.6.5 及以前）。 */
@@ -713,6 +713,8 @@ export function dismissUnit(bookId, start) {
 function flushResends() {
   for (const r of Object.values(ledger().resend ?? {})) {
     if (!channelOnline()) return
+    // 书还在解析（比如升级后重新读目录）：先留着，下次再补
+    if (getBook(r.bookId) && !getBook(r.bookId).meta) continue
     const res = resendUnit(r.bookId, r.start)
     // 补不了（目录变了）就不再排队
     if (!res.ok && !res.queued) {

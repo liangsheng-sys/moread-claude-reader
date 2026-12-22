@@ -1183,6 +1183,21 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape') { hidePopove
 
 // ---------- 实时更新（Claude 留批注 / 说话 / 整理知识） ----------
 
+// 打开时书还在解析（比如升级后重新读目录）：解析完把目录、章节补上。
+// 监听注册前就解析完的话收不到通知，所以注册后也查一次。
+let refetching = false
+async function refetchIfParsing() {
+  if (book.sectionCount != null || refetching) return
+  refetching = true
+  try {
+    const fresh = await api(base)
+    if (fresh.sectionCount == null) return
+    book = { ...book, ...fresh, finished: book.finished }
+    if (S.tab === 'toc') renderPanel()
+    refreshCompanion()
+  } finally { refetching = false }
+}
+
 let refreshTimer
 const KNOWLEDGE = new Set(['outline', 'term', 'bookmark', 'summary', 'memory'])
 onServerEvent(async e => {
@@ -1195,12 +1210,7 @@ onServerEvent(async e => {
   if (e.type === 'reading') return reopenForReading()
   if (e.type === 'book') {
     if (e.ocr !== undefined) onOcrStatus(e.ocr)
-    // 打开时书还在解析（比如升级后重新读目录）：解析完把目录、章节补上
-    if (e.status?.stage === 'ready' && !book.sectionCount) {
-      book = { ...book, ...(await api(base)), finished: book.finished }
-      if (S.tab === 'toc') renderPanel()
-      refreshCompanion()
-    }
+    if (e.status?.stage === 'ready') refetchIfParsing()
     return
   }
   if (e.type === 'companion') {
@@ -1261,6 +1271,7 @@ onServerEvent(async e => {
   } else return
   setTab(S.tab)
 })
+refetchIfParsing()
 
 // ---------- 扫描版：本机文字识别 ----------
 

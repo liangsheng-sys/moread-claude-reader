@@ -427,6 +427,10 @@ addEventListener('keydown', e => e.key === 'Escape' && menuFor && closeMenu())
 addEventListener('scroll', () => menuFor && closeMenu(), { passive: true })
 
 const card = (b, n, extra = '') => `<div class="book${extra}" data-id="${b.id}"><span class="pick">${icon('check', { size: 14 })}</span><button class="more" data-menu="${b.id}" title="${T('类型、标签、搁置、加入书单')}" aria-label="${T('整理这本书')}">${icon('ellipsis', { size: 18 })}</button>${n ? `<span class="no">${n}</span>` : ''}${cover(b, coverBadge(b))}<div class="meta"><div class="name" title="${esc(b.title)}" data-no-i18n>${esc(b.title)}</div>${b.author ? `<div class="muted au" title="${esc(b.author)}" data-no-i18n>${esc(b.author)}</div>` : ''}${tagLine(b)}${bar(b)}<div class="status" title="${esc(statusText(b))}">${doneMark(b)}${esc(statusText(b))}</div>${ocrButton(b)}</div></div>`
+// 书单里的分册（合集里的一篇 / 一册）：标题、进度、状态都是这一部分自己的，点开跳到这一部分。
+// data-id 仍是整本书：选择模式下点它选中的是整本书（批量操作都按整本书来），同一本书的几张卡片一起标成选中。
+const partStatus = it => it.status === 'finished' ? T('这一部分读完了') : it.status === 'reading' ? T('这一部分读到 {n}%', { n: Math.round(it.fraction * 100) }) : T('还没开始读这一部分')
+const partCard = (b, it, n, extra = '') => `<div class="book part${extra}" data-id="${b.id}"${it.openSection != null ? ` data-section="${it.openSection}"` : ''}><span class="pick">${icon('check', { size: 14 })}</span><button class="more" data-menu="${b.id}" title="${T('类型、标签、搁置、加入书单')}" aria-label="${T('整理这本书')}">${icon('ellipsis', { size: 18 })}</button>${n ? `<span class="no">${n}</span>` : ''}${cover(b, coverBadge(b))}<div class="meta"><div class="name" title="${esc(it.title)}" data-no-i18n>${esc(it.title)}</div><div class="muted au" title="${esc(b.title)}">${T('出自《{title}》', { title: esc(b.title) })}</div>${bar({ finished: it.status === 'finished', progress: { fraction: it.fraction } })}<div class="status">${it.status === 'finished' ? icon('check', { size: 13 }) + ' ' : ''}${partStatus(it)}</div></div></div>`
 const ghost = (it, n, L, next) => `<div class="book missing${next ? ' next' : ''}" data-list-page="${L.id}" title="${T('还不在书库里，放进书库文件夹会自动对上')}"><span class="no">${n}</span><div class="cover"><span class="t">${esc(it.title.slice(0, 24))}</span></div><div class="meta" data-no-i18n><div class="name">${esc(it.title)}</div>${it.author ? `<div class="muted" style="font-size:12px">${esc(it.author)}</div>` : ''}<div class="status">${T('不在书库')}</div></div></div>`
 
 // 书单选中时，顶上的大卡片是这个书单的「下一本」
@@ -498,9 +502,10 @@ function draw() {
   let html
   if (L) {
     const nos = new Map(L.items.map((it, i) => [it.id, i + 1]))
-    let rows = L.items.map(it => ({ it, b: it.inLibrary ? books.find(x => x.id === (it.openId ?? it.bookId)) : null })).filter(r => r.b ? match(r.b) : filter.status === 'all' && !filter.tag && textMatch(r.it.title, r.it.author))
+    let rows = L.items.map(it => ({ it, b: it.inLibrary ? books.find(x => x.id === (it.openId ?? it.bookId)) : null })).filter(r => r.b ? match(r.it.part ? { ...r.b, readStatus: r.it.status === 'missing' ? r.b.readStatus : r.it.status } : r.b) : filter.status === 'all' && !filter.tag && textMatch(r.it.title, r.it.author))
     if (sort !== 'list') rows = [...rows.filter(r => r.b).sort((x, y) => cmp[sort](x.b, y.b)), ...rows.filter(r => !r.b)]
-    html = rows.map(({ it, b }) => b ? card(b, nos.get(it.id), (it.status === 'finished' ? ' done' : '') + (it.id === nextOf(L)?.id ? ' next' : '')) : ghost(it, nos.get(it.id), L, it.id === nextOf(L)?.id)).join('')
+    const mark = it => (it.status === 'finished' ? ' done' : '') + (it.id === nextOf(L)?.id ? ' next' : '')
+    html = rows.map(({ it, b }) => !b ? ghost(it, nos.get(it.id), L, it.id === nextOf(L)?.id) : it.part ? partCard(b, it, nos.get(it.id), mark(it)) : card(b, nos.get(it.id), mark(it))).join('')
     if (!html && L.items.length) html = `<div class="empty" style="grid-column:1/-1">${T('这个书单里没有符合筛选的书。')} <button class="btn" id="clearFilter">${T('清除筛选')}</button></div>`
     else if (!html) html = `<div class="empty" style="grid-column:1/-1">${T('这个书单还是空的。')} <a class="btn" href="/lists.html?id=${L.id}">${T('去添加')}</a></div>`
   } else {
@@ -693,7 +698,7 @@ addEventListener('drop', e => { if (!hasFiles(e)) return; e.preventDefault(); dr
 let selecting = false
 const sel = new Set()
 let lastPicked = null
-const shownIds = () => [...document.querySelectorAll('#grid .book[data-id]')].map(el => el.dataset.id)
+const shownIds = () => [...new Set([...document.querySelectorAll('#grid .book[data-id]')].map(el => el.dataset.id))]   // 分册卡片和整本书同 id，去重
 function applySel() {
   document.body.classList.toggle('selecting', selecting)
   if (data) for (const id of [...sel]) if (!data.books.some(b => b.id === id)) sel.delete(id)

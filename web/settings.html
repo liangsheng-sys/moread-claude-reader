@@ -200,16 +200,17 @@ function remindSection() {
     : remind.target && remind.target > Date.now() ? T('今天的提醒在 {time} 左右', { time: moreadLang.time(remind.target) }) : ''
   return `<section>
     <h2>${T('读书提醒')}</h2>
-    <div class="desc">${T('阅读器在后台运行时，每天弹一条 Windows 通知，点一下直接打开书。今天读过就不提醒；一直没理会，提醒会自己变少，最后停下，等你再读书时恢复。')}</div>
+    <div class="desc">${T('每天弹一条 Windows 通知，点一下直接打开书。通知由 Windows 的计划任务发出，不用开着阅读器。今天读过就不提醒；一直没理会，提醒会自己变少，最后停下，等你再读书时恢复。')}</div>
     ${remind.supported === false ? `<div class="row"><div class="label muted">${T('通知只支持 Windows。')}</div></div>` : ''}
     ${row(T('每天提醒我读书'), today, sw('reminders.enabled', !!r.enabled))}
+    ${r.enabled && remind.scheduler?.error ? `<div class="remind-try" data-no-i18n>${esc(T('计划任务没能注册，只有阅读器开着时才会提醒：{error}', { error: remind.scheduler.error }))}</div>` : ''}
     ${row(T('什么时候提醒'), fixed ? '' : T('每天在这段时间里随机挑一个时刻，猜不到才有意思'), `<select data-path="reminders.mode"><option value="random"${fixed ? '' : ' selected'}>${T('随机时刻')}</option><option value="fixed"${fixed ? ' selected' : ''}>${T('固定时刻')}</option></select>`, { sub: true, off })}
     ${fixed ? row(T('每天'), T('电脑睡着错过了，3 小时内醒来会补一条'), `<input type="time" data-path="reminders.at" value="${esc(r.at)}">`, { sub2: true, off })
       : row(T('时段'), T('电脑睡着错过了，时段结束前醒来会补一条'), `<span><input type="time" data-path="reminders.from" value="${esc(r.from)}"> ~ <input type="time" data-path="reminders.to" value="${esc(r.to)}"></span>`, { sub2: true, off })}
     ${row(T('好几天没读时请 Claude 写一句'), T('超过这么多天没读，这次提醒改由 Claude 按你最后在读的书、之前聊过的话写一句，也会留在那本书的伴读对话里。会用一点 Claude 订阅用量；没登录或失败时照常用普通提醒'), `<span style="display:inline-flex;gap:12px;align-items:center">${num('reminders.awayDays', r.awayDays ?? 3, T('天'))}${sw('reminders.claudeAway', !!r.claudeAway)}</span>`, { sub: true, off })}
     ${row(T('试一条'), T('照你现在的阅读情况马上弹一条，看看效果；不算进每天的提醒'), `<button class="btn" data-remindtry${tryMsg === 'busy' ? ' disabled' : ''}>${tryMsg === 'busy' ? T('正在弹出…') : T('现在试一条')}</button>`, { sub: true })}
     ${tryMsg && tryMsg !== 'busy' ? `<div class="remind-try"${tryMsg.err ? '' : ' data-no-i18n'}>${esc(tryMsg.err ?? `${tryMsg.title} · ${tryMsg.body}`)}</div>` : ''}
-    ${auto.error ? '' : row(T('开机启动'), T('开机后在后台静默启动阅读器（没有窗口、不开浏览器），没打开阅读器的日子也能收到提醒'), `<label class="switch"><input type="checkbox" data-autostart="enabled"${auto.enabled ? ' checked' : ''}><span></span></label>`)}
+    ${auto.error ? '' : row(T('开机启动'), T('开机后在后台静默启动阅读器（没有窗口、不开浏览器）'), `<label class="switch"><input type="checkbox" data-autostart="enabled"${auto.enabled ? ' checked' : ''}><span></span></label>`)}
     ${auto.error ? '' : row(T('开机时也打开阅读器'), '', `<label class="switch"><input type="checkbox" data-autostart="open"${auto.open ? ' checked' : ''}><span></span></label>`, { sub: true, off: !auto.enabled })}
   </section>`
 }

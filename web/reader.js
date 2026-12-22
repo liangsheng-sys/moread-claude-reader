@@ -244,7 +244,16 @@ function relocate(p) {
       if (r.finished) {
         book.finished = { at: new Date().toISOString(), by: 'auto' }
         renderFinished()
-        toastActions(readingNo() > 1 ? T('读完了这本书 🎉 第 {n} 遍读完了。以后随便重翻不会改掉「已读完」', { n: readingNo() }) : T('读完了这本书 🎉 以后随便重翻不会改掉「已读完」'), [[T('看看纪念页'), () => { location.href = `/book.html?id=${id}` }], [T('再读一遍（第 {n} 遍）', { n: readingNo() + 1 }), askReread]], 15000)
+        const text = readingNo() > 1 ? T('读完了这本书 🎉 第 {n} 遍读完了。以后随便重翻不会改掉「已读完」', { n: readingNo() }) : T('读完了这本书 🎉 以后随便重翻不会改掉「已读完」')
+        const actions = [[T('看看纪念页'), () => { location.href = `/book.html?id=${id}` }], [T('再读一遍（第 {n} 遍）', { n: readingNo() + 1 }), askReread]]
+        // 这本书在书单里、后面还有下一本：加一个动作（书库里有就直接打开，没有就去书单页那一项）
+        api(`${base}/next-in-list`).catch(() => null).then(r => {
+          const n = r?.next
+          if (n) actions.unshift(n.inLibrary
+            ? [T('下一本：《{title}》，现在打开', { title: n.title }), () => { location.href = `/reader.html?id=${n.bookId}` }]
+            : [T('下一本：《{title}》（还不在书库里）', { title: n.title }), () => { location.href = `/lists.html?id=${n.listId}` }])
+          toastActions(text, actions, 15000)
+        })
       }
     }).catch(() => {})
     if (S.furthest == null || p.section > S.furthest) S.furthest = p.section

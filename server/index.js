@@ -680,6 +680,13 @@ app.post('/api/reminders/tick', async (req, res) => {
   try { const r = await reminderEngine()?.tick(); res.json({ action: r?.action ?? 'off' }) }
   catch (e) { recordError('reminders', e, { where: 'tick' }); res.status(500).json({ error: e.message }) }
 })
+// 计划任务脚本离线时请 Claude 写了久未读消息，写进对话前发现服务起来了：交给服务存（服务的缓存里才是最新的对话）
+app.post('/api/reminders/message', (req, res) => {
+  const { bookId, text, section } = req.body ?? {}
+  if (!getBook(bookId) || typeof text !== 'string' || !text.trim()) return res.status(400).json({ error: 'bad request' })
+  const item = store.addMessage(bookId, 'claude', text.slice(0, 300), { section: Number.isFinite(section) ? section : undefined, reminder: true })
+  res.json({ ok: true, id: item.id })
+})
 app.post('/api/reminders/test', async (req, res) => {
   try { const m = await reminderEngine().test(); res.json({ ok: true, title: m.title, body: m.body }) }
   catch (e) { recordError('reminders', e, { where: 'test' }); res.status(500).json({ error: T('通知没能弹出：{error}', { error: e.message }) }) }

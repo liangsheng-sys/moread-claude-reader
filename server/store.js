@@ -30,9 +30,15 @@ export function load(scope, name, fallback) {
   return value
 }
 
+// 只读模式（读书提醒的计划任务脚本在服务没开时用）：别的模块顺手补的字段只留在内存，一律不落盘，
+// 免得几百毫秒后写回、盖掉刚启动的服务里的编辑
+let readOnly = false
+export const setReadOnly = on => { readOnly = !!on }
+
 export function save(scope, name, value) {
   const file = fileFor(scope, name)
   cache.set(file, value)
+  if (readOnly) return
   clearTimeout(timers.get(file))
   timers.set(file, setTimeout(() => flushFile(file), 300))
 }
@@ -43,12 +49,6 @@ function flushFile(file) {
   const tmp = file + '.tmp'
   fs.writeFileSync(tmp, JSON.stringify(cache.get(file), null, 1))
   fs.renameSync(tmp, file)
-}
-
-/** 只把这一个文件马上写盘（计划任务脚本只写自己该写的，别的缓存改动不落盘） */
-export function flushOne(scope, name) {
-  const file = fileFor(scope, name)
-  if (timers.has(file)) { clearTimeout(timers.get(file)); flushFile(file) }
 }
 
 export function flushAll() {

@@ -1,10 +1,12 @@
 // 读书提醒的计划任务（server/scheduler.js 注册，每 15 分钟经 scripts/hidden.vbs 隐藏运行一次）：走一轮提醒就退出。
 //   - 阅读器服务开着（同一个安装）：请服务来走（POST /api/reminders/tick）。服务的数据有内存缓存，脚本不能绕过它写文件。
 //     服务是 1.1 的旧版（没有这个接口）时什么都不做：旧版自己每分钟会看。
-//   - 服务没开：直接读数据目录（设置、各书阅读状态、书单、学习摘要、记忆），自己弹通知。
-//     只写 reminders.json；久未读消息另外写进那本书的伴读对话。和服务之间靠 reminders.lock 跨进程锁 + 状态文件保证只发一条。
+//   - 服务没开：直接读数据目录（设置、各书阅读状态、书单、学习摘要、记忆），自己弹通知。数据一律只读（store 只读模式），
+//     只写 reminders.json；久未读消息另外追加进那本书的对话：写之前重读文件，此时服务若已起来就交给服务存。
+//     和服务之间靠 reminders.lock 跨进程锁 + 状态文件保证只发一条。
 // 手动清理：node scripts/remind-tick.mjs --uninstall（删掉计划任务和 ccreader:// 协议）。
 // 测试：--env 由注册时生成（见 scripts/env-args.mjs）；也可直接设 MOREAD_DATA_DIR / MOREAD_PORT / MOREAD_TEST_NOTIFY 运行。
+import http from 'node:http'
 import { applyEnvArgs } from './env-args.mjs'
 
 const { rest } = applyEnvArgs(process.argv.slice(2))
@@ -19,43 +21,70 @@ if (rest.includes('--uninstall')) {
 }
 
 const launcher = await import('../server/launcher.js')
-const status = await launcher.runningStatus()
-// 请服务处理完就自然结束（fetch 的连接还开着时 process.exit 在 Windows 上会触发 libuv 断言）
-const viaServer = status && !rest.includes('--standalone') && await launcher.sameInstall(status)
-if (viaServer) {
-  try {
-    const r = await fetch(`${launcher.base}/api/reminders/tick`, { method: 'POST', headers: { connection: 'close' }, signal: AbortSignal.timeout(10 * 60000) })
-    log(r.status === 404 ? '服务是旧版，由它自己提醒' : `服务已处理：${JSON.stringify(await r.json())}`)
-  } catch (e) { log(`请服务处理失败：${e.message}`) }
-} else await standalone()
-
-// 服务没开（或端口上是别的目录启动的服务，不归它管）：自己来
-async function standalone() {
-  const path = (await import('node:path')).default
-  const { loadConfig, root } = await import('../server/config.js')
-  const store = await import('../server/store.js')
-  const { initSettings, getSettings } = await import('../server/settings.js')
-  const config = loadConfig()
-  const dataDir = path.resolve(root, process.env.MOREAD_DATA_DIR || config.dataDir || './data')
-  store.initStore(dataDir)
-  initSettings({ spoilerGuard: config.spoilerGuard })
-  if (!getSettings().reminders?.enabled) { log('提醒已关闭'); process.exit(0) }
-  const { initErrors } = await import('../server/errors.js')
-  initErrors(dataDir)
-  const lib = await import('../server/library.js')
-  lib.initLibrary(path.resolve(root, config.libraryDir))
-  lib.loadKnownBooks()
-  const { createRealEngine, setLinks } = await import('../server/reminders.js')
-  const { schedulerAllowed } = await import('../server/scheduler.js')
-  setLinks({ port: Number(process.env.MOREAD_PORT) || config.port, protocol: schedulerAllowed() })
-  const engine = createRealEngine({
-    onClaude: (msg, ctx) => {
-      store.addMessage(msg.bookId, 'claude', msg.body, { section: ctx.lastBookRaw?.progress?.section, reminder: true })
-      store.flushOne(msg.bookId, 'messages')
-    },
+/** 不留连接的小请求（fetch 留着 keep-alive 连接时 process.exit 在 Windows 上会触发 libuv 断言）。连不上返回 null */
+function call(method, p, body, timeoutMs = 3000) {
+  return new Promise(resolve => {
+    const data = body ? Buffer.from(JSON.stringify(body)) : null
+    const req = http.request(`${launcher.base}${p}`, { method, agent: false, timeout: timeoutMs, headers: { connection: 'close', ...(data && { 'content-type': 'application/json', 'content-length': data.length }) } }, res => {
+      let text = ''
+      res.setEncoding('utf8').on('data', d => { text += d }).on('end', () => { let json = null; try { json = JSON.parse(text) } catch {} resolve({ status: res.statusCode, json }) })
+    })
+    req.on('timeout', () => req.destroy()).on('error', () => resolve(null))
+    req.end(data)
   })
-  const r = await engine.tick()
-  log(`提醒：${r.action}${r.msg ? `（${r.msg.group}）` : ''}`)
-  // 别的模块读数据时可能在缓存里补了字段（比如旧书补记读完）：不落盘，只写上面说的两样
+}
+const serverStatus = async () => { const r = await call('GET', '/api/status'); return r?.status === 200 && r.json ? r.json : null }
+
+const status = await serverStatus()
+if (status && !rest.includes('--standalone') && await launcher.sameInstall(status)) {
+  const r = await call('POST', '/api/reminders/tick', null, 10 * 60000)
+  log(!r ? '请服务处理失败' : r.status === 404 ? '服务是旧版，由它自己提醒' : `服务已处理：${JSON.stringify(r.json)}`)
   process.exit(0)
 }
+
+// 服务没开（或端口上是别的目录启动的服务，不归它管）：自己来
+const fs = (await import('node:fs')).default
+const path = (await import('node:path')).default
+const { loadConfig, root } = await import('../server/config.js')
+const store = await import('../server/store.js')
+store.setReadOnly(true)
+const { initSettings, getSettings } = await import('../server/settings.js')
+const config = loadConfig()
+const dataDir = path.resolve(root, process.env.MOREAD_DATA_DIR || config.dataDir || './data')
+store.initStore(dataDir)
+initSettings({ spoilerGuard: config.spoilerGuard })
+if (!getSettings().reminders?.enabled) { log('提醒已关闭'); process.exit(0) }
+const { initErrors } = await import('../server/errors.js')
+initErrors(dataDir)
+const lib = await import('../server/library.js')
+lib.initLibrary(path.resolve(root, config.libraryDir))
+lib.loadKnownBooks()
+const { createRealEngine, setLinks } = await import('../server/reminders.js')
+const { schedulerAllowed, INTERVAL_MIN } = await import('../server/scheduler.js')
+setLinks({ port: Number(process.env.MOREAD_PORT) || config.port, protocol: schedulerAllowed() })
+
+/** 久未读消息存进对话：服务这时已经起来了就交给它；否则重读文件、追加这一条、先写临时文件再改名 */
+async function saveAway(msg, ctx) {
+  const section = ctx.lastBookRaw?.progress?.section
+  const st = await serverStatus()
+  if (st && await launcher.sameInstall(st)) {
+    const r = await call('POST', '/api/reminders/message', { bookId: msg.bookId, text: msg.body, section })
+    if (r?.status === 200) return
+    throw new Error(`服务没收下这条消息（${r?.status ?? '连不上'}）`)
+  }
+  const file = path.join(store.bookDir(msg.bookId), 'messages.json')
+  let list = []
+  try { list = JSON.parse(fs.readFileSync(file, 'utf8')) } catch (e) { if (e.code !== 'ENOENT') throw e }
+  if (!Array.isArray(list)) throw new Error('messages.json 不是列表')
+  list.push({ id: store.newId(), role: 'claude', text: msg.body, at: store.now(), ...(section != null && { section }), reminder: true })
+  fs.mkdirSync(path.dirname(file), { recursive: true })
+  const tmp = `${file}.${process.pid}.tmp`
+  fs.writeFileSync(tmp, JSON.stringify(list, null, 1))
+  fs.renameSync(tmp, file)
+}
+
+// 计划任务 15 分钟才跑一次：下一次会落在截止之后时，时刻前这一轮就提前发（多留 1 分钟余量，任务偶尔晚几秒）
+const engine = createRealEngine({ onClaude: saveAway, earlyWindow: (INTERVAL_MIN + 1) * 60000 })
+const r = await engine.tick()
+log(`提醒：${r.action}${r.msg ? `（${r.msg.group}）` : ''}`)
+process.exit(0)

@@ -39,23 +39,32 @@ export function envArgs() {
 const quoteArgs = list => list.map(a => `"${a}"`).join(' ')
 
 /** ccreader://open?book=<id> | ?page=lists | （空）→ 要打开的页面路径；不合格返回 null（只接受书 id 的字符集） */
+const PAGES = Object.freeze(Object.assign(Object.create(null), { lists: '/lists.html', library: '/' }))
 export function parseOpenUrl(url) {
   const m = /^([a-z][a-z0-9+.-]*):\/\/open\/?(?:\?(book|page)=([A-Za-z0-9_-]{1,64}))?\/?$/.exec(String(url ?? ''))
   if (!m || m[1] !== PROTO) return null
   if (!m[2]) return '/'
   if (m[2] === 'book') return `/reader.html?id=${m[3]}`
-  return { lists: '/lists.html', library: '/' }[m[3]] ?? null
+  // 显式白名单：不能用普通对象查表（?page=constructor 会取到继承属性）
+  return Object.hasOwn(PAGES, m[3]) ? PAGES[m[3]] : null
 }
 export const openUrl = ({ book, page } = {}) => `${PROTO}://open${book ? `?book=${book}` : page ? `?page=${page}` : ''}`
 
-const run = (data, body) => powershell([
+// 出错就停（非终止错误也算），脚本只在最后核验通过时输出 ok；调用方见不到 ok 就当失败
+const run = async (data, body) => expectOk(await powershell([
+  "$ErrorActionPreference = 'Stop'",
   `$d = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${Buffer.from(JSON.stringify(data), 'utf8').toString('base64')}')) | ConvertFrom-Json`,
   ...body,
-].join('\n'), 60000)
+].join('\n'), 60000))
+export function expectOk(out) {
+  if (String(out).trim().split(/\r?\n/).pop() !== 'ok') throw new Error(`PowerShell 没有确认成功：${String(out).slice(0, 200)}`)
+  return out
+}
 
 /** 计划任务的 PowerShell 脚本（自检里用 dry 只解码打印） */
 export function taskScript(data, { dry = false } = {}) {
   return [
+    "$ErrorActionPreference = 'Stop'",
     `$d = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${Buffer.from(JSON.stringify(data), 'utf8').toString('base64')}')) | ConvertFrom-Json`,
     ...(dry ? ['$d | ConvertTo-Json -Compress', 'return'] : []),
     '$a = New-ScheduledTaskAction -Execute $d.exe -Argument $d.args -WorkingDirectory $d.cwd',
@@ -64,22 +73,29 @@ export function taskScript(data, { dry = false } = {}) {
     "$t.Repetition.Duration = ''",
     '$s = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Minutes 10) -MultipleInstances IgnoreNew',
     'Register-ScheduledTask -TaskName $d.name -Action $a -Trigger $t -Settings $s -Description $d.desc -Force | Out-Null',
+    // 核验：任务真的在、动作是我们的
+    '$g = Get-ScheduledTask -TaskName $d.name',
+    "if ($g.Actions[0].Execute -ne $d.exe -or $g.Actions[0].Arguments -ne $d.args) { throw 'task action mismatch' }",
     "'ok'",
   ].join('\n')
 }
 
 export async function registerTask() {
-  await powershell(taskScript({
+  expectOk(await powershell(taskScript({
     name: TASK, exe: WSCRIPT, cwd: root, minutes: INTERVAL_MIN,
     args: quoteArgs([HIDDEN, 'remind-tick', ...envArgs()]),
     desc: 'CC Reader: daily reading reminder (runs a short script every 15 minutes)',
-  }), 60000)
+  }), 60000))
 }
 export async function taskExists() {
-  return (await run({ name: TASK }, ["if (Get-ScheduledTask -TaskName $d.name -ErrorAction SilentlyContinue) { 'yes' } else { 'no' }"])) === 'yes'
+  return (await run({ name: TASK }, ["if (Get-ScheduledTask -TaskName $d.name -ErrorAction SilentlyContinue) { 'yes' } else { 'no' }", "'ok'"])).startsWith('yes')
 }
 export async function unregisterTask() {
-  await run({ name: TASK }, ['Unregister-ScheduledTask -TaskName $d.name -Confirm:$false -ErrorAction SilentlyContinue', "'ok'"])
+  await run({ name: TASK }, [
+    'if (Get-ScheduledTask -TaskName $d.name -ErrorAction SilentlyContinue) { Unregister-ScheduledTask -TaskName $d.name -Confirm:$false }',
+    "if (Get-ScheduledTask -TaskName $d.name -ErrorAction SilentlyContinue) { throw 'task still there' }",
+    "'ok'",
+  ])
 }
 
 /** 注册 URL 协议：点 ccreader://… 时隐藏运行 scripts/open-book.mjs */
@@ -92,11 +108,13 @@ export async function registerProtocol() {
     "$c = $d.key + '\\shell\\open\\command'",
     'New-Item -Path $c -Force | Out-Null',
     "Set-ItemProperty -Path $c -Name '(default)' -Value $d.command",
+    // 核验：读回来和写进去的一样
+    "if ((Get-ItemProperty -Path $c).'(default)' -ne $d.command -or $null -eq (Get-ItemProperty -Path $d.key).'URL Protocol') { throw 'protocol not registered' }",
     "'ok'",
   ])
 }
 export async function unregisterProtocol() {
-  await run({ key: `HKCU:\\Software\\Classes\\${PROTO}` }, ['if (Test-Path $d.key) { Remove-Item -Path $d.key -Recurse -Force }', "'ok'"])
+  await run({ key: `HKCU:\\Software\\Classes\\${PROTO}` }, ['if (Test-Path $d.key) { Remove-Item -Path $d.key -Recurse -Force }', "if (Test-Path $d.key) { throw 'protocol still there' }", "'ok'"])
 }
 
 // ---------- 跟着「读书提醒」开关走 ----------

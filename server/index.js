@@ -31,6 +31,7 @@ import { startImport, getJob, parseBookmarks, extractUrls } from './web-import.j
 import { createLangRouter } from './lang-routes.js'
 import { errorReport, initErrors, listErrors, makeRedactor, recordError } from './errors.js'
 import { libraryOpsRouter } from './library-ops.js'
+import { initTagSuggest, tagSuggestRouter } from './tag-suggest.js'
 import { fictionRouter } from './fiction-routes.js'
 import { ocrOrderRouter } from './ocr-order.js'
 import { ocrSetupRouter } from './ocr-setup.js'
@@ -107,6 +108,7 @@ const bookOr404 = (req, res) => {
 
 app.get('/api/books', (req, res) => res.json({ libraryDir: getLibraryDir(), books: listBooks() }))
 app.use(libraryOpsRouter())   // 加书、批量操作（server/library-ops.js）
+app.use(tagSuggestRouter())   // 请 Claude 整理标签（server/tag-suggest.js）
 app.post('/api/rescan', (req, res) => res.json({ books: scan(true) }))
 
 app.get('/api/books/:id', (req, res) => {
@@ -823,6 +825,7 @@ app.use((err, req, res, next) => {
 })
 
 scan()
+initTagSuggest()
 proactive.setSectionsLoader(id => loadBook(id)?.sections)
 proactive.restoreSessions(listBooks().map(b => b.id))
 initOcr(config.ocr)

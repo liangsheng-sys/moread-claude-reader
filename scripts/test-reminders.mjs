@@ -956,6 +956,40 @@ await test('审查 #11 离线写对话：重读文件再追加，不丢别人刚
   } finally { fs.rmSync(fx.dir, { recursive: true, force: true }) }
 })
 
+await test('复核 #11 探测服务超时（服务在跑但忙）：不碰对话文件，消息放进 pending-messages.json', async () => {
+  const fx = scriptFixture({ claudeAway: true, awayDays: 1 })
+  const old = addDays(R.dayOf(Date.now()), -5)
+  fs.writeFileSync(path.join(fx.data, 'books', fx.id, 'state.json'), JSON.stringify({ progress: { fraction: 0.3, section: 2 }, readingLog: { [old]: 900 }, lastActiveAt: new Date(`${old}T21:00:00`).toISOString() }))
+  fs.writeFileSync(path.join(fx.dir, 'fake.mjs'), `process.stdin.resume(); process.stdin.on('end', () => console.log(JSON.stringify({ type: 'result', is_error: false, result: '忙的时候写的' })))`)
+  fs.writeFileSync(path.join(fx.dir, 'fake.cmd'), '@node "%~dp0fake.mjs" %*\r\n')
+  let calls = 0
+  const hung = []
+  const srv = http.createServer((req, res) => {
+    if (req.url === '/api/status' && calls++ === 0) { res.statusCode = 503; return res.end() }
+    hung.push(res)   // 之后一直不回：像服务忙得顾不上
+  })
+  await new Promise(r => srv.listen(0, '127.0.0.1', r))
+  try {
+    const r = await runNode(['scripts/remind-tick.mjs'], { ...fx.env, MOREAD_PORT: String(srv.address().port), MOREAD_TEST_CLAUDE: path.join(fx.dir, 'fake.cmd'), MOREAD_TICK_VERBOSE: '1' })
+    assert.equal(r.code, 0, r.out)
+    assert.ok(!fs.existsSync(path.join(fx.data, 'books', fx.id, 'messages.json')), '说不准时不直接写对话')
+    const pend = JSON.parse(fs.readFileSync(path.join(fx.data, 'pending-messages.json'), 'utf8'))
+    assert.equal(pend.length, 1); assert.equal(pend[0].text, '忙的时候写的'); assert.equal(pend[0].bookId, fx.id); assert.equal(pend[0].section, 2)
+  } finally { for (const res of hung) res.destroy(); srv.close(); fs.rmSync(fx.dir, { recursive: true, force: true }) }
+})
+
+await test('复核 #11 服务合并 pending-messages.json：保留原时间、并完删掉；上次没并完的认领文件也并', () => {
+  const f = store.dataFile('pending-messages.json')
+  fs.writeFileSync(f, JSON.stringify([{ bookId: 'pendbook1', text: '第一条', at: '2026-01-01T00:00:00.000Z', section: 3 }, { bookId: '../x', text: '坏 id' }, { bookId: 'pendbook1', text: '' }]))
+  fs.writeFileSync(`${f}.merging-1-1`, JSON.stringify([{ bookId: 'pendbook2', text: '残留的' }]))
+  assert.equal(R.mergePendingMessages(), 2)
+  const m1 = JSON.parse(fs.readFileSync(path.join(store.bookDir('pendbook1'), 'messages.json'), 'utf8'))
+  assert.equal(m1.length, 1); assert.equal(m1[0].text, '第一条'); assert.equal(m1[0].at, '2026-01-01T00:00:00.000Z'); assert.equal(m1[0].reminder, true); assert.equal(m1[0].role, 'claude')
+  assert.equal(store.listMessages('pendbook2')[0].text, '残留的')
+  assert.ok(!fs.readdirSync(path.dirname(f)).some(x => x.startsWith('pending-messages.json')), '都删干净')
+  assert.equal(R.mergePendingMessages(), 0)
+})
+
 await test('审查 #12 #14 注册没确认成功就算失败；?page=constructor 之类不通过', async () => {
   const S = await import('../server/scheduler.js')
   for (const p of ['constructor', '__proto__', 'toString', 'hasOwnProperty', 'valueOf']) assert.equal(S.parseOpenUrl(`${S.PROTO}://open?page=${p}`), null, p)

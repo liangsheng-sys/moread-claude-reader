@@ -511,9 +511,40 @@ export function createRealEngine({ companionOnline = () => false, onClaude, earl
 }
 
 /** index.js 启动时调用。服务开着时自己每分钟看一次（比计划任务的 15 分钟准）；计划任务那边见服务开着就请服务来做（POST /api/reminders/tick） */
+/**
+ * 计划任务脚本拿不准服务在不在跑时，把久未读消息放进 data/pending-messages.json（见 scripts/remind-tick.mjs）。
+ * 服务把它们并进各书的对话（保留原来的时间）后删掉。先改名「认领」再读，脚本同时追加的会落进新文件、下次再并。
+ */
+export function mergePendingMessages() {
+  const file = store.dataFile('pending-messages.json')
+  const dir = path.dirname(file), base = path.basename(file)
+  // 上次认领后没并完（服务中途退出）留下的，也一起并
+  const claimed = fs.existsSync(dir) ? fs.readdirSync(dir).filter(f => f.startsWith(`${base}.merging-`)).map(f => path.join(dir, f)) : []
+  if (fs.existsSync(file)) {
+    const mine = `${file}.merging-${process.pid}-${Date.now()}`
+    try { fs.renameSync(file, mine); claimed.push(mine) } catch (e) { if (e.code !== 'ENOENT') throw e }
+  }
+  let n = 0
+  for (const f of claimed) {
+    let list
+    try { list = JSON.parse(fs.readFileSync(f, 'utf8')) } catch (e) { fs.renameSync(f, `${file}.broken-${Date.now()}`); recordError('reminders', e, { where: 'pending' }); continue }
+    for (const m of Array.isArray(list) ? list : []) {
+      if (typeof m?.bookId !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(m.bookId) || typeof m.text !== 'string' || !m.text.trim()) continue
+      store.addMessage(m.bookId, 'claude', m.text.slice(0, 300), { ...(typeof m.at === 'string' && { at: m.at }), ...(Number.isFinite(m.section) && { section: m.section }), reminder: true })
+      n++
+    }
+    store.flushAll()   // 写进对话后再删认领的文件：中途崩了最多重复一条，不会丢
+    fs.rmSync(f, { force: true })
+  }
+  return n
+}
+
 export function startReminders({ port, companionOnline = () => false }) {
   setLinks({ port })
   engine = createRealEngine({ companionOnline })
+  const merge = () => { try { mergePendingMessages() } catch (e) { recordError('reminders', e, { where: 'pending' }) } }
+  merge()
+  setInterval(merge, 60000).unref()
   if (!notifySupported()) return engine
   const run = () => engine.tick().then(r => { if (r.action === 'sent') console.log(`[提醒] 已提醒：${r.msg.group}`) }).catch(e => recordError('reminders', e, { where: 'tick' }))
   setTimeout(run, 20000).unref()

@@ -222,7 +222,8 @@ function epubToc(opf, manifest, read, resolve, hrefToIndex) {
       walk(point, depth + 1)
     }
   }
-  const map = doc.querySelector('navMap')
+  // node-html-parser 按小写匹配标签名：写 navMap 永远找不到（1.3.0 之前只有 toc.ncx 的 EPUB 目录全是空的）
+  const map = doc.querySelector('navmap')
   if (map) walk(map, 0)
   return out
 }

@@ -29,6 +29,8 @@ export const channelOnline = () => channelClients > 0 || inGrace()
 
 // ---------- 章节划分 ----------
 
+// 章下面的小节：「第一节」「一、」「（一）」
+const SECTION_RE = /^\s*(第\s*[0-9０-９一二三四五六七八九十百零〇两]+\s*节|[一二三四五六七八九十百]+\s*[、．.]|[（(][一二三四五六七八九十百]+[)）])/
 const CHAPTER_RE = /^\s*(第\s*[0-9０-９一二三四五六七八九十百零〇两]+\s*[章讲課课回]|chapter\s+[0-9ivxlc]+\b|lesson\s+\d+\b)/i
 
 /**
@@ -58,7 +60,9 @@ export function chaptersOf(meta, fallbackStep = getSettings().proactive.segmentP
     for (const t of named) count[t.depth] = (count[t.depth] ?? 0) + 1
     const depth = Number(Object.entries(count).sort((a, b) => b[1] - a[1] || a[0] - b[0])[0][0])
     const first = Math.min(...named.filter(t => t.depth === depth).map(t => t.section))
-    return build(entries.filter(t => t.depth === depth && t.section >= first), entries.filter(t => t.depth <= depth))
+    // 有的书目录是平铺的：「第一章」「第一节」「第二节」或「一、」「二、」排在同一级（1.3.1 发现的《宋朝简史》《生于大宋》），小节不算章
+    const sub = t => t.depth === depth && SECTION_RE.test(t.title)
+    return build(entries.filter(t => t.depth === depth && t.section >= first && !sub(t)), entries.filter(t => t.depth <= depth && !sub(t)))
   }
   if (entries.length) {
     const maxDepth = Math.max(...entries.map(t => t.depth))
@@ -307,7 +311,7 @@ export function onProgress(bookId, prevSection, section) {
   const oldCh = unitAt(meta, prevSection)
   const newCh = unitAt(meta, section)
   if (oldCh && newCh && newCh.start > oldCh.start) maybeComplete(bookId, meta, oldCh)
-  if (s.chapterAnnotations && timingOf(bookId) === 'entry' && newCh && newCh.start !== oldCh?.start && section > prevSection && !store.getState(bookId).finished) {
+  if (s.chapterAnnotations && timingOf(bookId) === 'entry' && newCh && newCh.start !== oldCh?.start && section > prevSection && !store.getState(bookId).finished && !isTinyUnit(bookId, meta, newCh)) {
     once(`${rk(bookId)}:entry:${newCh.start}`, () => {
       const t = chapterTask('chapter_entry', bookId, meta, newCh)
       const ok = emit('chapter_entry', bookId, t)
@@ -315,6 +319,20 @@ export function onProgress(bookId, prevSection, section) {
       return ok
     })
   }
+}
+
+// 封面、书名页、版权页这种几乎没字的「章」：读几秒就算读完，会接连派好几次段评（1.3.1）。
+// 不派段评、不记「读完一章」；章节划分不动（改了划分，正在读的书已记下的章会对不上）。
+const TINY_CHARS = 300, TINY_PDF_PAGES = 2   // PDF 只看很短的章：图多字少的长章（画册）不算
+export function isTinyUnit(bookId, meta, ch) {
+  const pages = ch.end - ch.start + 1
+  if (meta.format === 'pdf' && pages > TINY_PDF_PAGES) return false
+  const sections = sectionsOf(bookId)
+  if (!sections) return false
+  const chars = sections.filter(x => x.index >= ch.start && x.index <= ch.end).reduce((n, x) => n + (x.text?.length ?? 0), 0)
+  // 扫描版还没识别的页没有文字，看不出长短：只把单页的（封面、书名页、版权页）算作很短
+  if (meta.format === 'pdf' && meta.scanned && chars === 0) return pages <= 1
+  return chars < TINY_CHARS
 }
 
 /** 一段至少要认真读多少秒才算「读完」：按篇幅（默认每 10 页 1 分钟）或固定时长（0.6.5 及以前）。 */
@@ -363,6 +381,7 @@ function maybeComplete(bookId, meta, ch, { fromDwell = false } = {}) {
   const furthest = store.getState(bookId).furthest ?? -1
   const active = store.getState(bookId).chapterActive?.[ch.start] ?? 0
   if (furthest < ch.end) return
+  if (isTinyUnit(bookId, meta, ch)) return
   const need = minActiveSeconds(bookId, meta, ch)
   if (active < need) {
     if (!fromDwell && s.chapterAnnotations && timingOf(bookId) === 'after' && !ledger().done[`${rk(bookId)}:complete:${ch.start}`] && !store.getState(bookId).finished)
@@ -610,6 +629,7 @@ export function companionStatus(bookId) {
     const count = anns.filter(a => a.section >= u.start && a.section <= u.end).length
     const base = { start: u.start, end: u.end, title: u.title, count }
     if (complete.has(u.start) || entry.has(u.start)) return { ...base, state: 'done' }
+    if (isTinyUnit(bookId, meta, u)) return { ...base, state: count ? 'done' : 'read' }
     if (p.resend?.[key]) return { ...base, state: 'queued' }
     if (furthest < u.end) return { ...base, state: count ? 'done' : 'unread' }
     if (p.dismissed?.[key]) return { ...base, state: 'read' }

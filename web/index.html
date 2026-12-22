@@ -630,6 +630,7 @@ const EXT = /\.(pdf|epub|txt|md|markdown|mobi|azw3|azw|fb2|fbz|cbz)$/i
 let uploading = false
 const addQueue = []
 // 分类下拉：最后一项「新建分类…」，选它就在旁边出现输入框，建好后选中新分类（加书、批量移动共用）
+let catsStale = false   // 新建分类后列表没刷出来：下次打开「加书」面板时重新取
 const NEW_CAT = '//new'   // 不可能是合法分类（有空段）
 const catOptions = (cats, cur = '') => `<option value="">${esc(T('书库根目录'))}</option>${cats.map(c => `<option value="${esc(c)}"${c === cur ? ' selected' : ''}>${esc(c)}</option>`).join('')}<option value="${NEW_CAT}">${esc(T('新建分类…'))}</option>`
 document.addEventListener('change', e => {
@@ -647,7 +648,7 @@ async function createCat(box) {
   if (!r.ok) return shelfToast(j.error ?? T('操作失败'))
   const cats = (await fetch('/api/library/categories').then(r => r.json()).catch(() => null))?.categories
   // 列表没刷出来、或里面找不到刚建的分类：别让下拉悄悄回到书库根目录（会把书移错地方），提示后保持原选择
-  if (!cats?.includes(j.category)) return shelfToast(T('分类已建好，但列表没刷新出来，请收起面板再打开'))
+  if (!cats?.includes(j.category)) { catsStale = true; return shelfToast(T('分类已建好，但列表没刷新出来，请收起面板再打开')) }
   sel.innerHTML = catOptions(cats, j.category)
   sel.value = sel.dataset.prev = j.category
   box.remove()
@@ -676,7 +677,7 @@ async function renderAddPanel() {
 }
 async function openAdd() {
   $('#add').hidden = false
-  if (!$('#addPick')) await renderAddPanel()
+  if (!$('#addPick') || catsStale) { catsStale = false; await renderAddPanel() }
 }
 function sendFile(file, category, row) {
   return new Promise(resolve => {

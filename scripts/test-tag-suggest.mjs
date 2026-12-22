@@ -24,11 +24,13 @@ fs.rmSync(path.join(dataDir, 'tag-suggest.json'), { force: true })
 const fake = path.join(work, 'fake')
 fs.mkdirSync(path.join(fake, 'prompts'), { recursive: true })
 fs.writeFileSync(path.join(fake, 'mode.txt'), 'ok')
+fs.mkdirSync(path.join(fake, 'pids'), { recursive: true })
 fs.writeFileSync(path.join(fake, 'fake.mjs'), `
 import fs from 'node:fs'
 import path from 'node:path'
 const dir = path.dirname(new URL(import.meta.url).pathname.replace(/^\\/([A-Za-z]:)/, '$1'))
 if (process.argv.includes('--version')) { console.log('2.0.0 (fake)'); process.exit(0) }
+fs.writeFileSync(path.join(dir, 'pids', String(process.pid)), '')
 let input = ''
 process.stdin.setEncoding('utf8')
 process.stdin.on('data', d => input += d)
@@ -37,14 +39,15 @@ process.stdin.on('end', async () => {
   fs.writeFileSync(path.join(dir, 'prompts', Date.now() + '-' + Math.random().toString(36).slice(2, 6) + '.txt'), input)
   const reply = result => console.log(JSON.stringify({ type: 'result', is_error: false, result }))
   if (mode === 'timeout' || mode === 'slow') { await new Promise(r => setTimeout(r, 30000)); return }
+  if (mode === 'delay') await new Promise(r => setTimeout(r, 2500))
   if (mode === 'error') { console.error('boom'); process.exit(1) }
   if (mode === 'bad') return reply('我觉得这些书都不错！')
-  if (mode === 'fence') { /* 代码块包着的 JSON 也认 */ }
-  const ids = [...input.matchAll(/^b(\\d+)《/gm)].map(m => m[1])
-  const clc = /中图法/.test(input.split('书：')[0])
-  const books = ids.map(n => ({ id: 'b' + n, tags: clc ? ['K24 宋史', 'I2 中国文学'] : ['历史', 'NEW' + n, '历史'], new: ['NEW' + n] }))
-  // 已有标签里有「旧」的话，也让它出现一次，测「沿用已有标签」；再放一个别的书 id（应被忽略）
-  if (/旧\\(/.test(input) && books[0]) books[0].tags.push('旧')
+  const ids = [...(input.split('书（JSON）：')[1] ?? '').split('\\n')[0].matchAll(/"id":"b(\\d+)"/g)].map(m => m[1])
+  const clc = /中图法/.test(input.split('书（JSON）：')[0])
+  let books = ids.map(n => ({ id: 'b' + n, tags: clc ? ['K24 宋史', 'I2 中国文学'] : ['历史', 'NEW' + n, '历史'], new: ['NEW' + n] }))
+  if (/"name":"旧"/.test(input) && books[0]) books[0].tags.push('旧')
+  if (mode === 'miss') books = [books[0], books[1] && { ...books[1] }, books[1] && { ...books[1], tags: ['重复'] }].filter(Boolean)   // 只回前两本，第二本的编号写了两遍
+  if (mode === 'none') books = books.map(b => ({ id: b.id, tags: [] }))
   books.push({ id: 'b999', tags: ['不存在的书'] })
   const text = JSON.stringify({ books })
   reply(mode === 'fence' ? '好的：\\n\`\`\`json\\n' + text + '\\n\`\`\`' : text)
@@ -59,7 +62,7 @@ let log = ''
 const startServer = () => {
   const s = spawn(process.execPath, [path.join(root, 'server/index.js')], {
     cwd: root, stdio: ['ignore', 'pipe', 'pipe'],
-    env: { ...process.env, MOREAD_DATA_DIR: dataDir, MOREAD_LIBRARY_DIR: libDir, MOREAD_PORT: String(port), MOREAD_TEST_CLAUDE: path.join(fake, 'fake.cmd'), MOREAD_TEST_CLAUDE_TIMEOUT: '3', MOREAD_TEST_TAG_DELAY: '600' },
+    env: { ...process.env, MOREAD_DATA_DIR: dataDir, MOREAD_LIBRARY_DIR: libDir, MOREAD_PORT: String(port), MOREAD_TEST_CLAUDE: path.join(fake, 'fake.cmd'), MOREAD_TEST_CLAUDE_TIMEOUT: '3', MOREAD_TEST_TAG_DELAY: '600', MOREAD_TEST_TAG_BACKOFF: '1500' },
   })
   s.stdout.on('data', d => { log += d })
   s.stderr.on('data', d => { log += d })
@@ -128,20 +131,20 @@ try {
     await settled()
     const v = await view()
     assert.equal(v.job.stage, 'done')
-    assert.equal(v.pending.length, all0.length)
+    assert.equal(v.pending.length, all0.length, JSON.stringify(v.job) + prompts().map(p => p.slice(-700)).join('\n=====\n'))
     assert.deepEqual(v.pending[0].tags.map(t => t.name).slice(0, 2).sort(), v.pending[0].tags.map(t => t.name).filter(n => n === '历史' || n.startsWith('NEW')).sort())
     assert.equal(new Set(v.pending[0].tags.map(t => t.name)).size, v.pending[0].tags.length)
     assert.ok(v.pending.every(p => p.tags.every(t => t.isNew)), '演示库的标签里没有「历史」和 NEWn，建议的都该是新的')
     assert.deepEqual((await books()).map(b => b.tags.join()), before, '建议阶段不能写入标签')
     const p = prompts().at(-1)
-    assert.match(p, /已有标签.*国学\(3\)/); assert.match(p, new RegExp(all0[0].title.slice(0, 4)))
+    assert.match(p, /"name":"国学","n":3/); assert.match(p, new RegExp(all0[0].title.slice(0, 4)))
   })
   await check('提示词带书名 / 作者 / 类型 / 目录；批量分批（每批 ≤ 配置）', async () => {
     const ps = prompts()
-    assert.ok(ps.every(p => (p.match(/^b\d+《/gm) ?? []).length <= 8))
+    assert.ok(ps.every(p => (p.match(/"id":"b\d+"/g) ?? []).length <= 8))
     assert.ok(ps.length >= Math.ceil(all0.length / 8))
-    assert.ok(ps.some(p => /目录前几条/.test(p)))
-    assert.ok(ps.every(p => /类型：(小说|学习类)/.test(p)))
+    assert.ok(ps.some(p => /"toc":\["/.test(p)))
+    assert.ok(ps.every(p => /"type":"(小说|学习类)"/.test(p)))
   })
   await check('采纳：只增不删，用户已有的标签保留，取消勾选的不加', async () => {
     await api(`/api/books/${b1.id}/tags`, { tags: ['旧'] }, 'PUT')
@@ -163,7 +166,7 @@ try {
     setMode('ok')
     await api('/api/tag-suggest/run', { scope: 'selected', ids: [all0[2].id], scheme: 'mine' }); await settled()
     const p = prompts().at(-1)
-    assert.match(p, /历史\(1\)/); assert.match(p, /旧\(1\)/)
+    assert.match(p, /"name":"历史","n":1/); assert.match(p, /"name":"旧","n":1/)
     const pend = (await view()).pending.find(x => x.id === all0[2].id)
     assert.equal(pend.tags.find(t => t.name === '历史').isNew, false)
     assert.ok(pend.tags.filter(t => t.isNew).every(t => t.name.startsWith('NEW')))
@@ -301,6 +304,213 @@ try {
     assert.equal((await view()).pending.length, 0)
     setMode('ok')
   })
+
+  console.log('审查后加的')
+  const alive = pid => { try { process.kill(pid, 0); return true } catch { return false } }
+  const pids = () => fs.readdirSync(path.join(fake, 'pids')).map(Number)
+  const allDead = async (what, ms = 6000) => { await until(() => pids().every(p => !alive(p)), what, ms) }
+  const manual = (ids, scheme) => api('/api/tag-suggest/run', { scope: 'selected', ids, scheme })
+  const readyNew = n => until(async () => (await books()).filter(b => /^新书/.test(path.basename(b.path)) && b.status.stage !== 'queued').length >= n, '新书解析')
+  await api('/api/tag-suggest/dismiss', { all: true })
+  const ST = () => (fs.existsSync(path.join(dataDir, 'tag-suggest.json')) ? JSON.parse(fs.readFileSync(path.join(dataDir, 'tag-suggest.json'), 'utf8')) : {})
+
+  await check('#1 真实浏览器：勾选 / 采纳这本 / 忽略 / 全部忽略都不会跳进阅读器', async () => {
+    const puppeteer = (await import('puppeteer-core')).default
+    setMode('ok')
+    await manual([all0[0].id, all0[1].id, all0[2].id, all0[3].id]); await settled()
+    assert.ok((await view()).pending.length >= 3)
+    const browser = await puppeteer.launch({ executablePath: process.env.CHROME_PATH || 'C:/Program Files/Google/Chrome/Application/chrome.exe', headless: true, defaultViewport: { width: 1300, height: 900 } })
+    try {
+      const page = await browser.newPage()
+      const errs = []
+      page.on('pageerror', e => errs.push(e.message))
+      await page.goto(base + '/', { waitUntil: 'networkidle2' })
+      await page.click('#tagAiBtn')
+      await page.waitForSelector('.tgitem')
+      const stay = async (what) => { await sleep(500); assert.ok(!/reader\.html/.test(page.url()), `${what}：跳进了阅读器 ${page.url()}`) }
+      // 勾选（点标签的复选框）、点建议行的空白处
+      await page.click('.tgitem .chip input'); await stay('取消勾选')
+      assert.ok(await page.$eval('.tgitem .chip', el => el.classList.contains('offc')))
+      await page.click('.tgitem .tgbook'); await stay('点书名那行')
+      // 采纳这本：标签真的写进去了
+      const n0 = (await view()).pending.length
+      const id1 = await page.$eval('.tgitem', el => el.dataset.tgId)
+      const before = await tagsOf(id1)
+      await page.click('.tgitem [data-tg=apply1]'); await stay('采纳这本')
+      await until(async () => (await view()).pending.length === n0 - 1, '采纳后少一条')
+      assert.ok((await tagsOf(id1)).length > before.length)
+      // 忽略
+      await page.waitForSelector('.tgitem [data-tg=dismiss1]')
+      await page.click('.tgitem [data-tg=dismiss1]'); await stay('忽略')
+      await until(async () => (await view()).pending.length === n0 - 2, '忽略后少一条')
+      // 全部忽略
+      await page.click('[data-tg=dismissall]'); await stay('全部忽略')
+      await until(async () => (await view()).pending.length === 0, '全部忽略')
+      assert.deepEqual(errs, [])
+    } finally { await browser.close() }
+  })
+
+  await check('#5 失败只标记实际调用的那批；没轮到的书之后继续处理', async () => {
+    await api('/api/settings', { tags: { autoSuggest: false } })
+    setMode('bad')
+    for (let i = 1; i <= 10; i++) fs.copyFileSync(path.join(libDir, ...fs.readdirSync(libDir, { recursive: true }).filter(f => /\.epub$/i.test(f)).slice(0, 1)), path.join(libDir, `新书批${i}.epub`))
+    await api('/api/rescan', {})
+    await until(async () => (await books()).filter(b => /新书批/.test(b.path) && b.status.stage !== 'queued' && b.status.stage !== 'extracting').length === 10, '10 本新书解析')
+    const n0 = prompts().length
+    await api('/api/settings', { tags: { autoSuggest: true } })
+    await api('/api/rescan', {}); await until(async () => (await view()).lastError, '第一批失败')
+    assert.equal(prompts().length, n0 + 1)
+    await sleep(800)   // 存盘有延迟
+    const st = ST()
+    const batch = (await books()).filter(b => /新书批/.test(b.path)).map(b => b.id)
+    const tried = batch.filter(id => st.tried?.[id])
+    assert.equal(tried.length, 8, `只该有第一批 8 本被标记，实际 ${tried.length}`)
+    setMode('ok')
+    await until(async () => (await view()).pending.length >= 2, '剩下的 2 本之后继续被处理', 15000)
+    const left = (await view()).pending.map(p => p.id)
+    assert.equal(left.filter(id => batch.includes(id)).length, 2)
+    assert.ok(left.every(id => !tried.includes(id)))
+    await api('/api/tag-suggest/dismiss', { all: true })
+  })
+
+  await check('#5 回复漏掉的书：不算试过，最多再试 1 次；明确说没有建议的算试过；重复编号那条不收', async () => {
+    const mk = n => { for (let i = 1; i <= n; i++) fs.copyFileSync(path.join(libDir, ...fs.readdirSync(libDir, { recursive: true }).filter(f => /\.epub$/i.test(f)).slice(0, 1)), path.join(libDir, `新书漏${Date.now()}${i}.epub`)) }
+    // 手动：3 本，回复只有前两本，第二本编号写了两遍 → 只收第一本
+    setMode('miss')
+    await manual(all0.slice(0, 3).map(b => b.id)); await settled()
+    let v = await view()
+    assert.deepEqual(v.pending.map(p => p.id), [all0[0].id], '只收第一本；重复编号的第二本拒收，第三本漏了')
+    assert.equal(v.job.missing, 2)
+    await api('/api/tag-suggest/dismiss', { all: true })
+    // 自动：新书 3 本，每次只回第一本 → 第一轮收 1，其余 2 本 retry=1；第二轮再漏 → retry=2 标记试过；之后不再请 Claude
+    await api('/api/settings', { tags: { autoSuggest: false } })
+    mk(3); await api('/api/rescan', {})
+    await sleep(2500)
+    const n0 = prompts().length
+    await api('/api/settings', { tags: { autoSuggest: true } })
+    await api('/api/rescan', {})
+    await sleep(6000)
+    const calls = prompts().length - n0
+    assert.ok(calls >= 2 && calls <= 3, `漏书的重试应有限：调用了 ${calls} 次`)
+    await sleep(3000)
+    assert.equal(prompts().length - n0, calls, '重试用完就不再自动调用')
+    await api('/api/tag-suggest/dismiss', { all: true })
+    // 明确没有建议：算试过，不留建议，不重试
+    setMode('none')
+    mk(1); await api('/api/rescan', {})
+    const n1 = prompts().length
+    await until(() => prompts().length > n1, '自动调用一次')
+    await sleep(4000)
+    assert.equal(prompts().length - n1, 1)
+    assert.equal((await view()).pending.length, 0)
+    setMode('ok')
+  })
+
+  await check('#6 取消自动任务后，这批书暂停自动建议；手动整理照常', async () => {
+    await api('/api/settings', { tags: { autoSuggest: false } })
+    // 先让上面的新书都有个了结
+    setMode('ok'); await api('/api/settings', { tags: { autoSuggest: true } }); await api('/api/rescan', {}); await sleep(3500); await settled()
+    await api('/api/tag-suggest/dismiss', { all: true })
+    setMode('slow')
+    fs.copyFileSync(path.join(libDir, ...fs.readdirSync(libDir, { recursive: true }).filter(f => /\.epub$/i.test(f)).slice(0, 1)), path.join(libDir, '新书暂停.epub'))
+    await api('/api/rescan', {})
+    const j = await until(async () => { const j = (await view()).job; return j?.stage === 'running' && j.source === 'auto' && j }, '自动任务开始')
+    assert.equal((await api('/api/tag-suggest/cancel', {})).ok, true)
+    await sleep(1500)   // 刚被杀的假 claude 可能还没来得及记下它的提示词
+    const n0 = prompts().length
+    setMode('ok')
+    await api('/api/rescan', {}); await sleep(3500)
+    assert.equal(prompts().length, n0, '取消后不能又自动重开')
+    assert.equal((await view()).pending.length, 0)
+    const id = (await books()).find(b => /新书暂停/.test(b.path)).id
+    await manual([id]); await settled()
+    assert.ok((await view()).pending.some(p => p.id === id), '手动整理照常')
+    await api('/api/tag-suggest/dismiss', { all: true })
+  })
+
+  await check('#8 取消 → 立刻重开 → 再取消：两个任务的 claude 进程树都杀干净', async () => {
+    await allDead('先前遗留的假 claude 都退出', 8000)
+    fs.rmSync(path.join(fake, 'pids'), { recursive: true, force: true }); fs.mkdirSync(path.join(fake, 'pids'))
+    setMode('slow')
+    await manual([all0[0].id]); await until(() => pids().length >= 1, 'A 起来了')
+    assert.equal((await api('/api/tag-suggest/cancel', {})).ok, true)
+    await manual([all0[1].id])                       // 立刻重开 B（A 还在收尾）
+    await until(() => pids().length >= 2, 'B 起来了')
+    assert.equal((await api('/api/tag-suggest/cancel', {})).ok, true)
+    await allDead('A、B 的进程树都被杀掉')
+    setMode('ok')
+  })
+
+  await check('#7 服务退出时杀掉标签任务进程树，手动任务记成被中断', async () => {
+    fs.rmSync(path.join(fake, 'pids'), { recursive: true, force: true }); fs.mkdirSync(path.join(fake, 'pids'))
+    setMode('slow')
+    await manual([all0[0].id, all0[1].id]); await until(() => pids().length >= 1, '假 claude 起来了')
+    await sleep(600)
+    assert.ok(ST().inflight?.pid, '正在处理的批次要存盘 ' + JSON.stringify(ST().inflight) + JSON.stringify((await view()).job))
+    await api('/api/tag-suggest/_stop', {})          // 和服务退出时做的是同一件事
+    await allDead('退出时进程树被杀')
+    const v = await view()
+    assert.equal(v.job.stage, 'cancelled')
+    assert.ok(v.interrupted?.n >= 1)
+    await sleep(800)
+    assert.equal(ST().inflight, undefined)
+    setMode('ok')
+  })
+
+  await check('#7 崩溃（被强杀）后重启：旧 claude 进程被清掉、不重复提交、提示被中断', async () => {
+    fs.rmSync(path.join(fake, 'pids'), { recursive: true, force: true }); fs.mkdirSync(path.join(fake, 'pids'))
+    setMode('slow')
+    await manual([all0[0].id]); await until(() => pids().length >= 1, '假 claude 起来了')
+    await sleep(800)
+    const n0 = prompts().length
+    assert.ok(ST().inflight?.pid, '崩溃前，正在处理的批次要已经存盘')
+    server.kill(); await sleep(800)
+    assert.ok(pids().some(alive), '强杀服务后，旧进程还活着（这正是要清的）')
+    setMode('ok')
+    server = startServer()
+    await until(async () => { try { return (await api('/api/books')).books?.length } catch { return 0 } }, '服务重启')
+    await allDead('重启时清掉旧进程')
+    const v = await view()
+    assert.equal(v.job, null)
+    assert.ok(v.interrupted?.n >= 1)
+    await sleep(2500)
+    assert.equal(prompts().length, n0, '重启后不能自己又把那批提交一遍')
+    await manual([all0[0].id]); await settled()          // 手动重来能清掉「被中断」
+    assert.equal((await view()).interrupted, null)
+    await api('/api/tag-suggest/dismiss', { all: true })
+  })
+
+  await check('#13 建议带版本：整理进行中忽略了，新结果不能盖掉；旧版本采纳 / 忽略不生效', async () => {
+    setMode('ok')
+    const A = all0[4].id
+    await manual([A]); await settled()
+    const v1 = (await view()).pending.find(p => p.id === A)
+    assert.ok(v1.v)
+    setMode('delay')
+    await manual([A])
+    await sleep(500)
+    const r = await api('/api/tag-suggest/dismiss', { items: [{ id: A, v: v1.v }] })
+    assert.equal(r.dismissed, 1)
+    await settled()
+    assert.ok(!(await view()).pending.some(p => p.id === A), '进行中被忽略的书，结果回来后不能又冒出来')
+    await sleep(800)
+    assert.ok(ST().dismissed?.[A])
+    // 版本变了：旧版本的采纳 / 忽略不动新建议
+    setMode('ok')
+    await manual([A]); await settled()
+    const v2 = (await view()).pending.find(p => p.id === A)
+    assert.notEqual(v2.v, v1.v)
+    const before = await tagsOf(A)
+    const ap = await api('/api/tag-suggest/apply', { items: [{ id: A, v: v1.v, tags: v2.tags.map(t => t.name) }] })
+    assert.equal(ap.stale, 1)
+    assert.deepEqual(await tagsOf(A), before)
+    const ds = await api('/api/tag-suggest/dismiss', { items: [{ id: A, v: v1.v }] })
+    assert.equal(ds.stale, 1)
+    assert.ok((await view()).pending.some(p => p.id === A))
+    const ok2 = await api('/api/tag-suggest/apply', { items: [{ id: A, v: v2.v, tags: v2.tags.map(t => t.name) }] })
+    assert.ok(ok2.applied >= 1)
+  })
+
   console.log(`\n${ok} 项通过`)
 } catch (e) {
   console.error('失败：', e.message)

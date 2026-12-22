@@ -645,9 +645,11 @@ async function createCat(box) {
   const r = await fetch('/api/library/categories', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: input.value }) })
   const j = await r.json().catch(() => ({}))
   if (!r.ok) return shelfToast(j.error ?? T('操作失败'))
-  const cats = (await fetch('/api/library/categories').then(r => r.json()).catch(() => ({ categories: [] }))).categories
+  const cats = (await fetch('/api/library/categories').then(r => r.json()).catch(() => null))?.categories
+  // 列表没刷出来、或里面找不到刚建的分类：别让下拉悄悄回到书库根目录（会把书移错地方），提示后保持原选择
+  if (!cats?.includes(j.category)) return shelfToast(T('分类已建好，但列表没刷新出来，请收起面板再打开'))
   sel.innerHTML = catOptions(cats, j.category)
-  sel.dataset.prev = j.category
+  sel.value = sel.dataset.prev = j.category
   box.remove()
 }
 document.addEventListener('click', e => {

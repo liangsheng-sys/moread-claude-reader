@@ -15,11 +15,13 @@ import { T } from './i18n.js'
 export const maxUploadBytes = () => Number(process.env.MOREAD_MAX_UPLOAD_BYTES) || 2 * 1024 ** 3
 
 const BAD_CHARS = /[<>:"|?*\u0000-\u001f]/
-const RESERVED = /^(con|prn|aux|nul|com[0-9]|lpt[0-9])(\..*)?$/i
+const RESERVED = /^(con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³])(\..*)?$/i
+// 看不见或长得像分隔符的字符：零宽、方向控制、全角 / 除号斜杠、反斜杠变体
+const SNEAKY = /[\u00ad\u200b-\u200f\u2028-\u202e\u2060-\u2064\ufeff\uff0f\uff3c\u2215\u2216\u29f8\u29f9\u2044]/
 
 /** 一段文件 / 文件夹名是否安全（不含路径分隔、.. 、Windows 保留字符）。 */
 function safeSegment(s) {
-  return !!s && s !== '.' && s !== '..' && !/[\\/]/.test(s) && !BAD_CHARS.test(s) && !/[. ]$/.test(s) && !RESERVED.test(s)
+  return !!s && s !== '.' && s !== '..' && !/[\\/]/.test(s) && !BAD_CHARS.test(s) && !SNEAKY.test(s) && !/[. ]$/.test(s) && !RESERVED.test(s)
 }
 
 /** 书库里所有子文件夹（相对路径，用 / 连接），不含隐藏文件夹。 */
@@ -56,20 +58,40 @@ export function categoryDir(category) {
   return dir
 }
 
-/** 新建分类文件夹（可写「历史/宋代」建多层）。已有就直接用。返回 { category } 或 { error }。 */
+/**
+ * 新建分类文件夹（可写「历史/宋代」建多层），已有的层直接沿用（按磁盘上的实际大小写）。
+ * 一层一层地建：已有的一层不能是联接 / 符号链接、必须真在书库里；中途失败只删这次新建的空文件夹。
+ * 返回 { category }（实际的相对路径）或 { error }。
+ */
 export function createCategory(name) {
-  const segs = String(name ?? '').split(/[\\/]/).map(x => x.trim()).filter(Boolean)
+  const segs = String(name ?? '').normalize('NFC').split(/[\\/]/).map(x => x.trim()).filter(Boolean)
   if (!segs.length) return { error: T('分类名不能为空') }
   if (!segs.every(safeSegment) || segs.some(x => x.startsWith('.'))) return { error: T('分类名里不能有 < > : " | ? * 这些字符，也不能以点或空格结尾') }
   const base = getLibraryDir()
-  const dir = path.join(base, ...segs)
+  let rb
+  try { rb = fs.realpathSync(base) } catch (e) { return { error: T('建不了这个文件夹：{reason}', { reason: e.message }) } }
+  const inside = p => { const r = fs.realpathSync(p); return r === rb || r.startsWith(rb + path.sep) }
+  const created = [], actual = []
+  let cur = base
+  const undo = () => { for (const d of created.reverse()) try { fs.rmdirSync(d) } catch {} }
   try {
-    fs.mkdirSync(dir, { recursive: true })
-    // 中间某一层是指向书库外的联接：建出来的不算，删掉空目录
-    const rb = fs.realpathSync(base), rd = fs.realpathSync(dir)
-    if (rd !== rb && !rd.startsWith(rb + path.sep)) { try { fs.rmdirSync(dir) } catch {} return { error: T('分类必须在书库文件夹里') } }
-  } catch (e) { return { error: T('建不了这个文件夹：{reason}', { reason: e.message }) } }
-  return { category: segs.join('/') }
+    for (const seg of segs) {
+      // Windows 不分大小写：同名（只差大小写）的已有文件夹就用它原来的名字
+      const hit = fs.readdirSync(cur, { withFileTypes: true }).find(e => e.name === seg) ?? fs.readdirSync(cur, { withFileTypes: true }).find(e => e.name.toLowerCase() === seg.toLowerCase())
+      const next = path.join(cur, hit?.name ?? seg)
+      if (hit) {
+        const st = fs.lstatSync(next)
+        if (st.isSymbolicLink() || !st.isDirectory() || !inside(next)) { undo(); return { error: T('分类必须在书库文件夹里') } }
+      } else {
+        fs.mkdirSync(next)
+        created.push(next)
+        if (!inside(next)) { undo(); return { error: T('分类必须在书库文件夹里') } }
+      }
+      actual.push(hit?.name ?? seg)
+      cur = next
+    }
+  } catch (e) { undo(); return { error: T('建不了这个文件夹：{reason}', { reason: e.message }) } }
+  return { category: actual.join('/') }
 }
 
 function freeName(dir, name) {

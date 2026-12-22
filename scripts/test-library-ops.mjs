@@ -153,6 +153,34 @@ try {
     assert.equal(m.done, 1, JSON.stringify(m))
   })
 
+  // ---------- 新建分类 ----------
+  const mk = async name => { const r = await fetch(base + '/api/library/categories', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name }) }); return { ...(await r.json()), status: r.status } }
+  await check('新建分类：多层、已有的层沿用磁盘上的大小写', async () => {
+    const a = await mk('历史/宋代')
+    assert.equal(a.category, '历史/宋代')
+    assert.ok(fs.statSync(path.join(libDir, '历史', '宋代')).isDirectory())
+    fs.mkdirSync(path.join(libDir, 'History'))
+    const b = await mk('history/Song')
+    assert.equal(b.category, 'History/Song', '只差大小写时用已有的 History')
+    assert.ok(!fs.readdirSync(libDir).includes('history'))
+  })
+  await check('新建分类：怪名字被拒（穿越、保留名、上标数字保留名、零宽字符、全角斜杠、尾随点）', async () => {
+    for (const bad of ['../外面', 'a/../../b', 'con', 'COM¹', 'a\u200bb', '甲／乙', '尾点.', '  ', 'a:b', '.隐藏']) {
+      const r = await mk(bad)
+      assert.equal(r.status, 400, bad + ' → ' + JSON.stringify(r))
+    }
+  })
+  await check('新建分类：书库里的联接指向库外时，库外一个文件夹都不建、已有的也不删', async () => {
+    const outside = path.join(work, 'outside')
+    fs.mkdirSync(path.join(outside, 'old-empty'), { recursive: true })
+    fs.symlinkSync(outside, path.join(libDir, '联接'), 'junction')
+    for (const name of ['联接/a/b', '联接/old-empty', '联接']) {
+      const r = await mk(name)
+      assert.equal(r.status, 400, name + ' → ' + JSON.stringify(r))
+    }
+    assert.deepEqual(fs.readdirSync(outside), ['old-empty'], '库外没有新建、原有空文件夹还在')
+  })
+
   console.log(`\n全部通过（${ok} 项）`)
 } catch (e) {
   console.error(e)

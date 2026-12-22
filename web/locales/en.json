@@ -453,6 +453,7 @@
   "分类不存在": "Category does not exist",
   "分类名不能为空": "Category name can’t be empty",
   "分类名里不能有 < > : \" | ? * 这些字符，也不能以点或空格结尾": "Category names can’t contain < > : \" | ? * or end with a dot or space",
+  "分类已建好，但列表没刷新出来，请收起面板再打开": "Category created, but the list didn’t refresh. Close the panel and open it again",
   "分类必须在书库文件夹里": "Categories must be inside the library folder",
   "分钟": "min",
   "分钟 / 10 页": "min / 10 pages",

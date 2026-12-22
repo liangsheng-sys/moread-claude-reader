@@ -482,6 +482,143 @@ try {
     assert.ok(sum.minutes >= 2 && !String(sum.key).includes(':part:'))
   })
 
+  console.log('身份、备选（1.4）')
+  {
+  const ddj = byTitle('道德经'), nh = byTitle('呐喊')
+  for (const b of [ddj, nh, lunyu]) await api(`/api/books/${b.id}/finished`, { on: false })
+  const R = await api('/api/lists', { name: '测试：身份与备选' })
+  const rr = await api(`/api/lists/${R.id}/items`, { items: [
+    { bookId: ddj.id, note: '主线', backups: [{ title: '论语', note: '若读起来太玄' }, { title: '一本没有的备选', author: '某人' }, { title: '道德经' }] },
+    { bookId: nh.id, role: 'reference' },
+    { bookId: gitPdf.id, role: 'optional' },
+    { title: '书库里没有的末本', role: 'nonsense' },
+  ] })
+  const [D, H, P, Z] = rr.added
+  const statusOf = async id => (await api('/api/books')).books.find(b => b.id === id).readStatus
+  await check('新字段：身份默认主读，备选可在书库也可不在，和主书重复的备选不挂', async () => {
+    const l = await list(R.id)
+    assert.deepEqual(l.items.map(i => i.role), ['main', 'reference', 'optional', 'main'])
+    assert.equal(l.count, 2)
+    const d = l.items[0]
+    assert.deepEqual(d.backups.map(b => [b.title, b.inLibrary]), [[lunyu.title, true], ['一本没有的备选', false]])
+    assert.equal(d.backups[0].note, '若读起来太玄')
+    assert.equal(d.status, await statusOf(ddj.id), '备选不影响条目状态')
+    assert.equal(l.nextItemId, D.id)
+    const raw = (await rawShelf(R.id)).lists.find(x => x.id === R.id).items
+    assert.equal(raw[0].role, undefined, '主读不写 role 字段')
+    assert.equal(raw[3].role, undefined, '不认识的身份按主读')
+  })
+  await check('只查阅 / 可选的书读完：不计入书单进度；下一本跳过它们', async () => {
+    await api(`/api/books/${nh.id}/finished`, { on: true })
+    await api(`/api/books/${gitPdf.id}/finished`, { on: true })
+    let l = await list(R.id)
+    assert.equal(l.items[1].status, 'finished', '书本身照样读完')
+    assert.equal(l.done, 0)
+    assert.equal(l.nextItemId, D.id)
+    // 这几本书也在前面测试建的书单里，按书单名看 get_reading_progress
+    const where = async id => (await mcp('get_reading_progress', { book_id: id })).split('\n').find(x => x.includes('测试：身份与备选」')) ?? ''
+    assert.match(await where(nh.id), /里的只查阅书（不计入书单进度），下一本《书库里没有的末本》/, '只查阅的书后面跳过可选的那本')
+    await api(`/api/books/${ddj.id}/finished`, { on: true })
+    l = await list(R.id)
+    assert.equal(l.done, 1)
+    assert.equal(l.nextItemId, Z.id)
+    assert.match(await where(ddj.id), /第 1\/2 本，下一本《书库里没有的末本》/)
+  })
+  await check('把末本改成可选：主读都读完 = 书单读完，没有下一本', async () => {
+    const it = await api(`/api/lists/${R.id}/items/${Z.id}`, { role: 'optional' }, 'PATCH')
+    assert.equal(it.role, 'optional')
+    const l = await list(R.id)
+    assert.equal(l.count, 1); assert.equal(l.done, 1); assert.equal(l.nextItemId, null)
+    assert.match((await mcp('get_reading_progress', { book_id: ddj.id })).split('\n').find(x => x.includes('测试：身份与备选」')), /第 1\/1 本"/)
+    assert.ok((await api(`/api/lists/${R.id}/items/${Z.id}`, { role: 'bad' }, 'PATCH')).error)
+    await api(`/api/lists/${R.id}/items/${Z.id}`, { role: 'main' }, 'PATCH')
+    assert.equal((await list(R.id)).count, 2)
+  })
+  const bkOf = async (title, itemId = D.id) => (await list(R.id)).items.find(i => i.id === itemId).backups.find(b => b.title === title)
+  await check('改用备选、原来那本改为只查阅：新的一条紧跟在后；阅读进度不动；撤销后一切复原', async () => {
+    const lb = await bkOf(lunyu.title)
+    const it = await api(`/api/lists/${R.id}/items/${D.id}`, { useBackup: { id: lb.id, old: 'reference' } }, 'PATCH')
+    assert.equal(it.id, D.id); assert.equal(it.bookId, lunyu.id); assert.equal(it.note, '若读起来太玄', '带上备选自己的备注')
+    let l = await list(R.id)
+    assert.equal(l.items[0].status, await statusOf(lunyu.id), '现在这一条的状态是论语的')
+    assert.equal(l.items[1].title, ddj.title); assert.equal(l.items[1].role, 'reference'); assert.equal(l.items[1].status, 'finished', '道德经的读完还在')
+    assert.equal(l.items[1].note, '主线')
+    assert.deepEqual(l.items[0].backups.map(b => b.title), ['一本没有的备选'])
+    assert.equal(l.done, 0); assert.equal(l.nextItemId, D.id)
+    await api(`/api/lists/${R.id}/items/${D.id}`, { undoSwap: true }, 'PATCH')
+    l = await list(R.id)
+    assert.equal(l.items.length, 4)
+    assert.equal(l.items[0].bookId, ddj.id); assert.equal(l.items[0].note, '主线')
+    assert.deepEqual(l.items[0].backups.map(b => [b.id, b.note]), [[lb.id, '若读起来太玄'], [l.items[0].backups[1].id, '']])
+    assert.equal(l.items[0].swap, undefined)
+    assert.ok((await api(`/api/lists/${R.id}/items/${D.id}`, { undoSwap: true }, 'PATCH')).error, '没有可换回的')
+  })
+  await check('改用后原来那本留作备选：可以从备选「改用」换回；移出书单 / 改为可选也能撤销', async () => {
+    const lb = await bkOf(lunyu.title)
+    await api(`/api/lists/${R.id}/items/${D.id}`, { useBackup: { id: lb.id } }, 'PATCH')
+    let l = await list(R.id)
+    assert.equal(l.items.length, 4)
+    const back = l.items[0].backups.find(b => b.bookId === ddj.id)
+    assert.ok(back, '道德经成了备选'); assert.equal(back.note, '主线'); assert.equal(back.status, 'finished')
+    await api(`/api/lists/${R.id}/items/${D.id}`, { useBackup: { id: back.id, old: 'backup' } }, 'PATCH')
+    l = await list(R.id)
+    assert.equal(l.items[0].bookId, ddj.id); assert.ok(l.items[0].backups.some(b => b.bookId === lunyu.id))
+    for (const old of ['remove', 'optional']) {
+      const b = await bkOf(lunyu.title)
+      await api(`/api/lists/${R.id}/items/${D.id}`, { useBackup: { id: b.id, old } }, 'PATCH')
+      l = await list(R.id)
+      assert.equal(l.items[0].bookId, lunyu.id)
+      assert.equal(l.items.some(i => i.bookId === ddj.id), old === 'optional', old)
+      await api(`/api/lists/${R.id}/items/${D.id}`, { undoSwap: true }, 'PATCH')
+      l = await list(R.id)
+      assert.equal(l.items[0].bookId, ddj.id, old); assert.equal(l.items.length, 4, old)
+    }
+    assert.ok((await api(`/api/lists/${R.id}/items/${D.id}`, { useBackup: { id: 'nope' } }, 'PATCH')).error)
+    assert.ok((await api(`/api/lists/${R.id}/items/${D.id}`, { useBackup: { id: (await bkOf(lunyu.title)).id, old: 'bad' } }, 'PATCH')).error)
+  })
+  await check('备选：添加（重复的不加）、改备注、去掉', async () => {
+    let it = await api(`/api/lists/${R.id}/items/${H.id}`, { addBackup: { title: '彷徨', author: '鲁迅', note: '想多读几篇' } }, 'PATCH')
+    assert.equal(it.backups.length, 1)
+    assert.ok((await api(`/api/lists/${R.id}/items/${H.id}`, { addBackup: { title: '彷徨' } }, 'PATCH')).error)
+    assert.ok((await api(`/api/lists/${R.id}/items/${H.id}`, { addBackup: { title: nh.title } }, 'PATCH')).error, '主书不能当备选')
+    it = await api(`/api/lists/${R.id}/items/${H.id}`, { editBackup: { id: it.backups[0].id, note: '改过的备注' } }, 'PATCH')
+    assert.equal(it.backups[0].note, '改过的备注')
+    it = await api(`/api/lists/${R.id}/items/${H.id}`, { removeBackup: it.backups[0].id }, 'PATCH')
+    assert.equal(it.backups, undefined)
+  })
+  await check('MCP：save_reading_list 写身份、备选、改用、换回；list_reading_lists / get_reading_progress 读得出来', async () => {
+    const out = await mcp('save_reading_list', { name: '测试：MCP 备选', items: [
+      { title: '道德经', book_id: ddj.id, backups: [{ title: '论语', note: '若太玄就换' }] },
+      { title: '呐喊', book_id: nh.id, role: 'reference' },
+    ] })
+    assert.match(out, /新加 2 本/)
+    assert.match(out, /备选：《论语[^\n]*若太玄就换  \[backup_id=\w+\]/)
+    assert.match(out, /［只查阅，不计入进度］《呐喊/)
+    const id = out.match(/list_id=(\w+)/)[1]
+    const itemId = out.match(/《道德经[^\n]*item_id=(\w+)/)[1]
+    const bid = out.match(/backup_id=(\w+)/)[1]
+    assert.match(await mcp('get_reading_progress', { book_id: lunyu.id }), /测试：MCP 备选」里《道德经》的备选（还没改用），备注：若太玄就换/)
+    const out2 = await mcp('save_reading_list', { list_id: id, edit_items: [{ item_id: itemId, use_backup: { backup_id: bid, old: 'remove' } }] })
+    assert.match(out2, /1\. 《论语/)
+    assert.match(out2, /由《道德经》改用而来，原来那本移出书单/)
+    assert.doesNotMatch(out2, /\n\d+\. [^\n]*《道德经/, '移出书单了')
+    const out3 = await mcp('save_reading_list', { list_id: id, edit_items: [{ item_id: itemId, undo_swap: true }, { item_id: out.match(/《呐喊[^\n]*item_id=(\w+)/)[1], role: 'optional' }] })
+    assert.match(out3, /1\. 《道德经/)
+    assert.match(out3, /［可选，不计入进度］《呐喊/)
+    const out4 = await mcp('save_reading_list', { list_id: id, edit_items: [{ item_id: itemId, use_backup: { backup_id: '论语' } }] })
+    assert.match(out4, /备选：《道德经/, '按书名找备选，默认留作备选')
+    const listed = await mcp('list_reading_lists', { list_id: id })
+    assert.match(listed, /读完 \d\/1，另有 1 本可选 \/ 只查阅/)
+  })
+  await check('旧书单不受影响：没有 role / backups 字段，照旧全部算主读', async () => {
+    const l = await list('legacy01')
+    assert.ok(l.items.every(i => i.role === 'main' && !i.backups))
+    assert.equal(l.count, l.items.length)
+    const raw = (await rawShelf('legacy01')).lists.find(x => x.id === 'legacy01')
+    assert.ok(raw.items.every(i => !('role' in i) && !('backups' in i) && !('swap' in i)))
+  })
+
+  }
   console.log(`\n全部通过（${ok} 项）`)
 } catch (e) {
   console.error(e)

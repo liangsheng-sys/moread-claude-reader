@@ -7,6 +7,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { execFileSync } from 'node:child_process'
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'moread-test-reminders-'))
 const store = await import('../server/store.js')
@@ -33,9 +34,14 @@ function rig({ settings = {}, ctx = {}, generate, seed = 7 } = {}) {
     lastBook: { id: 'b1', title: '算法导论', url: 'http://x/reader.html?id=b1' }, lastBookRaw: { id: 'b1' },
     next: null, homeUrl: 'http://x/', listsUrl: 'http://x/lists.html', ...ctx,
   }
+  r.quarantined = 0
+  r.online = false
   r.engine = R.createEngine({
-    now: () => r.t, settings: () => r.s, load: () => structuredClone(r.state), save: st => { r.state = structuredClone(st) },
-    context: () => r.ctx, deliver: async m => { r.sent.push({ ...m, day: R.dayOf(r.t), t: r.t }) },
+    now: () => r.t, settings: () => r.s,
+    load: () => { if (r.state instanceof Error) throw r.state; return r.state == null ? null : structuredClone(r.state) },
+    save: st => { r.state = structuredClone(st) }, quarantine: () => { r.quarantined++ },
+    context: () => r.ctx, companionOnline: () => r.online,
+    deliver: async m => { if (r.deliverHook) await r.deliverHook(m); r.sent.push({ ...m, day: R.dayOf(r.t), t: r.t }) },
     generate, onClaude: m => r.claude.push(m), onError: (e, where) => r.errors.push(where), rand: seeded(seed),
   })
   /** 从当前时刻起按 step 分钟走到 until（毫秒），每步 tick 一次；走完时钟停在最后 tick 的那一刻 */
@@ -246,6 +252,268 @@ await test('四种语言的文案都有译文、占位符一致', () => {
     }
   }
 })
+
+// ================= 1.1 审查的 12 条问题，每条一个复现用例 =================
+const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..')
+const ps = script => execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', Buffer.from("$ProgressPreference = 'SilentlyContinue'\n[Console]::OutputEncoding = [Text.Encoding]::UTF8\n" + script, 'utf16le').toString('base64')], { encoding: 'utf8', windowsHide: true }).trim()
+/** PowerShell 自己的语法解析：返回错误条数 */
+const parseErrors = script => {
+  const b64 = Buffer.from(script, 'utf8').toString('base64')
+  return Number(ps(`$s = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${b64}'))\n$e = $null; $t = $null\n[void][System.Management.Automation.Language.Parser]::ParseInput($s, [ref]$t, [ref]$e)\n$e.Count`))
+}
+const NASTY = `书’名 "引号" \`反引号\` $env:PATH & <标签> 中文 空格 'single' ‘弯’ “双弯” ; Remove-Item x`
+
+await test('#1 翻书几秒不算读过：跨书累计满 60 秒才算（统计页同一标准）', () => {
+  const day = '2026-03-02'
+  assert.equal(R.readingSummary([{ readingLog: { [day]: 8 } }], day).readToday, false, '离开页面补报的 8 秒')
+  assert.equal(R.readingSummary([{ readingLog: { [day]: 59 } }], day).readToday, false)
+  assert.equal(R.readingSummary([{ readingLog: { [day]: 30 } }, { readingLog: { [day]: 40 } }], day).readToday, true, '两本书合计 70 秒')
+  // 几秒的「阅读日」也不算最近一次阅读、不续连读
+  const s = R.readingSummary([{ readingLog: { '2026-02-27': 600, '2026-03-01': 5 } }], day)
+  assert.equal(s.lastDay, '2026-02-27')
+  assert.equal(s.streak, 0)
+  // 引擎里：几秒不取消当天提醒、不清零忽略次数
+  return (async () => {
+    const r = rig({ settings: { mode: 'fixed', at: '20:00' } })
+    r.state = { log: [{ at: at('2026-03-01', '20:00'), day: '2026-03-01', group: 'reading', id: 'reading:0' }], recent: [] }
+    r.ctx = { ...r.ctx, ...R.readingSummary([{ readingLog: { [day]: 8 } }], day) }
+    await r.run(at(day, '23:59'), 30)
+    assert.equal(r.sent.length, 1)
+    assert.equal(r.engine.status().ignored, 2)
+  })()
+})
+
+await test('#2 阅读器页面只开一条 /api/events 连接', () => {
+  const src = f => fs.readFileSync(path.join(root, 'web', f), 'utf8')
+  for (const f of ['reader.js', 'lang.js', 'launch.js']) assert.ok(!/new EventSource\(/.test(src(f)), `${f} 还自己开了 EventSource`)
+  assert.equal((src('events.js').match(/new EventSource\(/g) ?? []).length, 1)
+  assert.ok(/onServerEvent/.test(src('reader.js')) && /onServerEvent/.test(src('lang.js')) && /onServerEvent/.test(src('launch.js')))
+  assert.ok(!/new EventSource\(/.test(src('index.html')), '书库页（也加载 launch.js）共用一条')
+})
+
+await test('#3 伴读在线时不另调 Claude，用普通提醒', async () => {
+  let called = 0
+  const r = rig({ settings: { claudeAway: true }, ctx: { daysSinceRead: 5 }, generate: async () => { called++; return 'x' } })
+  r.online = true
+  await r.run(at('2026-03-02', '23:59'))
+  assert.equal(called, 0)
+  assert.equal(r.sent.length, 1)
+  assert.equal(r.sent[0].group, 'away')
+})
+
+await test('#4 当天错过后改提醒时间：按新时刻再提醒；已发过的不重发', async () => {
+  const r = rig({ settings: { mode: 'fixed', at: '15:00' } })
+  r.t = at('2026-03-02', '20:00')
+  assert.equal((await r.engine.tick()).action, 'missed')
+  r.s = { ...r.s, at: '21:00' }
+  r.engine.replan()
+  assert.equal((await r.engine.tick()).action, 'wait')
+  r.t = at('2026-03-02', '21:00')
+  assert.equal((await r.engine.tick()).action, 'sent')
+  r.s = { ...r.s, at: '22:00' }
+  r.engine.replan()
+  r.t = at('2026-03-02', '22:00')
+  assert.equal((await r.engine.tick()).action, 'done')
+  assert.equal(r.sent.length, 1)
+  // 随机模式改时段同理
+  const q = rig({ settings: { from: '09:00', to: '12:00' } })
+  q.t = at('2026-03-02', '15:00')
+  assert.equal((await q.engine.tick()).action, 'missed')
+  q.s = { ...q.s, to: '23:00' }
+  await q.run(at('2026-03-02', '23:00'), 10)
+  assert.equal(q.sent.length, 1)
+})
+
+await test('#5 通知脚本：书名里的 ’ " ` $ & < 中文 空格 不会截断或注入（PowerShell 语法解析 + 解码回原样）', async () => {
+  const N = await import('../server/notify.js')
+  const payload = { title: `《${NASTY}》`, body: NASTY, url: `http://127.0.0.1:18861/reader.html?id=a'b"c&d`, appName: `CC伴读 ’$x`, icon: `C:\\Temp\\a’b $c\\icon.png` }
+  assert.equal(parseErrors(N.toastScript(payload)), 0)
+  const got = JSON.parse(ps(N.toastScript(payload, { dry: true })))
+  assert.equal(got.appName, payload.appName)
+  assert.equal(got.icon, payload.icon)
+  assert.ok(got.xml.includes(NASTY.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&apos;')))
+})
+
+await test('#5 快捷方式脚本：路径里的 ’ ` $ & 中文 空格 不会截断或注入；真建一次', async () => {
+  const S = await import('./shortcuts.mjs')
+  const dir = path.join(tmp, `开机 ’a‘ \`b $c & d 'e'`)
+  const list = [{ lnk: path.join(dir, 'x’y $z.lnk'), target: 'C:\\Windows\\System32\\wscript.exe', args: `"${dir}\\autostart.vbs" /open`, workdir: dir, desc: NASTY, icon: '' }]
+  assert.equal(parseErrors(S.shortcutScript(list)), 0)
+  const got = JSON.parse(ps(S.shortcutScript(list, { dry: true })))
+  assert.deepEqual(got[0], list[0])
+  process.env.MOREAD_SHORTCUT_DIR = dir
+  try {
+    assert.equal((await S.setStartup({ enabled: true, lang: 'zh-CN' })).enabled, true)
+    const lnk = path.join(dir, 'startup', 'CC伴读.lnk')
+    assert.ok(fs.existsSync(lnk))
+    assert.equal((await S.setStartup({ enabled: false })).enabled, false)
+    assert.ok(!fs.existsSync(lnk))
+  } finally { delete process.env.MOREAD_SHORTCUT_DIR }
+})
+
+await test('#6 手动「标记读完」也问下一本；读不到一分钟时书库小结照样出现', async () => {
+  const src = fs.readFileSync(path.join(root, 'web', 'reader.js'), 'utf8')
+  const click = src.slice(src.indexOf("$('#finished').onclick"), src.indexOf('function celebrateFinished'))
+  assert.ok(/celebrateFinished\(\)/.test(click), '手动标记读完要调 celebrateFinished')
+  const auto = src.slice(src.indexOf('if (r.finished) {'), src.indexOf('if (r.finished) {') + 300)
+  assert.ok(/celebrateFinished\(\)/.test(auto))
+  // 书库小结：今天读完、这一段只读了 20 秒（或根本没读秒）
+  const lib = path.join(tmp, 'lib')
+  fs.mkdirSync(lib, { recursive: true })
+  fs.writeFileSync(path.join(lib, '测试书.txt'), '第一章\n' + '这是正文。'.repeat(200))
+  const L = await import('../server/library.js')
+  const K = await import('../server/keepsake.js')
+  L.initLibrary(lib); L.scan()
+  const b = L.listBooks()[0]
+  assert.ok(b, '书库里应有测试书')
+  const st = store.getState(b.id)
+  st.finished = { at: new Date().toISOString(), by: 'me' }
+  st.lastRun = { start: Date.now() - 30000, lastBeat: Date.now() - 10000, active: 20, from: 1, to: 1 }
+  store.save(b.id, 'state', st)
+  const s1 = K.latestSessionSummary()
+  assert.ok(s1 && s1.finishedNow && s1.isToday, JSON.stringify(s1))
+  assert.equal(s1.minutes, 0)
+  delete st.lastRun
+  store.save(b.id, 'state', st)
+  const s2 = K.latestSessionSummary()
+  assert.ok(s2 && s2.finishedNow, '没有阅读段也要出小结')
+  // 不是今天读完、又没读够一分钟：不出
+  st.finished = { at: '2020-01-01T00:00:00Z', by: 'me' }
+  store.save(b.id, 'state', st)
+  assert.equal(K.latestSessionSummary(), null)
+})
+
+await test('#7 停发后读了书、服务没轮询到就退出：重启后从阅读记录恢复', async () => {
+  const r = rig({ seed: 11 })
+  const start = '2026-03-02'
+  await r.run(at(addDays(start, 40), '23:59'), 60)
+  assert.equal(r.engine.status().paused, true)
+  const n = r.sent.length
+  // 第 42 天白天读了 10 分钟，但这一天服务没开；第 43 天重启的服务只能看到阅读记录
+  const states = [{ readingLog: { [addDays(start, 41)]: 600 }, lastActiveAt: new Date(at(addDays(start, 41), '10:30')).toISOString() }]
+  r.t = at(addDays(start, 42), '00:00')
+  r.ctx = { ...r.ctx, ...R.readingSummary(states, addDays(start, 42)), daysSinceRead: 1 }
+  assert.equal(r.ctx.lastReadAt, at(addDays(start, 41), '10:30'))
+  await r.run(at(addDays(start, 42), '23:59'), 60)
+  assert.equal(r.sent.length, n + 1, '恢复后当天照常提醒')
+  assert.equal(r.engine.status().paused, false)
+})
+
+await test('#8 等 Claude 期间关了提醒 / 开始读书 / 过了截止 / 跨日：都不再发', async () => {
+  const slow = (r, during) => async () => { during(r); return '好久不见' }
+  const cases = [
+    ['关了提醒', r => { r.s = { ...r.s, enabled: false } }, 'off'],
+    ['开始读书', r => { r.ctx = { ...r.ctx, readToday: true } }, 'read'],
+    ['过了截止', r => { r.t = at('2026-03-02', '23:30') }, 'missed'],
+    ['跨日', r => { r.t = at('2026-03-03', '00:10') }, 'expired'],
+  ]
+  for (const [name, during, want] of cases) {
+    const r = rig({ settings: { claudeAway: true, mode: 'fixed', at: '20:00' }, ctx: { daysSinceRead: 5 } })
+    r.engine = R.createEngine({
+      now: () => r.t, settings: () => r.s, load: () => structuredClone(r.state), save: st => { r.state = structuredClone(st) },
+      context: () => r.ctx, deliver: async m => { r.sent.push(m) }, generate: slow(r, during), onError: () => {}, rand: seeded(1),
+    })
+    r.t = at('2026-03-02', '20:00')
+    const res = await r.engine.tick()
+    assert.equal(r.sent.length, 0, name)
+    assert.equal(res.action, want, name)
+  }
+  // 关掉后又打开、同一天还在截止前：可以再来（「占位」已释放）
+  const r = rig({ settings: { claudeAway: true, mode: 'fixed', at: '20:00' }, ctx: { daysSinceRead: 5 } })
+  let first = true
+  r.engine = R.createEngine({
+    now: () => r.t, settings: () => r.s, load: () => structuredClone(r.state), save: st => { r.state = structuredClone(st) },
+    context: () => r.ctx, deliver: async m => { r.sent.push(m) }, generate: async () => { if (first) { first = false; r.s = { ...r.s, enabled: false } } return 'x' }, onError: () => {}, rand: seeded(1),
+  })
+  r.t = at('2026-03-02', '20:00'); await r.engine.tick()
+  r.s = { ...r.s, enabled: true }; r.t = at('2026-03-02', '20:30'); await r.engine.tick()
+  assert.equal(r.sent.length, 1)
+})
+
+await test('#9 固定 23:59 的提醒能发出去（轮询落在整分之后几十秒）', async () => {
+  const r = rig({ settings: { mode: 'fixed', at: '23:59' } })
+  r.t += 37000   // 服务每分钟轮询一次，落点一般不在整分上
+  await r.run(at('2026-03-02', '23:59') + 59000, 1)
+  assert.equal(r.sent.length, 1)
+  const q = rig({ settings: { from: '22:00', to: '23:59' } })
+  q.t += 37000
+  await q.run(at('2026-03-02', '23:59') + 59000, 1)
+  assert.equal(q.sent.length, 1)
+})
+
+await test('#10 试发和正式提醒同时进行：正式记录不被覆盖，不重复提醒', async () => {
+  const r = rig({ settings: { mode: 'fixed', at: '20:00' } })
+  let release
+  const gate = new Promise(res => { release = res })
+  let n = 0
+  r.deliverHook = async () => { if (n++ === 0) await gate }   // 第一条（正式提醒）弹得慢
+  r.t = at('2026-03-02', '20:00')
+  const ticking = r.engine.tick()
+  await new Promise(res => setTimeout(res, 10))
+  const testing = r.engine.test()                              // 正式那条还没弹完，用户点了「试一条」
+  await testing
+  release()
+  await ticking
+  assert.equal(r.state.log.length, 1)
+  assert.equal(r.state.recent.length, 2)
+  // 反过来：试发弹得慢，正式提醒先记下，试发回来不能把记录冲掉
+  const q = rig({ settings: { mode: 'fixed', at: '20:00' } })
+  let rel2
+  const gate2 = new Promise(res => { rel2 = res })
+  let m = 0
+  q.deliverHook = async () => { if (m++ === 0) await gate2 }
+  q.t = at('2026-03-02', '20:00')
+  const t2 = q.engine.test()
+  await new Promise(res => setTimeout(res, 10))
+  await q.engine.tick()
+  rel2(); await t2
+  assert.equal(q.state.log.length, 1)
+  q.t = at('2026-03-02', '20:30')
+  await q.engine.tick()
+  assert.equal(q.sent.length, 2, '一条试发 + 一条正式，不重复')
+})
+
+await test('#11 状态文件损坏：先隔离重建，不带坏数据投递、不重复弹', async () => {
+  for (const bad of [{ log: null }, { log: [null] }, { recent: 'x' }, [], 'oops', new SyntaxError('Unexpected token')]) {
+    const r = rig({ settings: { mode: 'fixed', at: '20:00' } })
+    r.state = bad
+    r.t = at('2026-03-02', '20:00')
+    await r.engine.tick()
+    r.t = at('2026-03-02', '20:01')
+    await r.engine.tick()
+    assert.equal(r.sent.length, 1, JSON.stringify(String(bad)))
+    assert.equal(r.quarantined, 1)
+    assert.ok(R.validState(r.state))
+  }
+  // 真实文件：坏 JSON 改名隔离
+  const dir = path.join(tmp, 'state')
+  fs.mkdirSync(dir, { recursive: true })
+  const file = path.join(dir, 'reminders.json')
+  fs.writeFileSync(file, '{"log": nul')
+  const sf = R.stateFile(file)
+  const r = rig({ settings: { mode: 'fixed', at: '20:00' } })
+  r.engine = R.createEngine({ ...sf, now: () => r.t, settings: () => r.s, context: () => r.ctx, deliver: async m => { r.sent.push(m) }, onError: () => {}, rand: seeded(1) })
+  r.t = at('2026-03-02', '20:00'); await r.engine.tick()
+  r.t = at('2026-03-02', '20:01'); await r.engine.tick()
+  assert.equal(r.sent.length, 1)
+  assert.ok(fs.readdirSync(dir).some(f => f.startsWith('reminders.json.broken-')))
+  assert.ok(R.validState(JSON.parse(fs.readFileSync(file, 'utf8'))))
+})
+
+await test('#12 claude 退出码非 0：哪怕输出像正常 JSON 也不当消息', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'moread-fakeclaude-'))
+  fs.writeFileSync(path.join(dir, 'fake.mjs'), `process.stdin.resume(); process.stdin.on('end', () => { console.log(JSON.stringify({ type: 'result', is_error: false, result: 'Invalid API key · Please run /login' })); process.exit(Number(process.env.FAKE_CODE || 0)) })`)
+  fs.writeFileSync(path.join(dir, 'fake.cmd'), '@node "%~dp0fake.mjs" %*\r\n')
+  process.env.MOREAD_TEST_CLAUDE = path.join(dir, 'fake.cmd')
+  const ctx = { daysSinceRead: 4, lastBookRaw: { id: 'nobook', title: '书', progress: null } }
+  try {
+    process.env.FAKE_CODE = '1'
+    await assert.rejects(R.generateAway(ctx), /退出码 1/)
+    process.env.FAKE_CODE = '0'
+    assert.equal(await R.generateAway(ctx), 'Invalid API key · Please run /login')   // 退出码 0 时才当正常回复（对照）
+  } finally { delete process.env.MOREAD_TEST_CLAUDE; delete process.env.FAKE_CODE; fs.rmSync(dir, { recursive: true, force: true }) }
+})
+
 
 fs.rmSync(tmp, { recursive: true, force: true })
 console.log(failures ? `\n${failures} 项没通过` : '\n全部通过')

@@ -806,7 +806,7 @@ setInterval(() => { try { scan() } catch (e) { console.error(e); recordError('li
 for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => { flushAll(); process.exit(0) })
 process.on('exit', flushAll)
 
-startReminders({ port: config.port })
+startReminders({ port: config.port, companionOnline: () => proactive.channelOnline() })
 updater.startAutoCheck(() => getSettings().update?.autoCheck !== false)
 
 app.listen(config.port, '127.0.0.1', () => {

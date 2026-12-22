@@ -42,7 +42,9 @@ export function planDay(day, s, nowMs, rand = Math.random) {
   return from + Math.floor(rand() * (to - from) / MIN) * MIN
 }
 /** 错过时刻后最晚补到什么时候 */
-export const deadlineOf = (day, s) => s.mode === 'fixed' ? Math.min(atTime(day, s.at) + FIXED_GRACE, atTime(day, '23:59')) : atTime(day, s.to)
+// 截止到当天结束（次日零点前）：固定 23:59 的提醒不会因为截止等于时刻而几乎发不出去
+const endOfDay = day => atTime(day, '23:59') + MIN - 1
+export const deadlineOf = (day, s) => s.mode === 'fixed' ? Math.min(atTime(day, s.at) + FIXED_GRACE, endOfDay(day)) : Math.min(atTime(day, s.to), endOfDay(day))
 
 // ---------- 退让 ----------
 // log：发过的提醒 [{ at, day, group, id }]；lastReadAt 之后发的才算被忽略
@@ -155,30 +157,62 @@ export function compose(group, ctx, recent, rand = Math.random) {
 }
 
 // ---------- 引擎 ----------
+/** 状态文件结构对不对（损坏的文件先隔离，不能带着坏数据去投递） */
+export function validState(st) {
+  if (!st || typeof st !== 'object' || Array.isArray(st)) return false
+  if (st.log !== undefined && !(Array.isArray(st.log) && st.log.every(e => e && typeof e === 'object' && Number.isFinite(e.at) && typeof e.day === 'string' && typeof e.group === 'string'))) return false
+  if (st.recent !== undefined && !(Array.isArray(st.recent) && st.recent.every(x => typeof x === 'string'))) return false
+  for (const k of ['target', 'deadline', 'lastReadAt']) if (st[k] != null && !Number.isFinite(st[k])) return false
+  for (const k of ['day', 'planKey', 'handledDay', 'handled']) if (st[k] != null && typeof st[k] !== 'string') return false
+  return true
+}
+
 /**
- * deps：now() 毫秒；settings() 提醒设置；load() / save(st) 状态；context(now) 阅读情况；
- * deliver(msg) 弹通知；generate(ctx) 久未读时请 Claude 写一句（返回文字，失败抛错）；onClaude(msg, ctx) 存进伴读对话；rand()。
+ * deps：now() 毫秒；settings() 提醒设置；load() 读状态（文件不存在返回 null，解析不了抛错）/ save(st)；quarantine() 把坏文件改名隔离；
+ * context(now) 阅读情况；deliver(msg) 弹通知；generate(ctx) 久未读时请 Claude 写一句（返回文字，失败抛错）；
+ * companionOnline() 伴读在线时不另调 Claude；onClaude(msg, ctx) 存进伴读对话；rand()。
+ * 状态的读改写都是同步的一口气做完（mutate），等 Claude / 弹通知的 await 前后各读一次最新状态，不拿旧快照覆盖。
  */
-export function createEngine({ now = () => Date.now(), settings, load, save, context, deliver, generate, onClaude, onError = () => {}, rand = Math.random }) {
+export function createEngine({ now = () => Date.now(), settings, load, save, quarantine = () => {}, context, deliver, generate, companionOnline = () => false, onClaude, onError = () => {}, rand = Math.random }) {
   let busy = false
   const fresh = () => ({ log: [], recent: [] })
 
-  // 排今天的时刻：换了一天，或者设置改了（模式 / 时段 / 时刻）就重新排
+  function read() {
+    let raw
+    try { raw = load() } catch (e) { raw = { broken: e } }
+    if (raw == null) return fresh()
+    if (raw.broken || !validState(raw)) {
+      onError(new Error(`reminders.json 结构不对，已改名隔离：${raw.broken?.message ?? JSON.stringify(raw).slice(0, 120)}`), 'state')
+      try { quarantine() } catch (e) { onError(e, 'quarantine') }
+      const st = fresh()
+      save(st)
+      return st
+    }
+    return { ...fresh(), ...raw, log: raw.log ?? [], recent: raw.recent ?? [] }
+  }
+  const mutate = fn => { const st = read(); const r = fn(st); save(st); return r }
+
+  // 排今天的时刻：换了一天，或者设置改了（模式 / 时段 / 时刻）就重新排。
+  // 设置改了时，今天因为「错过」「出错」而结束的可以按新时刻再来；已经发过、今天读过的照旧
   function plan(st, s, t) {
     const today = dayOf(t)
     const key = s.mode === 'fixed' ? `fixed ${s.at}` : `random ${s.from}-${s.to}`
     if (st.day === today && st.planKey === key) return false
-    if (st.day !== today) st.handledDay = null
+    if (st.day !== today || ['missed', 'error'].includes(st.handled)) { st.handledDay = null; st.handled = null }
     Object.assign(st, { day: today, planKey: key, target: planDay(today, s, t, rand), deadline: deadlineOf(today, s) })
     return true
+  }
+  const noteRead = (st, ctx, t) => {
+    // 从阅读记录推出的最近一次有效阅读（重启后也能恢复）；今天读够了就记成现在（今天的提醒只会在读之前发）
+    if (Number.isFinite(ctx.lastReadAt)) st.lastReadAt = Math.max(st.lastReadAt ?? 0, ctx.lastReadAt)
+    if (ctx.readToday) st.lastReadAt = Math.max(st.lastReadAt ?? 0, t)
   }
 
   /** 设置改了之后马上按新设置排好今天的时刻（设置页显示用），不发通知 */
   function replan() {
     const s = settings()
     if (!s?.enabled) return
-    const st = { ...fresh(), ...load() }
-    if (plan(st, s, now())) save(st)
+    mutate(st => plan(st, s, now()))
   }
 
   async function tick() {
@@ -186,80 +220,117 @@ export function createEngine({ now = () => Date.now(), settings, load, save, con
     if (!s?.enabled) return { action: 'off' }
     if (busy) return { action: 'busy' }
     const t = now(), today = dayOf(t)
-    const st = { ...fresh(), ...load() }
     const ctx = context(t)
-    // 今天读过：之前发的提醒都不算被忽略（今天的提醒只会在今天读之前发，所以记成现在没问题）
-    if (ctx.readToday) st.lastReadAt = Math.max(st.lastReadAt ?? 0, t)
-    plan(st, s, t)
-    const finish = (action, extra = {}) => { if (action !== 'wait') { st.handledDay = today; st.handled = action }; save(st); return { action, ...extra } }
-    if (st.handledDay === today) { save(st); return { action: 'done', why: st.handled } }
-    if (ctx.readToday) return finish('read')
-    if (t < st.target) { save(st); return { action: 'wait', target: st.target } }
-    if (t > st.deadline) return finish('missed')
-    const b = backoff(st.log, st.lastReadAt, today)
-    if (b.stop) return finish('stopped')
-    if (b.wait) return finish('backoff', { gap: b.gap })
+    const pre = mutate(st => {
+      noteRead(st, ctx, t)
+      plan(st, s, t)
+      const end = action => { st.handledDay = today; st.handled = action; return { action } }
+      if (st.handledDay === today) return { action: 'done', why: st.handled }
+      if (ctx.readToday) return end('read')
+      if (t < st.target) return { action: 'wait', target: st.target }
+      if (t > st.deadline) return end('missed')
+      const b = backoff(st.log, st.lastReadAt, today)
+      if (b.stop) return end('stopped')
+      if (b.wait) return { ...end('backoff'), gap: b.gap }
+      st.handledDay = today; st.handled = 'sending'   // 先占住今天，等 Claude / 弹通知期间不会再来一次
+      return { action: 'go', b, recent: st.recent }
+    })
+    if (pre.action !== 'go') return pre
+    const { b } = pre
 
     busy = true
-    st.handledDay = today
     try {
       let msg = null
-      if (b.farewell) msg = compose('farewell', ctx, st.recent, rand)
-      else if (s.claudeAway && generate && ctx.lastBook && ctx.daysSinceRead != null && ctx.daysSinceRead >= s.awayDays) {
+      if (b.farewell) msg = compose('farewell', ctx, pre.recent, rand)
+      else if (s.claudeAway && generate && ctx.lastBook && ctx.daysSinceRead != null && ctx.daysSinceRead >= s.awayDays && !companionOnline()) {
+        // 伴读在线时不另开一个 Claude（用户正开着伴读），用普通提醒
         try {
           const text = await generate(ctx)
           msg = { group: 'claude', id: 'claude', title: T('《{title}》', { title: ctx.lastBook.title }), body: text, url: ctx.lastBook.url, bookId: ctx.lastBook.id }
         } catch (e) { onError(e, 'claude') }
+        // 等 Claude 的这一会儿里可能关了提醒、开始读书、过了截止时间甚至跨了日：投递前重新看一遍
+        const t2 = now(), s2 = settings(), ctx2 = context(t2)
+        const stop = mutate(st => {
+          const release = action => { if (st.handledDay === today && st.handled === 'sending') { st.handledDay = action ? today : null; st.handled = action } }
+          if (!s2?.enabled) { release(null); return { action: 'off' } }
+          if (dayOf(t2) !== today) { release(null); return { action: 'expired' } }
+          noteRead(st, ctx2, t2)
+          if (ctx2.readToday) { release('read'); return { action: 'read' } }
+          if (t2 > deadlineOf(today, s2)) { release('missed'); return { action: 'missed' } }
+          return null
+        })
+        if (stop) return stop
       }
-      msg ??= compose(pickGroup(ctx, rand), ctx, st.recent, rand)
-      try { await deliver(msg) } catch (e) { onError(e, 'deliver'); return finish('error', { error: e.message }) }
+      msg ??= compose(pickGroup(ctx, rand), ctx, read().recent, rand)
+      try { await deliver(msg) } catch (e) {
+        onError(e, 'deliver')
+        mutate(st => { st.handledDay = today; st.handled = 'error' })
+        return { action: 'error', error: e.message }
+      }
+      mutate(st => {
+        st.handledDay = today; st.handled = 'sent'
+        st.log = [...st.log, { at: t, day: today, group: msg.group, id: msg.id }].slice(-60)
+        st.recent = [...st.recent, msg.id].slice(-30)
+      })
       if (msg.group === 'claude' && onClaude) { try { onClaude(msg, ctx) } catch (e) { onError(e, 'store') } }
-      st.log = [...st.log, { at: t, day: today, group: msg.group, id: msg.id }].slice(-60)
-      st.recent = [...st.recent, msg.id].slice(-30)
-      return finish('sent', { msg, ignored: b.ignored })
+      return { action: 'sent', msg, ignored: b.ignored }
     } finally { busy = false }
   }
 
-  /** 「现在试一条」：照当前情况挑一条马上弹，不计入退让 */
+  /** 「现在试一条」：照当前情况挑一条马上弹，不计入退让；只往最新状态里并进用过的文案 */
   async function test() {
-    const st = { ...fresh(), ...load() }
     const ctx = context(now())
-    const msg = compose(pickGroup(ctx, rand), ctx, st.recent, rand)
+    const msg = compose(pickGroup(ctx, rand), ctx, read().recent, rand)
     await deliver(msg)
-    st.recent = [...st.recent, msg.id].slice(-30)
-    save(st)
+    mutate(st => { st.recent = [...st.recent, msg.id].slice(-30) })
     return msg
   }
 
   /** 设置页显示：今天的情况 */
   function status() {
-    const st = { ...fresh(), ...load() }
-    const b = backoff(st.log, st.lastReadAt, dayOf(now()))
-    return { day: st.day, target: st.target ?? null, handled: st.handledDay === dayOf(now()) ? st.handled : null, ignored: b.ignored, paused: !!b.stop, last: st.log.at(-1) ?? null }
+    const t = now()
+    const st = mutate(st => { noteRead(st, context(t), t); return st })
+    const b = backoff(st.log, st.lastReadAt, dayOf(t))
+    return { day: st.day, target: st.target ?? null, handled: st.handledDay === dayOf(t) ? st.handled : null, ignored: b.ignored, paused: !!b.stop, last: st.log.at(-1) ?? null }
   }
 
   return { tick, test, status, replan }
 }
 
 // ---------- 接到真实数据上 ----------
+export const READ_DAY_SECS = 60
 let base = 'http://127.0.0.1:8848'
 const bookUrl = id => `${base}/reader.html?id=${encodeURIComponent(id)}`
+
+/**
+ * 从各书的阅读状态算：今天读没读、最近一个阅读日、最近一次有效阅读的时刻、连读天数（截至昨天）。
+ * 和统计页一样，一天里跨书累计满 60 秒才算读过（翻一眼、离开页面时补报的几秒不算；重读的书同样按这个算）。
+ * lastReadAt：最近阅读日里各书最后的心跳（lastActiveAt / 阅读段），没有就记那天结束。
+ * 停发后用户读了书、服务没等到下次轮询就退出，重启后靠它恢复。
+ */
+export function readingSummary(states, today) {
+  const byDay = {}
+  for (const st of states) for (const [d, secs] of Object.entries(st?.readingLog ?? {})) if (secs > 0) byDay[d] = (byDay[d] ?? 0) + secs
+  const lastDay = Object.keys(byDay).filter(d => d <= today && byDay[d] >= READ_DAY_SECS).sort().at(-1) ?? null
+  let lastReadAt = null
+  if (lastDay) {
+    for (const st of states) {
+      for (const v of [Date.parse(st?.lastActiveAt ?? ''), ...store.runsOf(st ?? {}).map(x => x.lastBeat)]) {
+        if (Number.isFinite(v) && dayOf(v) === lastDay && (lastReadAt == null || v > lastReadAt)) lastReadAt = v
+      }
+    }
+    lastReadAt ??= new Date(`${lastDay}T23:59:59.999`).getTime()
+  }
+  let streak = 0
+  for (let d = addDays(today, -1); byDay[d] >= READ_DAY_SECS; d = addDays(d, -1)) streak++
+  return { readToday: (byDay[today] ?? 0) >= READ_DAY_SECS, lastDay, lastReadAt, streak }
+}
 
 /** 阅读情况：今天读没读、几天没读、连读天数、在读的书、刚读完的书和书单下一本 */
 export function readingContext(t) {
   const today = dayOf(t)
   const books = listBooks()
-  const byDay = {}
-  let lastDay = null
-  for (const b of books) {
-    for (const [d, secs] of Object.entries(store.getState(b.id).readingLog ?? {})) {
-      if (!(secs > 0)) continue
-      byDay[d] = (byDay[d] ?? 0) + secs
-      if (d <= today && (!lastDay || d > lastDay)) lastDay = d
-    }
-  }
-  let streak = 0
-  for (let d = addDays(today, -1); byDay[d] >= 60; d = addDays(d, -1)) streak++
+  const { readToday, lastDay, lastReadAt, streak } = readingSummary(books.map(b => store.getState(b.id)), today)
   const view = b => {
     if (!b) return null
     const min = b.eta?.bookMin
@@ -278,7 +349,7 @@ export function readingContext(t) {
     }
   }
   return {
-    today, readToday: (byDay[today] ?? 0) > 0, daysSinceRead: lastDay ? daysBetween(lastDay, today) : null, streak,
+    today, readToday, lastReadAt, daysSinceRead: lastDay ? daysBetween(lastDay, today) : null, streak,
     lastBook: view(lastBook), lastBookRaw: lastBook, current: view(current), next,
     homeUrl: `${base}/`, listsUrl: `${base}/lists.html`,
   }
@@ -314,6 +385,8 @@ export async function generateAway(ctx) {
     const args = ['-p', '--safe-mode', '--strict-mcp-config', '--no-session-persistence', '--tools', '""', '--permission-mode', 'dontAsk', '--output-format', 'json', ...(model ? ['--model', model] : [])]
     const r = await runShell(command, args, { input: awayPrompt(ctx), timeoutMs: timeoutSec * 1000, cwd: dir }).done
     if (r.timedOut) throw new Error(`claude 超过 ${timeoutSec} 秒没回`)
+    // 退出码不是 0：输出里哪怕有 JSON 也是报错（没登录、额度用完），不能当消息发出去
+    if (r.code !== 0) throw new Error(`claude 退出码 ${r.code}：${(r.err || r.out).trim().split('\n').pop()?.slice(0, 200) ?? ''}`)
     let res = null
     for (const line of r.out.split(/\r?\n/).reverse()) {
       if (!line.trim().startsWith('{')) continue
@@ -329,6 +402,15 @@ export async function generateAway(ctx) {
   }
 }
 
+/** 状态文件：自己读写（不走 store 的缓存），解析不了时抛错让引擎隔离；写入先写临时文件再改名 */
+export function stateFile(file) {
+  return {
+    load: () => { let text; try { text = fs.readFileSync(file, 'utf8') } catch { return null } return JSON.parse(text) },
+    save: st => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file + '.tmp', JSON.stringify(st, null, 1)); fs.renameSync(file + '.tmp', file) },
+    quarantine: () => { if (fs.existsSync(file)) fs.renameSync(file, `${file}.broken-${new Date().toISOString().replace(/[:.]/g, '-')}`) },
+  }
+}
+
 let engine = null
 const remSettings = () => getSettings().reminders
 export const reminderEngine = () => engine
@@ -338,13 +420,13 @@ export function deliverToast(msg) {
 }
 
 /** index.js 启动时调用 */
-export function startReminders({ port }) {
+export function startReminders({ port, companionOnline = () => false }) {
   base = `http://127.0.0.1:${port}`
   engine = createEngine({
     settings: remSettings,
-    load: () => store.load(null, 'reminders', {}),
-    save: st => store.save(null, 'reminders', st),
+    ...stateFile(store.dataFile('reminders.json')),
     context: readingContext,
+    companionOnline,
     deliver: deliverToast,
     generate: generateAway,
     onClaude: (msg, ctx) => {

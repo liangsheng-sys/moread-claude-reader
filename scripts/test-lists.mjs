@@ -517,7 +517,8 @@ try {
     assert.equal(l.nextItemId, D.id)
     // 这几本书也在前面测试建的书单里，按书单名看 get_reading_progress
     const where = async id => (await mcp('get_reading_progress', { book_id: id })).split('\n').find(x => x.includes('测试：身份与备选」')) ?? ''
-    assert.match(await where(nh.id), /里的只查阅书（不计入书单进度），下一本《书库里没有的末本》/, '只查阅的书后面跳过可选的那本')
+    // 只查阅的书读完：下一本是书单里第一本没读完的主读，不分前后（1.4 审查后定的规则）
+    assert.match(await where(nh.id), /里的只查阅书（不计入书单进度），下一本《道德经/)
     await api(`/api/books/${ddj.id}/finished`, { on: true })
     l = await list(R.id)
     assert.equal(l.done, 1)
@@ -529,7 +530,7 @@ try {
     assert.equal(it.role, 'optional')
     const l = await list(R.id)
     assert.equal(l.count, 1); assert.equal(l.done, 1); assert.equal(l.nextItemId, null)
-    assert.match((await mcp('get_reading_progress', { book_id: ddj.id })).split('\n').find(x => x.includes('测试：身份与备选」')), /第 1\/1 本"/)
+    assert.match((await mcp('get_reading_progress', { book_id: ddj.id })).split('\n').find(x => x.includes('测试：身份与备选」')), /第 1\/1 本，书单的主读都读完了"/)
     assert.ok((await api(`/api/lists/${R.id}/items/${Z.id}`, { role: 'bad' }, 'PATCH')).error)
     await api(`/api/lists/${R.id}/items/${Z.id}`, { role: 'main' }, 'PATCH')
     assert.equal((await list(R.id)).count, 2)
@@ -619,6 +620,262 @@ try {
   })
 
   }
+  // ---------- 1.4 审查修正（Codex 第一轮，编号对应审查报告） ----------
+  // 前面建的书单都删掉：下面看 next-in-list（读完时问的下一本）要只看这里建的书单
+  console.log('审查修正（1.4）')
+  {
+    for (const l of await api('/api/lists')) await api(`/api/lists/${l.id}`, null, 'DELETE')
+    const ddj = byTitle('道德经'), nh = byTitle('呐喊')
+    for (const b of [ddj, nh, gw, gitPdf, gitEpub]) await api(`/api/books/${b.id}/finished`, { on: false })
+    const mk = async (name, items) => { const L = await api('/api/lists', { name }); const r = await api(`/api/lists/${L.id}/items`, { items }); return { id: L.id, items: r.added, r } }
+    const lv = id => list(id)
+    const nextOf = async id => api(`/api/books/${id}/next-in-list`)
+    const patchIt = (lid, iid, body) => api(`/api/lists/${lid}/items/${iid}`, body, 'PATCH')
+    const finish = (id, on = true) => api(`/api/books/${id}/finished`, { on })
+    const progressLine = async (id, name) => (await mcp('get_reading_progress', { book_id: id })).split('\n').find(x => x.includes(`「${name}」`)) ?? ''
+
+    await check('#3 改用后读完原书（只查阅）：下一本是新主书，不跳到后面的书', async () => {
+      const X = await mk('审查3甲', [{ bookId: ddj.id, backups: [{ bookId: nh.id, title: nh.title }] }, { bookId: gitPdf.id }])
+      const [A] = X.items
+      const r = await patchIt(X.id, A.id, { useBackup: { id: (await lv(X.id)).items[0].backups[0].id, old: 'reference' } })
+      assert.equal(r.bookId, nh.id)
+      await finish(ddj.id)
+      const n = await nextOf(ddj.id)
+      assert.equal(n.next?.bookId, nh.id, '只查阅的书读完，下一本是第一本没读完的主读（在它前面）：' + JSON.stringify(n))
+      assert.match(await progressLine(ddj.id, '审查3甲'), /里的只查阅书（不计入书单进度），下一本《呐喊/)
+      await api(`/api/lists/${X.id}`, null, 'DELETE')
+    })
+    await check('#3 没有后面的书时：没读完不说「书单读完」；主读都读完才算，且 listsDone 只在这时给', async () => {
+      await finish(ddj.id, false); await finish(nh.id, false)
+      const X = await mk('审查3乙', [{ bookId: ddj.id, backups: [{ bookId: nh.id, title: nh.title }] }])
+      await patchIt(X.id, X.items[0].id, { useBackup: { id: (await lv(X.id)).items[0].backups[0].id, old: 'reference' } })
+      await finish(ddj.id)
+      let n = await nextOf(ddj.id)
+      assert.equal(n.next?.bookId, nh.id)
+      assert.equal(n.listsDone, undefined)
+      await finish(nh.id)
+      n = await nextOf(nh.id)
+      assert.equal(n.next, null)
+      assert.deepEqual(n.listsDone.map(x => x.name), ['审查3乙'])
+      assert.match(await progressLine(nh.id, '审查3乙'), /第 1\/1 本，书单的主读都读完了/)
+      const sum = (await api('/api/session-summary')).summary
+      if (sum?.finishedNow && sum.bookId === nh.id) assert.deepEqual(sum.listsDone.map(x => x.name), ['审查3乙'])
+      await api(`/api/lists/${X.id}`, null, 'DELETE')
+    })
+    await check('#3 主读往后找：后面没有了、前面还没读完 → 没有下一本，也不算书单读完', async () => {
+      for (const b of [gitPdf, gitEpub]) await finish(b.id, false)
+      const X = await mk('审查3丙', [{ bookId: gitPdf.id }, { bookId: gitEpub.id }])
+      await finish(gitEpub.id)
+      const n = await nextOf(gitEpub.id)
+      assert.equal(n.next, null)
+      assert.deepEqual(n.listsDone, [])
+      const l = await lv(X.id)
+      assert.equal(l.done, 1); assert.equal(l.count, 2)
+      await api(`/api/lists/${X.id}`, null, 'DELETE')
+      await finish(gitEpub.id, false)
+    })
+    await check('#3 只有只查阅条目的书单：主读数 0，不算读完；读完那本也不报书单读完', async () => {
+      const X = await mk('审查3丁', [{ bookId: gw.id, role: 'reference' }])
+      await finish(gw.id)
+      const l = await lv(X.id)
+      assert.equal(l.count, 0); assert.equal(l.nextItemId, null)
+      const n = await nextOf(gw.id)
+      assert.equal(n.next, null); assert.deepEqual(n.listsDone, [])
+      assert.match(await progressLine(gw.id, '审查3丁'), /里的只查阅书（不计入书单进度）"/)
+      await finish(gw.id, false)
+      await api(`/api/lists/${X.id}`, null, 'DELETE')
+    })
+    await check('#3 读的是备选：下一本是第一本没读完的主读（不分前后，不推荐它替补的那一条）', async () => {
+      const X = await mk('审查3戊', [{ bookId: gitPdf.id }, { bookId: ddj.id, backups: [{ bookId: gitEpub.id, title: gitEpub.title }] }, { bookId: nh.id }])
+      await finish(ddj.id, false); await finish(nh.id, false)
+      await finish(gitEpub.id)
+      const n = await nextOf(gitEpub.id)
+      assert.equal(n.next?.bookId, gitPdf.id, JSON.stringify(n))
+      assert.match(await progressLine(gitEpub.id, '审查3戊'), /里《道德经[^》]*》的备选（还没改用，不计入书单进度），下一本《Git 图解入门》/)
+      await finish(gitEpub.id, false)
+      await api(`/api/lists/${X.id}`, null, 'DELETE')
+    })
+
+    await check('#9 备选不能和书单里别的条目重复：挂备选、加书时带备选、MCP 都拒绝；改用前再查一遍', async () => {
+      const X = await mk('审查9', [{ bookId: ddj.id }, { bookId: nh.id }, { bookId: gitPdf.id, alts: [gitEpub.id] }, { part: { bookId: gw.id, from: 1, to: 1 } }])
+      const [A] = X.items
+      let r = await patchIt(X.id, A.id, { addBackup: { bookId: nh.id, title: nh.title } })
+      assert.match(r.error, /第 2 条/)
+      r = await patchIt(X.id, A.id, { addBackup: { bookId: gitEpub.id, title: gitEpub.title } })
+      assert.match(r.error, /第 3 条/, '和别的条目的替换版本重复')
+      r = await patchIt(X.id, A.id, { addBackup: { part: { bookId: gw.id, from: 1, to: 1 } } })
+      assert.match(r.error, /第 4 条/, '和同一段分册重复')
+      const add = await api(`/api/lists/${X.id}/items`, { title: '新加的一本', backups: [{ bookId: ddj.id, title: ddj.title }] })
+      assert.equal(add.added[0].backups, undefined); assert.match(add.errors[0], /第 1 条/)
+      const out = await mcp('save_reading_list', { list_id: X.id, edit_items: [{ item_id: A.id, add_backups: [{ title: nh.title, book_id: nh.id }] }] })
+      assert.match(out, /没做成的[^\n]*第 2 条/)
+      // 先挂上一本书单里还没有的，再把它作为一条加进书单：改用时拦住
+      r = await patchIt(X.id, A.id, { addBackup: { title: '后来成了一条的书' } })
+      assert.equal(r.backups.length, 1)
+      await api(`/api/lists/${X.id}/items`, { title: '后来成了一条的书' })
+      r = await patchIt(X.id, A.id, { useBackup: { id: r.backups[0].id } })
+      assert.match(r.error, /已经是书单里的第 \d 条/)
+      assert.equal((await lv(X.id)).items[0].bookId, ddj.id, '没改用')
+      await api(`/api/lists/${X.id}`, null, 'DELETE')
+    })
+
+    await check('#10 分册退成备选后继续读：计时、读完照记（换回后就是读完），备选期间不报读完', async () => {
+      await finish(gw.id, false)
+      const X = await mk('审查10', [{ title: '前赤壁赋', part: { bookId: gw.id, from: 3, to: 3 }, backups: [{ title: '一本备选书' }] }])
+      const [A] = X.items
+      await patchIt(X.id, A.id, { useBackup: { id: (await lv(X.id)).items[0].backups[0].id } })
+      const sp = await stamp(gw.id)   // 这本书前面开过第 2 遍，进度要带上是哪一遍
+      let r = await progress(gw.id, 3, { secEnd: 0.5, ...sp })
+      r = await progress(gw.id, 3, { secEnd: 1, activeSeconds: 120, ...sp })
+      assert.equal(r.partsDone, undefined, '备选期间不报分册读完：' + JSON.stringify(r.partsDone))
+      const raw = (await rawShelf(X.id)).lists.find(l => l.id === X.id).items[0].backups.find(b => b.part)
+      const run = Object.values(raw.part.runs ?? {})[0]
+      assert.ok(run?.active >= 120 && run.done, '备选分册的 runs 照记：' + JSON.stringify(raw.part.runs))
+      await patchIt(X.id, A.id, { undoSwap: true })
+      const it = (await lv(X.id)).items[0]
+      assert.ok(it.part); assert.equal(it.status, 'finished', '换回后这一段是读完的')
+      await api(`/api/lists/${X.id}`, null, 'DELETE')
+    })
+
+    await check('#11 撤销只回存当前字段：已经去掉的替换版本 / 分册不会从旧快照里回来', async () => {
+      const X = await mk('审查11', [{ bookId: ddj.id, alts: [gitPdf.id], backups: [{ bookId: nh.id, title: nh.title }] }])
+      const [A] = X.items
+      let l = await lv(X.id)
+      await patchIt(X.id, A.id, { useBackup: { id: l.items[0].backups[0].id } })   // 改用 B，A 留作备选（带着替换版 F）
+      l = await lv(X.id)
+      await patchIt(X.id, A.id, { useBackup: { id: l.items[0].backups.find(b => b.bookId === ddj.id).id } })   // 再改回 A
+      await patchIt(X.id, A.id, { removeAlt: gitPdf.id })   // 去掉 A 的替换版 F
+      await patchIt(X.id, A.id, { undoSwap: true })   // 撤销最近一次：A 回到备选
+      l = await lv(X.id)
+      const a = l.items[0].backups.find(b => b.bookId === ddj.id)
+      assert.ok(a); assert.equal(a.alts, undefined, '去掉的替换版本不该回来：' + JSON.stringify(a.alts))
+      // 分册：改用后把原来那本从分册改回整本，再撤销，part 不回来
+      const Y = await mk('审查11分册', [{ title: '前赤壁赋', part: { bookId: gw.id, from: 3, to: 3 }, backups: [{ title: '另一本' }] }])
+      const [P] = Y.items
+      let m = await lv(Y.id)
+      await patchIt(Y.id, P.id, { useBackup: { id: m.items[0].backups[0].id } })
+      m = await lv(Y.id)
+      await patchIt(Y.id, P.id, { useBackup: { id: m.items[0].backups.find(b => b.part).id } })
+      await patchIt(Y.id, P.id, { part: null })
+      await patchIt(Y.id, P.id, { undoSwap: true })
+      m = await lv(Y.id)
+      assert.ok(m.items[0].backups.every(b => !b.part), '改回整本后撤销，分册不该回来')
+      await api(`/api/lists/${X.id}`, null, 'DELETE'); await api(`/api/lists/${Y.id}`, null, 'DELETE')
+    })
+
+    await check('#12 移出成单独一条的原书后来又改用过：撤销上一层先提示，不换错书；按顺序撤销后复原', async () => {
+      const X = await mk('审查12', [{ bookId: ddj.id, backups: [{ bookId: nh.id, title: nh.title }] }])
+      const [A] = X.items
+      let l = await lv(X.id)
+      await patchIt(X.id, A.id, { useBackup: { id: l.items[0].backups[0].id, old: 'reference' } })   // A → B，A 成了只查阅的一条 M
+      l = await lv(X.id)
+      const M = l.items[1]
+      assert.equal(M.bookId, ddj.id)
+      await patchIt(X.id, M.id, { addBackup: { bookId: gitPdf.id, title: gitPdf.title } })
+      l = await lv(X.id)
+      await patchIt(X.id, M.id, { useBackup: { id: l.items[1].backups[0].id } })   // M：A → C
+      const r = await patchIt(X.id, A.id, { undoSwap: true })
+      assert.match(r.error, /先在那一条上点「换回」/)
+      l = await lv(X.id)
+      assert.equal(l.items[0].bookId, nh.id, '没动'); assert.equal(l.items[1].bookId, gitPdf.id)
+      await patchIt(X.id, M.id, { undoSwap: true })
+      await patchIt(X.id, A.id, { undoSwap: true })
+      l = await lv(X.id)
+      assert.equal(l.items.length, 1); assert.equal(l.items[0].bookId, ddj.id)
+      assert.deepEqual(l.items[0].backups.map(b => b.bookId).sort(), [gitPdf.id, nh.id].sort(), 'M 上挂的备选跟着回来')
+      await api(`/api/lists/${X.id}`, null, 'DELETE')
+    })
+
+    await check('#14 改备选书名：重新对书库，空名、和主书 / 别的备选 / 别的条目重复都拒绝（MCP 同样）', async () => {
+      const X = await mk('审查14', [{ bookId: ddj.id, backups: [{ title: '甲书' }, { title: '乙书' }] }, { bookId: gitPdf.id }])
+      const [A] = X.items
+      const bks = (await lv(X.id)).items[0].backups
+      const ed = (title, id = bks[0].id) => patchIt(X.id, A.id, { editBackup: { id, title } })
+      assert.ok((await ed(ddj.title)).error, '和主书重复')
+      assert.ok((await ed('乙书')).error, '和别的备选重复')
+      assert.match((await ed(gitPdf.title)).error, /第 2 条/, '和别的条目重复')
+      assert.ok((await ed('  ')).error, '空书名')
+      const ok = await ed(gitEpub.title)   // 《呐喊》书库里有同名两版，对不上是对的；换一本名字唯一的
+      assert.equal(ok.backups[0].bookId, gitEpub.id, '重新对上书库')
+      const out = await mcp('save_reading_list', { list_id: X.id, edit_items: [{ item_id: A.id, edit_backups: [{ backup_id: bks[1].id, title: ddj.title }] }] })
+      assert.match(out, /没做成的/)
+      assert.equal((await lv(X.id)).items[0].backups[1].title, '乙书')
+      await api(`/api/lists/${X.id}`, null, 'DELETE')
+    })
+
+    await check('#15 备选的替换版本也认得出是备选', async () => {
+      const X = await mk('审查15', [{ title: '书库里没有的主书', backups: [{ bookId: ddj.id, title: ddj.title, alts: [gitPdf.id] }] }])
+      const out = await mcp('get_reading_progress', { book_id: gitPdf.id })
+      assert.match(out, /书单「审查15」里《书库里没有的主书》的备选/)
+      await api(`/api/lists/${X.id}`, null, 'DELETE')
+    })
+
+    // ---------- 界面（本机 Chrome）----------
+    const { default: puppeteer } = await import('puppeteer-core')
+    const browser = await puppeteer.launch({ executablePath: process.env.CHROME_PATH || 'C:/Program Files/Google/Chrome/Application/chrome.exe', headless: true, defaultViewport: { width: 1280, height: 900 } })
+    try {
+      const page = await browser.newPage()
+      const errs = []
+      page.on('pageerror', e => errs.push(e.message))
+      const open = async (id, lang = 'zh-CN', width = 1280) => {
+        await page.setViewport({ width, height: 900 })
+        await page.goto(`${base}/lists.html`, { waitUntil: 'domcontentloaded' })
+        await page.evaluate(l => localStorage.setItem('moread.lang', l), lang)
+        await page.goto(`${base}/lists.html?id=${id}`, { waitUntil: 'domcontentloaded' })
+        await page.waitForSelector('#main .item, #main .empty')
+        await new Promise(r => setTimeout(r, 300))
+      }
+      const wait = () => new Promise(r => setTimeout(r, 700))
+      const setVal = (sel, v) => page.$eval(sel, (el, v) => { el.value = v }, v)
+
+      await check('#2 编辑时添加 / 去掉备选、添加替换版本，不丢没保存的身份、说明、备选备注', async () => {
+        const X = await mk('审查2', [{ bookId: ddj.id, note: '旧说明', backups: [{ title: '甲书', note: '旧备注' }, { title: '丙书' }] }])
+        const [A] = X.items
+        await open(X.id)
+        await page.click(`[data-edit="${A.id}"]`); await wait()
+        await page.click('input[name=iRole][value=optional]')
+        await setVal('#iNote', '新说明')
+        const bkId = (await lv(X.id)).items[0].backups[0].id
+        await setVal(`[data-bknote="${bkId}"]`, '新备注')
+        await setVal('#eBkTitle', '乙书')
+        await page.click(`[data-addbk="${A.id}"]`); await wait()
+        const state = () => page.evaluate(id => ({ role: document.querySelector('input[name=iRole]:checked')?.value, note: document.querySelector('#iNote')?.value, bk: document.querySelector(`[data-bknote="${id}"]`)?.value, newBk: document.querySelector('#eBkTitle')?.value }), bkId)
+        let st = await state()
+        assert.deepEqual(st, { role: 'optional', note: '新说明', bk: '新备注', newBk: '' }, '添加备选后：' + JSON.stringify(st))
+        assert.equal((await lv(X.id)).items[0].backups.length, 3)
+        // 去掉一本备选
+        const drop = (await lv(X.id)).items[0].backups.find(b => b.title === '丙书').id
+        await page.click(`[data-unbk="${A.id}"][data-bk="${drop}"]`); await wait()
+        st = await state()
+        assert.deepEqual([st.role, st.note, st.bk], ['optional', '新说明', '新备注'], '去掉备选后：' + JSON.stringify(st))
+        // 添加替换版本
+        await page.select('#altBook', gitPdf.id)
+        await page.click(`[data-addalt="${A.id}"]`); await wait()
+        st = await state()
+        assert.deepEqual([st.role, st.note, st.bk], ['optional', '新说明', '新备注'], '添加替换后：' + JSON.stringify(st))
+        await page.click(`[data-saveitem="${A.id}"]`); await wait()
+        const it = (await lv(X.id)).items[0]
+        assert.equal(it.role, 'optional'); assert.equal(it.note, '新说明'); assert.equal(it.backups.find(b => b.id === bkId).note, '新备注')
+        assert.deepEqual(it.alts.map(a => a.bookId), [gitPdf.id])
+        await api(`/api/lists/${X.id}`, null, 'DELETE')
+      })
+
+      await check('#4 改用面板：120 字母书名、1000 字备注，英文界面 1280 / 800 宽都不撑宽', async () => {
+        const long = c => c.repeat(120)
+        const X = await mk('审查4', [{ title: long('A'), note: 'n'.repeat(1000), backups: [{ title: long('B'), note: 'x'.repeat(1000) }] }])
+        for (const w of [1280, 800]) {
+          await open(X.id, 'en', w)
+          await page.click('[data-use]'); await new Promise(r => setTimeout(r, 300))
+          assert.ok(await page.$('.swapbox'), '面板打开了')
+          const [sw, iw] = await page.evaluate(() => [document.documentElement.scrollWidth, innerWidth])
+          assert.ok(sw <= iw, `${w} 宽下页面宽 ${sw} > ${iw}`)
+        }
+        await api(`/api/lists/${X.id}`, null, 'DELETE')
+      })
+      assert.deepEqual(errs, [], '页面没有脚本错误')
+    } finally { await browser.close() }
+  }
+
   console.log(`\n全部通过（${ok} 项）`)
 } catch (e) {
   console.error(e)

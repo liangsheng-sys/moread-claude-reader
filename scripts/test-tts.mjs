@@ -77,6 +77,11 @@ const FAKE = `(() => {
   const voices = [
     { name: 'Fake zh', lang: 'zh-CN', localService: true, voiceURI: 'fake-zh', default: true },
     { name: 'Fake en', lang: 'en-US', localService: true, voiceURI: 'fake-en', default: false },
+    // 每种语言再加 4 个，用来测「常用」分组
+    ...[2, 3, 4, 5].flatMap(i => [
+      { name: 'Fake zh ' + i, lang: 'zh-CN', localService: true, voiceURI: 'fake-zh-' + i, default: false },
+      { name: 'Fake en ' + i, lang: 'en-GB', localService: true, voiceURI: 'fake-en-' + i, default: false },
+    ]),
   ]
   window.SpeechSynthesisUtterance = class { constructor(t) { this.text = t; this.rate = 1 } }
   const synth = {
@@ -462,6 +467,63 @@ try {
     const active = t1.active - t0.active, idle = t1.idle - t0.idle
     assert.ok(active <= 4, `10 秒里大多在朗读，却记了认真读 ${active} 秒（开着没读 ${idle} 秒）`)
     assert.ok(idle >= 6, `开着没读只记了 ${idle} 秒`)
+  })
+
+  console.log('12 常用语音')
+  // 第 n 个语音的 voiceURI（zh 演示用 fake-zh-*，en 演示用 fake-en-*）
+  const VO = n => (zh ? 'fake-zh' : 'fake-en') + (n === 1 ? '' : '-' + n)
+  const fresh = async () => { const { page } = await open(epub.id); await page.evaluate(() => localStorage.removeItem('moread.tts')); await page.close() }
+  // 读一段：开始（按当前下拉框选的语音计数）→ 等开口 → 把下拉框换成 next → 停止
+  const session = async (page, next) => {
+    await page.evaluate(() => window.moreadTts.start())
+    assert.ok(await waitFor(page, () => window.__spoken.length > 0), '没开口')
+    if (next) await page.evaluate(u => { const s = document.querySelector('.tts-bar .voice'); s.value = u; s.dispatchEvent(new Event('change')) }, next)
+    await page.evaluate(() => window.moreadTts.stop())
+  }
+  const groups = page => page.evaluate(() => [...document.querySelectorAll('.tts-bar .voice optgroup')].map(g => ({ g: g.dataset.g, labels: [...g.children].map(o => o.value) })))
+  const common = page => page.evaluate(() => { const g = document.querySelector('.tts-bar .voice optgroup[data-g=common]'); return g ? [...g.children].map(o => o.value) : null })
+
+  await check('12 没用过语音：没有「常用」分组（只开过界面、没开读时不计数）；开读一次后「常用」只有这一个', async use => {
+    await fresh()
+    const { page } = await open(epub.id); use(page)
+    const stored = await page.evaluate(() => localStorage.getItem('moread.tts'))
+    assert.ok(!stored || !JSON.parse(stored).voiceUse, '没开读就记了使用次数：' + stored)
+    await page.evaluate(() => window.moreadTts.start())
+    assert.ok(await waitFor(page, () => window.__spoken.length > 0))
+    const gs = await groups(page)
+    assert.deepEqual((await common(page)), [VO(1)], '「常用」应只有开读用的默认语音：' + JSON.stringify(gs))
+    const all = gs.find(g => g.g === 'all')
+    assert.ok(all && all.labels.length === 5, '「全部语音」应有 5 个 ' + (zh ? '中文' : '英文') + '语音：' + JSON.stringify(gs))
+  })
+
+  await check('12 用过几个语音后：「常用」按次数排，同次数按最近使用，最多 4 个，排在最前面', async use => {
+    await fresh()
+    const { page } = await open(epub.id); use(page)
+    // 开始时用的语音依次为：默认（VO 1）、5、2、4、3、3、1、1
+    // 次数：1 为 3 次、3 为 2 次、2 / 4 / 5 各 1 次（5 最早、2 次之、4 最近）；另外最后再开始一次 VO(1)，共 4 次
+    const plan = [1, 5, 2, 4, 3, 3, 1, 1]
+    for (let i = 0; i < plan.length; i++) await session(page, i + 1 < plan.length ? VO(plan[i + 1]) : null)
+    await page.evaluate(() => window.moreadTts.start())
+    assert.ok(await waitFor(page, () => window.__spoken.length > 0))
+    // 期望：1（4 次）、3（2 次）、再 4 / 2 按最近使用排；5 只用过 1 次且最早，被挤掉
+    assert.deepEqual(await common(page), [VO(1), VO(3), VO(4), VO(2)], '常用顺序不对')
+    const gs = await groups(page)
+    assert.deepEqual(gs.filter(g => g.g).map(g => g.g), ['common', 'all'], '分组：' + JSON.stringify(gs))
+    const sel = await page.evaluate(() => [...document.querySelectorAll('.tts-bar .voice option:checked')].map(o => o.value))
+    assert.deepEqual(sel, [VO(1)], '当前语音应只被选中一次：' + JSON.stringify(sel))
+  })
+
+  await check('12 旧配置（没有使用次数）照常工作：读得出，选中原来的语音，开始一次就出现在「常用」', async use => {
+    await fresh()
+    const { page: p0 } = await open(epub.id)
+    await p0.evaluate((k, u) => localStorage.setItem('moread.tts', JSON.stringify({ rate: 1, voices: { [k]: u } })), zh ? 'zh' : 'en', VO(3))
+    await p0.close()
+    const { page } = await open(epub.id); use(page)
+    await page.evaluate(() => window.moreadTts.start())
+    assert.ok(await waitFor(page, () => window.__spoken.length > 0), '旧配置下没有声音')
+    const sel = await page.evaluate(() => document.querySelector('.tts-bar .voice').value)
+    assert.equal(sel, VO(3), '没选中原来的语音')
+    assert.deepEqual(await common(page), [VO(3)])
   })
 
   console.log(failed ? `\n${failed} 项没通过，${ok} 项通过` : `\n全部通过（${ok} 项）`)

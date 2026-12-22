@@ -89,16 +89,20 @@ function killTreeSync(pid) {
  */
 function killStale(inf) {
   if (!inf?.pid || !(Date.now() - Date.parse(inf.at) < 3600000)) return
+  // 只在 Windows 上做（别的系统上被强杀的情况少，没有可靠的核对办法就不动手）
+  if (process.platform !== 'win32') return
   try {
-    if (process.platform === 'win32') {
-      const t0 = Date.parse(inf.at)
-      // 进程号可能已被别的程序复用（伴读会话、阅读器服务本身都是 node / claude）：本身和孩子都只认「那一刻前后创建的」，也绝不碰自己和父进程
-      const inWin = `$ms = ([DateTimeOffset]$_.CreationDate).ToUnixTimeMilliseconds(); $ms -ge ${t0 - 30000} -and $ms -le ${t0 + 60000}`
-      const ps = `Get-CimInstance Win32_Process | Where-Object { ($_.ProcessId -eq ${Number(inf.pid)} -or $_.ParentProcessId -eq ${Number(inf.pid)}) -and $_.ProcessId -ne ${process.pid} -and $_.ProcessId -ne ${process.ppid} } | Where-Object { ${inWin} } | ForEach-Object { $_.ProcessId }`
-      const r = spawnSync('powershell', ['-NoProfile', '-NonInteractive', '-Command', ps], { windowsHide: true, encoding: 'utf8', timeout: 15000 })
-      for (const line of (r.stdout ?? '').split(/\r?\n/)) if (/^\d+$/.test(line.trim())) killTreeSync(Number(line.trim()))
-    } else { process.kill(-inf.pid, 'SIGKILL') }
-    console.log(`[标签] 清掉上次没退出的 claude 进程（${inf.pid}）`)
+    const t0 = Date.parse(inf.at)
+    // 进程号可能已被别的程序复用（伴读会话、阅读器服务本身都是 node / claude）。三道核对都过了才杀：
+    // ① 是记下的那个进程本身或它的孩子 ② 在那一刻前后创建 ③ 命令行里带着这条命令独有的参数（伴读会话、启动器、服务都没有）。
+    // 也绝不碰自己和父进程。
+    const inWin = `$ms = ([DateTimeOffset]$_.CreationDate).ToUnixTimeMilliseconds(); $ms -ge ${t0 - 30000} -and $ms -le ${t0 + 60000}`
+    const ours = `$_.CommandLine -like '*--no-session-persistence*' -and $_.CommandLine -like '*--strict-mcp-config*' -and $_.CommandLine -like '*--safe-mode*'`
+    const ps = `Get-CimInstance Win32_Process | Where-Object { ($_.ProcessId -eq ${Number(inf.pid)} -or $_.ParentProcessId -eq ${Number(inf.pid)}) -and $_.ProcessId -ne ${process.pid} -and $_.ProcessId -ne ${process.ppid} } | Where-Object { ${inWin} } | Where-Object { ${ours} } | ForEach-Object { $_.ProcessId }`
+    const r = spawnSync('powershell', ['-NoProfile', '-NonInteractive', '-Command', ps], { windowsHide: true, encoding: 'utf8', timeout: 15000 })
+    const pids = (r.stdout ?? '').split(/\r?\n/).map(l => l.trim()).filter(l => /^\d+$/.test(l)).map(Number)
+    for (const pid of pids) killTreeSync(pid)
+    if (pids.length) console.log(`[标签] 清掉上次没退出的 claude 进程（${pids.join(', ')}）`)
   } catch {}
 }
 
@@ -298,7 +302,7 @@ async function run(items, mine) {
     const ids = batch.map(b => b.book.id)
     const s0 = state()
     const real = realTagSet()
-    const t0 = new Date().toISOString()   // 这一批开始的时间：之后用户动过的书，不能被这一批的结果盖掉
+    const t0 = new Date(mine.startedAt).toISOString()   // 整个任务开始的时间：之后用户动过的书，不能被任何一批的结果盖掉
     mine.cur = ids
     let text, myPid = null
     try {
@@ -377,6 +381,9 @@ export function newBookIds() {
 
 export async function sweep() {
   if (getSettings().tags?.autoSuggest === false) return
+  // 测试环境（换了数据目录或端口）默认不自动调用真的 claude：各种自检起服务时会解析新书，不该悄悄花用户的额度。
+  // 要测自动建议就同时设 MOREAD_TEST_CLAUDE（假 claude），或设 MOREAD_TAG_AUTO=1 明确允许。
+  if ((process.env.MOREAD_DATA_DIR || process.env.MOREAD_PORT) && !process.env.MOREAD_TEST_CLAUDE && process.env.MOREAD_TAG_AUTO !== '1') return
   if (Date.now() < autoBackoff) return schedule(Math.min(autoBackoff - Date.now() + 1000, 600000))
   const ids = newBookIds()
   if (!ids.length) return

@@ -154,12 +154,14 @@ let draftBks = []    // 添加表单里挂好的备选：[{ title, author, note,
 // 编辑一条时还没保存的字段（书名、作者、说明、身份、各备选的备注、正在填的新备选、分册名）。
 // 编辑框里的「添加备选」「添加替换」「去掉」等会立即提交并重画编辑框，重画后把这些填回去，免得丢掉没保存的改动。
 let editDraft = null
-const EDIT_FIELDS = ['iTitle', 'iAuthor', 'iNote', 'eBkTitle', 'eBkAuthor', 'eBkNote', 'eTitle']
+const EDIT_FIELDS = ['iTitle', 'iAuthor', 'iNote', 'eBkTitle', 'eBkAuthor', 'eBkNote', 'eTitle', 'eBook']
 function readDraft() {
   if (!editing || editing === 'head' || !$('#iTitle')) return null
   const d = { id: editing, fields: {}, role: document.querySelector('input[name=iRole]:checked')?.value, bkNotes: {} }
   for (const k of EDIT_FIELDS) if ($(`#${k}`)) d.fields[k] = $(`#${k}`).value
   for (const el of document.querySelectorAll('[data-bknote]')) d.bkNotes[el.dataset.bknote] = el.value
+  // 「只读其中一部分」选到的起止目录项（目录是异步填的，重画后在 fillRange 之后填回）
+  if ($('#eFrom')) d.range = { from: $('#eFrom').value, to: $('#eTo').value }
   return d
 }
 function applyDraft() {
@@ -211,7 +213,13 @@ function render() {
     + (l.items.length ? `<ol class="items">${l.items.map((it, i) => item(l, it, i, nos[i])).join('')}</ol>` : `<div class="empty" style="padding:30px">${T('书单是空的，在下面加第一本。')}</div>`)
   if (addedFor !== l.id) renderAdd(l)
   const ed = l.items.find(x => x.id === editing)
-  if (ed) { applyDraft(); fillRange('e', ed) }
+  if (ed) {
+    applyDraft()
+    fillRange('e', ed).then(() => {
+      const d = editDraft
+      if (d?.range && d.id === editing && $('#eFrom')) { $('#eFrom').value = d.range.from; $('#eTo').value = d.range.to }
+    })
+  }
 }
 
 // 下拉框里的书：同名的几本（不同格式 / 版本）要分得清，带上格式和所在分类
@@ -392,6 +400,10 @@ document.addEventListener('click', async e => {
     if (editDraft) for (const k of ['eBkTitle', 'eBkAuthor', 'eBkNote']) delete editDraft.fields[k]
     focusBox = 'bk'
     if (await patch(t.dataset.addbk, { addBackup: b })) $('#eBkTitle')?.focus()
+    else if ($('#eBkTitle')) {   // 挂不上（比如和书单里别的书重复）：刚填的内容填回去
+      $('#eBkTitle').value = b.title; $('#eBkAuthor').value = b.author; $('#eBkNote').value = b.note
+      if (editDraft) Object.assign(editDraft.fields, { eBkTitle: b.title, eBkAuthor: b.author, eBkNote: b.note })
+    }
     return
   }
   if (t.dataset.unbk) return patch(t.dataset.unbk, { removeBackup: t.dataset.bk })

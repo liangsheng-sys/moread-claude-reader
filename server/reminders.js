@@ -272,16 +272,24 @@ export function createEngine({ now = () => Date.now(), settings, load, save, qua
       }
       // 挑文案和记下「用过」一口气做完，按最新的 recent：同时在试发的那条不会被选成同一条
       msg = mutate(st => { const m = msg ?? compose(pickGroup(ctx, rand), ctx, st.recent, rand); st.recent = [...st.recent, m.id].slice(-30); return m })
+      // 至多一次：先把「今天已投递」写进文件（写不进去重试几次，仍不行就这一轮不投递），写成功后才弹。
+      // 弹失败只记 errors，不回滚成可重发——宁可漏一条，不可重复
+      let saved = false
+      for (let i = 0; i < 3 && !saved; i++) {
+        try {
+          mutate(st => {
+            st.handledDay = today; st.handled = 'sent'
+            st.log = [...st.log, { at: t, day: today, group: msg.group, id: msg.id }].slice(-60)
+          })
+          saved = true
+        } catch (e) { onError(e, 'record'); if (i < 2) await new Promise(res => setTimeout(res, 200)) }
+      }
+      if (!saved) return { action: 'error', error: 'state not saved' }
+      sentDay = today
       try { await deliver(msg) } catch (e) {
         onError(e, 'deliver')
-        mutate(st => { st.handledDay = today; st.handled = 'error' })
         return { action: 'error', error: e.message }
       }
-      sentDay = today
-      mutate(st => {
-        st.handledDay = today; st.handled = 'sent'
-        st.log = [...st.log, { at: t, day: today, group: msg.group, id: msg.id }].slice(-60)
-      })
       if (msg.group === 'claude' && onClaude) { try { onClaude(msg, ctx) } catch (e) { onError(e, 'store') } }
       return { action: 'sent', msg, ignored: b.ignored }
     } finally { busy = false }

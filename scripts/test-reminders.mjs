@@ -602,6 +602,63 @@ await test('#10b 试发和正式提醒同时：不会选到同一条文案', asy
   }
 })
 
+// ================= 第三轮 =================
+await test('#11c 至多一次：先记下「已投递」再弹；记不下就不弹，弹失败也不重发', async () => {
+  // 记录一直写不进去（EBUSY）：不弹
+  const a = rig({ settings: { mode: 'fixed', at: '20:00' } })
+  let failSaves = 0
+  a.engine = R.createEngine({
+    now: () => a.t, settings: () => a.s, load: () => structuredClone(a.state),
+    save: st => { if (st.handled === 'sent' && failSaves-- > 0) throw Object.assign(new Error('EBUSY'), { code: 'EBUSY' }); a.state = structuredClone(st) },
+    context: () => a.ctx, deliver: async m => { a.sent.push(m) }, onError: () => {}, rand: seeded(1),
+  })
+  failSaves = 3
+  a.t = at('2026-03-02', '20:00')
+  assert.equal((await a.engine.tick()).action, 'error')
+  assert.equal(a.sent.length, 0, '记不下就不弹')
+  // 写失败两次、第三次成功：弹一次
+  failSaves = 2
+  a.t = at('2026-03-02', '20:10')   // 上一轮的「发送中」占用已过期
+  assert.equal((await a.engine.tick()).action, 'sent')
+  assert.equal(a.sent.length, 1)
+  // 弹失败：不回滚，重启（新的引擎实例）、过了占用时限也不再弹
+  const b = rig({ settings: { mode: 'fixed', at: '20:00' } })
+  b.deliverHook = async () => { throw new Error('toast failed') }
+  b.t = at('2026-03-02', '20:00')
+  assert.equal((await b.engine.tick()).action, 'error')
+  assert.equal(b.state.handled, 'sent')
+  const b2 = R.createEngine({ now: () => b.t, settings: () => b.s, load: () => structuredClone(b.state), save: st => { b.state = structuredClone(st) }, context: () => b.ctx, deliver: async m => { b.sent.push(m) }, onError: () => {}, rand: seeded(2) })
+  b.t = at('2026-03-02', '21:30')
+  assert.equal((await b2.tick()).action, 'done')
+  assert.equal(b.sent.length, 0)
+})
+
+await test('#6c 「今天读完」小结只看读完时间：23:59 读、00:01 标完照样出；上午标完下午又读，时长按今天实际阅读', async () => {
+  const L = await import('../server/library.js')
+  const K = await import('../server/keepsake.js')
+  const b = L.listBooks()[0]
+  const st = store.getState(b.id)
+  const midnight = new Date(); midnight.setHours(0, 0, 0, 0)
+  const m0 = midnight.getTime()
+  const today = R.dayOf(Date.now())
+  // 昨天 23:50~23:59 读了 9 分钟，今天 00:01 标记读完，今天没读秒
+  st.readingLog = { [R.dayOf(m0 - 60000)]: 540 }
+  st.lastRun = { start: m0 - 600000, lastBeat: m0 - 60000, active: 540, from: 3, to: 5 }
+  st.finished = { at: new Date(m0 + 60000).toISOString(), by: 'me' }
+  store.save(b.id, 'state', st)
+  let s = K.latestSessionSummary()
+  assert.ok(s && s.finishedNow && s.isToday, JSON.stringify(s))
+  assert.equal(s.minutes, 0, '今天没读，不写时长')
+  // 00:02 标完，之后今天又读了 10 分钟：时长按今天这本书的实际阅读
+  st.finished = { at: new Date(m0 + 120000).toISOString(), by: 'me' }
+  st.readingLog = { [today]: 600 }
+  st.lastRun = { start: Date.now() - 600000, lastBeat: Date.now(), active: 600, from: 6, to: 8 }
+  store.save(b.id, 'state', st)
+  s = K.latestSessionSummary()
+  assert.ok(s && s.finishedNow && s.isToday)
+  assert.equal(s.minutes, 10)
+})
+
 fs.rmSync(tmp, { recursive: true, force: true })
 console.log(failures ? `\n${failures} 项没通过` : '\n全部通过')
 process.exit(failures ? 1 : 0)

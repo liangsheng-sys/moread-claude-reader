@@ -251,12 +251,17 @@ export function sessionSummary(id) {
   const finAt = st.finished?.at ? Date.parse(st.finished.at) : null
   const finishedToday = finAt != null && dayOf(finAt) === today
   let run = st.lastRun
-  // 今天读完的：读完时刻不在这一段里（比如这一段是昨天读的、今天直接手动标记读完），就按读完时刻另起一段
-  const covers = r => r && finAt >= r.start - 120000 && finAt <= r.lastBeat + store.RUN_GAP_MS
-  if (finishedToday && !covers(run)) {
+  let minutes
+  if (finishedToday) {
+    // 「今天读完」的小结：只看读完时间是不是今天，不看阅读段落在哪天；读了多久按今天这本书实际的阅读秒数（0 就不写时长）
     const s = st.progress?.section ?? st.furthest ?? 0
-    run = { start: finAt, lastBeat: finAt, active: 0, from: s, to: s }
-  } else if (!(run?.active >= MIN_DAY) && !finishedToday) return null
+    const todayRun = run && dayOf(run.lastBeat) === today ? run : null
+    run = { start: Math.min(todayRun?.start ?? finAt, finAt), lastBeat: Math.max(todayRun?.lastBeat ?? finAt, finAt), from: todayRun?.from ?? s, to: todayRun?.to ?? s }
+    minutes = Math.round((st.readingLog?.[today] ?? 0) / 60)
+  } else {
+    if (!(run?.active >= MIN_DAY)) return null
+    minutes = Math.max(1, Math.round(run.active / 60))
+  }
   const info = bookSummary(book)
   const from = run.start, to = Math.max(run.lastBeat + store.RUN_GAP_MS, finAt ?? 0)
   const inWin = iso => { const t = Date.parse(iso); return t >= from - 1000 && t <= to }
@@ -265,15 +270,15 @@ export function sessionSummary(id) {
   for (let d = by[today] >= MIN_DAY ? today : addDays(today, -1); by[d] >= MIN_DAY; d = addDays(d, -1)) streak++
   const unit = book.meta?.format === 'pdf' ? '页' : '节'
   return {
-    key: `${id}:${run.start}`,
+    key: finishedToday ? `${id}:fin:${finAt}` : `${id}:${run.start}`,
     bookId: id, title: info.title, unit,
     start: new Date(run.start).toISOString(), end: new Date(run.lastBeat).toISOString(),
     day: dayOf(run.lastBeat), isToday: dayOf(run.lastBeat) === today,
-    minutes: run.active >= MIN_DAY ? Math.max(1, Math.round(run.active / 60)) : 0,   // 0：只有读完、没怎么读
+    minutes,   // 0：只有读完、今天没怎么读
     from: run.from, to: run.to,
     highlights: store.listAnnotations(id).filter(a => a.author === 'me' && inWin(a.createdAt)).length,
     rounds: roundsOf(id).filter(r => inWin(r.at)).length,
-    finishedNow: !!st.finished && Date.parse(st.finished.at) >= from - 120000 && Date.parse(st.finished.at) <= to,
+    finishedNow: finishedToday,
     todayMinutes: Math.round((by[today] ?? 0) / 60),
     streak: streak >= 2 ? streak : 0,   // 只有连续 2 天以上才提；断了不提
   }

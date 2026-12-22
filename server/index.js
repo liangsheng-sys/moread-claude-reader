@@ -2,6 +2,7 @@
 import { startReading, undoReading } from './readings.js'
 import fs from 'node:fs'
 import path from 'node:path'
+import { spawn } from 'node:child_process'
 import express from 'express'
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js'
 import { createMcpServer } from './mcp.js'
@@ -487,7 +488,10 @@ app.get('/api/books/:id/keepsake', (req, res) => {
   res.json(k)
 })
 app.get('/api/books/:id/session-summary', (req, res) => res.json({ summary: sessionSummary(req.params.id) }))
-app.get('/api/session-summary', (req, res) => res.json({ summary: latestSessionSummary() }))
+app.get('/api/session-summary', (req, res) => {
+  const summary = latestSessionSummary()
+  res.json({ summary: summary?.finishedNow ? { ...summary, next: shelf.nextBookInLists(summary.bookId) } : summary })
+})
 
 app.get('/api/stats', (req, res) => {
   const p = req.query.period === 'all' || !req.query.period ? null : Number(req.query.period)
@@ -535,9 +539,30 @@ const statusNow = () => {
   const snap = companionStatus.snapshot({ showModel: getSettings().companion?.showModel !== false, online: q.online })
   // 换书后正在为伴读整理上下文（压缩 / 开新会话）：顶栏显示成「忙」
   const ctx = q.online && companionContext.busySnapshot()
-  return { ...q, ...snap, ...(ctx && { busy: ctx }), build: BUILD, root }
+  return { ...q, ...snap, ...(ctx && { busy: ctx }), build: BUILD, root, canLaunch: process.platform === 'win32', launching: Date.now() - lastLaunch < LAUNCH_LOCK_MS }
 }
 app.get('/api/status', (req, res) => res.json(statusNow()))
+// 从阅读器启动「和Claude一起读」：在新的可见终端窗口里运行 .bat（它自己按 config.terminal 决定用不用 Windows Terminal）。
+// 不传 windowsHide：0.12.1 修过，隐藏标志会让新窗口整个不可见。已在线或刚点过（LAUNCH_LOCK_MS 内）就不再开。
+// MOREAD_TEST_COMPANION_BAT 仅测试用：换成无害的 .bat。
+const LAUNCH_LOCK_MS = 20000
+let lastLaunch = 0
+app.post('/api/companion/launch', (req, res) => {
+  if (process.platform !== 'win32') return res.status(400).json({ ok: false, error: T('只有 Windows 上能从这里启动') })
+  if (proactive.quotaStatus().online) return res.json({ ok: true, already: true })
+  if (Date.now() - lastLaunch < LAUNCH_LOCK_MS) return res.json({ ok: true, launching: true })
+  const bat = process.env.MOREAD_TEST_COMPANION_BAT || path.join(root, '和Claude一起读.bat')
+  if (!fs.existsSync(bat)) return res.status(404).json({ ok: false, error: T('找不到「和Claude一起读.bat」') })
+  try {
+    const child = spawn(process.env.ComSpec || 'cmd.exe', ['/d', '/c', `start "CC伴读 · 和Claude一起读" /d "${root}" "${bat}"`], { cwd: root, detached: true, stdio: 'ignore', windowsVerbatimArguments: true })
+    child.on('error', () => { lastLaunch = 0 })
+    child.unref()
+  } catch (e) { return res.status(500).json({ ok: false, error: e.message }) }
+  lastLaunch = Date.now()
+  events.emit('change', { type: 'status' })
+  res.json({ ok: true, launching: true })
+})
+app.get('/api/books/:id/next-in-list', (req, res) => res.json({ next: shelf.nextBookInLists(req.params.id) }))
 // 伴读会话的 hooks 上报：{ model } 当前模型；{ idle: true } 这一轮结束。只有伴读会话（MOREAD_COMPANION=1）才会调用。
 app.post('/api/companion/status', (req, res) => {
   if (req.body?.idle) companionContext.noteIdle()

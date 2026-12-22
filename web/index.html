@@ -102,7 +102,7 @@
   .continues.one .continue { padding: 18px 20px; gap: 20px; }
   .continues.one .continue .cover { width: 72px; }
   .continues.one .continue h2 { font-size: 18px; }
-  .searchbar { margin: 0 0 14px; }
+  .searchbar { margin: 0 0 14px; display: flex; align-items: center; gap: 8px; }
   .searchbar input { width: 100%; max-width: 360px; font: inherit; font-size: 13px; padding: 6px 12px; border: 1px solid var(--line); border-radius: 16px; background: var(--surface); color: var(--ink); }
   .searchbar input:focus { outline: none; border-color: var(--accent); }
   .empty { text-align: center; padding: 80px 20px; color: var(--ink-2); }
@@ -174,16 +174,14 @@
     <nav class="topnav" id="topnav"></nav>
     <button class="launch-btn" data-launch hidden></button>
     <button class="btn" id="addBtn">加书</button>
-    <button class="btn" id="selBtn">选择</button>
     <button class="btn" id="importBtn">导入网页</button>
-    <button class="btn" id="rescan">重新扫描</button>
   </header>
   <div class="add-panel" id="add" hidden></div>
   <input type="file" id="addFiles" multiple hidden accept=".pdf,.epub,.txt,.md,.markdown,.mobi,.azw3,.azw,.fb2,.fbz,.cbz">
   <div class="imp" id="imp" hidden></div>
   <div id="recap"></div>
   <div id="continue"></div>
-  <div class="searchbar" id="searchbar" hidden><input type="search" id="q" placeholder="搜索书名、作者，或拼音首字母（如 sjgdjk）" aria-label="搜索书库" autocomplete="off"></div>
+  <div class="searchbar" id="searchbar"><input type="search" id="q" placeholder="搜索书名、作者，或拼音首字母（如 sjgdjk）" aria-label="搜索书库" autocomplete="off"><button class="btn" id="selBtn">选择</button><span style="flex:1"></span><button class="btn" id="rescan">重新扫描</button></div>
   <div class="filters" id="filters"></div>
   <div class="grid" id="grid"></div>
 </div>
@@ -494,7 +492,7 @@ async function render() {
 }
 function draw() {
   const { books, libraryDir, lists } = data
-  $('#searchbar').hidden = !books.length
+  $('#q').hidden = $('#selBtn').hidden = !books.length   // 书库空着时只留「重新扫描」
   $('#libPath').textContent = libraryDir
   if (filter.list && !lists.some(l => l.id === filter.list)) filter.list = null
   const L = lists.find(l => l.id === filter.list) ?? null

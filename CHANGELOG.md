@@ -2,6 +2,14 @@
 
 版本号规则：`主版本.功能版本.修复版本`。加了新功能升中间一位，只修 bug 升最后一位。
 
+## 1.2.1 · 2026-12-22
+
+- Library page: "Select" now sits right next to the search box instead of the top-right corner, and "Rescan" moved to the same row (the top bar used to wrap after 1.2 added "Add books"). With an empty library, "Rescan" is still shown.
+
+---
+
+- 书库页：「选择」从右上角挪到搜索框旁边，「重新扫描」挪到同一行右侧（1.2 加了「加书」后顶栏会折行）。书库空着时也留着「重新扫描」。
+
 ## 1.2.0 · 2026-12-22
 
 Reminders without the reader open, adding and managing books from the library page, and smarter reading lists.

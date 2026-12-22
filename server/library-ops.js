@@ -56,6 +56,22 @@ export function categoryDir(category) {
   return dir
 }
 
+/** 新建分类文件夹（可写「历史/宋代」建多层）。已有就直接用。返回 { category } 或 { error }。 */
+export function createCategory(name) {
+  const segs = String(name ?? '').split(/[\\/]/).map(x => x.trim()).filter(Boolean)
+  if (!segs.length) return { error: T('分类名不能为空') }
+  if (!segs.every(safeSegment) || segs.some(x => x.startsWith('.'))) return { error: T('分类名里不能有 < > : " | ? * 这些字符，也不能以点或空格结尾') }
+  const base = getLibraryDir()
+  const dir = path.join(base, ...segs)
+  try {
+    fs.mkdirSync(dir, { recursive: true })
+    // 中间某一层是指向书库外的联接：建出来的不算，删掉空目录
+    const rb = fs.realpathSync(base), rd = fs.realpathSync(dir)
+    if (rd !== rb && !rd.startsWith(rb + path.sep)) { try { fs.rmdirSync(dir) } catch {} return { error: T('分类必须在书库文件夹里') } }
+  } catch (e) { return { error: T('建不了这个文件夹：{reason}', { reason: e.message }) } }
+  return { category: segs.join('/') }
+}
+
 function freeName(dir, name) {
   if (!fs.existsSync(path.join(dir, name))) return name
   const ext = path.extname(name), stem = name.slice(0, name.length - ext.length)
@@ -96,6 +112,10 @@ export function libraryOpsRouter() {
   const r = express.Router()
 
   r.get('/api/library/categories', (req, res) => res.json({ categories: listCategories() }))
+  r.post('/api/library/categories', express.json(), (req, res) => {
+    const out = createCategory(req.body?.name)
+    res.status(out.error ? 400 : 200).json(out)
+  })
 
   // 加书：请求体就是文件本身（application/octet-stream），文件名、分类放在查询参数里；边收边写，不整个读进内存
   r.post('/api/library/upload', async (req, res) => {

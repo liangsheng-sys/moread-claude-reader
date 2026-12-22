@@ -104,6 +104,8 @@
   .continues.one .continue h2 { font-size: 18px; }
   .searchbar { margin: 0 0 14px; display: flex; align-items: center; gap: 8px; }
   .searchbar input { width: 100%; max-width: 360px; font: inherit; font-size: 13px; padding: 6px 12px; border: 1px solid var(--line); border-radius: 16px; background: var(--surface); color: var(--ink); }
+  .newcat { display: inline-flex; gap: 6px; align-items: center; margin-left: 6px; }
+  .newcat input { font: inherit; font-size: 13px; padding: 4px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: var(--ink); width: 240px; }
   .searchbar input:focus { outline: none; border-color: var(--accent); }
   .empty { text-align: center; padding: 80px 20px; color: var(--ink-2); }
   .empty code { background: var(--surface); border: 1px solid var(--line); padding: 2px 8px; border-radius: 6px; }
@@ -627,13 +629,45 @@ $('#imp').addEventListener('change', async e => {
 const EXT = /\.(pdf|epub|txt|md|markdown|mobi|azw3|azw|fb2|fbz|cbz)$/i
 let uploading = false
 const addQueue = []
+// 分类下拉：最后一项「新建分类…」，选它就在旁边出现输入框，建好后选中新分类（加书、批量移动共用）
+const NEW_CAT = '//new'   // 不可能是合法分类（有空段）
+const catOptions = (cats, cur = '') => `<option value="">${esc(T('书库根目录'))}</option>${cats.map(c => `<option value="${esc(c)}"${c === cur ? ' selected' : ''}>${esc(c)}</option>`).join('')}<option value="${NEW_CAT}">${esc(T('新建分类…'))}</option>`
+document.addEventListener('change', e => {
+  const sel = e.target.closest('select[data-catsel]')
+  if (!sel || sel.value !== NEW_CAT) { if (sel) sel.dataset.prev = sel.value; return }
+  sel.value = sel.dataset.prev ?? ''
+  if (sel.nextElementSibling?.classList.contains('newcat')) return sel.nextElementSibling.querySelector('input').focus()
+  sel.insertAdjacentHTML('afterend', `<span class="newcat"><input type="text" placeholder="${esc(T('新分类名，写「历史/宋代」可建子文件夹'))}" data-no-i18n> <button class="btn" type="button" data-newcat-ok>${T('建好')}</button> <button class="btn" type="button" data-newcat-cancel>${T('算了')}</button></span>`)
+  sel.nextElementSibling.querySelector('input').focus()
+})
+async function createCat(box) {
+  const sel = box.previousElementSibling, input = box.querySelector('input')
+  const r = await fetch('/api/library/categories', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: input.value }) })
+  const j = await r.json().catch(() => ({}))
+  if (!r.ok) return shelfToast(j.error ?? T('操作失败'))
+  const cats = (await fetch('/api/library/categories').then(r => r.json()).catch(() => ({ categories: [] }))).categories
+  sel.innerHTML = catOptions(cats, j.category)
+  sel.dataset.prev = j.category
+  box.remove()
+}
+document.addEventListener('click', e => {
+  const box = e.target.closest('.newcat')
+  if (!box) return
+  if (e.target.closest('[data-newcat-ok]')) createCat(box)
+  else if (e.target.closest('[data-newcat-cancel]')) box.remove()
+})
+document.addEventListener('keydown', e => {
+  const box = e.target.closest?.('.newcat')
+  if (!box || e.isComposing) return
+  if (e.key === 'Enter') { e.preventDefault(); createCat(box) } else if (e.key === 'Escape') box.remove()
+})
 async function renderAddPanel() {
   const p = $('#add')
   const cur = $('#addCat')?.value ?? ''
   const cats = (await fetch('/api/library/categories').then(r => r.json()).catch(() => ({ categories: [] }))).categories
   const jobs = $('#addJobs')?.innerHTML ?? ''
   p.innerHTML = `<div class="acts"><button class="btn primary" id="addPick">${T('选择文件…')}</button>
-    <label>${T('放进')} <select id="addCat" data-no-i18n><option value="">${esc(T('书库根目录'))}</option>${cats.map(c => `<option value="${esc(c)}"${c === cur ? ' selected' : ''}>${esc(c)}</option>`).join('')}</select></label>
+    <label>${T('放进')} <select id="addCat" data-catsel data-no-i18n>${catOptions(cats, cur)}</select></label>
     <span class="sp"></span><button class="btn" id="addClose">${T('收起')}</button></div>
     <div class="hint">${T('也可以把文件直接拖到这个页面上。支持 PDF、EPUB、TXT、Markdown、MOBI、AZW3、FB2、CBZ。同名同大小的文件会跳过，同名不同大小的会加序号。')}</div>
     <div class="add-jobs" id="addJobs" data-no-i18n>${jobs}</div>`
@@ -764,7 +798,7 @@ async function openPanel(kind) {
   } else if (kind === 'move') {
     const cats = (await fetch('/api/library/categories').then(r => r.json()).catch(() => ({ categories: [] }))).categories
     if (panel !== kind) return   // 等分类列表时选集变了、面板已关
-    P.innerHTML = `<h4>${T('把选中的 {n} 本书移到', { n: books.length })}</h4><select id="moveCat" data-no-i18n><option value="">${esc(T('书库根目录'))}</option>${cats.map(c => `<option value="${esc(c)}">${esc(c)}</option>`).join('')}</select><div class="hint" style="margin-top:8px;color:var(--ink-3)">${T('移动的是书库里的文件，阅读进度、批注、标签都跟着走。目标分类里有同名文件的会跳过。')}</div><div class="row"><span class="sp"></span><button class="btn primary" data-domove>${T('移动')}</button></div>`
+    P.innerHTML = `<h4>${T('把选中的 {n} 本书移到', { n: books.length })}</h4><select id="moveCat" data-catsel data-no-i18n>${catOptions(cats)}</select><div class="hint" style="margin-top:8px;color:var(--ink-3)">${T('移动的是书库里的文件，阅读进度、批注、标签都跟着走。目标分类里有同名文件的会跳过。')}</div><div class="row"><span class="sp"></span><button class="btn primary" data-domove>${T('移动')}</button></div>`
   } else if (kind === 'trash') {
     const names = books.slice(0, 3).map(b => '《' + b.title + '》').join('')
     P.innerHTML = `<div class="warn"><b>${T('删除选中的 {n} 本书？', { n: books.length })}</b><div data-no-i18n style="color:var(--ink-3);font-size:12px">${esc(names)}${books.length > 3 ? '…' : ''}</div>${T('文件会放进 Windows 回收站，可以从回收站还原；阅读进度、批注、标签都会保留，把同一个文件放回书库就能接着用。')}</div><div class="row"><span class="sp"></span><button class="btn" data-bulk="closepanel">${T('算了')}</button><button class="btn danger" data-dotrash>${T('放进回收站')}</button></div>`

@@ -252,7 +252,11 @@ function recoverMove(paths) {
   if (fs.statSync(to).size !== j.size) { quarantineJournal('目标文件大小和日志不一致'); return null }
   const keys = new Map(Object.keys(paths).map(r => [relKey(r), r]))
   const fk = storedRel(paths, j.from, keys), tk = storedRel(paths, j.to, keys)
-  const entry = fk && paths[fk]?.id === j.id ? paths[fk] : entries[0][1]
+  // 映射已经落盘（日志还没删时崩溃）：记录已在新位置，什么都不用做
+  if (tk && paths[tk]?.id === j.id && !(fk && paths[fk]?.id === j.id)) return { changed: false, done }
+  // 原处的记录必须就是这本书：对不上说明日志和映射不是同一次移动，不信日志
+  if (!fk || paths[fk]?.id !== j.id) { quarantineJournal('原路径的记录不是这本书'); return null }
+  const entry = paths[fk]
   if (tk && paths[tk]?.id !== j.id) delete paths[tk]   // 目标处的历史记录是别的书留下的
   for (const [r] of entries) delete paths[r]
   if (tk) delete paths[tk]
@@ -287,11 +291,14 @@ export function moveBookFile(id, dirAbs) {
   // 目标路径上的历史记录（以前在那儿的别的书）先清掉并落盘：日志万一丢了，挪过去的书也不会顶着那条旧记录的 id
   const paths0 = load(null, 'paths', {})
   const tk0 = storedRel(paths0, newRel, new Map(Object.keys(paths0).map(r => [relKey(r), r])))
-  if (tk0 && paths0[tk0]?.id !== id) { delete paths0[tk0]; save(null, 'paths', paths0); flushAll() }
+  const stale = tk0 && paths0[tk0]?.id !== id ? [tk0, paths0[tk0]] : null
+  if (stale) { delete paths0[tk0]; save(null, 'paths', paths0); flushAll() }
   // 先写日志再动文件：中途崩溃时，下次启动按日志补完映射或回滚（recoverMove）
   fs.writeFileSync(journalFile(), JSON.stringify({ id, from: oldRel, to: newRel, size: book.size, at: new Date().toISOString() }))
   try { fs.renameSync(book.file, dest) } catch (e) {
     fs.rmSync(journalFile(), { force: true })
+    // 没挪成：把先清掉的那条历史记录放回去
+    if (stale) { const p = load(null, 'paths', {}); if (!p[stale[0]]) { p[stale[0]] = stale[1]; save(null, 'paths', p); flushAll() } }
     return { error: T('移动失败：{reason}', { reason: e.code === 'EBUSY' || e.code === 'EPERM' ? T('文件正被占用') : e.message }) }
   }
   if (process.env.MOREAD_TEST_MOVE_CRASH) process.exit(3)   // 自检用：模拟挪完文件、映射落盘前崩溃

@@ -183,6 +183,7 @@ try {
       ids => ({ id: ids['a/书.txt'], from: 'a/书.txt', to: '../外面/书.txt', size: Buffer.byteLength(T2) }),
       ids => ({ id: ids['a/书.txt'], from: 'a/书.txt', to: 'b/书.txt' }),
       ids => [ids['a/书.txt']],
+      ids => ({ id: ids['c/书.txt'], from: 'a/书.txt', to: 'b/书.txt', size: Buffer.byteLength(T2) }),   // id 有效，但原路径的记录不是这本书
     ]
     for (const bad of bads) {
       const env = fresh()

@@ -140,12 +140,15 @@ export function scan(retryVectors = false) {
   const paths = load(null, 'paths', {})
   let pathsChanged = false
   const cold = !scannedOnce
-  if (cold && recoverMove(paths)) pathsChanged = true
+  const journal = cold ? recoverMove(paths) : null
+  if (journal?.changed) pathsChanged = true
   const relKeys = new Set(found.map(f => relKey(relOf(f))))
   const keys = new Map(Object.keys(paths).map(r => [relKey(r), r]))
   // 用过的 id：记下来的、paths.json 里的；data/books/ 下的目录也不能发给新书（老数据例外，见上）
-  const recorded = new Set(load(null, 'book-ids', []))
-  const before = recorded.size
+  // book-ids.json 是 1.2 新加的：读不出、结构不对都当不存在，从 paths 和 data/books 重建，绝不挡住启动
+  const ids0 = load(null, 'book-ids', [])
+  const recorded = new Set(Array.isArray(ids0) ? ids0.filter(x => typeof x === 'string' && x) : [])
+  const before = Array.isArray(ids0) && recorded.size === ids0.length ? recorded.size : -1
   for (const v of Object.values(paths)) if (v?.id) recorded.add(v.id)
   const dirs = dataDirs()
   const used = new Set([...recorded, ...dirs])
@@ -195,6 +198,7 @@ export function scan(retryVectors = false) {
   if (pathsChanged) save(null, 'paths', paths)
   if (recorded.size !== before) save(null, 'book-ids', [...recorded])
   if (pathsChanged || recorded.size !== before) flushAll()   // id 的记录立刻落盘，崩溃也不会把发过的 id 再发一次
+  journal?.done()   // 移动日志在映射落盘之后才删：恢复途中再崩溃，下次启动还能照日志再做一遍
   return listBooks()
 }
 
@@ -215,27 +219,46 @@ function movedFrom(paths, relKeys, rel, size) {
   return v
 }
 
-// 移动书文件的日志：{ id, from, to, at }。先写日志，再挪文件，再改 paths.json 并落盘，最后删日志。
+// 移动书文件的日志：{ id, from, to, size, at }。先写日志，再挪文件，再改 paths.json 并落盘，最后删日志。
 const journalFile = () => dataFile('move-journal.json')
-/** 启动后第一次扫描前：上次移动做到一半就停了（崩溃、断电）。文件已经在新位置就补上映射，还在原处就当没挪（回滚）。 */
+const insideLibrary = rel => {
+  if (typeof rel !== 'string' || !rel || rel.includes('\\') || rel.split('/').some(x => !x || x === '.' || x === '..')) return null
+  const abs = path.resolve(libraryDir, ...rel.split('/'))
+  return abs.startsWith(path.resolve(libraryDir) + path.sep) ? abs : null
+}
+/** 日志不可信（损坏、结构不对、和现状对不上）：改名隔离，不动映射，交给正常扫描（movedFrom）去认。 */
+function quarantineJournal(why) {
+  const bad = dataFile(`move-journal.bad-${Date.now()}.json`)
+  try { fs.renameSync(journalFile(), bad); console.warn(`[书库] 上次移动的日志不可信（${why}），已隔离到 ${path.basename(bad)}，映射不动`) } catch {}
+}
+/**
+ * 启动后第一次扫描前：上次移动做到一半就停了（崩溃、断电）。日志先校验（id 在 paths 里、源和目标都在书库内、
+ * 目标文件大小和日志一致），对得上且文件已经在新位置就补上映射；文件还在原处就当没挪（回滚，映射本来就没改）；
+ * 其余情况都不信日志。返回 { changed, done }，done() 在映射落盘之后删日志。
+ */
 function recoverMove(paths) {
+  if (!fs.existsSync(journalFile())) return null
+  const done = () => fs.rmSync(journalFile(), { force: true })
   let j
-  try { j = JSON.parse(fs.readFileSync(journalFile(), 'utf8')) } catch { return false }
-  const abs = rel => path.join(libraryDir, ...String(rel).split('/'))
-  let changed = false
-  try {
-    if (j?.id && j.from && j.to && fs.existsSync(abs(j.to)) && !fs.existsSync(abs(j.from))) {
-      const keys = new Map(Object.keys(paths).map(r => [relKey(r), r]))
-      const fk = storedRel(paths, j.from, keys), tk = storedRel(paths, j.to, keys)
-      const entry = fk && paths[fk]?.id === j.id ? paths[fk] : Object.values(paths).find(v => v.id === j.id) ?? {}
-      if (tk && tk !== j.to) delete paths[tk]
-      paths[j.to] = { ...entry, id: j.id, size: fs.statSync(abs(j.to)).size, name: path.basename(j.to), addedAt: entry.addedAt ?? new Date().toISOString() }
-      for (const [r, v] of Object.entries(paths)) if (r !== j.to && v.id === j.id) delete paths[r]
-      changed = true
-      console.log(`[书库] 补完上次没做完的移动：${j.from} → ${j.to}`)
-    }
-  } finally { fs.rmSync(journalFile(), { force: true }) }
-  return changed
+  try { j = JSON.parse(fs.readFileSync(journalFile(), 'utf8')) } catch { quarantineJournal('读不出来'); return null }
+  if (!j || typeof j !== 'object' || typeof j.id !== 'string' || !Number.isFinite(j.size)) { quarantineJournal('结构不对'); return null }
+  const from = insideLibrary(j.from), to = insideLibrary(j.to)
+  if (!from || !to) { quarantineJournal('路径不在书库里'); return null }
+  const entries = Object.entries(paths).filter(([, v]) => v?.id === j.id)
+  if (!entries.length) { quarantineJournal('id 不在 paths.json 里'); return null }
+  const fromThere = fs.existsSync(from), toThere = fs.existsSync(to)
+  if (fromThere && !toThere) return { changed: false, done }   // 还没挪：映射本来就没改，删掉日志即可
+  if (fromThere || !toThere) { quarantineJournal('源和目标的文件状态对不上'); return null }
+  if (fs.statSync(to).size !== j.size) { quarantineJournal('目标文件大小和日志不一致'); return null }
+  const keys = new Map(Object.keys(paths).map(r => [relKey(r), r]))
+  const fk = storedRel(paths, j.from, keys), tk = storedRel(paths, j.to, keys)
+  const entry = fk && paths[fk]?.id === j.id ? paths[fk] : entries[0][1]
+  if (tk && paths[tk]?.id !== j.id) delete paths[tk]   // 目标处的历史记录是别的书留下的
+  for (const [r] of entries) delete paths[r]
+  if (tk) delete paths[tk]
+  paths[j.to] = { ...entry, id: j.id, size: j.size, name: path.basename(j.to), addedAt: entry.addedAt ?? new Date().toISOString() }
+  console.log(`[书库] 补完上次没做完的移动：${j.from} → ${j.to}`)
+  return { changed: true, done }
 }
 /**
  * 把书文件挪进另一个分类文件夹（dirAbs 是已校验过的目标目录），沿用原 id：先把 paths.json 里的路径改过去，再重新扫描。
@@ -261,12 +284,17 @@ export function moveBookFile(id, dirAbs) {
   if (path.resolve(dest) === path.resolve(book.file)) return { ok: true, same: true }
   if (fs.existsSync(dest)) return { error: T('目标分类里已有同名文件') }
   const oldRel = book.rel, newRel = relOf(dest)
-  // 先写日志再动文件：中途崩溃时，下次启动按日志补完映射或回滚（recoverMove），不会因为目标处有旧记录而丢了原 id
-  fs.writeFileSync(journalFile(), JSON.stringify({ id, from: oldRel, to: newRel, at: new Date().toISOString() }))
+  // 目标路径上的历史记录（以前在那儿的别的书）先清掉并落盘：日志万一丢了，挪过去的书也不会顶着那条旧记录的 id
+  const paths0 = load(null, 'paths', {})
+  const tk0 = storedRel(paths0, newRel, new Map(Object.keys(paths0).map(r => [relKey(r), r])))
+  if (tk0 && paths0[tk0]?.id !== id) { delete paths0[tk0]; save(null, 'paths', paths0); flushAll() }
+  // 先写日志再动文件：中途崩溃时，下次启动按日志补完映射或回滚（recoverMove）
+  fs.writeFileSync(journalFile(), JSON.stringify({ id, from: oldRel, to: newRel, size: book.size, at: new Date().toISOString() }))
   try { fs.renameSync(book.file, dest) } catch (e) {
     fs.rmSync(journalFile(), { force: true })
     return { error: T('移动失败：{reason}', { reason: e.code === 'EBUSY' || e.code === 'EPERM' ? T('文件正被占用') : e.message }) }
   }
+  if (process.env.MOREAD_TEST_MOVE_CRASH) process.exit(3)   // 自检用：模拟挪完文件、映射落盘前崩溃
   const paths = load(null, 'paths', {})
   const keys = new Map(Object.keys(paths).map(r => [relKey(r), r]))
   const ok = storedRel(paths, oldRel, keys), tk = storedRel(paths, newRel, keys)

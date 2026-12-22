@@ -264,6 +264,202 @@ export async function createPdfViewer({ stage, url, initial, onRelocate, onSelec
     down ? screenDown() : screenUp()
   })
 
+
+  // ---- 朗读：按页取文字（页面已画出文字层就用文字层，没画出来 / 在后台就直接读 pdf.js 的文字内容，扫描页用 OCR 结果），
+  // 按句切开；高亮是给文字层的 span 加样式，不碰划线层。读完一页自动翻到下一页，没有文字的页跳过并提示 ----
+  function ttsSource({ onDetach, note, lang }) {
+    const CJK = /[\u3000-\u9fff\uff00-\uffef]/
+    const seg = new Intl.Segmenter(lang || 'zh', { granularity: 'sentence' })
+    let pg = null, idx = -1, following = true, selfUntil = 0, why = '', limited = false, endWhy = ''
+    let dead = false   // 停止朗读后：还在找页的循环立刻收手，不再翻页
+    const BLANK_MAX = 20   // 连着这么多页没有文字就不再往下找（长扫描书没识别时不会把全书翻一遍）
+    let lit = []
+    const sentences = () => pg?.sents ?? []
+    const gotoPage = n => { selfUntil = Date.now() + 1200; viewer.currentPageNumber = n }
+    const clear = () => { for (const e of lit) e.classList.remove('mo-tts-on'); lit = [] }
+    const nextTick = ms => new Promise(res => setTimeout(res, ms))
+
+    function assemble(strs) {
+      let text = ''
+      const map = []
+      strs.forEach((raw, i) => {
+        const t = (raw ?? '').replace(/\s+/g, ' ')
+        if (!t.trim()) return
+        if (text) {
+          const last = text.at(-1), first = t[0]
+          if (last === '-' && /[a-z]/.test(first) && /\p{L}/u.test(text.at(-2) ?? '')) {
+            text = text.slice(0, -1)
+            if (map.length) map.at(-1).end = text.length
+          } else if (last !== ' ' && first !== ' ' && !CJK.test(last) && !CJK.test(first)) text += ' '
+        }
+        map.push({ i, start: text.length, end: text.length + t.length })
+        text += t
+      })
+      return { text, map }
+    }
+    /** 取第 n 页的文字并按句切开 */
+    async function loadPage(n) {
+      const layer = viewer.getPageView(n - 1)?.div?.querySelector('.textLayer')
+      const spans = layer ? [...layer.querySelectorAll('span')].filter(e => !e.classList.contains('markedContent') && !e.classList.contains('mo-ocr-aside') && !e.querySelector('span') && e.textContent.trim()) : []
+      let strs, els = null
+      if (spans.length) { strs = spans.map(e => e.textContent); els = spans }
+      else {
+        const tc = await (await pdf.getPage(n)).getTextContent()
+        strs = tc.items.filter(i => typeof i.str === 'string').map(i => i.str)
+        if (!strs.some(t => t.trim())) strs = (getOcrPage(n) ?? []).filter(l => !l.x).map(l => l.t)
+      }
+      const { text, map } = assemble(strs)
+      const sents = []
+      for (const { segment, index } of seg.segment(text)) {
+        const t = segment.trim()
+        if (!t || !/[\p{L}\p{N}]/u.test(t)) continue
+        const a = index, b = index + segment.length
+        sents.push({ text: t, raw: segment, a, b, section: n, spans: els ? map.filter(m => m.start < b && m.end > a).map(m => els[m.i]) : [] })
+      }
+      return { n, text, map, els, sents }
+    }
+    const waitLayer = async n => {
+      for (let i = 0; i < 30; i++) {
+        if (viewer.getPageView(n - 1)?.div?.querySelector('.textLayer span')) return true
+        await nextTick(50)
+      }
+      return false
+    }
+    const rangeText = ns => ns.length === 1 ? `${ns[0]}` : `${ns[0]}–${ns.at(-1)}`
+    /**
+     * 从第 n 页起往 dir 方向找到有文字的一页（没有文字的页跳过并提示）。max：往后找不越过这一页（「读完本章」）。
+     * 先只读文字、不翻页：找到有字的那一页才翻过去（跟随时），空白页不会一页页闪过；每一步都看是不是已经停止了。
+     */
+    async function findPage(n, dir, { go = false, max = Infinity } = {}) {
+      const skipped = []
+      const report = () => { if (skipped.length) note?.(T('第 {pages} 页没有文字，已跳过', { pages: rangeText(skipped.slice().sort((x, y) => x - y)) })) }
+      for (; n >= 1 && n <= total; n += dir) {
+        if (dead) return null
+        if (dir > 0 && n > max) { limited = true; report(); return null }
+        if (skipped.length >= BLANK_MAX) {
+          report()
+          endWhy = T('连续 {n} 页没有文字，已停止朗读（扫描版请先等本机识别完成）', { n: BLANK_MAX })
+          return null
+        }
+        let p = await loadPage(n)
+        if (dead) return null
+        if (p.sents.length) {
+          if (go && following) {
+            gotoPage(n)
+            // 翻过去之后用文字层重新取一遍，才有可以高亮的 span
+            if (!document.hidden && await waitLayer(n)) { if (dead) return null; const q = await loadPage(n); if (q.sents.length) p = q }
+            if (dead) return null
+          }
+          report()
+          return p
+        }
+        skipped.push(n)
+      }
+      report()
+      return null
+    }
+    function show() {
+      const s = sentences()[idx]
+      clear()
+      for (const e of s.spans) { e.classList.add('mo-tts-on'); lit.push(e) }
+      reveal()
+      return { text: s.text, section: s.section }
+    }
+    function reveal() {
+      const s = sentences()[idx]
+      if (!s || !following || document.hidden || !s.spans.length) return
+      if (!s.spans[0].isConnected) return
+      const c = container.getBoundingClientRect()
+      const top = s.spans[0].getBoundingClientRect().top, bottom = s.spans.at(-1).getBoundingClientRect().bottom
+      if (top < c.top + 24 || bottom > c.bottom - 24) {
+        selfUntil = Date.now() + 1200
+        container.scrollTop += top - c.top - c.height * 0.3
+      }
+    }
+    // 用户自己滚动 / 翻页 / 跳转：不再跟随
+    const detach = () => { if (!following) return; following = false; onDetach?.() }
+    const user = () => { if (Date.now() > selfUntil) detach() }
+    const onKey = e => { if (!e.target.closest?.('textarea, input, select, [contenteditable]') && ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'PageUp', 'PageDown', ' ', 'Home', 'End'].includes(e.key)) user() }
+    const onDown = e => { if (e.target === container) user() } // 滚动条
+    container.addEventListener('wheel', user, { passive: true })
+    container.addEventListener('touchmove', user, { passive: true })
+    container.addEventListener('pointerdown', onDown)
+    document.addEventListener('keydown', onKey, true)
+    const onPage = () => user()
+    eventBus.on('pagechanging', onPage)
+
+    return {
+      why: () => why,
+      limited: () => limited,
+      endWhy: () => endWhy,
+      setFollow: b => { following = b },
+      reveal: () => { following = true; if (pg && !sentences()[idx]?.spans[0]?.isConnected) gotoPage(pg.n); reveal() },
+      clear: () => {
+        dead = true
+        clear()
+        container.removeEventListener('wheel', user); container.removeEventListener('touchmove', user); container.removeEventListener('pointerdown', onDown)
+        document.removeEventListener('keydown', onKey, true); eventBus.off('pagechanging', onPage)
+      },
+      async begin() {
+        following = true
+        why = T('这一页没有可朗读的文字')
+        const sel = document.getSelection()
+        const selOk = sel && !sel.isCollapsed && container.contains(sel.anchorNode) && sel.toString().trim()
+        if (selOk) {
+          const rg = sel.getRangeAt(0)
+          const n = Number(rg.startContainer.parentElement?.closest('.page')?.dataset.pageNumber)
+          if (n) {
+            const p = await loadPage(n)
+            const el = rg.startContainer.parentElement?.closest('span:not(.markedContent)')
+            const mi = p.els ? p.map.find(m => p.els[m.i] === el) : null
+            if (mi && p.sents.length) {
+              const off = mi.start + (rg.startContainer.nodeType === 3 ? Math.min(rg.startOffset, mi.end - mi.start) : 0)
+              const i = p.sents.findIndex(s => s.b > off)
+              if (i >= 0) {
+                pg = p; idx = i
+                const s = p.sents[i]
+                // 选在句子中间：这一句从选中处读起
+                const rest = s.raw.slice(Math.max(0, off - s.a)).trim()
+                if (rest && /[\p{L}\p{N}]/u.test(rest)) s.text = rest
+                return show()
+              }
+            }
+          }
+        }
+        // 没有选中：从现在屏幕最上面看到的那一页、那一句读起
+        const c = container.getBoundingClientRect()
+        let n = viewer.currentPageNumber
+        for (let m = Math.max(1, n - 3); m <= Math.min(total, n + 3); m++) { const rc = pageRect(m); if (rc && rc.bottom > c.top + 1) { n = m; break } }
+        const p = await findPage(n, 1)
+        if (!p) { why = T('这本书没有可朗读的文字（扫描版请先等本机识别完成）'); return null }
+        pg = p
+        idx = 0
+        if (p.n === n && p.sents[0].spans.length) {
+          const i = p.sents.findIndex(s => s.spans.at(-1)?.getBoundingClientRect().bottom > c.top + 4)
+          if (i >= 0) idx = i
+        }
+        return show()
+      },
+      async next(stopAfter = Infinity) {
+        if (pg && idx + 1 < pg.sents.length) { idx++; return show() }
+        limited = false; endWhy = ''
+        if ((pg?.n ?? 0) >= stopAfter) { limited = true; return null }
+        const p = await findPage((pg?.n ?? 0) + 1, 1, { go: true, max: stopAfter })
+        if (!p) return null
+        pg = p; idx = 0
+        return show()
+      },
+      async prev() {
+        if (pg && idx > 0) { idx--; return show() }
+        endWhy = ''
+        const p = await findPage((pg?.n ?? 2) - 1, -1, { go: true })
+        if (!p) return null
+        pg = p; idx = p.sents.length - 1
+        return show()
+      },
+    }
+  }
+
   const preset = v => v === 'page-width' || v === 'page-fit' || v === 'page-actual' ? v : ''
   const spreadName = () => Object.keys(SPREADS).find(k => SPREADS[k] === viewer.spreadMode) ?? 'single'
 
@@ -291,6 +487,7 @@ export async function createPdfViewer({ stage, url, initial, onRelocate, onSelec
         viewer.currentPageNumber = before
       }
     },
+    ttsSource,
     goTo: section => { touched = true; viewer.currentPageNumber = section },
     // 返回原处用：记下当前页和页内位置，之后原样回去
     getPosition: () => ({ section: viewer.currentPageNumber, offset: offsetIn(viewer.currentPageNumber) }),

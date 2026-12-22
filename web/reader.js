@@ -3,6 +3,7 @@ import { icon } from './icons.js'
 import { fillColor, lineColor, swatches } from './anchor.js'
 import { createFiction, kindGroup, setKind, suggestKind } from './fiction.js'
 import { initLang } from './lang.js'
+import { initTts } from './tts.js'
 import { onServerEvent } from './events.js'
 import { estimate, fmtMinutes } from './eta.js'
 import { attach, thumbsHtml } from './attach.js'
@@ -272,19 +273,51 @@ function onOffset(section, offset) {
 // 「在读」：页面在前台、窗口有焦点、3 分钟内有过操作。切到别的程序、别的标签页、最小化都立刻不算，
 // 只是鼠标从窗口上划过也不算（窗口没有焦点时的鼠标移动不记）。不算在读的时间另记为「开着没读」。
 let lastActive = Date.now()
+// 朗读（听书）：朗读中的时间一律记作「开着没读」，见下面 beat()
+let tts = null
 const focused = () => document.visibilityState === 'visible' && document.hasFocus()
-for (const ev of ['mousemove', 'keydown', 'wheel', 'pointerdown']) document.addEventListener(ev, () => { if (focused()) lastActive = Date.now() }, { passive: true })
-let tick = Date.now()
+// 按状态累计毫秒：每次状态可能变化（开始 / 暂停朗读、焦点、切到后台、有动作）时，把上一段按那一段的状态记进
+// 「认真读」或「开着没读」，心跳时按累计值上报。朗读中不算认真读：挂着听无法确认用户在读，也不该把随读段评 /
+// 分册读完的「读够时间」刷满；位置照常记（自动翻页会触发进度保存）。用户暂停朗读自己翻着读，就照常计时。
+// 不按「心跳那一刻的状态」把整段归类：播放 0.4 秒、暂停 0.1 秒地来回切，也只有暂停的那些时间算认真读。
+const acc = { active: 0, idle: 0 }
+let accAt = Date.now()
+const activeNow = () => focused() && Date.now() - lastActive < 3 * 60000 && !tts?.isPlaying()
+let accActive = activeNow()
+function accrue() {
+  const now = Date.now()
+  if (accActive) {
+    const a = Math.max(0, Math.min(now, lastActive + 3 * 60000) - accAt)   // 3 分钟没动静之后的那部分不算
+    acc.active += a
+    acc.idle += now - accAt - a
+  } else acc.idle += now - accAt
+  accAt = now
+  accActive = activeNow()
+}
+/** 取出累计的整秒（零头留到下次）；一次最多报 120 秒，多出来的（睡眠等）丢掉 */
+function takeSecs(round = false) {
+  accrue()
+  const out = {}
+  for (const k of ['active', 'idle']) {
+    const s = round ? Math.round(acc[k] / 1000) : Math.floor(acc[k] / 1000)
+    out[k] = Math.min(120, s)
+    acc[k] = s > 120 ? 0 : Math.max(0, acc[k] - s * 1000)
+  }
+  return out
+}
+for (const ev of ['mousemove', 'keydown', 'wheel', 'pointerdown']) document.addEventListener(ev, () => { if (focused()) { if (!accActive) accrue(); lastActive = Date.now(); if (!accActive) accActive = activeNow() } }, { passive: true })
+for (const ev of ['focus', 'blur']) addEventListener(ev, accrue)
+document.addEventListener('visibilitychange', accrue)
 // 这段时间是在哪一节读的：换节时先把上一节的时间结算掉（书单分册按节记读书时间，不能把在甲读的时间算给刚翻到的乙）
 let timeSection = null
 function beat({ settle = false } = {}) {
-  const secs = Math.min(120, Math.round((Date.now() - tick) / 1000))
-  if (settle && secs < 1) return
-  tick = Date.now()
-  const active = focused() && Date.now() - lastActive < 3 * 60000
+  accrue()
+  if (settle && acc.active < 1000 && acc.idle < 1000) return
+  const { active, idle } = takeSecs()
   const at = timeSection != null ? { activeSection: timeSection, ...readingStamp() } : {}
   // 书单里的分册读到结尾后还要认真读够时间才算读完，可能在心跳时才凑够
-  api(`${base}/progress`, { method: 'POST', body: active ? { activeSeconds: secs, ...at } : { idleSeconds: secs } }).then(r => { if (r?.partsDone?.length) celebratePart(r.partsDone[0]) }).catch(() => {})
+  const body = { ...(active > 0 && { activeSeconds: active, ...at }), ...((idle > 0 || !active) && { idleSeconds: idle }) }
+  api(`${base}/progress`, { method: 'POST', body }).then(r => { if (r?.partsDone?.length) celebratePart(r.partsDone[0]) }).catch(() => {})
 }
 function noteTimeSection(section) {
   if (section === timeSection) return
@@ -293,15 +326,16 @@ function noteTimeSection(section) {
 }
 setInterval(() => {
   // EPUB 的内容在 iframe 里，事件不冒泡到外层；iframe 有焦点时 document.hasFocus() 也为真
-  if (!isPdf && focused()) for (const f of document.querySelector('foliate-view')?.renderer?.getContents?.() ?? []) if (f.doc?.hasFocus()) lastActive = Date.now()
+  if (!isPdf && focused()) for (const f of document.querySelector('foliate-view')?.renderer?.getContents?.() ?? []) if (f.doc?.hasFocus()) { if (!accActive) accrue(); lastActive = Date.now(); accActive = activeNow() }
   beat()
 }, 30000)
-// 离开阅读器（回书库、关标签页）时补报最后不到 30 秒，书库的「刚才读了多久」才对得上
+// 离开阅读器（回书库、关标签页）时补报最后不到 30 秒，书库的「刚才读了多久」才对得上；
+// 没在读（不在前台 / 好久没动 / 朗读中）的这一段补报成「开着没读」
 addEventListener('pagehide', () => {
-  const secs = Math.min(120, Math.round((Date.now() - tick) / 1000))
-  tick = Date.now()
-  if (secs < 1 || Date.now() - lastActive >= 3 * 60000) return
-  fetch(`${base}/progress`, { method: 'POST', keepalive: true, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ activeSeconds: secs, ...(timeSection != null && { activeSection: timeSection, ...readingStamp() }) }) }).catch(() => {})
+  const { active, idle } = takeSecs(true)
+  if (active < 1 && idle < 1) return
+  const body = { ...(active > 0 && { activeSeconds: active, ...(timeSection != null && { activeSection: timeSection, ...readingStamp() }) }), ...(idle > 0 && { idleSeconds: idle }) }
+  fetch(`${base}/progress`, { method: 'POST', keepalive: true, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).catch(() => {})
 })
 
 // ---------- 顶栏：书签 / 在线状态 / 主题 / 读完 ----------
@@ -1435,6 +1469,7 @@ function hotkey(e) {
   if (key === 'b') return done(() => $('#bookmark').click())
   if (key === '[' || key === '【') return done(toggleSide)
   if (key === 'f') return done(() => setChrome(!chromeOff))
+  if (key === 'r') return done(() => tts ? tts.toggle() : null)
   return false
 }
 document.addEventListener('keydown', hotkey)
@@ -1461,6 +1496,7 @@ const KEYS = () => [
     ['B', T('在这一页加书签 / 去掉书签')],
     ['[', T('打开 / 收起侧栏')],
     ['F', T('专注：收起 / 展开顶栏和侧栏')],
+    ['R', T('朗读：开始 / 暂停 / 继续（先选中文字则从选中处读起）')],
     ['?', T('这张快捷键表')],
   ]],
   [T('写字的时候'), [
@@ -1621,6 +1657,19 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape') menu.hidden 
 let menuKeep = 0
 menu.addEventListener('click', () => { menuKeep = Date.now() + 2000 })
 addEventListener('blur', () => { if (Date.now() > menuKeep) menu.hidden = true })
+// 朗读：只用浏览器自带语音；「读完本章」定时需要知道本章最后一节 / 页
+tts = await initTts({
+  api, base, book, getViewer: () => viewer, toast,
+  // 开始 / 暂停 / 停止朗读之前，先按旧状态把这段时间记下：听了 29 秒再暂停，这 29 秒仍是「开着没读」；
+  // 读了一会儿再开朗读，读的那段照常算认真读
+  onPlayChange: accrue,
+  chapterEnd: section => {
+    const next = book.toc.filter(t => t.section != null && t.section > section).reduce((m, t) => Math.min(m, t.section), Infinity)
+    return next === Infinity ? Infinity : next - 1
+  },
+})
+window.moreadTts = tts // 调试 / 自动化测试用
+window.moreadViewer = () => viewer // 自动化测试用（scripts/test-tts.mjs 给句子来源加延时）
 $('#zoomIn').onclick = () => viewer.zoom(1)
 $('#zoomOut').onclick = () => viewer.zoom(-1)
 $('#zoomFit').onclick = () => viewer.zoom(0)

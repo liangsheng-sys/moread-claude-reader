@@ -2,6 +2,44 @@
 
 版本号规则：`主版本.功能版本.修复版本`。加了新功能升中间一位，只修 bug 升最后一位。
 
+## 1.3.0 · 2026-12-22
+
+Listen to your books, and create categories without leaving the library page.
+
+**Read aloud**
+- A "Read aloud" button in the reader's top bar (shortcut R: start, pause, resume). Starts at the top of the current page, or from your selection.
+- Uses the voices built into Windows and your browser: no online service, no key.
+- The sentence being read is highlighted; pages turn by themselves and it carries on into the next chapter. Works for EPUB (and TXT, MOBI and other converted books) and PDF; scanned PDFs use the recognized text, and pages without text are skipped.
+- A control bar at the bottom: previous / next sentence, pause, stop, speed (0.5–2.0×), voice (foreign-language books default to a voice for that language; your choice is remembered per language), and a sleep timer (15 / 30 / 60 minutes or end of chapter).
+- Keeps reading when you switch to another tab or minimize the window. Media keys and the lock-screen controls can pause and skip. Starting read-aloud in one tab pauses it in the others.
+- If you page away by hand, reading continues where it was; the bar offers "Read from here" and "Back to the reading position".
+- Time spent listening is recorded as "open but not reading": it doesn't count toward Claude's chapter annotations, the "read long enough" check for parts of a book, or the "read today" check for reminders. Your position is still saved, and reaching the end of the book still marks it finished.
+- If the voice fails several times in a row, reading pauses with a message instead of silently skipping ahead.
+
+**New categories when adding or moving books**
+- The category list in "Add books" and in "Move to category" (select mode) now ends with "New category…". Type a name (use "History/Song" for a sub-folder) and it's created and selected right away. A folder that differs only in upper/lower case reuses the existing one; unsafe names are refused, and nothing is ever created outside the library folder.
+
+Code review: GPT (Codex) reviewed this version; fixes include read-aloud getting stuck or playing twice after quick taps, listening being counted as reading, and new categories being created through a folder link that pointed outside the library.
+
+---
+
+听书，以及不用离开书库页就能新建分类。
+
+**朗读**
+- 阅读器顶栏「朗读」按钮（快捷键 R：开始、暂停、继续）。从当前页开头读起，有选中文字时从选中处读起。
+- 用 Windows 和浏览器自带的语音：不联网、不需要任何 Key。
+- 正在读的句子会高亮，读到页末自动翻页、跨章继续。EPUB（以及 TXT、MOBI 等转换过的书）和 PDF 都能读；扫描版用识别出的文字，没有文字的页跳过。
+- 底部控制条：上一句 / 下一句、暂停、停止、语速（0.5–2.0 倍）、语音（外文书默认用那种语言的语音，每种语言记住你的选择）、定时停止（15 / 30 / 60 分钟或读完本章）。
+- 切到别的标签页、最小化窗口也会继续读。键盘媒体键和锁屏控件能暂停、切句。在一个标签页开始朗读，其他标签页会停下。
+- 自己翻页走开后，朗读接着在原处读；控制条上有「从这里读」和「回到朗读处」。
+- 听书的时间记作「开着没读」：不计入 Claude 随读段评、书单分册「读够时间」和读书提醒「今天读过」的判断。位置照常保存，读到书末照常标为读完。
+- 语音连续出错几次就暂停并提示，不会无声地往后跳。
+
+**加书、移动时直接新建分类**
+- 「加书」和选择模式「移到分类」的分类下拉，最后一项是「新建分类…」：输入名字（写「历史/宋代」建子文件夹），马上建好并选中。只差大小写的沿用已有文件夹；不安全的名字会被拒绝，绝不会在书库文件夹以外建东西。
+
+代码审查：GPT（Codex）审查了这一版，修掉了快速连点后朗读卡住或重复播放、听书被算成阅读时间、通过指向书库外的文件夹联接新建分类等问题。
+
 ## 1.2.1 · 2026-12-22
 
 - Library page: "Select" now sits right next to the search box instead of the top-right corner, and "Rescan" moved to the same row (the top bar used to wrap after 1.2 added "Add books"). With an empty library, "Rescan" is still shown.

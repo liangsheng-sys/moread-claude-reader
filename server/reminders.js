@@ -47,10 +47,10 @@ const endOfDay = day => atTime(day, '23:59') + MIN - 1
 export const deadlineOf = (day, s) => s.mode === 'fixed' ? Math.min(atTime(day, s.at) + FIXED_GRACE, endOfDay(day)) : Math.min(atTime(day, s.to), endOfDay(day))
 
 // ---------- 退让 ----------
-// log：发过的提醒 [{ at, day, group, id }]；lastReadAt 之后发的才算被忽略
+// log：发过的提醒 [{ at, day, group, id, failed? }]；lastReadAt 之后发的才算被忽略，没弹出来的（failed）不算
 export const STOP_AFTER = 9
 export function backoff(log, lastReadAt, today) {
-  const since = (log ?? []).filter(e => e.at > (lastReadAt ?? 0))
+  const since = (log ?? []).filter(e => e.at > (lastReadAt ?? 0) && !e.failed)
   if (since.some(e => e.group === 'farewell')) return { stop: true, ignored: since.length - 1 }
   const n = since.length
   if (!n) return { ok: true, ignored: 0, gap: 1 }
@@ -288,6 +288,8 @@ export function createEngine({ now = () => Date.now(), settings, load, save, qua
       sentDay = today
       try { await deliver(msg) } catch (e) {
         onError(e, 'deliver')
+        // 当天仍算处理过（不重弹），但这条没弹出来，不计入退让
+        try { mutate(st => { const last = st.log.at(-1); if (last?.at === t && last.id === msg.id) last.failed = true }) } catch (e2) { onError(e2, 'record') }
         return { action: 'error', error: e.message }
       }
       if (msg.group === 'claude' && onClaude) { try { onClaude(msg, ctx) } catch (e) { onError(e, 'store') } }

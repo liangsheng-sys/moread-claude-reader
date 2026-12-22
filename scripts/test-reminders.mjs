@@ -659,6 +659,19 @@ await test('#6c 「今天读完」小结只看读完时间：23:59 读、00:01 �
   assert.equal(s.minutes, 10)
 })
 
+await test('弹失败不计入退让：连着 12 天弹不出来，之后能弹了照常每天提醒、不进入停发', async () => {
+  const r = rig({ settings: { mode: 'fixed', at: '19:00' } })
+  r.deliverHook = async () => { throw new Error('toast failed') }
+  await r.run(at('2026-03-13', '23:59'), 60)
+  assert.equal(r.sent.length, 0)
+  assert.equal(R.dayOf(r.t), '2026-03-13')
+  assert.ok(r.state.log.length >= 10 && r.state.log.every(e => e.failed), '失败的都标了 failed')
+  r.deliverHook = null
+  await r.run(at('2026-03-14', '23:59'), 60)
+  assert.equal(r.sent.length, 1, '第二天照常弹')
+  assert.notEqual(r.sent[0].group, 'farewell')
+})
+
 fs.rmSync(tmp, { recursive: true, force: true })
 console.log(failures ? `\n${failures} 项没通过` : '\n全部通过')
 process.exit(failures ? 1 : 0)

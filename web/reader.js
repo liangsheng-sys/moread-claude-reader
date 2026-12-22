@@ -362,7 +362,8 @@ function celebrateFinished() {
   const actions = [[T('看看纪念页'), () => { location.href = `/book.html?id=${id}` }], [T('再读一遍（第 {n} 遍）', { n: readingNo() + 1 }), askReread]]
   api(`${base}/next-in-list`).catch(() => null).then(r => {
     if (r?.next) actions.unshift(nextAction(r.next))
-    toastActions(text, actions, 15000)
+    // 没有下一本：只有书单的主读全部读完了才说「书单读完了」
+    toastActions(r?.listsDone?.length ? `${text} ${T('书单「{name}」也读完了。', { name: r.listsDone[0].name })}` : text, actions, 15000)
   })
 }
 

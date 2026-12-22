@@ -89,9 +89,10 @@
   .bk .acts button { border: 0; background: none; padding: 0 4px; font-size: 11px; color: var(--ink-3); cursor: pointer; border-radius: 6px; white-space: nowrap; }
   .bk .acts button:hover { background: var(--line); color: var(--ink); }
   .bk .acts button.use { color: var(--accent); }
-  .swapbox { margin-top: 6px; border: 1px solid var(--accent); border-radius: 8px; padding: 8px 10px; font-size: 13px; display: grid; gap: 4px; }
-  .swapbox label { display: flex; gap: 6px; align-items: baseline; cursor: pointer; }
-  .swapbox .row { display: flex; gap: 6px; margin-top: 4px; }
+  .swapbox { margin-top: 6px; border: 1px solid var(--accent); border-radius: 8px; padding: 8px 10px; font-size: 13px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; min-width: 0; overflow-wrap: anywhere; }
+  .swapbox label { display: flex; gap: 6px; align-items: baseline; cursor: pointer; min-width: 0; }
+  .swapbox .row { display: flex; gap: 6px; margin-top: 4px; flex-wrap: wrap; }
+  .bk > span { min-width: 0; }
   .swapped { color: var(--ink-3); }
   .part-of { color: var(--ink-2); }
   .more-box { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; display: grid; gap: 6px; min-width: 0; }
@@ -150,6 +151,24 @@ let choosing = null  // 正在选「改用这本」后原来那本去哪：{ ite
 let addedFor = null  // 添加表单是为哪个书单画的（换书单才重画，免得刷新时丢掉正在填的内容）
 let draftAlts = []   // 添加表单里选好的替换版本（书 id）
 let draftBks = []    // 添加表单里挂好的备选：[{ title, author, note, bookId? }]
+// 编辑一条时还没保存的字段（书名、作者、说明、身份、各备选的备注、正在填的新备选、分册名）。
+// 编辑框里的「添加备选」「添加替换」「去掉」等会立即提交并重画编辑框，重画后把这些填回去，免得丢掉没保存的改动。
+let editDraft = null
+const EDIT_FIELDS = ['iTitle', 'iAuthor', 'iNote', 'eBkTitle', 'eBkAuthor', 'eBkNote', 'eTitle']
+function readDraft() {
+  if (!editing || editing === 'head' || !$('#iTitle')) return null
+  const d = { id: editing, fields: {}, role: document.querySelector('input[name=iRole]:checked')?.value, bkNotes: {} }
+  for (const k of EDIT_FIELDS) if ($(`#${k}`)) d.fields[k] = $(`#${k}`).value
+  for (const el of document.querySelectorAll('[data-bknote]')) d.bkNotes[el.dataset.bknote] = el.value
+  return d
+}
+function applyDraft() {
+  const d = editDraft
+  if (!d || d.id !== editing || !$('#iTitle')) return
+  for (const [k, v] of Object.entries(d.fields)) if ($(`#${k}`)) $(`#${k}`).value = v
+  if (d.role) { const r = document.querySelector(`input[name=iRole][value=${d.role}]`); if (r) r.checked = true }
+  for (const el of document.querySelectorAll('[data-bknote]')) if (el.dataset.bknote in d.bkNotes) el.value = d.bkNotes[el.dataset.bknote]
+}
 const tocs = new Map()   // 书 id → 目录（选分册用）
 async function tocOf(id) {
   if (!tocs.has(id)) tocs.set(id, fetch(`/api/books/${encodeURIComponent(id)}`).then(r => r.ok ? r.json() : null).then(b => b?.toc ?? []).catch(() => []))
@@ -192,7 +211,7 @@ function render() {
     + (l.items.length ? `<ol class="items">${l.items.map((it, i) => item(l, it, i, nos[i])).join('')}</ol>` : `<div class="empty" style="padding:30px">${T('书单是空的，在下面加第一本。')}</div>`)
   if (addedFor !== l.id) renderAdd(l)
   const ed = l.items.find(x => x.id === editing)
-  if (ed) fillRange('e', ed)
+  if (ed) { applyDraft(); fillRange('e', ed) }
 }
 
 // 下拉框里的书：同名的几本（不同格式 / 版本）要分得清，带上格式和所在分类
@@ -317,6 +336,9 @@ document.addEventListener('click', async e => {
   if (!t) return
   const base = `/api/lists/${current}`
   const curList = () => lists.find(x => x.id === current)
+  // 编辑中做别的局部操作前先记下没保存的字段；保存、取消、换一条编辑时丢掉
+  if (t.dataset.saveitem || t.dataset.cancel != null || t.dataset.edit || t.dataset.pick) editDraft = null
+  else if (readDraft()) editDraft = readDraft()
   if (t.dataset.pick) { current = t.dataset.pick; editing = null; choosing = null; history.replaceState(null, '', `?id=${current}`); return render() }
   if (t.id === 'newList') {
     const l = await send('/api/lists', { name: T('新书单') })   // 默认名按界面语言预填，用户随后会改
@@ -353,11 +375,12 @@ document.addEventListener('click', async e => {
   if (t.dataset.unalt) return patch(t.dataset.unalt, { removeAlt: t.dataset.book })
   if (t.dataset.main) return patch(t.dataset.main, { makeMain: t.dataset.book })
   if (t.dataset.partdone) return patch(t.dataset.partdone, { partDone: t.dataset.on === '1' })
-  if (t.dataset.unpart) { focusBox = null; return patch(t.dataset.unpart, { part: null }) }
+  if (t.dataset.unpart) { focusBox = null; if (editDraft) { delete editDraft.fields.iTitle; delete editDraft.fields.eTitle }; return patch(t.dataset.unpart, { part: null }) }
   if (t.dataset.setpart) {
     const bookId = $('#eBook').value
     if (!bookId || !$('#eFrom')) return toast(T('先选一本有目录的书'))
     focusBox = 'part'
+    editDraft = null
     const ok = await patch(t.dataset.setpart, { part: { bookId, from: Number($('#eFrom').value), to: Number($('#eTo').value) }, title: $('#eTitle').value.trim() || undefined })
     if (ok) { editing = null; focusBox = null; render() }
     return
@@ -366,6 +389,7 @@ document.addEventListener('click', async e => {
   if (t.dataset.addbk) {
     const b = takeBk('e')
     if (!b) return $('#eBkTitle').focus()
+    if (editDraft) for (const k of ['eBkTitle', 'eBkAuthor', 'eBkNote']) delete editDraft.fields[k]
     focusBox = 'bk'
     if (await patch(t.dataset.addbk, { addBackup: b })) $('#eBkTitle')?.focus()
     return

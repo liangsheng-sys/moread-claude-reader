@@ -288,7 +288,7 @@ const cmp = {
 // 书单的先后：默认最近读过的书所在的书单在前、全部读完的在后；设置里可改回书单页的顺序，或藏起读完的
 let shelfPrefs = { listOrder: 'recent', hideFinishedLists: false, showContinue: true }
 function arrangeLists(lists, books) {
-  const finished = l => (l.count ?? l.items.length) > 0 && l.done === (l.count ?? l.items.length)
+  const finished = listFinished
   const last = new Map(books.map(b => [b.id, b.lastOpened ?? '']))
   const latest = l => l.items.reduce((m, i) => { const t = last.get(i.openId ?? i.bookId) ?? ''; return t > m ? t : m }, '')
   let out = shelfPrefs.hideFinishedLists ? lists.filter(l => !finished(l) || l.id === filter.list) : [...lists]
@@ -441,10 +441,12 @@ const ghost = (it, n, L, next) => `<div class="book missing${next ? ' next' : ''
 // 下一本：书单里第一本没读完的、且书库里有的书；都不在书库时才落到占位
 // 只看主读条目：可选、只查阅的书不算书单的下一本
 const isMainItem = x => (x.role ?? 'main') === 'main'
+// 书单读完 = 至少有一本主读、且主读都读完；只有可选 / 只查阅的书单不算读完（隐藏读完的书单、「这个书单读完了」都按它）
+const listFinished = l => (l.count ?? l.items.length) > 0 && l.done === (l.count ?? l.items.length)
 const nextOf = L => L.items.find(x => isMainItem(x) && x.status !== 'finished' && x.inLibrary) ?? L.items.find(x => x.id === L.nextItemId)
 function nextCard(L, books) {
   const it = nextOf(L)
-  if (!it) return L.items.length ? `<div class="continue" style="cursor:default"><div><div class="muted" style="font-size:12px">${esc(L.name)}</div><h2>${T('这个书单读完了')}</h2></div></div>` : ''
+  if (!it) return listFinished(L) ? `<div class="continue" style="cursor:default"><div><div class="muted" style="font-size:12px">${esc(L.name)}</div><h2>${T('这个书单读完了')}</h2></div></div>` : ''
   const mains = L.items.filter(isMainItem)
   const n = mains.indexOf(it) + 1
   const b = it.inLibrary ? books.find(x => x.id === (it.openId ?? it.bookId)) : null
@@ -474,7 +476,9 @@ function recapHtml(s) {
     ? (s.next.part ? T('下一本：《{book}》里的「{title}」，<a href="{url}">现在打开</a>', { book: esc(s.next.bookTitle), title: esc(s.next.title), url: `/reader.html?id=${s.next.bookId}${s.next.section != null ? `&amp;section=${s.next.section}` : ''}` })
       : T('下一本：《{title}》，<a href="/reader.html?id={id}">现在打开</a>', { title: esc(s.next.title), id: s.next.bookId }))
     : T('下一本：《{title}》（还不在书库里），<a href="/lists.html?id={id}">去书单看看</a>', { title: esc(s.next.part ? s.next.bookTitle : s.next.title), id: s.next.listId })) : ''
-  const fin = s.finishedNow ? `<div>${T('🎉 今天读完了这本书。<a href="/book.html?id={id}">看看纪念页</a>', { id: s.bookId })}${nx ? `<div>${nx}</div>` : ''}</div>`
+  // 没有下一本时：读完的是整个书单才祝贺「书单读完了」（服务端只在主读全部读完时给 listsDone）
+  const listsDone = s => s.listsDone?.length ? `<div>${T('书单「{name}」读完了。', { name: esc(s.listsDone[0].name) })}</div>` : ''
+  const fin = s.finishedNow ? `<div>${T('🎉 今天读完了这本书。<a href="/book.html?id={id}">看看纪念页</a>', { id: s.bookId })}${nx ? `<div>${nx}</div>` : listsDone(s)}</div>`
     // 只读完了书单上的一个分册（合集里的一篇）
     : s.partDone ? `<div>${T('读完了《{book}》里的「{title}」 🎉', { book: esc(s.partDone.bookTitle), title: esc(s.partDone.title) })}${nx ? `<div>${nx}</div>` : ''}</div>` : ''
   return `<div class="recap" data-key="${esc(s.key)}"><div>${fin}${s.minutes ? `<div>${l1}</div>` : ''}<div class="l2">${l2}</div></div><button class="x" title="${T('关掉')}" aria-label="${T('关掉小结')}">${icon('x', { size: 15 })}</button></div>`

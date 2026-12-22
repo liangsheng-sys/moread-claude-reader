@@ -1195,6 +1195,12 @@ onServerEvent(async e => {
   if (e.type === 'reading') return reopenForReading()
   if (e.type === 'book') {
     if (e.ocr !== undefined) onOcrStatus(e.ocr)
+    // 打开时书还在解析（比如升级后重新读目录）：解析完把目录、章节补上
+    if (e.status?.stage === 'ready' && !book.sectionCount) {
+      book = { ...book, ...(await api(base)), finished: book.finished }
+      if (S.tab === 'toc') renderPanel()
+      refreshCompanion()
+    }
     return
   }
   if (e.type === 'companion') {

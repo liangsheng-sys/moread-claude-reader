@@ -4,6 +4,7 @@
 import { isFiction, itemLabel, listsWithBook } from './shelf.js'
 import { fictionChapterLines, fictionSessionLines, fictionStuckLine, fictionWelcomeLines, NO_SPOILER } from './fiction-tasks.js'
 import { getBook } from './library.js'
+import { sectionInfo } from './eta.js'
 import { getSettings } from './settings.js'
 import * as store from './store.js'
 import { inGrace, channelConnected } from './companion-context.js'
@@ -61,7 +62,13 @@ export function chaptersOf(meta, fallbackStep = getSettings().proactive.segmentP
     const depth = Number(Object.entries(count).sort((a, b) => b[1] - a[1] || a[0] - b[0])[0][0])
     const first = Math.min(...named.filter(t => t.depth === depth).map(t => t.section))
     // 有的书目录是平铺的：「第一章」「第一节」「第二节」或「一、」「二、」排在同一级（1.3.1 发现的《宋朝简史》《生于大宋》），小节不算章
-    const sub = t => t.depth === depth && SECTION_RE.test(t.title)
+    // 只有小节编号在两章以上「重新开始」时才算平铺目录（否则可能是后半本换了编号的真章）
+    const level = entries.filter(t => t.depth === depth)
+    const owners = new Set()
+    let owner = null
+    for (const t of level) { if (CHAPTER_RE.test(t.title)) owner = t; else if (owner && SECTION_RE.test(t.title)) owners.add(owner) }
+    const flat = owners.size >= 2
+    const sub = t => flat && t.depth === depth && SECTION_RE.test(t.title)
     return build(entries.filter(t => t.depth === depth && t.section >= first && !sub(t)), entries.filter(t => t.depth <= depth && !sub(t)))
   }
   if (entries.length) {
@@ -323,15 +330,22 @@ export function onProgress(bookId, prevSection, section) {
 
 // 封面、书名页、版权页这种几乎没字的「章」：读几秒就算读完，会接连派好几次段评（1.3.1）。
 // 不派段评、不记「读完一章」；章节划分不动（改了划分，正在读的书已记下的章会对不上）。
-const TINY_CHARS = 300, TINY_PDF_PAGES = 2   // PDF 只看很短的章：图多字少的长章（画册）不算
+// 字数用 eta.js 缓存的每节字数（不为这个加载整本书的检索索引），前缀和按书缓存。
+const TINY_CHARS = 150, TINY_BOOK_CHARS = 3000
+const prefixCache = new WeakMap()
 export function isTinyUnit(bookId, meta, ch) {
+  const info = sectionInfo(bookId)
+  if (!info) return false
+  let pre = prefixCache.get(info)
+  if (!pre) { pre = [0]; for (const n of info.sectionChars) pre.push(pre.at(-1) + n); prefixCache.set(info, pre) }
+  // 整本书几乎没字（漫画、纯图片 EPUB）：看不出哪章短，一律照常。PDF 不看这条，下面只认单页（目录里单独一页的「章」几乎都是封面、书名页、版权页）
+  if (meta.format !== 'pdf' && pre.at(-1) < TINY_BOOK_CHARS) return false
+  const lo = Math.max(0, ch.start - meta.sectionBase), hi = Math.min(info.sectionChars.length, ch.end - meta.sectionBase + 1)
+  if (hi <= lo) return false
+  const chars = pre[hi] - pre[lo]
   const pages = ch.end - ch.start + 1
-  if (meta.format === 'pdf' && pages > TINY_PDF_PAGES) return false
-  const sections = sectionsOf(bookId)
-  if (!sections) return false
-  const chars = sections.filter(x => x.index >= ch.start && x.index <= ch.end).reduce((n, x) => n + (x.text?.length ?? 0), 0)
-  // 扫描版还没识别的页没有文字，看不出长短：只把单页的（封面、书名页、版权页）算作很短
-  if (meta.format === 'pdf' && meta.scanned && chars === 0) return pages <= 1
+  // PDF 只看单页：扫描页没识别时没有文字，两页以上的章可能是正文
+  if (meta.format === 'pdf') return pages === 1 && chars < TINY_CHARS
   return chars < TINY_CHARS
 }
 
@@ -481,7 +495,8 @@ function endSession(bookId, r, { summarize = true } = {}) {
   const state = store.getState(bookId)
   if (state.session) { delete state.session; store.save(bookId, 'state', state) }
   const s = getSettings().proactive
-  if (!sess || !s.sessionMemory || !getBook(bookId)?.meta) return
+  // 只要书还在就先攒进队列：升级后重新解析期间 meta 是空的，这时丢掉就再也不会整理这段（1.3.1）
+  if (!sess || !s.sessionMemory || !getBook(bookId)) return
   // 先攒进待整理队列：太短的几段攒够了再整理；Claude 不在线时等它上线再补
   const p = ledger()
   const q = (p.pendingSummary ??= {})[bookId] ??= { active: 0, from: sess.from, to: sess.to, pieces: 0, since: new Date(sess.start ?? Date.now()).toISOString() }
@@ -629,9 +644,9 @@ export function companionStatus(bookId) {
     const count = anns.filter(a => a.section >= u.start && a.section <= u.end).length
     const base = { start: u.start, end: u.end, title: u.title, count }
     if (complete.has(u.start) || entry.has(u.start)) return { ...base, state: 'done' }
-    if (isTinyUnit(bookId, meta, u)) return { ...base, state: count ? 'done' : 'read' }
     if (p.resend?.[key]) return { ...base, state: 'queued' }
     if (furthest < u.end) return { ...base, state: count ? 'done' : 'unread' }
+    if (isTinyUnit(bookId, meta, u)) return { ...base, state: count ? 'done' : 'read' }
     if (p.dismissed?.[key]) return { ...base, state: 'read' }
     const m = p.missed?.[key]
     if (m) return { ...base, state: 'missed', reason: m.reason, at: m.at, active: m.active, need: m.need }
@@ -656,6 +671,7 @@ export function resendUnit(bookId, start) {
   if (!ch) return { ok: false, error: '这一段已经不在目录里了（目录或分段方式变过）' }
   const furthest = store.getState(bookId).furthest ?? -1
   if (furthest < ch.end) return { ok: false, error: '这一段还没读完' }
+  if (isTinyUnit(bookId, meta, ch)) return { ok: false, error: '这一段几乎没字，不派段评' }
   const s = getSettings().proactive
   const p = ledger()
   const key = `${rk(bookId)}:${start}`

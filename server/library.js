@@ -487,13 +487,13 @@ async function processBook(book) {
     // 分块和上次一模一样（比如 1.3.1 只修了目录）：向量照用，不重算（大书要算好几分钟）
     const chunksJson = JSON.stringify(chunks)
     let sameChunks = false
-    try { sameChunks = prev?.status?.vectors === true && fs.existsSync(path.join(dir, 'vectors.bin')) && fs.readFileSync(path.join(dir, 'chunks.json'), 'utf8') === chunksJson } catch {}
+    try { sameChunks = prev?.status?.vectors === true && prev.status.dim > 0 && fs.statSync(path.join(dir, 'vectors.bin')).size === chunks.length * prev.status.dim * 4 && fs.readFileSync(path.join(dir, 'chunks.json'), 'utf8') === chunksJson } catch {}
     fs.writeFileSync(path.join(dir, 'chunks.json'), chunksJson)
     if (!sameChunks) fs.rmSync(path.join(dir, 'vectors.bin'), { force: true })
     const { sections, ...rest } = data
     if (ocr) rest.ocr = ocrMeta(ocr)
     fixTitle(rest, book.file)
-    meta = { ...rest, version: versionFor(rest.format), size: book.size, mtime: book.mtime, chunkCount: chunks.length, status: sameChunks ? { stage: 'ready', vectors: true, ...(prev.status.dim ? { dim: prev.status.dim } : {}) } : { stage: 'ready', vectors: false } }
+    meta = { ...rest, version: versionFor(rest.format), size: book.size, mtime: book.mtime, chunkCount: chunks.length, status: sameChunks ? { stage: 'ready', vectors: true, dim: prev.status.dim } : { stage: 'ready', vectors: false } }
     fs.writeFileSync(path.join(dir, 'meta.json'), JSON.stringify(meta))
     book.meta = applyToc(book.id, meta)
     loaded.delete(book.id)

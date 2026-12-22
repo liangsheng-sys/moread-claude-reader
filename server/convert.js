@@ -5,7 +5,8 @@ import fs from 'node:fs/promises'
 import fsSync from 'node:fs'
 import path from 'node:path'
 import { resolveObjectURL } from 'node:buffer'
-import { unzipSync, unzlibSync, strFromU8 } from 'fflate'
+import { unzlibSync, strFromU8 } from 'fflate'
+import { safeUnzip } from './safe-unzip.js'
 import { parse as parseHtml, TextNode, NodeType } from 'node-html-parser'
 import { marked } from 'marked'
 import iconv from 'iconv-lite'
@@ -148,7 +149,7 @@ function markdownToEpub(buf, base, dir) {
 const IMG_RE = /\.(jpe?g|png|gif|webp)$/i
 const natural = (a, b) => a.localeCompare(b, 'en', { numeric: true })
 function cbzToEpub(buf, base) {
-  const zip = unzipSync(new Uint8Array(buf), { filter: f => IMG_RE.test(f.name) && !/(^|\/)(__MACOSX|\.)/.test(f.name) })
+  const zip = safeUnzip(new Uint8Array(buf), f => IMG_RE.test(f.name) && !/(^|\/)(__MACOSX|\.)/.test(f.name))
   const names = Object.keys(zip).sort(natural)
   if (!names.length) throw new Error(T('CBZ 里没有图片'))
   const pad = String(names.length).length
@@ -161,7 +162,7 @@ function cbzToEpub(buf, base) {
 // ---------- FB2 ----------
 
 function unzipFb2(buf) {
-  const zip = unzipSync(new Uint8Array(buf))
+  const zip = safeUnzip(new Uint8Array(buf))
   const name = Object.keys(zip).find(n => n.toLowerCase().endsWith('.fb2')) ?? Object.keys(zip)[0]
   if (!name) throw new Error(T('FBZ 是空的'))
   return Buffer.from(zip[name])

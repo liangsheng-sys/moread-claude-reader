@@ -3,12 +3,16 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { spawn } from 'node:child_process'
+import { Transform } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import express from 'express'
-import { BOOK_EXT, getBook, getLibraryDir, moveBookFile, readStatus, scan, setFinished, setShelved } from './library.js'
+import { BOOK_EXT, bookFileCheck, getBook, getLibraryDir, moveBookFile, readStatus, scan, setFinished, setShelved } from './library.js'
 import { getState } from './store.js'
 import * as shelf from './shelf.js'
 import { T } from './i18n.js'
+
+/** 单个上传文件的大小上限（字节）；测试可用环境变量调小。 */
+export const maxUploadBytes = () => Number(process.env.MOREAD_MAX_UPLOAD_BYTES) || 2 * 1024 ** 3
 
 const BAD_CHARS = /[<>:"|?*\u0000-\u001f]/
 const RESERVED = /^(con|prn|aux|nul|com[0-9]|lpt[0-9])(\..*)?$/i
@@ -100,9 +104,13 @@ export function libraryOpsRouter() {
     if (!BOOK_EXT.test(name)) return res.status(400).json({ error: T('不支持的格式') })
     const dir = categoryDir(req.query.category)
     if (!dir) return res.status(400).json({ error: T('分类不存在') })
+    const limit = maxUploadBytes()
+    if (Number(req.headers['content-length']) > limit) return res.status(413).json({ error: T('文件太大（超过 {n} MB）', { n: Math.round(limit / 1048576) }) })
+    let received = 0
+    const cap = new Transform({ transform(chunk, enc, cb) { received += chunk.length; cb(received > limit ? Object.assign(new Error('too large'), { tooLarge: true }) : null, chunk) } })
     const tmp = path.join(dir, `.upload-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.part`)
     try {
-      await pipeline(req, fs.createWriteStream(tmp))
+      await pipeline(req, cap, fs.createWriteStream(tmp))
       if (req.aborted || req.destroyed && !req.complete) throw new Error('aborted')
       const size = fs.statSync(tmp).size
       const target = path.join(dir, name)
@@ -116,6 +124,7 @@ export function libraryOpsRouter() {
       res.json({ status: finalName === name ? 'added' : 'renamed', name: finalName })
     } catch (e) {
       fs.rmSync(tmp, { force: true })
+      if (e.tooLarge) { if (!res.headersSent) res.status(413).set('Connection', 'close').json({ error: T('文件太大（超过 {n} MB）', { n: Math.round(limit / 1048576) }) }); return }
       if (!res.headersSent) res.status(500).json({ error: T('保存失败：{reason}', { reason: e.message }) })
     }
   })
@@ -158,8 +167,15 @@ export function libraryOpsRouter() {
       }
       scan()
     } else if (action === 'trash') {
-      const results = await moveToRecycleBin(books.map(b => b.file))
-      books.forEach((b, i) => {
+      // 动手前复核：文件还在书库里（真实路径没跑到库外）、还是扫描时见到的那个文件
+      const okBooks = []
+      for (const b of books) {
+        const c = bookFileCheck(b)
+        if (c.error) failed.push({ id: b.id, title: b.meta?.title ?? b.rel, error: c.error })
+        else okBooks.push(b)
+      }
+      const results = okBooks.length ? await moveToRecycleBin(okBooks.map(b => b.file)) : []
+      okBooks.forEach((b, i) => {
         if (results[i].ok) done++
         else failed.push({ id: b.id, title: b.meta?.title ?? b.rel, error: results[i].error })
       })

@@ -2,6 +2,50 @@
 
 版本号规则：`主版本.功能版本.修复版本`。加了新功能升中间一位，只修 bug 升最后一位。
 
+## 1.4.0 · 2026-12-22
+
+Reading lists that can change as you read, colored tags, Claude-suggested tags, and your favorite voices at the top.
+
+**Reading lists**
+- **Optional and reference-only books.** Mark a book in a list as "optional" (read it if you need it) or "reference only". They don't count toward the list's progress and are skipped when suggesting the next book; finishing one still marks that book as read.
+- **Backups.** When planning a list you can attach a different book to an item, with a note on when to switch ("if this reads too much like a textbook, read this instead"). The backup doesn't have to be in your library yet.
+- **Switch with one click.** "Use this instead" puts the backup in that place and asks what to do with the original: keep it as a backup (so you can switch back), make it reference-only, make it optional, or remove it. Undo is available right away, and "Switch back" stays on the item. Reading progress of both books is untouched.
+- Editions, "only part of this book", backups and the book's role can all be set when you add a book, under a collapsed "More options".
+- Editing an item no longer makes the page wider.
+- Claude can do all of this too, but only switches a book when you ask it to.
+
+**Tags**
+- **Tag colors** (Settings, off by default): each tag gets a stable color; pick your own per tag from ten colors, readable in all four themes.
+- **Ask Claude to tag books**: from the library, for all books, untagged books or the ones you selected. Choose your own tag style or the Chinese Library Classification (e.g. "K24 宋史"). Claude sees the title, author, book type, folder, the first table-of-contents entries and your existing tags, never the text. Suggestions are shown first; nothing is written until you accept, and existing tags are never removed.
+- New books get suggestions automatically after they're added (can be turned off in Settings). This runs a separate one-off Claude call; the reading companion doesn't need to be running.
+
+**Read aloud**
+- The voice menu now starts with "Frequently used": the voices you use most for this language.
+
+Code review: GPT (Codex) and Claude reviewed this version; fixes include clicks in the tag suggestions opening a book, unsaved edits being lost when adding a backup, the next book skipping the book you switched to, and leftover Claude processes after a restart.
+
+---
+
+能边读边调整的书单、彩色标签、请 Claude 打标签，以及常用的语音排在最前面。
+
+**书单**
+- **可选、只查阅。** 书单里的书可以设成「可选」（需要时再补读）或「只查阅」。它们不计入书单进度，推荐下一本时跳过；读完了照样算读完这本书。
+- **备选。** 排书单时可以给某一本挂上另一本书作备选，写上什么情况下换（「若读起来太像教材，改读这本」）。备选的书可以还不在书库里。
+- **一键改用。** 点「改用这本」，备选就换到这个位置，再问原来那本怎么办：留作备选（以后能换回）、改为只查阅、改为可选，或移出书单。改完马上可以撤销，条目上也一直有「换回」。两本书的阅读进度都不受影响。
+- 替换版本、只读其中一部分、备选、身份，加书时就能设，放在默认折叠的「更多选项」里。
+- 编辑条目时页面不再被撑宽。
+- Claude 也能做这些，但只在你明确要换时才会改用。
+
+**标签**
+- **标签颜色**（设置里打开，默认关）：每个标签有固定的颜色，也可以从 10 种颜色里自己选；四种主题下都看得清。
+- **请 Claude 整理标签**：在书库页，可以整理全部书、还没打标签的书，或选中的书。可选「我的标签」或「按中图法」（如「K24 宋史」）。Claude 只看书名、作者、书的类型、所在文件夹、目录前几条和你已有的标签，不读正文。先给建议，你确认了才写入，已有的标签不会被删。
+- 新加的书会自动请 Claude 给建议（设置里可以关）。这是单独调用一次 Claude，不需要开着伴读。
+
+**朗读**
+- 语音菜单最上面是「常用」：这种语言里你用得最多的几个语音。
+
+代码审查：GPT（Codex）和 Claude 审了这个版本，修掉的问题包括：在标签建议里点一下会打开书、编辑时添加备选会丢掉没保存的修改、改用后「下一本」跳过了换上来的书、重启后留下没退出的 Claude 进程。
+
 ## 1.3.1 · 2026-12-22
 
 Fixes chapter detection in EPUB books, which made Claude's chapter annotations fire every few seconds on cover and title pages.

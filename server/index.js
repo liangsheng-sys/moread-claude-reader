@@ -31,6 +31,7 @@ import { startImport, getJob, parseBookmarks, extractUrls } from './web-import.j
 import { createLangRouter } from './lang-routes.js'
 import { errorReport, initErrors, listErrors, makeRedactor, recordError } from './errors.js'
 import { libraryOpsRouter } from './library-ops.js'
+import { initTagSuggest, pokeTagSuggest, stopTagSuggest, tagSuggestRouter } from './tag-suggest.js'
 import { fictionRouter } from './fiction-routes.js'
 import { ocrOrderRouter } from './ocr-order.js'
 import { ocrSetupRouter } from './ocr-setup.js'
@@ -107,6 +108,7 @@ const bookOr404 = (req, res) => {
 
 app.get('/api/books', (req, res) => res.json({ libraryDir: getLibraryDir(), books: listBooks() }))
 app.use(libraryOpsRouter())   // 加书、批量操作（server/library-ops.js）
+app.use(tagSuggestRouter())   // 请 Claude 整理标签（server/tag-suggest.js）
 app.post('/api/rescan', (req, res) => res.json({ books: scan(true) }))
 
 app.get('/api/books/:id', (req, res) => {
@@ -499,7 +501,8 @@ app.get('/api/books/:id/keepsake', (req, res) => {
 app.get('/api/books/:id/session-summary', (req, res) => res.json({ summary: sessionSummary(req.params.id) }))
 app.get('/api/session-summary', (req, res) => {
   const summary = latestSessionSummary()
-  if (summary?.finishedNow) return res.json({ summary: { ...summary, next: shelf.nextBookInLists(summary.bookId) } })
+  // 没有下一本时，看看是不是把整个书单（主读）读完了；「后面没有下一本」不等于读完书单
+  if (summary?.finishedNow) { const next = shelf.nextBookInLists(summary.bookId); return res.json({ summary: { ...summary, next, ...(!next && { listsDone: shelf.listsDoneWith(summary.bookId) }) } }) }
   // 这一段里读完了书单上的某个分册（只是合集里的一篇）：小结里也问一句下一本
   const p = summary?.bookId && summary.start ? shelf.partsDoneSince(summary.bookId, new Date(Date.parse(summary.start) - 60000).toISOString())[0] : null
   res.json({ summary: p ? { ...summary, partDone: { title: p.title, bookTitle: p.bookTitle, listId: p.listId }, next: shelf.nextBookInLists(summary.bookId, p.itemId) } : summary })
@@ -545,6 +548,7 @@ app.post('/api/settings', (req, res) => {
   const settings = updateSettings(req.body)
   if (req.body?.reminders && !!settings.reminders?.enabled !== wasOn) syncRemindTask()   // 开关提醒：注册 / 删掉计划任务和 ccreader:// 协议
   if (req.body?.companion) events.emit('change', { type: 'status' })
+  if (req.body?.tags && 'autoSuggest' in req.body.tags) pokeTagSuggest()
   if (req.body?.reminders) { try { reminderEngine()?.replan() } catch (e) { recordError('reminders', e, { where: 'replan' }) } }   // 显示 / 隐藏模型，打开着的阅读器跟着变
   res.json({ settings, quota: proactive.quotaStatus() })
 })
@@ -577,7 +581,7 @@ app.post('/api/companion/launch', (req, res) => {
   events.emit('change', { type: 'status' })
   res.json({ ok: true, launching: true })
 })
-app.get('/api/books/:id/next-in-list', (req, res) => res.json({ next: shelf.nextBookInLists(req.params.id) }))
+app.get('/api/books/:id/next-in-list', (req, res) => { const next = shelf.nextBookInLists(req.params.id); res.json({ next, ...(!next && { listsDone: shelf.listsDoneWith(req.params.id) }) }) })
 // 伴读会话的 hooks 上报：{ model } 当前模型；{ idle: true } 这一轮结束。只有伴读会话（MOREAD_COMPANION=1）才会调用。
 app.post('/api/companion/status', (req, res) => {
   if (req.body?.idle) companionContext.noteIdle()
@@ -823,12 +827,13 @@ app.use((err, req, res, next) => {
 })
 
 scan()
+initTagSuggest()
 proactive.setSectionsLoader(id => loadBook(id)?.sections)
 proactive.restoreSessions(listBooks().map(b => b.id))
 initOcr(config.ocr)
 setInterval(() => { try { scan() } catch (e) { console.error(e); recordError('library', e, { where: 'scan' }) } }, 30000)
-for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => { flushAll(); process.exit(0) })
-process.on('exit', flushAll)
+for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => { stopTagSuggest(); flushAll(); process.exit(0) })
+process.on('exit', () => { stopTagSuggest(); flushAll() })
 
 startReminders({ port: config.port, companionOnline: () => proactive.channelOnline() })
 // 读书提醒的计划任务和 ccreader:// 协议跟着开关走；从 1.1 升级上来、提醒开着的，在这里补注册

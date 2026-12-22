@@ -64,6 +64,9 @@ export const DEFAULTS = {
   // showContinue：书库页顶部显示最近在读的几本（「继续阅读」卡片）
   // 书库页的书单：listOrder 'recent' 最近读过的书所在的书单在前、读完的在后 | 'manual' 按书单页的顺序（0.8 及以前）
   library: { listOrder: 'recent', hideFinishedLists: false, showContinue: true },
+  // 标签（1.4）：colors 给标签配颜色（默认关，浅灰）；colorMap 用户自选的颜色 { 标签名: 0~9 }，没选的按名字自动分；
+  // autoSuggest 新加的书解析完后请 Claude 在后台建议标签（只建议，用户确认才生效，server/tag-suggest.js）
+  tags: { colors: false, colorMap: {}, autoSuggest: true },
   // 一键更新：autoCheck 每天最多一次在后台 git fetch，有新版本时顶栏「设置」旁出现小圆点（只提示，不自动更新）
   update: { autoCheck: true },
   // 读书提醒（server/reminders.js）：服务在跑时每天弹一条 Windows 通知。mode 'random' 在 from~to 之间每天随机一个时刻 | 'fixed' 每天 at；
@@ -140,6 +143,11 @@ export function updateSettings(patch) {
     if (m(to) < m(from)) { r.from = to; r.to = from }
     else if (m(to) - m(from) < 30) r.to = `${String(Math.min(23, Math.floor((m(from) + 30) / 60))).padStart(2, '0')}:${m(from) + 30 >= 24 * 60 ? '59' : String((m(from) + 30) % 60).padStart(2, '0')}`
     if ('awayDays' in r) r.awayDays = clamp(r.awayDays, 1, 60, d.awayDays)
+  }
+  if (next.tags && 'colorMap' in next.tags) {
+    const m = {}
+    for (const [k, v] of Object.entries(next.tags.colorMap ?? {})) if (Number.isInteger(v) && v >= 0 && v < 10) m[String(k).slice(0, 20)] = v
+    next.tags.colorMap = m
   }
   if ('highlightColors' in next) next.highlightColors = cleanColors(next.highlightColors)
   save(null, 'settings', next)

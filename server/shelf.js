@@ -114,6 +114,15 @@ export function looksLikeFiction(meta, { category = '', tags = [] } = {}) {
 //   这一遍在这一段里读到的最远一节（f：那一节看到了多少，EPUB 才有）、认真读了多少秒、到没到过结尾、读完（{ at, by }）、
 //   用户手动取消过读完（之后不再自动判读完）。按开始时间分开，撤回第 n 遍时上一遍的记录原样还在，再开一遍是新的键、从头算。
 //   分册读完不影响整本书的读完状态，整本书读完也不会把各分册标成读完；同一本书的几个分册各算各的。
+// 1.4 起还有（缺省 = 主读、没有备选，旧书单不用迁移）：
+// - role: 'optional'（可选：需要时再补读）/ 'reference'（只查阅）；没有这个字段就是主读。
+//   只有主读条目计入书单进度（done / count）、「书单读完」和「下一本」；可选、只查阅的书读完了照样是这本书读完，只是不算书单的账。
+// - backups: [{ id, bookId, title, author, note, addedBy, addedAt, alts?, part? }]：备选书。和替换版本不同，备选是**另一本书**，
+//   设计书单时预先挂上，note 写换的条件（「若读起来太像教材，改读这本作主通史」）；可以不在书库里。备选不计进度，也不算「在读这一条」。
+// - swap: { at, backup, prev, old, movedId?, prevBackupId? }：最近一次「改用备选」，换回 / 撤销用（undoSwap）。
+//   改用：备选的书名、作者、备注、bookId（及 alts / part）搬到这一条上（条目 id、身份、位置不变），原来那本按 old 去处：
+//   'backup' 留作备选（prevBackupId）/ 'reference' 或 'optional' 变成紧跟在后面的一条（movedId）/ 'remove' 移出书单。
+//   阅读进度是记在书上的，改用不动它；原来那本若是分册，它的 runs 跟着它走。
 
 // 书名比较：去掉书名号、标点、空格，「设计心理学1：日常的设计」和「设计心理学1 日常的设计」算同一本
 const norm = s => String(s ?? '').toLowerCase().replace(/[《》〈〉「」『』“”"'‘’()（）[\]【】:：·・,，.。!！?？\-—_\s]/g, '')
@@ -133,7 +142,7 @@ function matchBook(item, books) {
 function link(d) {
   const books = listBooks()
   let changed = false
-  for (const l of d.lists) for (const it of l.items) {
+  for (const l of d.lists) for (const it of l.items.flatMap(x => [x, ...(x.backups ?? [])])) {
     if (it.bookId && getBook(it.bookId)) continue
     const b = matchBook(it.part ? { title: it.part.bookTitle } : it, books)
     if ((b?.id ?? null) !== (it.bookId ?? null)) { it.bookId = b?.id ?? null; changed = true }
@@ -206,9 +215,13 @@ function partView(it, b) {
   return { status, fraction, openSection, openId: b.id, bookTitle: b.title, format: b.format }
 }
 
+export const ROLES = { main: '主读', optional: '可选', reference: '只查阅' }   // i18n-ignore 存盘的值和给 Claude 看的说明
+export const roleOf = it => it?.role in ROLES ? it.role : 'main'
+export const isMain = it => roleOf(it) === 'main'
+
 const view = (l, books) => {
   const byId = new Map(books.map(b => [b.id, b]))
-  const items = l.items.map(it => {
+  const entry = it => {
     if (it.part) {
       const b = it.bookId ? byId.get(it.bookId) : null
       if (!b) return { ...it, bookId: null, inLibrary: false, status: 'missing', openId: null }
@@ -229,9 +242,12 @@ const view = (l, books) => {
     const reading = cands.filter(b => b.readStatus === 'reading').sort((x, y) => (y.lastOpened ?? '').localeCompare(x.lastOpened ?? ''))[0]
     const open = reading ?? main ?? best
     return { ...base, bookId: main?.id ?? null, inLibrary: true, status: best.readStatus, fraction: best.progress?.fraction ?? 0, openId: open.id, bestId: best.id, bookTitle: open.title, format: open.format }
-  })
-  const next = items.find(i => i.status !== 'finished')
-  return { ...l, items, done: items.filter(i => i.status === 'finished').length, nextItemId: next?.id ?? null }
+  }
+  const items = l.items.map(it => ({ ...entry(it), role: roleOf(it), ...(it.backups?.length && { backups: it.backups.map(entry) }) }))
+  // 进度、读完、下一本只算主读条目
+  const main = items.filter(isMain)
+  const next = main.find(i => i.status !== 'finished')
+  return { ...l, items, done: main.filter(i => i.status === 'finished').length, count: main.length, nextItemId: next?.id ?? null }
 }
 
 export function listLists() {
@@ -298,6 +314,74 @@ function sameItem(a, b) {
  * alts：替换版本，书库里的书 id 或书名；part：{ bookId, from, to }（目录项下标）或 { bookId, fromTitle, toTitle }，见上面。
  * 书单里已经有的书（同一本或同名；分册是同一本书的同一段）不重复加，返回 { added, skipped, errors }。
  */
+/**
+ * 请求里的一本书 → 存盘的条目（书单条目和备选书共用）：{ bookId?, title?, author?, note?, alts?, part? }。
+ * 返回条目、null（没有书名）或 { error }。
+ */
+function makeEntry(raw, books, by) {
+  let part = null
+  if (raw.part) {
+    const r = resolvePart({ ...raw.part, bookId: raw.part.bookId ?? raw.bookId, title: raw.title })
+    if (r.error) return { error: `${raw.title ?? ''}：${r.error}` }
+    part = r
+  }
+  const b = part ? books.find(x => x.id === part.bookId) : raw.bookId ? books.find(x => x.id === raw.bookId) : null
+  const item = {
+    id: newId(),
+    bookId: b?.id ?? null,
+    title: String(part?.title ?? b?.title ?? raw.title ?? '').trim().slice(0, 120),
+    // 作者栏留空时（前端会传空串）用书库里这本书的作者
+    author: String((String(raw.author ?? '').trim() || b?.author) ?? '').trim().slice(0, 80),
+    note: String(raw.note ?? '').trim().slice(0, 1000),
+    addedBy: by,
+    addedAt: now(),
+  }
+  if (!item.title) return null
+  if (part) item.part = part.part
+  if (!item.bookId && !part) item.bookId = matchBook(item, books)?.id ?? null
+  if (!item.author && item.bookId) item.author = String(books.find(x => x.id === item.bookId)?.author ?? '').trim().slice(0, 80)
+  if (!part && Array.isArray(raw.alts)) {
+    const alts = raw.alts.map(a => altOf(typeof a === 'object' ? a.bookId ?? a.title : a, books)).filter(a => a && a.bookId !== item.bookId)
+    if (alts.length) item.alts = alts.filter((a, i) => alts.findIndex(x => x.bookId === a.bookId) === i)
+  }
+  return item
+}
+
+const same2 = (a, b) => sameItem(a, b) || sameItem(b, a)
+const pos = (l, x) => l.items.indexOf(x) + 1
+
+/**
+ * 备选 bk 和书单里别的条目撞了没有：书单里另一条的书（主书、替换版本、同一段分册）就是它时，改用后会出现两条一样的。
+ * it 是它挂在的那一条（不和它自己比）；extra 是还没放进书单的条目（加书时同一批的）。撞了返回能给用户看的提示，没撞返回 null。
+ */
+function listClash(l, it, bk, extra = []) {
+  for (const x of [...(l?.items ?? []), ...extra]) {
+    if (x === it || !same2(bk, x)) continue
+    const n = pos(l, x)
+    return n ? T('《{title}》已经是书单里的第 {n} 条了，不能再作备选（改用后会重复）。先把那一条移出书单，或换一本备选。', { title: bk.title, n })
+      : T('《{title}》已经在这一批要加的书里了，不能再作备选。', { title: bk.title })
+  }
+  return null
+}
+
+/** 备选 bk 能不能挂在条目 it 上：不和这一条的书、这一条别的备选重复，也不和书单里别的条目重复。返回 null 或 { skipped } / { error }。 */
+function backupProblem(l, it, bk, extra) {
+  if ([it, ...(it.backups ?? []).filter(x => x.id !== bk.id)].some(x => same2(bk, x))) return { skipped: bk.title }
+  const clash = listClash(l, it, bk, extra)
+  return clash ? { error: clash } : null
+}
+
+/** 给条目挂一本备选；和主书或已有备选重复时不加，返回 { backup } / { skipped: 书名 } / { error }。 */
+function attachBackup(l, it, raw, books, by, extra) {
+  const bk = makeEntry(raw, books, by)
+  if (!bk) return { error: T('备选书要有书名') }
+  if (bk.error) return bk
+  const bad = backupProblem(l, it, bk, extra)
+  if (bad) return bad
+  ;(it.backups ??= []).push(bk)
+  return { backup: bk }
+}
+
 export function addItems(listId, items, { position, by = 'me' } = {}) {
   const d = data()
   const l = d.lists.find(x => x.id === listId)
@@ -305,33 +389,16 @@ export function addItems(listId, items, { position, by = 'me' } = {}) {
   const added = [], skipped = [], errors = []
   const books = listBooks()
   for (const raw of items) {
-    let part = null
-    if (raw.part) {
-      const r = resolvePart({ ...raw.part, bookId: raw.part.bookId ?? raw.bookId, title: raw.title })
-      if (r.error) { errors.push(`${raw.title ?? ''}：${r.error}`); continue }
-      part = r
-    }
-    const b = part ? books.find(x => x.id === part.bookId) : raw.bookId ? books.find(x => x.id === raw.bookId) : null
-    const item = {
-      id: newId(),
-      bookId: b?.id ?? null,
-      title: String(part?.title ?? b?.title ?? raw.title ?? '').trim().slice(0, 120),
-      // 作者栏留空时（前端会传空串）用书库里这本书的作者
-      author: String((String(raw.author ?? '').trim() || b?.author) ?? '').trim().slice(0, 80),
-      note: String(raw.note ?? '').trim().slice(0, 1000),
-      addedBy: by,
-      addedAt: now(),
-    }
-    if (!item.title) continue
-    if (part) item.part = part.part
-    if (!item.bookId && !part) item.bookId = matchBook(item, books)?.id ?? null
-    if (!item.author && item.bookId) item.author = String(books.find(x => x.id === item.bookId)?.author ?? '').trim().slice(0, 80)
-    if (!part && Array.isArray(raw.alts)) {
-      const alts = raw.alts.map(a => altOf(typeof a === 'object' ? a.bookId ?? a.title : a, books)).filter(a => a && a.bookId !== item.bookId)
-      if (alts.length) item.alts = alts.filter((a, i) => alts.findIndex(x => x.bookId === a.bookId) === i)
-    }
+    const item = makeEntry(raw, books, by)
+    if (!item) continue
+    if (item.error) { errors.push(item.error); continue }
+    if (raw.role && roleOf(raw) !== 'main') item.role = raw.role
     const dup = [...l.items, ...added].find(x => sameItem(item, x) || sameItem(x, item))
     if (dup) { skipped.push(dup.title); continue }
+    for (const b of Array.isArray(raw.backups) ? raw.backups : []) {
+      const r = attachBackup(l, item, b, books, by, added)
+      if (r.error) errors.push(r.error)
+    }
     added.push(item)
   }
   const at = position == null ? l.items.length : Math.max(0, Math.min(position, l.items.length))
@@ -395,6 +462,43 @@ export function updateItem(listId, itemId, patch) {
     if (patch.partDone) { run.done = { at: now(), by: 'me' }; delete run.undone }
     else { delete run.done; run.undone = true }   // 这一遍里不再自动判读完，免得翻到别处又被标上
   }
+  if (patch.role !== undefined) {
+    if (patch.role && !(patch.role in ROLES)) return { error: T('未知的身份：{role}', { role: patch.role }) }
+    if (patch.role && patch.role !== 'main') it.role = patch.role
+    else delete it.role
+  }
+  if (patch.addBackup != null) {
+    const r = attachBackup(l, it, patch.addBackup, books, patch.by ?? 'me')
+    if (r.error) return { error: r.error }
+    if (r.skipped) return { error: T('《{title}》已经在这一条里了', { title: r.skipped }) }
+  }
+  if (patch.editBackup != null) {
+    const bk = (it.backups ?? []).find(x => x.id === patch.editBackup.id)
+    if (!bk) return { error: T('找不到这本备选书') }
+    // 先在副本上改：改了书名要重新对书库，再做和挂备选时一样的检查，通过了才写回
+    const cand = { ...bk }
+    for (const k of ['title', 'author', 'note']) if (patch.editBackup[k] != null) cand[k] = String(patch.editBackup[k]).trim().slice(0, k === 'note' ? 1000 : k === 'title' ? 120 : 80)
+    if (patch.editBackup.title != null && norm(cand.title) !== norm(bk.title) && !cand.part) {
+      if (!cand.title) return { error: T('备选书要有书名') }
+      cand.bookId = matchBook(cand, books)?.id ?? null
+      delete cand.alts   // 换成了另一本书，原来那本的替换版本不再适用
+      const bad = backupProblem(l, it, cand)
+      if (bad) return { error: bad.error ?? T('《{title}》已经在这一条里了', { title: bad.skipped }) }
+    }
+    Object.assign(bk, cand)
+  }
+  if (patch.removeBackup != null && it.backups) {
+    it.backups = it.backups.filter(x => x.id !== patch.removeBackup)
+    if (!it.backups.length) delete it.backups
+  }
+  if (patch.useBackup != null) {
+    const r = useBackup(l, i, patch.useBackup)
+    if (r?.error) return r
+  }
+  if (patch.undoSwap) {
+    const r = undoSwap(l, i)
+    if (r?.error) return r
+  }
   if (patch.position != null) {
     l.items.splice(i, 1)
     l.items.splice(Math.max(0, Math.min(patch.position, l.items.length)), 0, it)
@@ -405,6 +509,78 @@ export function updateItem(listId, itemId, patch) {
   if (patch.title != null && !it.author && it.bookId) it.author = String(books.find(x => x.id === it.bookId)?.author ?? '').trim().slice(0, 80)
   commit(d, { listId })
   return it
+}
+
+// ---------- 改用备选 ----------
+
+// 一本书在条目里的那些字段：改用时在条目和备选之间搬来搬去（条目 id、身份、备选列表留在原处）
+const BOOK_KEYS = ['bookId', 'title', 'author', 'note', 'alts', 'part', 'addedBy', 'addedAt']
+const pickBook = x => Object.fromEntries(BOOK_KEYS.filter(k => x[k] !== undefined).map(k => [k, x[k]]))
+function putBook(it, src) {
+  for (const k of BOOK_KEYS) delete it[k]
+  Object.assign(it, pickBook(src))
+  it.bookId ??= null
+}
+export const SWAP_OLD = { backup: '留作备选', reference: '改为只查阅', optional: '改为可选', remove: '移出书单' }   // i18n-ignore 给 Claude 看的说明
+
+/**
+ * 把条目 l.items[i] 改用它的一本备选：spec = { id（备选 id，或书名）, old }，old 是原来那本的去处（见文件头 swap）。
+ * 找不到备选返回 { error }。
+ */
+function useBackup(l, i, spec) {
+  const it = l.items[i]
+  const key = typeof spec === 'string' ? spec : spec.id
+  const old = (typeof spec === 'object' && spec.old) || 'backup'
+  if (!(old in SWAP_OLD)) return { error: T('原来那本的去处只能是：{list}', { list: Object.keys(SWAP_OLD).join(' / ') }) }
+  const k = (it.backups ?? []).findIndex(x => x.id === key || x.bookId === key || norm(x.title) === norm(key))
+  if (k < 0) return { error: T('找不到这本备选书') }
+  const clash = listClash(l, it, it.backups[k])
+  if (clash) return { error: clash }
+  const [bk] = it.backups.splice(k, 1)
+  const prev = pickBook(it)
+  const swap = { at: now(), backup: bk, prev, old }
+  putBook(it, bk)
+  if (old === 'backup') {
+    const back = { id: newId(), ...prev }
+    it.backups.unshift(back)
+    swap.prevBackupId = back.id
+  } else if (old !== 'remove') {
+    const moved = { id: newId(), ...prev, role: old }
+    l.items.splice(i + 1, 0, moved)
+    swap.movedId = moved.id
+  }
+  if (!it.backups.length) delete it.backups
+  it.swap = swap
+}
+
+/**
+ * 撤销最近一次改用：现在这本（只取它此刻的字段，不掺旧快照）回到备选、用原来那个备选 id；原来那本回到这一条。
+ * 原来那本按它的稳定身份找：留作备选的按 prevBackupId，单独成条的按 movedId，并核对那里放的还是它；
+ * 那一条后来自己又改用过别的书（或已经不是原来那本），就不动，请用户先在那一条上换回。找不到（被删了）才用改用时的快照。
+ */
+function undoSwap(l, i) {
+  const it = l.items[i]
+  const s = it.swap
+  if (!s) return { error: T('这一条没有可以换回的') }
+  let prev = s.prev, take = null
+  if (s.prevBackupId) {
+    const k = (it.backups ?? []).findIndex(x => x.id === s.prevBackupId)
+    if (k >= 0) take = () => it.backups.splice(k, 1)[0]
+  } else if (s.movedId) {
+    const k = l.items.findIndex(x => x.id === s.movedId)
+    const m = l.items[k]
+    if (m && (m.swap || !same2(m, s.prev))) {
+      return { error: T('原来的《{title}》在第 {n} 条，后来又改用了《{now}》。先在那一条上点「换回」，再撤销这一次。', { title: s.prev.title, n: k + 1, now: m.title }) }
+    }
+    if (m) take = () => l.items.splice(k, 1)[0]
+  }
+  if (take) prev = take()
+  const cur = pickBook(it)
+  ;(it.backups ??= []).unshift({ id: s.backup.id, ...cur })
+  putBook(it, prev)
+  // 原来那本在被改成单独一条期间挂上的备选，跟着回来
+  for (const b of prev.backups ?? []) if (!it.backups.some(x => x.id === b.id)) it.backups.push(b)
+  delete it.swap
 }
 
 export function removeItems(listId, itemIds) {
@@ -512,15 +688,16 @@ function eachPart(bookId, fn) {
   const d = data()
   let key = null, changed = false
   const done = []
-  for (const l of d.lists) for (const it of l.items) {
-    const p = it.part
-    if (!p || it.bookId !== bookId) continue
+  // 备选里的分册（原来是主读、改用后退成备选的）也照常计时、判读完，换回时接着用；只是它不在书单的进度里，读完不报
+  for (const l of d.lists) for (const it of l.items) for (const e of [it, ...(it.backups ?? [])]) {
+    const p = e.part
+    if (!p || e.bookId !== bookId) continue
     key ??= curKey(bookId)
     if (p.runs?.[key]?.done) continue
     if (fn(p, key, p.runs?.[key] ?? null)) changed = true
     if (settlePart(bookId, p, p.runs?.[key])) {
       changed = true
-      done.push({ listId: l.id, itemId: it.id, title: it.title, bookTitle: p.bookTitle })
+      if (e === it) done.push({ listId: l.id, itemId: it.id, title: it.title, bookTitle: p.bookTitle })
     }
   }
   if (changed) commit(d, { bookId })
@@ -548,18 +725,56 @@ const nextOut = it => ({ ...it, bookId: it.inLibrary ? it.openId : null, ...(it.
 export const itemLabel = it => it.part ? `《${it.bookTitle ?? it.part.bookTitle}》里的「${it.title}」` : `《${it.title}》`   // i18n-ignore 给 Claude 看的
 
 /**
- * 这本书所在的书单，以及每个书单里它后面的下一本（读完一本时提示接着读什么）。
- * 整本书优先认整本的条目（主书或替换版本）；书单里只有它的分册时，按当前位置认分册（见 whereInList）。给了 itemId 就从那一条往后找。
+ * 这本书所在的书单，以及每个书单里的下一本（读完一本时提示接着读什么）。
+ * 整本书优先认整本的条目（主书或替换版本）；书单里只有它的分册时，按当前位置认分册（见 whereInList）；都不是时认它是哪一条的备选。
+ * 给了 itemId 就认那一条。下一本只找主读条目：
+ * - 这本是主读：照旧往后找第一本没读完的主读（前面没读完的不回头推荐）；
+ * - 这本是可选、只查阅或备选：书单里第一本没读完的主读，不分前后（备选所在的那一条除外：读的就是它的替补）。
+ * 「后面没有下一本」和「主读全都读完」分开：allDone 只在书单至少有一本主读、且都读完时为真。
+ * position / total 只数主读条目（可选、只查阅、备选的 position 为 null）；asBackup 为真时 item 是它挂在的那一条。
  */
 export function listsWithBook(bookId, { itemId } = {}) {
   const st = getState(bookId), key = readKey(readingNo(st), readingStartedAt(st)), at = st.progress?.section
   return listLists().map(l => {
-    const i = itemId ? l.items.findIndex(x => x.id === itemId) : whereInList(l, bookId, key, at)
+    let i = itemId ? l.items.findIndex(x => x.id === itemId) : whereInList(l, bookId, key, at)
+    let asBackup = false
+    if (i < 0 && !itemId) {
+      i = l.items.findIndex(x => (x.backups ?? []).some(b => holds(b, bookId)))
+      asBackup = i >= 0
+    }
     if (i < 0) return null
-    const next = l.items.slice(i + 1).find(x => x.status !== 'finished') ?? null
-    return { id: l.id, name: l.name, position: i + 1, total: l.items.length, item: l.items[i], next: next && nextOut(next) }
+    const it = l.items[i]
+    const main = l.items.filter(isMain)
+    const open = x => isMain(x) && x.status !== 'finished'
+    const onTrack = isMain(it) && !asBackup
+    const next = (onTrack ? l.items.slice(i + 1).find(open) : l.items.find(x => open(x) && !(asBackup && x === it))) ?? null
+    return {
+      id: l.id, name: l.name, position: onTrack ? main.indexOf(it) + 1 : null, total: main.length, item: it, asBackup,
+      next: next && nextOut(next), allDone: main.length > 0 && main.every(x => x.status === 'finished'),
+    }
   }).filter(Boolean)
 }
+
+/** 「第 3/6 本」「里的只查阅书（不计入书单进度）」「里《X》的备选」：给 Claude 看的这本书在书单里的位置。 */
+export const placeLabel = x => x.asBackup ? `里《${x.item.title}》的备选（还没改用，不计入书单进度）` : x.position ? `第 ${x.position}/${x.total} 本` : `里的${ROLES[x.item.role]}书（不计入书单进度）`   // i18n-ignore 给 Claude 看的
+
+/** 读完一本之后书单的去向（给 Claude 看）：下一本 / 书单读完了 / 后面没有了但前面还有没读完的 / 书单里没有主读。 */
+export const nextLabel = x => x.next ? `下一本是${itemLabel(x.next)}${x.next.inLibrary ? '' : '（还不在书库里）'}`   // i18n-ignore 给 Claude 看的
+  : x.allDone ? '书单里的主读已经全部读完了'   // i18n-ignore
+  : !x.total ? '书单里没有主读的书（都是可选或只查阅）'   // i18n-ignore
+  : '它后面没有要读的主读了，但书单还没读完：前面还有没读完的主读'   // i18n-ignore
+
+/** 这本书（或它的替换版本）在哪些书单条目里是备选（还没改用）：[{ listId, listName, itemId, itemTitle, backupId, note }]。 */
+export function backupsWithBook(bookId) {
+  const out = []
+  for (const l of listLists()) for (const it of l.items) for (const b of it.backups ?? []) {
+    if (holds(b, bookId)) out.push({ listId: l.id, listName: l.name, itemId: it.id, itemTitle: it.title, backupId: b.id, note: b.note })
+  }
+  return out
+}
+
+/** 读完这本书时全部读完了的书单（它是主读的那些）：[{ id, name }]，读完小结里祝贺用。 */
+export const listsDoneWith = bookId => listsWithBook(bookId).filter(x => x.allDone && x.position).map(x => ({ id: x.id, name: x.name }))
 
 /**
  * 这本书在书单里算哪一条：整本的条目（主书或替换版本）优先；只有分册时，先认当前位置所在的那一段，

@@ -245,26 +245,40 @@ function dayTotals() {
 export function sessionSummary(id) {
   const book = getBook(id)
   const st = book && store.getState(id)
-  const run = st?.lastRun
-  if (!run || !(run.active >= MIN_DAY)) return null
-  const info = bookSummary(book)
-  const from = run.start, to = run.lastBeat + store.RUN_GAP_MS
-  const inWin = iso => { const t = Date.parse(iso); return t >= from - 1000 && t <= to }
+  if (!st) return null
   const today = store.today()
+  // 今天读完了这本书（自动或手动标记）：这一段读得不到一分钟、甚至没有读秒，也要出小结（问下一本）
+  const finAt = st.finished?.at ? Date.parse(st.finished.at) : null
+  const finishedToday = finAt != null && dayOf(finAt) === today
+  let run = st.lastRun
+  let minutes
+  if (finishedToday) {
+    // 「今天读完」的小结：只看读完时间是不是今天，不看阅读段落在哪天；读了多久按今天这本书实际的阅读秒数（0 就不写时长）
+    const s = st.progress?.section ?? st.furthest ?? 0
+    const todayRun = run && dayOf(run.lastBeat) === today ? run : null
+    run = { start: Math.min(todayRun?.start ?? finAt, finAt), lastBeat: Math.max(todayRun?.lastBeat ?? finAt, finAt), from: todayRun?.from ?? s, to: todayRun?.to ?? s }
+    minutes = Math.round((st.readingLog?.[today] ?? 0) / 60)
+  } else {
+    if (!(run?.active >= MIN_DAY)) return null
+    minutes = Math.max(1, Math.round(run.active / 60))
+  }
+  const info = bookSummary(book)
+  const from = run.start, to = Math.max(run.lastBeat + store.RUN_GAP_MS, finAt ?? 0)
+  const inWin = iso => { const t = Date.parse(iso); return t >= from - 1000 && t <= to }
   const by = dayTotals()
   let streak = 0
   for (let d = by[today] >= MIN_DAY ? today : addDays(today, -1); by[d] >= MIN_DAY; d = addDays(d, -1)) streak++
   const unit = book.meta?.format === 'pdf' ? '页' : '节'
   return {
-    key: `${id}:${run.start}`,
+    key: finishedToday ? `${id}:fin:${finAt}` : `${id}:${run.start}`,
     bookId: id, title: info.title, unit,
     start: new Date(run.start).toISOString(), end: new Date(run.lastBeat).toISOString(),
     day: dayOf(run.lastBeat), isToday: dayOf(run.lastBeat) === today,
-    minutes: Math.max(1, Math.round(run.active / 60)),
+    minutes,   // 0：只有读完、今天没怎么读
     from: run.from, to: run.to,
     highlights: store.listAnnotations(id).filter(a => a.author === 'me' && inWin(a.createdAt)).length,
     rounds: roundsOf(id).filter(r => inWin(r.at)).length,
-    finishedNow: !!st.finished && Date.parse(st.finished.at) >= from - 120000 && Date.parse(st.finished.at) <= to,
+    finishedNow: finishedToday,
     todayMinutes: Math.round((by[today] ?? 0) / 60),
     streak: streak >= 2 ? streak : 0,   // 只有连续 2 天以上才提；断了不提
   }
@@ -274,8 +288,11 @@ export function sessionSummary(id) {
 export function latestSessionSummary() {
   let best = null
   for (const b of listBooks()) {
-    const run = store.getState(b.id).lastRun
-    if (run && run.active >= MIN_DAY && (!best || run.lastBeat > best.beat)) best = { id: b.id, beat: run.lastBeat }
+    const st = store.getState(b.id)
+    const run = st.lastRun
+    const finAt = st.finished?.at ? Date.parse(st.finished.at) : null
+    const beat = Math.max(run && run.active >= MIN_DAY ? run.lastBeat : -Infinity, finAt != null && dayOf(finAt) === store.today() ? finAt : -Infinity)
+    if (beat > -Infinity && (!best || beat > best.beat)) best = { id: b.id, beat }
   }
   return best ? sessionSummary(best.id) : null
 }

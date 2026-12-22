@@ -1,4 +1,5 @@
 import { icon } from '/icons.js'
+import { onServerEvent } from '/events.js'
 // 读外文书：查词卡片、加入生词本、词下注释、段落翻译、「外语」侧栏。reader.js 只负责把选区和事件交给这里。
 // 这本书没有学习语言（读母语书）时 active() 为 false，选区工具条上不出现任何外语按钮，双击也不查词。
 
@@ -324,8 +325,7 @@ export async function initLang(ctx) {
 
   // ---------- 服务端推送 ----------
 
-  new EventSource('/api/events').onmessage = async ev => {
-    const e = JSON.parse(ev.data)
+  onServerEvent(async e => {
     if (e.type !== 'lang') return
     if (e.what === 'dict' && cur && (e.bookId === id || !e.bookId)) {
       const was = cur
@@ -348,7 +348,7 @@ export async function initLang(ctx) {
       const d = await api(`/api/lang/lookup?word=${encodeURIComponent(cur.word)}&book=${id}`).catch(() => null)
       if (d && cur) { cur.data.vocab = d.vocab; renderCard() }
     }
-  }
+  })
 
   applyGlosses()
 

@@ -40,9 +40,33 @@ const items = lang => {
   ]
 }
 
-const q = s => `'${String(s).replace(/'/g, "''")}'`
+/**
+ * 建快捷方式的 PowerShell 脚本：路径、名字这些动态数据 JSON → Base64 传进去、在脚本里解码，不拼进 PowerShell 字符串
+ * （PowerShell 把 ’ ‘ “ ” 也当引号，文件夹名里有它们时单纯转义 ' 挡不住）。
+ * list：[{ lnk, target, args?, workdir, style?, desc, icon? }]。dry：只打印解码出来的数据（自检用）。
+ */
+export function shortcutScript(list, { dry = false } = {}) {
+  const data = Buffer.from(JSON.stringify(list), 'utf8').toString('base64')
+  return [
+    `$list = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${data}')) | ConvertFrom-Json`,
+    ...(dry ? ['ConvertTo-Json -InputObject @($list) -Compress', 'return'] : []),
+    '$sh = New-Object -ComObject WScript.Shell',
+    'foreach ($it in @($list)) {',
+    '  New-Item -ItemType Directory -Force -Path ([IO.Path]::GetDirectoryName($it.lnk)) | Out-Null',
+    '  $s = $sh.CreateShortcut($it.lnk)',
+    '  $s.TargetPath = $it.target',
+    '  if ($it.args) { $s.Arguments = $it.args }',
+    '  $s.WorkingDirectory = $it.workdir',
+    '  if ($it.style) { $s.WindowStyle = [int]$it.style }',
+    '  $s.Description = $it.desc',
+    '  if ($it.icon) { $s.IconLocation = $it.icon }',
+    '  $s.Save()',
+    '}',
+  ].join('\n')
+}
+const iconLoc = () => fs.existsSync(ICON) ? ICON + ',0' : ''
 
-function powershell(script) {
+export function powershell(script) {
   const encoded = Buffer.from('[Console]::OutputEncoding = [Text.Encoding]::UTF8\n' + script, 'utf16le').toString('base64')
   return new Promise((resolve, reject) => {
     execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', encoded], { windowsHide: true, timeout: 20000 }, (err, stdout, stderr) => {
@@ -58,8 +82,8 @@ async function specialFolders() {
   if (process.platform !== 'win32') throw new Error('快捷方式只支持 Windows')
   // 测试用：MOREAD_SHORTCUT_DIR 把「桌面」「开始菜单」换成这个目录下的两个子目录，不碰真的桌面
   const t = process.env.MOREAD_SHORTCUT_DIR
-  if (t) return { desktop: path.join(t, 'desktop'), programs: path.join(t, 'startmenu') }
-  folders ??= JSON.parse(await powershell(`@{ desktop = [Environment]::GetFolderPath('Desktop'); programs = [Environment]::GetFolderPath('Programs') } | ConvertTo-Json -Compress`))
+  if (t) return { desktop: path.join(t, 'desktop'), programs: path.join(t, 'startmenu'), startup: path.join(t, 'startup') }
+  folders ??= JSON.parse(await powershell(`@{ desktop = [Environment]::GetFolderPath('Desktop'); programs = [Environment]::GetFolderPath('Programs'); startup = [Environment]::GetFolderPath('Startup') } | ConvertTo-Json -Compress`))
   return folders
 }
 // 开始菜单里的文件夹也按语言起名
@@ -95,21 +119,41 @@ export async function shortcutStatus(lang = 'zh-CN') {
 export async function createShortcuts({ desktop = true, startmenu = true, lang = 'zh-CN' } = {}) {
   const f = await specialFolders()
   removeOtherLangs(f, lang)
-  const made = []
-  const lines = ['$sh = New-Object -ComObject WScript.Shell']
+  const list = []
   for (const where of ['desktop', 'startmenu']) {
     if (!(where === 'desktop' ? desktop : startmenu)) continue
     const dir = dirOf(f, where, lang)
-    lines.push(`New-Item -ItemType Directory -Force -Path ${q(dir)} | Out-Null`)
     for (const item of items(lang).filter(i => i.where.includes(where))) {
-      const lnk = lnkPath(dir, item)
-      lines.push(`$s = $sh.CreateShortcut(${q(lnk)})`, `$s.TargetPath = ${q(path.join(root, item.target))}`, `$s.WorkingDirectory = ${q(root)}`,
-        `$s.WindowStyle = ${item.style}`, `$s.Description = ${q(item.desc)}`, ...(fs.existsSync(ICON) ? [`$s.IconLocation = ${q(ICON + ',0')}`] : []), '$s.Save()')
-      made.push(lnk)
+      list.push({ lnk: lnkPath(dir, item), target: path.join(root, item.target), workdir: root, style: item.style, desc: item.desc, icon: iconLoc() })
     }
   }
-  if (made.length) await powershell(lines.join('\n'))
-  return made
+  if (list.length) await powershell(shortcutScript(list))
+  return list.map(x => x.lnk)
+}
+
+// ---------- 开机启动 ----------
+// 「启动」文件夹里放一个快捷方式：wscript 跑 scripts/autostart.vbs，它用隐藏窗口运行 node scripts/autostart.mjs，
+// 静默拉起阅读器服务（不开浏览器、没有黑窗口）；带 /open 时服务起来后也打开阅读器。
+// 快捷方式名和桌面上的「CC伴读」一样（按语言），换语言、关掉时把所有语言名字的都删掉。
+const startupNames = () => [...new Set(Object.values(NAMES).map(n => n.reader))]
+const WSCRIPT = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'wscript.exe')
+
+/** { enabled }：「启动」文件夹里有没有我们的快捷方式 */
+export async function startupStatus() {
+  const f = await specialFolders()
+  return { enabled: startupNames().some(n => fs.existsSync(path.join(f.startup, `${n}.lnk`))) }
+}
+
+/** 打开 / 关掉开机启动。open：开机时也打开阅读器 */
+export async function setStartup({ enabled, open = false, lang = 'zh-CN' }) {
+  const f = await specialFolders()
+  for (const n of startupNames()) { try { fs.rmSync(path.join(f.startup, `${n}.lnk`), { force: true }) } catch {} }
+  if (!enabled) return startupStatus()
+  const name = (NAMES[lang] ?? NAMES.en).reader
+  const lnk = path.join(f.startup, `${name}.lnk`)
+  const vbs = path.join(root, 'scripts', 'autostart.vbs')
+  await powershell(shortcutScript([{ lnk, target: WSCRIPT, args: `"${vbs}"${open ? ' /open' : ''}`, workdir: root, desc: (DESC[lang] ?? DESC.en)[0], icon: iconLoc() }]))
+  return startupStatus()
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

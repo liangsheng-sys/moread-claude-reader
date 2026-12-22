@@ -3,6 +3,7 @@ import { icon } from './icons.js'
 import { fillColor, lineColor, swatches } from './anchor.js'
 import { createFiction, kindGroup, setKind, suggestKind } from './fiction.js'
 import { initLang } from './lang.js'
+import { onServerEvent } from './events.js'
 import { estimate, fmtMinutes } from './eta.js'
 import { attach, thumbsHtml } from './attach.js'
 
@@ -244,7 +245,7 @@ function relocate(p) {
       if (r.finished) {
         book.finished = { at: new Date().toISOString(), by: 'auto' }
         renderFinished()
-        toastActions(readingNo() > 1 ? T('读完了这本书 🎉 第 {n} 遍读完了。以后随便重翻不会改掉「已读完」', { n: readingNo() }) : T('读完了这本书 🎉 以后随便重翻不会改掉「已读完」'), [[T('看看纪念页'), () => { location.href = `/book.html?id=${id}` }], [T('再读一遍（第 {n} 遍）', { n: readingNo() + 1 }), askReread]], 15000)
+        celebrateFinished()
       }
     }).catch(() => {})
     if (S.furthest == null || p.section > S.furthest) S.furthest = p.section
@@ -300,9 +301,24 @@ function renderFinished() {
   el.title = f ? (f.by === 'me' ? T('你标记于 {date}；重翻不会改掉。点击取消', { date: moreadLang.date(f.at) }) : T('读到正文结尾时自动标记于 {date}；重翻不会改掉。点击取消', { date: moreadLang.date(f.at) })) : T('没翻到最后一页也可以手动标记读完')
 }
 $('#finished').onclick = async () => {
+  const was = !!book.finished
   const r = await api(`${base}/finished`, { method: 'POST', body: { on: !book.finished } })
   book.finished = r.finished || null
   renderFinished()
+  if (!was && book.finished) celebrateFinished()   // 手动标记读完也和自动读完一样，问一句下一本
+}
+
+/** 读完时的提示：恭喜 + 纪念页 / 再读一遍；书单里后面还有下一本时加一个「下一本」（书库里有就直接打开，没有就去书单页那一项） */
+function celebrateFinished() {
+  const text = readingNo() > 1 ? T('读完了这本书 🎉 第 {n} 遍读完了。以后随便重翻不会改掉「已读完」', { n: readingNo() }) : T('读完了这本书 🎉 以后随便重翻不会改掉「已读完」')
+  const actions = [[T('看看纪念页'), () => { location.href = `/book.html?id=${id}` }], [T('再读一遍（第 {n} 遍）', { n: readingNo() + 1 }), askReread]]
+  api(`${base}/next-in-list`).catch(() => null).then(r => {
+    const n = r?.next
+    if (n) actions.unshift(n.inLibrary
+      ? [T('下一本：《{title}》，现在打开', { title: n.title }), () => { location.href = `/reader.html?id=${n.bookId}` }]
+      : [T('下一本：《{title}》（还不在书库里）', { title: n.title }), () => { location.href = `/lists.html?id=${n.listId}` }])
+    toastActions(text, actions, 15000)
+  })
 }
 
 const bookmarkHere = () => S.k.bookmarks.find(b => b.section === S.pos?.section)
@@ -1112,8 +1128,7 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape') { hidePopove
 
 let refreshTimer
 const KNOWLEDGE = new Set(['outline', 'term', 'bookmark', 'summary', 'memory'])
-new EventSource('/api/events').onmessage = async ev => {
-  const e = JSON.parse(ev.data)
+onServerEvent(async e => {
   if (e.type === 'status') {
     S.status = await api('/api/status')
     return renderStatus()
@@ -1182,7 +1197,7 @@ new EventSource('/api/events').onmessage = async ev => {
     if (e.type === 'outline') toast(T('Claude 更新了章节大纲'))
   } else return
   setTab(S.tab)
-}
+})
 
 // ---------- 扫描版：本机文字识别 ----------
 

@@ -52,6 +52,8 @@
   .mem small { color: var(--ink-3); display: block; font-size: 11px; }
   .saved { font-size: 12px; color: var(--ok); }
   input[type=color] { width: 32px; height: 24px; padding: 0; border: 1px solid var(--line); border-radius: 6px; background: none; cursor: pointer; }
+  input[type=time] { font: inherit; color: inherit; background: var(--paper); border: 1px solid var(--line); border-radius: 6px; padding: 3px 6px; }
+  .remind-try { font-size: 12px; color: var(--ink-2); padding: 0 0 10px 20px; }
   input[type=text] { font: inherit; color: inherit; background: var(--paper); border: 1px solid var(--line); border-radius: 6px; padding: 3px 6px; }
   .upd-notes { max-height: 320px; overflow: auto; background: var(--paper); border: 1px solid var(--line); border-radius: 8px; padding: 4px 14px; margin: 0 0 12px; font-size: 13px; line-height: 1.6; }
   .upd-notes h3 { font: 600 13px var(--serif); margin: 10px 0 4px; }
@@ -84,6 +86,10 @@ const post = body => fetch('/api/settings', { method: 'POST', headers: { 'Conten
 let { settings, quota } = await (await fetch('/api/settings')).json()
 let memories = await (await fetch('/api/memories')).json()
 const [styles, personas] = await Promise.all([fetch('/api/styles').then(r => r.json()), fetch('/api/personas').then(r => r.json())])
+// 读书提醒的今日情况、开机启动（「启动」文件夹里的快捷方式）
+let remind = await fetch('/api/reminders').then(r => r.json()).catch(() => ({}))
+let auto = await fetch('/api/autostart').then(r => r.json()).catch(() => ({ error: 'offline' }))
+let tryMsg = null
 
 const sw = (path, on) => `<label class="switch"><input type="checkbox" data-path="${path}"${on ? ' checked' : ''}><span></span></label>`
 const num = (path, v, unit) => `<span><input type="number" data-path="${path}" value="${v}"> ${unit}</span>`
@@ -104,6 +110,7 @@ function render() {
     ${row(T('界面语言'), T('「跟随系统」按浏览器的语言选；没有的语言用英文'), `<select id="uiLang">${langOpts(moreadLang.get(), ['auto', T('跟随系统')])}</select>`)}
     ${row(T('Claude 和你说话用的语言'), T('伴读时 Claude 的回答、批注、笔记用这种语言写；书里的原文照原样引用。改了之后下一条消息就生效'), `<select data-path="companion.replyLang">${langOpts(settings.companion?.replyLang ?? 'ui', ['ui', T('和界面语言一样')])}</select>`)}
   </section>
+  ${remindSection()}
   <section>
     <h2>${T('主动陪读')}</h2>
     <div class="desc">${T('仅伴读模式下生效，会占用 Claude 订阅用量。')}</div>
@@ -182,6 +189,31 @@ function render() {
   </section>`
 }
 
+function remindSection() {
+  const r = settings.reminders ?? {}
+  const off = !r.enabled
+  const fixed = r.mode === 'fixed'
+  const today = !r.enabled ? '' : remind.paused ? T('一直没理会，提醒已暂停；你下次读书时自动恢复')
+    : remind.handled === 'sent' ? T('今天已经提醒过了')
+    : remind.handled === 'read' ? T('今天读过了，不再提醒')
+    : remind.handled === 'backoff' ? T('最近的提醒都没理会，今天歇一天')
+    : remind.target && remind.target > Date.now() ? T('今天的提醒在 {time} 左右', { time: moreadLang.time(remind.target) }) : ''
+  return `<section>
+    <h2>${T('读书提醒')}</h2>
+    <div class="desc">${T('阅读器在后台运行时，每天弹一条 Windows 通知，点一下直接打开书。今天读过就不提醒；一直没理会，提醒会自己变少，最后停下，等你再读书时恢复。')}</div>
+    ${remind.supported === false ? `<div class="row"><div class="label muted">${T('通知只支持 Windows。')}</div></div>` : ''}
+    ${row(T('每天提醒我读书'), today, sw('reminders.enabled', !!r.enabled))}
+    ${row(T('什么时候提醒'), fixed ? '' : T('每天在这段时间里随机挑一个时刻，猜不到才有意思'), `<select data-path="reminders.mode"><option value="random"${fixed ? '' : ' selected'}>${T('随机时刻')}</option><option value="fixed"${fixed ? ' selected' : ''}>${T('固定时刻')}</option></select>`, { sub: true, off })}
+    ${fixed ? row(T('每天'), T('电脑睡着错过了，3 小时内醒来会补一条'), `<input type="time" data-path="reminders.at" value="${esc(r.at)}">`, { sub2: true, off })
+      : row(T('时段'), T('电脑睡着错过了，时段结束前醒来会补一条'), `<span><input type="time" data-path="reminders.from" value="${esc(r.from)}"> ~ <input type="time" data-path="reminders.to" value="${esc(r.to)}"></span>`, { sub2: true, off })}
+    ${row(T('好几天没读时请 Claude 写一句'), T('超过这么多天没读，这次提醒改由 Claude 按你最后在读的书、之前聊过的话写一句，也会留在那本书的伴读对话里。会用一点 Claude 订阅用量；没登录或失败时照常用普通提醒'), `<span style="display:inline-flex;gap:12px;align-items:center">${num('reminders.awayDays', r.awayDays ?? 3, T('天'))}${sw('reminders.claudeAway', !!r.claudeAway)}</span>`, { sub: true, off })}
+    ${row(T('试一条'), T('照你现在的阅读情况马上弹一条，看看效果；不算进每天的提醒'), `<button class="btn" data-remindtry${tryMsg === 'busy' ? ' disabled' : ''}>${tryMsg === 'busy' ? T('正在弹出…') : T('现在试一条')}</button>`, { sub: true })}
+    ${tryMsg && tryMsg !== 'busy' ? `<div class="remind-try"${tryMsg.err ? '' : ' data-no-i18n'}>${esc(tryMsg.err ?? `${tryMsg.title} · ${tryMsg.body}`)}</div>` : ''}
+    ${auto.error ? '' : row(T('开机启动'), T('开机后在后台静默启动阅读器（没有窗口、不开浏览器），没打开阅读器的日子也能收到提醒'), `<label class="switch"><input type="checkbox" data-autostart="enabled"${auto.enabled ? ' checked' : ''}><span></span></label>`)}
+    ${auto.error ? '' : row(T('开机时也打开阅读器'), '', `<label class="switch"><input type="checkbox" data-autostart="open"${auto.open ? ' checked' : ''}><span></span></label>`, { sub: true, off: !auto.enabled })}
+  </section>`
+}
+
 let savedTimer
 const flash = () => { $('#saved').hidden = false; clearTimeout(savedTimer); savedTimer = setTimeout(() => { $('#saved').hidden = true }, 1500) }
 const saveColors = async list => { ({ settings, quota } = await post({ highlightColors: list })); render(); flash() }
@@ -197,6 +229,13 @@ $('#root').addEventListener('change', async e => {
     else list[i].name = t.value.trim()
     return saveColors(list)
   }
+  if (t.dataset.autostart) {
+    const res = await fetch('/api/autostart', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ [t.dataset.autostart]: t.checked }) })
+    auto = await res.json()
+    if (!res.ok) { alert(T('设置开机启动失败：{error}', { error: auto.error })); auto = await fetch('/api/autostart').then(r => r.json()) }
+    render()
+    return flash()
+  }
   const path = t.dataset.path
   if (!path) return
   const value = t.type === 'checkbox' ? t.checked : t.type === 'number' ? Number(t.value) : 'bool' in t.dataset ? t.value === 'true' : t.value
@@ -204,10 +243,19 @@ $('#root').addEventListener('change', async e => {
   const keys = path.split('.')
   keys.reduce((o, k, i) => (o[k] = i === keys.length - 1 ? value : {}), patch)
   ;({ settings, quota } = await post(patch))
+  if (keys[0] === 'reminders') remind = await fetch('/api/reminders').then(r => r.json()).catch(() => remind)
   render()
   flash()
 })
 $('#root').addEventListener('click', async e => {
+  if (e.target.closest('[data-remindtry]')) {
+    tryMsg = 'busy'
+    render()
+    const res = await fetch('/api/reminders/test', { method: 'POST' })
+    const body = await res.json()
+    tryMsg = res.ok ? body : { err: body.error }
+    return render()
+  }
   const list = settings.highlightColors ?? []
   if (e.target.closest('[data-addcolor]')) {
     if (list.length >= 8) return
@@ -241,7 +289,7 @@ function renderUpdate() {
     ${notes ? `<div class="upd-notes" data-no-i18n>${notes}</div>` : ''}
     ${i.canUpdate ? row(T('更新到 {v}', { v: esc(i.remoteVersion) }), T('大约一分钟。阅读器会短暂断开，更新完自动刷新；书、批注、设置都不受影响。出了问题会自动退回现在的版本') + (i.companionOnline ? T('。<b>伴读正在运行</b>：更新完要关掉伴读窗口、重新双击「和Claude一起读」，Claude 才会用上新版本') : ''), `<button class="btn primary" data-upd="apply"${upd.busy ? ' disabled' : ''}>${upd.busy === 'apply' ? T('正在更新…') : T('更新')}</button>`) : ''}
     ${i.reason && (i.available || i.kind !== 'git') ? `<div class="upd-msg err">${esc(i.reason)}${i.kind === 'download' ? `<br><a href="${esc(i.repoUrl)}" target="_blank" rel="noopener">${esc(i.repoUrl)}</a>` : ''}</div>` : ''}
-    ${upd.lnk && !upd.lnk.error ? row(T('快捷方式'), T('桌面：{desktop} · 开始菜单：{startmenu}。「CC伴读」打开阅读器，「和Claude一起读」启动伴读；程序文件夹挪了位置后点一下重新创建即可', { desktop: upd.lnk.desktop ? T('已有') : T('没有'), startmenu: upd.lnk.startmenu ? T('已有') : T('没有') }), `<button class="btn" data-upd="lnk"${upd.busy ? ' disabled' : ''}>${upd.busy === 'lnk' ? T('正在创建…') : upd.lnk.desktop && upd.lnk.startmenu ? T('重新创建') : T('创建')}</button>`) : ''}
+    ${upd.lnk && !upd.lnk.error ? row(T('快捷方式'), T('桌面：{desktop} · 开始菜单：{startmenu}。「CC伴读」打开阅读器，「和Claude一起读」启动伴读；程序文件夹挪了位置后点一下重新创建即可。Win10 想要开始屏幕磁贴：在开始菜单里右键「CC伴读」，选「固定到“开始”屏幕」（Windows 不允许程序替你固定）', { desktop: upd.lnk.desktop ? T('已有') : T('没有'), startmenu: upd.lnk.startmenu ? T('已有') : T('没有') }), `<button class="btn" data-upd="lnk"${upd.busy ? ' disabled' : ''}>${upd.busy === 'lnk' ? T('正在创建…') : upd.lnk.desktop && upd.lnk.startmenu ? T('重新创建') : T('创建')}</button>`) : ''}
     ${i.kind === 'git' ? row(T('自动检查更新'), T('每天最多一次，在后台问 GitHub 有没有新版本；有的话顶栏「设置」旁出现一个小圆点。只提示，不会自己更新。也可以双击程序文件夹里的「更新.bat」来更新'), `<label class="switch"><input type="checkbox" data-updauto${settings.update?.autoCheck !== false ? ' checked' : ''}><span></span></label>`) : ''}`
 }
 const loadUpdate = async () => {

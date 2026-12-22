@@ -261,5 +261,13 @@ export function listsWithBook(bookId) {
   })
 }
 
+/** 读完时问下一本：这本书所在的书单里，第一个有下一本的 { listId, listName, title, bookId, inLibrary }；没有则 null。 */
+export function nextBookInLists(bookId) {
+  const l = listsWithBook(bookId).find(x => x.next)
+  if (!l) return null
+  const n = l.next
+  return { listId: l.id, listName: l.name, title: n.title, bookId: n.inLibrary ? n.bookId : null, inLibrary: !!n.inLibrary }
+}
+
 // 书从书库里移走时不删它的标签：可能只是暂时挪开，放回来（同名同大小）会沿用原来的 id。
 export const READ_STATUS_LABEL = { unread: '未读', reading: '在读', finished: '读完', shelved: '搁置', missing: '不在书库' }

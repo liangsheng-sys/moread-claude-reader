@@ -121,6 +121,48 @@
   .imp .jobs .t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .imp .jobs .ok { color: var(--ok); }
   .imp .jobs .failed { color: #b4533a; }
+  /* 加书、选择 / 批量操作 */
+  .add-panel { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 14px 18px; margin: 16px 0 0; }
+  .add-panel .acts { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .add-panel .acts .sp { flex: 1; }
+  .add-panel select { font: inherit; font-size: 13px; color: var(--ink); background: var(--paper); border: 1px solid var(--line); border-radius: 8px; padding: 4px 8px; max-width: 220px; }
+  .add-panel .hint { font-size: 12px; color: var(--ink-3); margin-top: 8px; }
+  .add-jobs { margin-top: 10px; font-size: 13px; max-height: 260px; overflow: auto; }
+  .add-jobs > div { display: flex; gap: 10px; padding: 3px 0; border-top: 1px solid var(--line); align-items: center; }
+  .add-jobs .t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .add-jobs .r { color: var(--ink-3); font-size: 12px; white-space: nowrap; }
+  .add-jobs .r.ok { color: var(--ok); }
+  .add-jobs .r.failed { color: #b4533a; }
+  .add-jobs progress { width: 90px; height: 6px; }
+  .dropveil { position: fixed; inset: 0; z-index: 90; background: rgba(0,0,0,.35); display: flex; align-items: center; justify-content: center; pointer-events: none; }
+  .dropveil[hidden], .bulkbar[hidden], .bulkpanel[hidden] { display: none; }
+  .dropveil .box { border: 2px dashed #fff; border-radius: 18px; padding: 36px 56px; color: #fff; font-size: 18px; background: rgba(0,0,0,.25); }
+  .selecting .book[data-id] { user-select: none; }
+  .selecting .book .more { display: none; }
+  .book .pick { display: none; position: absolute; top: 6px; left: 6px; z-index: 3; width: 22px; height: 22px; border-radius: 50%; border: 2px solid #fff; background: rgba(0,0,0,.4); color: #fff; align-items: center; justify-content: center; box-shadow: 0 1px 4px rgba(0,0,0,.4); }
+  .selecting .book[data-id] .pick { display: flex; }
+  .selecting .book .no { left: 34px; }
+  .book.picked .pick { background: var(--accent); }
+  .book.picked .cover { outline: 3px solid var(--accent); outline-offset: 2px; }
+  .book.picked.done { opacity: 1; }
+  .bulkbar { position: fixed; left: 0; right: 0; margin: 0 auto; width: fit-content; bottom: 18px; z-index: 80; background: var(--ink); color: var(--paper); border-radius: 16px; padding: 8px 12px; box-shadow: var(--shadow); display: flex; gap: 6px; align-items: center; flex-wrap: wrap; justify-content: center; max-width: calc(100vw - 24px); }
+  .bulkbar .cnt { font-size: 13px; padding: 0 6px; white-space: nowrap; }
+  .bulkbar button { border: 0; background: rgba(255,255,255,.14); color: inherit; border-radius: 10px; padding: 5px 11px; font-size: 13px; white-space: nowrap; cursor: pointer; }
+  .bulkbar button:hover:not(:disabled) { background: rgba(255,255,255,.26); }
+  .bulkbar button:disabled { opacity: .4; cursor: default; }
+  .bulkbar button.on { background: var(--accent); }
+  .bulkbar button.danger { color: #ffb4a2; }
+  .bulkbar .sep { width: 1px; align-self: stretch; background: rgba(255,255,255,.2); margin: 2px 2px; }
+  .bulkpanel { position: fixed; left: 50%; transform: translateX(-50%); bottom: 74px; z-index: 80; width: min(440px, calc(100vw - 24px)); background: var(--surface); color: var(--ink); border: 1px solid var(--line); border-radius: 14px; padding: 12px 14px; box-shadow: var(--shadow); font-size: 13px; }
+  .bulkpanel h4 { margin: 0 0 8px; font-size: 13px; }
+  .bulkpanel input[type=text], .bulkpanel select { font: inherit; font-size: 13px; color: var(--ink); background: var(--paper); border: 1px solid var(--line); border-radius: 8px; padding: 5px 9px; box-sizing: border-box; max-width: 100%; }
+  .bulkpanel input[type=text] { width: 100%; margin-top: 8px; }
+  .bulkpanel .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+  .bulkpanel .row { display: flex; gap: 8px; justify-content: flex-end; align-items: center; margin-top: 10px; flex-wrap: wrap; }
+  .bulkpanel .row .sp { flex: 1; }
+  .bulkpanel .warn { line-height: 1.6; }
+  .bulkpanel .btn.danger { background: #b4533a; border-color: #b4533a; color: #fff; }
+  .bulkpanel .btn { font-size: 13px; }
 </style>
 </head>
 <body>
@@ -131,9 +173,13 @@
     <span style="flex:1"></span>
     <nav class="topnav" id="topnav"></nav>
     <button class="launch-btn" data-launch hidden></button>
+    <button class="btn" id="addBtn">加书</button>
+    <button class="btn" id="selBtn">选择</button>
     <button class="btn" id="importBtn">导入网页</button>
     <button class="btn" id="rescan">重新扫描</button>
   </header>
+  <div class="add-panel" id="add" hidden></div>
+  <input type="file" id="addFiles" multiple hidden accept=".pdf,.epub,.txt,.md,.markdown,.mobi,.azw3,.azw,.fb2,.fbz,.cbz">
   <div class="imp" id="imp" hidden></div>
   <div id="recap"></div>
   <div id="continue"></div>
@@ -142,6 +188,9 @@
   <div class="grid" id="grid"></div>
 </div>
 <div class="menu" id="menu" hidden></div>
+<div class="dropveil dropveil-el" id="dropveil" hidden></div>
+<div class="bulkpanel" id="bulkPanel" hidden></div>
+<div class="bulkbar" id="bulkbar" hidden></div>
 <script type="module">
 import { fmtMinutes } from '/eta.js'
 import { onServerEvent } from '/events.js'
@@ -377,7 +426,7 @@ async function reread(step, id) {
 addEventListener('keydown', e => e.key === 'Escape' && menuFor && closeMenu())
 addEventListener('scroll', () => menuFor && closeMenu(), { passive: true })
 
-const card = (b, n, extra = '') => `<div class="book${extra}" data-id="${b.id}"><button class="more" data-menu="${b.id}" title="${T('类型、标签、搁置、加入书单')}" aria-label="${T('整理这本书')}">${icon('ellipsis', { size: 18 })}</button>${n ? `<span class="no">${n}</span>` : ''}${cover(b, coverBadge(b))}<div class="meta"><div class="name" title="${esc(b.title)}" data-no-i18n>${esc(b.title)}</div>${b.author ? `<div class="muted au" title="${esc(b.author)}" data-no-i18n>${esc(b.author)}</div>` : ''}${tagLine(b)}${bar(b)}<div class="status" title="${esc(statusText(b))}">${doneMark(b)}${esc(statusText(b))}</div>${ocrButton(b)}</div></div>`
+const card = (b, n, extra = '') => `<div class="book${extra}" data-id="${b.id}"><span class="pick">${icon('check', { size: 14 })}</span><button class="more" data-menu="${b.id}" title="${T('类型、标签、搁置、加入书单')}" aria-label="${T('整理这本书')}">${icon('ellipsis', { size: 18 })}</button>${n ? `<span class="no">${n}</span>` : ''}${cover(b, coverBadge(b))}<div class="meta"><div class="name" title="${esc(b.title)}" data-no-i18n>${esc(b.title)}</div>${b.author ? `<div class="muted au" title="${esc(b.author)}" data-no-i18n>${esc(b.author)}</div>` : ''}${tagLine(b)}${bar(b)}<div class="status" title="${esc(statusText(b))}">${doneMark(b)}${esc(statusText(b))}</div>${ocrButton(b)}</div></div>`
 const ghost = (it, n, L, next) => `<div class="book missing${next ? ' next' : ''}" data-list-page="${L.id}" title="${T('还不在书库里，放进书库文件夹会自动对上')}"><span class="no">${n}</span><div class="cover"><span class="t">${esc(it.title.slice(0, 24))}</span></div><div class="meta" data-no-i18n><div class="name">${esc(it.title)}</div>${it.author ? `<div class="muted" style="font-size:12px">${esc(it.author)}</div>` : ''}<div class="status">${T('不在书库')}</div></div></div>`
 
 // 书单选中时，顶上的大卡片是这个书单的「下一本」
@@ -458,8 +507,15 @@ function draw() {
       : `<div class="empty" style="grid-column:1/-1">${T('书库是空的。把 PDF / EPUB 放进 <code>{dir}</code>，然后点「重新扫描」。', { dir: esc(libraryDir) })}</div>`
   }
   $('#grid').innerHTML = html
+  applySel()
 }
 document.addEventListener('click', async e => {
+  if (e.target.closest('#bulkbar, #bulkPanel')) return
+  if (selecting) {
+    const card = e.target.closest('.book[data-id]')
+    if (card) { e.preventDefault(); return pickBook(card.dataset.id, e.shiftKey) }
+    if (e.target.closest('.book, .continue, .ocr-btn')) return
+  }
   const more = e.target.closest('[data-menu]')
   if (more) { e.stopPropagation(); return menuFor === more.dataset.menu ? closeMenu() : openMenu(more.dataset.menu, more) }
   if (menuFor) return closeMenu()
@@ -550,6 +606,198 @@ $('#imp').addEventListener('change', async e => {
   }
   if (t.dataset.bmfolder != null) document.querySelectorAll(`[data-bmlink^="${t.dataset.bmfolder}:"]`).forEach(c => { c.checked = t.checked })
 })
+
+// ---------- 加书：选文件 / 拖进来，边收边写，写完马上出现在书库里 ----------
+const EXT = /\.(pdf|epub|txt|md|markdown|mobi|azw3|azw|fb2|fbz|cbz)$/i
+let uploading = false
+const addQueue = []
+async function renderAddPanel() {
+  const p = $('#add')
+  const cur = $('#addCat')?.value ?? ''
+  const cats = (await fetch('/api/library/categories').then(r => r.json()).catch(() => ({ categories: [] }))).categories
+  const jobs = $('#addJobs')?.innerHTML ?? ''
+  p.innerHTML = `<div class="acts"><button class="btn primary" id="addPick">${T('选择文件…')}</button>
+    <label>${T('放进')} <select id="addCat" data-no-i18n><option value="">${esc(T('书库根目录'))}</option>${cats.map(c => `<option value="${esc(c)}"${c === cur ? ' selected' : ''}>${esc(c)}</option>`).join('')}</select></label>
+    <span class="sp"></span><button class="btn" id="addClose">${T('收起')}</button></div>
+    <div class="hint">${T('也可以把文件直接拖到这个页面上。支持 PDF、EPUB、TXT、Markdown、MOBI、AZW3、FB2、CBZ。同名同大小的文件会跳过，同名不同大小的会加序号。')}</div>
+    <div class="add-jobs" id="addJobs" data-no-i18n>${jobs}</div>`
+}
+async function openAdd() {
+  $('#add').hidden = false
+  if (!$('#addPick')) await renderAddPanel()
+}
+function sendFile(file, category, row) {
+  return new Promise(resolve => {
+    const xhr = new XMLHttpRequest()
+    const r = row.querySelector('.r')
+    xhr.open('POST', `/api/library/upload?name=${encodeURIComponent(file.name)}&category=${encodeURIComponent(category)}`)
+    xhr.setRequestHeader('Content-Type', 'application/octet-stream')
+    xhr.upload.onprogress = e => { if (e.lengthComputable) { const pr = row.querySelector('progress'); if (pr) pr.value = e.loaded / e.total } }
+    const fail = msg => { r.className = 'r failed'; r.textContent = msg; row.querySelector('progress')?.remove(); resolve(false) }
+    xhr.onerror = () => fail(T('上传失败'))
+    xhr.onload = () => {
+      let j = {}
+      try { j = JSON.parse(xhr.responseText) } catch {}
+      if (xhr.status !== 200) return fail(j.error ?? T('上传失败'))
+      row.querySelector('progress')?.remove()
+      r.className = 'r ok'
+      r.textContent = j.status === 'exists' ? T('书库里已有这本，已跳过') : j.status === 'renamed' ? T('已加入，同名文件已存在，改名为「{name}」', { name: j.name }) : T('已加入书库')
+      resolve(true)
+    }
+    xhr.send(file)
+  })
+}
+async function addFiles(files) {
+  files = [...files]
+  if (!files.length) return
+  await openAdd()
+  const category = $('#addCat').value
+  const jobs = $('#addJobs')
+  const rows = files.map(f => {
+    const row = document.createElement('div')
+    const ok = EXT.test(f.name)
+    row.innerHTML = `<span class="t" title="${esc(f.name)}">${esc(f.name)}</span>${ok ? '<progress max="1" value="0"></progress>' : ''}<span class="r${ok ? '' : ' failed'}">${ok ? T('等待') : T('不支持的格式')}</span>`
+    jobs.prepend(row)
+    return { f, row, ok }
+  }).reverse()
+  addQueue.push(...rows.filter(x => x.ok).map(x => ({ ...x, category })))
+  if (uploading) return
+  uploading = true
+  let n = 0
+  while (addQueue.length) {
+    const job = addQueue.shift()
+    job.row.querySelector('.r').textContent = T('上传中…')
+    if (await sendFile(job.f, job.category, job.row)) { n++; render() }
+  }
+  uploading = false
+  if ($('#addCat')) { const c = $('#addCat'); renderAddPanel() }
+  await render()
+}
+$('#addBtn').onclick = () => { const p = $('#add'); if (!p.hidden && !uploading) { p.hidden = true; return } openAdd() }
+$('#add').addEventListener('click', e => {
+  if (e.target.id === 'addPick') $('#addFiles').click()
+  if (e.target.id === 'addClose') $('#add').hidden = true
+})
+$('#addFiles').addEventListener('change', e => { addFiles(e.target.files); e.target.value = '' })
+let dragDepth = 0
+const hasFiles = e => [...(e.dataTransfer?.types ?? [])].includes('Files')
+addEventListener('dragenter', e => { if (!hasFiles(e)) return; e.preventDefault(); if (dragDepth++ === 0) { $('#dropveil').innerHTML = `<div class="box">${T('松开，把文件加进书库')}</div>`; $('#dropveil').hidden = false } })
+addEventListener('dragover', e => { if (hasFiles(e)) e.preventDefault() })
+addEventListener('dragleave', e => { if (hasFiles(e) && --dragDepth <= 0) { dragDepth = 0; $('#dropveil').hidden = true } })
+addEventListener('drop', e => { if (!hasFiles(e)) return; e.preventDefault(); dragDepth = 0; $('#dropveil').hidden = true; addFiles(e.dataTransfer.files) })
+
+// ---------- 选择模式与批量操作 ----------
+let selecting = false
+const sel = new Set()
+let lastPicked = null
+const shownIds = () => [...document.querySelectorAll('#grid .book[data-id]')].map(el => el.dataset.id)
+function applySel() {
+  document.body.classList.toggle('selecting', selecting)
+  if (data) for (const id of [...sel]) if (!data.books.some(b => b.id === id)) sel.delete(id)
+  document.querySelectorAll('#grid .book[data-id]').forEach(el => el.classList.toggle('picked', sel.has(el.dataset.id)))
+  renderBar()
+}
+function pickBook(id, shift) {
+  if (shift && lastPicked && lastPicked !== id) {
+    const ids = shownIds(), a = ids.indexOf(lastPicked), b = ids.indexOf(id)
+    if (a >= 0 && b >= 0) {
+      const on = !sel.has(id)
+      for (const x of ids.slice(Math.min(a, b), Math.max(a, b) + 1)) on ? sel.add(x) : sel.delete(x)
+    }
+  } else sel.has(id) ? sel.delete(id) : sel.add(id)
+  lastPicked = id
+  applySel()
+}
+function setSelecting(on) {
+  selecting = on
+  if (!on) { sel.clear(); lastPicked = null; closePanel() }
+  $('#selBtn').textContent = on ? T('退出选择') : T('选择')
+  applySel()
+}
+$('#selBtn').onclick = () => setSelecting(!selecting)
+let panel = null   // 当前展开的面板：tag-add / tag-del / status / move / trash
+const closePanel = () => { panel = null; $('#bulkPanel').hidden = true }
+function renderBar() {
+  const bar = $('#bulkbar')
+  bar.hidden = !selecting
+  if (!selecting) return closePanel()
+  const n = sel.size, off = n ? '' : ' disabled'
+  requestAnimationFrame(() => { $('#bulkPanel').style.bottom = (bar.offsetHeight + 28) + 'px' })
+  const b = (k, label, cls = '') => `<button data-bulk="${k}" class="${cls}${panel === k ? ' on' : ''}"${off}>${label}</button>`
+  bar.innerHTML = `<span class="cnt">${T('已选 {n} 本', { n })}</span><button data-bulk="all">${T('全选当前筛选结果')}</button>${n ? `<button data-bulk="none">${T('清空')}</button>` : ''}<span class="sep"></span>${b('tag-add', T('加标签'))}${b('tag-del', T('去标签'))}${b('status', T('设状态'))}${b('move', T('移到分类'))}${b('trash', T('删除'), 'danger')}<span class="sep"></span><button data-bulk="exit">${T('完成')}</button>`
+  if (!n && panel) closePanel()
+}
+const chosenBooks = () => data.books.filter(b => sel.has(b.id))
+async function openPanel(kind) {
+  if (panel === kind) return closePanel()
+  panel = kind
+  const books = chosenBooks()
+  const P = $('#bulkPanel')
+  if (kind === 'tag-add') {
+    const known = [...new Set(data.books.flatMap(b => b.tags))].sort()
+    P.innerHTML = `<h4>${T('给选中的 {n} 本书加标签', { n: books.length })}</h4><div class="chips" data-no-i18n>${known.map(t => `<button class="chip" data-addtag="${esc(t)}">+ ${esc(t)}</button>`).join('') || `<span class="hint">${T('还没有标签')}</span>`}</div><input type="text" id="bulkTag" placeholder="${T('新标签，回车添加（逗号隔开可以一次加几个）')}">`
+  } else if (kind === 'tag-del') {
+    const count = new Map()
+    for (const b of books) for (const t of b.tags) count.set(t, (count.get(t) ?? 0) + 1)
+    P.innerHTML = `<h4>${T('从选中的 {n} 本书里去掉标签', { n: books.length })}</h4><div class="chips" data-no-i18n>${[...count].map(([t, c]) => `<button class="chip" data-deltag="${esc(t)}">#${esc(t)} <span class="n">${c}</span> ${icon('x', { size: 12 })}</button>`).join('') || `<span class="hint">${T('选中的书都没有标签')}</span>`}</div>`
+  } else if (kind === 'status') {
+    P.innerHTML = `<h4>${T('把选中的 {n} 本书设为', { n: books.length })}</h4><div class="chips">${[['unread', T('未读')], ['reading', T('在读')], ['finished', T('读完')], ['shelved', T('搁置')]].map(([k, l]) => `<button class="chip" data-setstatus="${k}">${l}</button>`).join('')}</div><div class="hint" style="margin-top:8px;color:var(--ink-3)">${T('「未读」「在读」只是去掉「读完」「搁置」的标记，有阅读进度的书仍会显示为在读。')}</div>`
+  } else if (kind === 'move') {
+    const cats = (await fetch('/api/library/categories').then(r => r.json()).catch(() => ({ categories: [] }))).categories
+    P.innerHTML = `<h4>${T('把选中的 {n} 本书移到', { n: books.length })}</h4><select id="moveCat" data-no-i18n><option value="">${esc(T('书库根目录'))}</option>${cats.map(c => `<option value="${esc(c)}">${esc(c)}</option>`).join('')}</select><div class="hint" style="margin-top:8px;color:var(--ink-3)">${T('移动的是书库里的文件，阅读进度、批注、标签都跟着走。目标分类里有同名文件的会跳过。')}</div><div class="row"><span class="sp"></span><button class="btn primary" data-domove>${T('移动')}</button></div>`
+  } else if (kind === 'trash') {
+    const names = books.slice(0, 3).map(b => '《' + b.title + '》').join('')
+    P.innerHTML = `<div class="warn"><b>${T('删除选中的 {n} 本书？', { n: books.length })}</b><div data-no-i18n style="color:var(--ink-3);font-size:12px">${esc(names)}${books.length > 3 ? '…' : ''}</div>${T('文件会放进 Windows 回收站，可以从回收站还原；阅读进度、批注、标签都会保留，把同一个文件放回书库就能接着用。')}</div><div class="row"><span class="sp"></span><button class="btn" data-bulk="closepanel">${T('算了')}</button><button class="btn danger" data-dotrash>${T('放进回收站')}</button></div>`
+  }
+  $('#bulkPanel').hidden = false
+  renderBar()
+  P.querySelector('input')?.focus()
+}
+async function bulk(body, okText) {
+  const ids = [...sel]
+  const r = await fetch('/api/library/batch', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ids, ...body }) })
+  const j = await r.json().catch(() => ({}))
+  if (!r.ok) return shelfToast(j.error ?? T('操作失败'))
+  let msg = okText(j)
+  if (j.failed?.length) msg += ' ' + T('{n} 本没成功：{reason}', { n: j.failed.length, reason: j.failed[0].error })
+  if (j.note) msg += ' ' + T('其中 {n} 本有阅读进度，仍显示为在读。', { n: j.note })
+  shelfToast(msg)
+  return j
+}
+$('#bulkbar').addEventListener('click', async e => {
+  const k = e.target.closest('[data-bulk]')?.dataset.bulk
+  if (!k) return
+  if (k === 'all') { shownIds().forEach(id => sel.add(id)); return applySel() }
+  if (k === 'none') { sel.clear(); return applySel() }
+  if (k === 'exit') return setSelecting(false)
+  openPanel(k)
+})
+$('#bulkPanel').addEventListener('click', async e => {
+  const t = e.target.closest('button')
+  if (!t) return
+  if (t.dataset.bulk === 'closepanel') { closePanel(); return renderBar() }
+  if (t.dataset.addtag != null) { await bulk({ action: 'tags', add: [t.dataset.addtag] }, j => T('已给 {n} 本书加上标签', { n: j.done })); await render(); return openPanelAgain('tag-add') }
+  if (t.dataset.deltag != null) { await bulk({ action: 'tags', remove: [t.dataset.deltag] }, j => T('已从 {n} 本书去掉标签', { n: j.done })); await render(); return openPanelAgain('tag-del') }
+  if (t.dataset.setstatus) { await bulk({ action: 'status', status: t.dataset.setstatus }, j => T('已更新 {n} 本书的阅读状态', { n: j.done })); closePanel(); return render() }
+  if (t.dataset.domove != null) {
+    const j = await bulk({ action: 'move', category: $('#moveCat').value }, j => T('已移动 {n} 本书', { n: j.done }))
+    closePanel(); await render(); return j
+  }
+  if (t.dataset.dotrash != null) {
+    t.disabled = true
+    const j = await bulk({ action: 'trash' }, j => T('已把 {n} 本书放进回收站', { n: j.done }))
+    closePanel(); await render(); return j
+  }
+})
+const openPanelAgain = kind => { panel = null; return openPanel(kind) }
+$('#bulkPanel').addEventListener('keydown', async e => {
+  if (e.key !== 'Enter' || e.isComposing || e.target.id !== 'bulkTag' || !e.target.value.trim()) return
+  const add = e.target.value.split(/[,，、]/).map(x => x.trim()).filter(Boolean)
+  await bulk({ action: 'tags', add }, j => T('已给 {n} 本书加上标签', { n: j.done }))
+  await render()
+  openPanelAgain('tag-add')
+})
+addEventListener('keydown', e => { if (e.key === 'Escape' && selecting && !menuFor && !e.isComposing) panel ? (closePanel(), renderBar()) : setSelecting(false) })
 render()
 </script>
 </body>

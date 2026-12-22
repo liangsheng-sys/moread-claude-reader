@@ -139,19 +139,28 @@ export function createMcpServer() {
     return text(`《${summary(book).title}》现在的标签：${tags.join('、') || '（无）'}`)
   })
 
-  const listLine = (it, n, nextId) => `${n + 1}. ${it.part ? `《${it.part.bookTitle}》里的「${it.title}」（分册：${it.part.fromTitle === it.part.toTitle ? it.part.fromTitle : `${it.part.fromTitle} 至 ${it.part.toTitle}`}，只按这一部分算进度）` : `《${it.title}》`}${it.author ? ` ${it.author}` : ''} · ${it.inLibrary ? `${READ_STATUS[it.status]}${it.status === 'reading' ? ` ${Math.round(it.fraction * 100)}%` : ''} · book_id=${it.openId}` : '不在书库'}${it.id === nextId ? ' ← 下一本' : ''}${it.addedBy === 'claude' ? '（你推荐的）' : ''}  [item_id=${it.id}]`
+  const backupSchema = z.object({
+    title: z.string().describe('备选书的书名（不带书名号）'),
+    author: z.string().optional(),
+    note: z.string().optional().describe('什么情况下换读它，如「若读起来太像教材，改读这本作主通史」'),
+    book_id: z.string().optional().describe('书库里已有的书传它的 id'),
+  })
+  const listLine = (it, n, nextId) => `${n + 1}. ${it.role !== 'main' ? `［${shelf.ROLES[it.role]}，不计入进度］` : ''}${it.part ? `《${it.part.bookTitle}》里的「${it.title}」（分册：${it.part.fromTitle === it.part.toTitle ? it.part.fromTitle : `${it.part.fromTitle} 至 ${it.part.toTitle}`}，只按这一部分算进度）` : `《${it.title}》`}${it.author ? ` ${it.author}` : ''} · ${it.inLibrary ? `${READ_STATUS[it.status]}${it.status === 'reading' ? ` ${Math.round(it.fraction * 100)}%` : ''} · book_id=${it.openId}` : '不在书库'}${it.id === nextId ? ' ← 下一本' : ''}${it.addedBy === 'claude' ? '（你推荐的）' : ''}  [item_id=${it.id}]`
     + (it.alts?.length ? `\n   替换版本：${it.alts.map(a => `《${a.title}》${a.inLibrary ? `（${READ_STATUS[a.status]}${a.status === 'reading' ? ` ${Math.round(a.fraction * 100)}%` : ''}，book_id=${a.bookId}）` : '（不在书库）'}`).join('、')}${it.openId && it.openId !== it.bookId ? `；用户在读的是 book_id=${it.openId}` : ''}` : '')
     + (it.note ? `\n   ${it.note}` : '')
+    + (it.backups?.length ? it.backups.map(b => `\n   备选：《${b.title}》${b.author ? ` ${b.author}` : ''}${b.inLibrary ? `（${READ_STATUS[b.status]}，book_id=${b.bookId ?? b.openId}）` : '（不在书库）'}${b.note ? ` — ${b.note}` : ''}  [backup_id=${b.id}]`).join('') : '')
+    + (it.swap ? `\n   （由《${it.swap.prev.title}》改用而来，原来那本${shelf.SWAP_OLD[it.swap.old]}；可用 edit_items.undo_swap 换回）` : '')
 
   server.registerTool('list_reading_lists', {
     description: '查看用户的书单（有顺序的读书计划，可以包含书库里还没有的书）：每本书的阅读状态、下一本该读哪本。用户问「接下来读什么」「我的书单」时先看这个。'
-      + '条目可能带「替换版本」（同一本书的其他译本 / 版本，读哪本都算，状态取进度最好的那本），也可能是「分册」（只读某本合集里的一部分，进度、读完只按那一部分算）。',
+      + '条目可能带「替换版本」（同一本书的其他译本 / 版本，读哪本都算，状态取进度最好的那本），也可能是「分册」（只读某本合集里的一部分，进度、读完只按那一部分算）。'
+      + '条目有身份：主读（默认）/ 可选（需要时再补读）/ 只查阅，后两种不计入书单进度，「下一本」也跳过它们。条目还可能挂着「备选」（另一本书，备注写了什么情况下换读它）。',
     inputSchema: { list_id: z.string().optional().describe('书单 id 或名字；省略则列出全部书单') },
   }, async ({ list_id }) => {
     const lists = list_id ? [shelf.getList(shelf.findList(list_id)?.id)].filter(Boolean) : shelf.listLists()
     if (!lists.length) return text(list_id ? `找不到书单 ${list_id}` : '还没有书单。可以用 save_reading_list 新建。')
     return text(lists.map(l => [
-      `## ${l.name}（list_id=${l.id}，读完 ${l.done}/${l.items.length}）`,
+      `## ${l.name}（list_id=${l.id}，读完 ${l.done}/${l.count}${l.count !== l.items.length ? `，另有 ${l.items.length - l.count} 本可选 / 只查阅` : ''}）`,
       l.description || null,
       ...l.items.map((it, n) => listLine(it, n, l.nextItemId)),
     ].filter(Boolean).join('\n')).join('\n\n'))
@@ -162,7 +171,10 @@ export function createMcpServer() {
       + '书单是有顺序的学习路径：按「先读什么、再读什么」排，note 写一句为什么读它、读到哪一步读它。书单里已经有的书会自动跳过。'
       + '替换版本：用户书库里同一本书有几个译本 / 版本 / 文件时，主书放 book_id（或 title），其余放 alts，读哪本都算这一条。'
       + '分册：只该读合集 / 全集 / 多卷本里的一篇或一册时，给 part（book_id 是那本合集，chapter_from / chapter_to 照 list_chapters 里的目录标题写），title 写这一部分的名字；同一本合集可以按不同分册出现多次。'
-      + '已有条目用 edit_items 改：add_alts / remove_alts / make_main 管替换版本，part 设成分册、part: null 改回整本。',
+      + '已有条目用 edit_items 改：add_alts / remove_alts / make_main 管替换版本，part 设成分册、part: null 改回整本。'
+      + '身份 role：main 主读（默认，计入进度和「下一本」）/ optional 可选（需要时再补读）/ reference 只查阅，后两种不计入书单进度。'
+      + '备选 backups：设计书单时给某一条预先挂上的**另一本书**（不是同一本书的版本，那是 alts），note 写换读的条件，如「若读起来太像教材，改读这本作主通史」；可以不在书库里。'
+      + '改用 use_backup：只在用户明确说要换成备选时用（不要自作主张），备选成为这一条的主读，原来那本按 old 去处理（默认留作备选，可以换回）；undo_swap 撤销最近一次改用。',
     inputSchema: {
       list_id: z.string().optional().describe('已有书单的 id 或名字；省略则新建（这时 name 必填）'),
       name: z.string().optional().describe('书单名，如「UI/UX 入门」'),
@@ -173,6 +185,8 @@ export function createMcpServer() {
         note: z.string().optional().describe('为什么读、读到哪一步读它，一两句'),
         book_id: z.string().optional().describe('书库里已有的书传它的 id'),
         alts: z.array(z.string()).optional().describe('替换版本：书库里同一本书的其他版本，传 book_id 或书名'),
+        role: z.enum(['main', 'optional', 'reference']).optional().describe('身份：main 主读（默认）/ optional 可选 / reference 只查阅'),
+        backups: z.array(backupSchema).optional().describe('备选书：另一本书，note 写换读它的条件'),
         part: z.object({
           book_id: z.string().describe('合集那本书的 book_id'),
           chapter_from: z.string().describe('从哪个目录项开始（list_chapters 里的标题）'),
@@ -186,6 +200,15 @@ export function createMcpServer() {
         make_main: z.string().optional().describe('把这个替换版本（book_id）换成主书'),
         part: z.object({ book_id: z.string().optional(), chapter_from: z.string(), chapter_to: z.string().optional(), title: z.string().optional() }).nullable().optional().describe('设成分册（book_id 省略则用条目现在的书）；null 改回整本书'),
         note: z.string().optional(),
+        role: z.enum(['main', 'optional', 'reference']).optional().describe('改身份：main 主读 / optional 可选 / reference 只查阅'),
+        add_backups: z.array(backupSchema).optional().describe('挂上备选书'),
+        remove_backups: z.array(z.string()).optional().describe('去掉备选（backup_id 见 list_reading_lists）'),
+        edit_backups: z.array(z.object({ backup_id: z.string(), note: z.string().optional(), title: z.string().optional(), author: z.string().optional() })).optional().describe('改备选的备注 / 书名 / 作者'),
+        use_backup: z.object({
+          backup_id: z.string().describe('要改用的备选：backup_id（或它的书名）'),
+          old: z.enum(['backup', 'reference', 'optional', 'remove']).optional().describe('原来那本去哪：backup 留作备选（默认，可换回）/ reference 改为只查阅 / optional 改为可选 / remove 移出书单'),
+        }).optional().describe('改用备选：只在用户明确要换时用'),
+        undo_swap: z.boolean().optional().describe('撤销这一条最近一次改用，换回原来那本'),
       })).optional().describe('改已有条目（item_id 见 list_reading_lists）'),
       position: z.number().int().min(1).optional().describe('items 插到第几位（从 1 开始），省略则加在末尾'),
       move: z.array(z.object({ item_id: z.string(), position: z.number().int().min(1) })).optional().describe('调整条目的位置（在删除、加书之后执行，position 按那时的顺序算）'),
@@ -201,7 +224,8 @@ export function createMcpServer() {
     } else if (name != null || description != null) shelf.updateList(l.id, { name, description })
     if (remove_item_ids.length) shelf.removeItems(l.id, remove_item_ids)
     const partSpec = p => p && { bookId: p.book_id, fromTitle: p.chapter_from, toTitle: p.chapter_to ?? p.chapter_from }
-    const r = items.length ? shelf.addItems(l.id, items.map(i => ({ ...i, bookId: i.book_id ?? i.part?.book_id, part: partSpec(i.part) })), { position: position != null ? position - 1 : undefined, by: 'claude' }) : { added: [], skipped: [] }
+    const bkSpec = b => ({ title: b.title, author: b.author, note: b.note, bookId: b.book_id })
+    const r = items.length ? shelf.addItems(l.id, items.map(i => ({ ...i, bookId: i.book_id ?? i.part?.book_id, part: partSpec(i.part), backups: i.backups?.map(bkSpec) })), { position: position != null ? position - 1 : undefined, by: 'claude' }) : { added: [], skipped: [] }
     const errors = [...(r.errors ?? [])]
     for (const e of edit_items) {
       const steps = [
@@ -209,6 +233,12 @@ export function createMcpServer() {
         ...(e.make_main ? [{ makeMain: e.make_main }] : []),
         ...(e.part !== undefined ? [{ part: e.part && partSpec(e.part), ...(e.part?.title && { title: e.part.title }) }] : []),
         ...(e.note != null ? [{ note: e.note }] : []),
+        ...(e.role ? [{ role: e.role }] : []),
+        ...(e.add_backups ?? []).map(b => ({ addBackup: bkSpec(b), by: 'claude' })),
+        ...(e.edit_backups ?? []).map(b => ({ editBackup: { id: b.backup_id, note: b.note, title: b.title, author: b.author } })),
+        ...(e.remove_backups ?? []).map(id => ({ removeBackup: id })),
+        ...(e.use_backup ? [{ useBackup: { id: e.use_backup.backup_id, old: e.use_backup.old ?? 'backup' } }] : []),
+        ...(e.undo_swap ? [{ undoSwap: true }] : []),
       ]
       for (const p of steps) {
         const x = shelf.updateItem(l.id, e.item_id, p)
@@ -244,7 +274,8 @@ export function createMcpServer() {
       current: p ? { section: p.section, where: sectionName(meta, p.section), label: p.label, chapter: p.tocLabel ?? tocItemFor(meta, p.section), percent: Math.round((p.fraction ?? 0) * 100), updated_at: p.updatedAt } : null,
       chapter_range: p && chapterAt(meta, p.section) ? (({ title, start, end }) => ({ title, start, end }))(chapterAt(meta, p.section)) : undefined,
       learning_summary: getBookSummary(id) ?? undefined,
-      reading_lists: (l => l.length ? l.map(x => `「${x.name}」第 ${x.position}/${x.total} 本${x.item?.part ? `（书单里是其中的「${x.item.title}」）` : ''}${x.next ? `，下一本${shelf.itemLabel(x.next)}` : ''}`) : undefined)(shelf.listsWithBook(id)),
+      reading_lists: (l => l.length ? l.map(x => `「${x.name}」${shelf.placeLabel(x)}${x.item?.part ? `（书单里是其中的「${x.item.title}」）` : ''}${x.next ? `，下一本${shelf.itemLabel(x.next)}` : ''}`) : undefined)(shelf.listsWithBook(id)),
+      reading_list_backup: (b => b.length ? b.map(x => `这本书是书单「${x.listName}」里《${x.itemTitle}》的备选（还没改用）${x.note ? `，备注：${x.note}` : ''}。用户明确说要换成它时，用 save_reading_list 的 edit_items.use_backup（item_id=${x.itemId}，backup_id=${x.backupId}）。`) : undefined)(shelf.backupsWithBook(id)),
       furthest_read: state.furthest != null ? sectionName(meta, state.furthest) : null,
       ...readingLines(meta, state),
       selection: selection ? { section: selection.section, text: selection.text, at: selection.at } : null,

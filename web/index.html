@@ -91,6 +91,9 @@
   .book .no { position: absolute; top: 6px; left: 6px; z-index: 1; min-width: 20px; height: 20px; padding: 0 5px; border-radius: 10px; background: rgba(0,0,0,.45); color: #fff; font-size: 12px; line-height: 20px; text-align: center; }
   .book.next .cover { outline: 2px solid var(--accent); outline-offset: 2px; }
   .book.next .no { background: var(--accent); }
+  .book.minor { opacity: .6; }
+  .book.minor:hover { opacity: 1; }
+  .book.minor .no { background: rgba(0,0,0,.3); }
   .continue.missing .cover { background: none !important; border: 1.5px dashed var(--ink-3); box-shadow: none; align-items: center; }
   .continue.missing .cover .t { color: var(--ink-3); }
   .continue .eta-line { font-size: 12px; margin-top: 2px; }
@@ -293,7 +296,7 @@ const cmp = {
 // 书单的先后：默认最近读过的书所在的书单在前、全部读完的在后；设置里可改回书单页的顺序，或藏起读完的
 let shelfPrefs = { listOrder: 'recent', hideFinishedLists: false, showContinue: true }
 function arrangeLists(lists, books) {
-  const finished = l => l.items.length > 0 && l.done === l.items.length
+  const finished = l => (l.count ?? l.items.length) > 0 && l.done === (l.count ?? l.items.length)
   const last = new Map(books.map(b => [b.id, b.lastOpened ?? '']))
   const latest = l => l.items.reduce((m, i) => { const t = last.get(i.openId ?? i.bookId) ?? ''; return t > m ? t : m }, '')
   let out = shelfPrefs.hideFinishedLists ? lists.filter(l => !finished(l) || l.id === filter.list) : [...lists]
@@ -312,7 +315,7 @@ function renderFilters(books, allLists, L) {
   if (filter.tag && !all.some(t => tagKey(t) === filter.tag)) filter.tag = null
   const sortOpts = SORTS.filter(([k]) => k !== 'list' || L).map(([k, label]) => `<option value="${k}"${sort === k ? ' selected' : ''}>${label}</option>`).join('')
   $('#filters').innerHTML = !books.length ? '' : `<div class="row">${STATUS.map(([k, label]) => `<button class="chip${filter.status === k ? ' on' : ''}" data-status="${k}">${label}<span class="n">${count(k)}</span></button>`).join('')}<select class="sortsel" id="sort" title="${T('排序')}" aria-label="${T('排序')}">${sortOpts}</select></div>`
-    + (lists.length ? `<div class="row"><span class="label">${T('书单')}</span>${lists.map(l => `<button class="chip${filter.list === l.id ? ' on' : ''}" data-list-filter="${l.id}" title="${T('按这个书单的顺序读')}">${esc(l.name)}<span class="n">${l.done}/${l.items.length}</span></button>`).join('')}${L ? `<a class="chip edit" href="/lists.html?id=${L.id}">${T('编辑书单')}</a>` : ''}</div>` : '')
+    + (lists.length ? `<div class="row"><span class="label">${T('书单')}</span>${lists.map(l => `<button class="chip${filter.list === l.id ? ' on' : ''}" data-list-filter="${l.id}" title="${T('按这个书单的顺序读')}">${esc(l.name)}<span class="n">${l.done}/${l.count ?? l.items.length}</span></button>`).join('')}${L ? `<a class="chip edit" href="/lists.html?id=${L.id}">${T('编辑书单')}</a>` : ''}</div>` : '')
     + (all.length ? `<div class="row"><span class="label">${T('分类 / 标签')}</span>${all.map(t => `<button class="chip${filter.tag === tagKey(t) ? ' on' : ''}${t.cat ? '' : tagCls(t.name)}" data-tag="${esc(tagKey(t))}" title="${t.cat ? T('书库里的文件夹') : T('标签')}">${t.cat ? icon('folder', { size: 13 }) + ' ' : '#'}${esc(t.name)}<span class="n">${t.n}</span></button>`).join('')}${tagColorsOn() && tags.length ? `<button class="chip edit" data-tcedit title="${T('给标签选颜色')}">${T('标签颜色')}</button>` : ''}</div>${tcOpen && tagColorsOn() ? '<div class="tcpop" id="tcPop"></div>' : ''}` : '')
   if (tcOpen && tagColorsOn() && $('#tcPop')) colorEditor($('#tcPop'), tags.map(t => t.name), pickColor, esc, T)
 }
@@ -447,18 +450,21 @@ const card = (b, n, extra = '') => `<div class="book${extra}" data-id="${b.id}">
 // data-id 仍是整本书：选择模式下点它选中的是整本书（批量操作都按整本书来），同一本书的几张卡片一起标成选中。
 const partStatus = it => it.status === 'finished' ? T('这一部分读完了') : it.status === 'reading' ? T('这一部分读到 {n}%', { n: Math.round(it.fraction * 100) }) : T('还没开始读这一部分')
 const partCard = (b, it, n, extra = '') => `<div class="book part${extra}" data-id="${b.id}"${it.openSection != null ? ` data-section="${it.openSection}"` : ''}><span class="pick">${icon('check', { size: 14 })}</span><button class="more" data-menu="${b.id}" title="${T('类型、标签、搁置、加入书单')}" aria-label="${T('整理这本书')}">${icon('ellipsis', { size: 18 })}</button>${n ? `<span class="no">${n}</span>` : ''}${cover(b, coverBadge(b))}<div class="meta"><div class="name" title="${esc(it.title)}" data-no-i18n>${esc(it.title)}</div><div class="muted au" title="${esc(b.title)}">${T('出自《{title}》', { title: esc(b.title) })}</div>${bar({ finished: it.status === 'finished', progress: { fraction: it.fraction } })}<div class="status">${it.status === 'finished' ? icon('check', { size: 13 }) + ' ' : ''}${partStatus(it)}</div></div></div>`
-const ghost = (it, n, L, next) => `<div class="book missing${next ? ' next' : ''}" data-list-page="${L.id}" title="${T('还不在书库里，放进书库文件夹会自动对上')}"><span class="no">${n}</span><div class="cover"><span class="t">${esc(it.title.slice(0, 24))}</span></div><div class="meta" data-no-i18n><div class="name">${esc(it.title)}</div>${it.author ? `<div class="muted" style="font-size:12px">${esc(it.author)}</div>` : ''}<div class="status">${T('不在书库')}</div></div></div>`
+const ghost = (it, n, L, next) => `<div class="book missing${next ? ' next' : ''}${isMainItem(it) ? '' : ' minor'}" data-list-page="${L.id}" title="${T('还不在书库里，放进书库文件夹会自动对上')}"><span class="no">${n}</span><div class="cover"><span class="t">${esc(it.title.slice(0, 24))}</span></div><div class="meta" data-no-i18n><div class="name">${esc(it.title)}</div>${it.author ? `<div class="muted" style="font-size:12px">${esc(it.author)}</div>` : ''}<div class="status">${T('不在书库')}</div></div></div>`
 
 // 书单选中时，顶上的大卡片是这个书单的「下一本」
 // 下一本：书单里第一本没读完的、且书库里有的书；都不在书库时才落到占位
-const nextOf = L => L.items.find(x => x.status !== 'finished' && x.inLibrary) ?? L.items.find(x => x.id === L.nextItemId)
+// 只看主读条目：可选、只查阅的书不算书单的下一本
+const isMainItem = x => (x.role ?? 'main') === 'main'
+const nextOf = L => L.items.find(x => isMainItem(x) && x.status !== 'finished' && x.inLibrary) ?? L.items.find(x => x.id === L.nextItemId)
 function nextCard(L, books) {
   const it = nextOf(L)
   if (!it) return L.items.length ? `<div class="continue" style="cursor:default"><div><div class="muted" style="font-size:12px">${esc(L.name)}</div><h2>${T('这个书单读完了')}</h2></div></div>` : ''
-  const n = L.items.indexOf(it) + 1
+  const mains = L.items.filter(isMainItem)
+  const n = mains.indexOf(it) + 1
   const b = it.inLibrary ? books.find(x => x.id === (it.openId ?? it.bookId)) : null
-  const skipped = L.items.slice(0, n - 1).filter(x => x.status === 'missing')
-  const tip = `<div class="muted" style="font-size:12px">${esc(L.name)} · ${T('下一本（第 {n} / {total} 本）', { n, total: L.items.length })}${skipped.length ? ' · ' + (skipped.length > 1 ? T('前面还有《{title}》等不在书库', { title: esc(skipped[0].title) }) : T('前面还有《{title}》不在书库', { title: esc(skipped[0].title) })) : ''}</div>`
+  const skipped = mains.slice(0, n - 1).filter(x => x.status === 'missing')
+  const tip = `<div class="muted" style="font-size:12px">${esc(L.name)} · ${T('下一本（第 {n} / {total} 本）', { n, total: mains.length })}${skipped.length ? ' · ' + (skipped.length > 1 ? T('前面还有《{title}》等不在书库', { title: esc(skipped[0].title) }) : T('前面还有《{title}》不在书库', { title: esc(skipped[0].title) })) : ''}</div>`
   const note = it.note ? `<div style="margin-top:4px;color:var(--ink-2)">${esc(it.note)}</div>` : ''
   if (!b) return `<div class="continue missing" data-list-page="${L.id}">${cover({ title: it.title, format: '' })}<div style="flex:1">${tip}<h2 data-no-i18n>${esc(it.title)}</h2><div class="muted">${esc(it.author)}</div>${note}<div class="status">${T('还不在书库里，放进书库文件夹会自动对上')}</div></div></div>`
   // 合集里的一部分：标题写这一部分，进度只算这一段，打开时跳到这一段
@@ -520,7 +526,10 @@ function draw() {
   renderFilters(books, lists, L)
   let html
   if (L) {
-    const nos = new Map(L.items.map((it, i) => [it.id, i + 1]))
+    // 编号只数主读条目；可选、只查阅的书角上写身份
+    const ROLE_TAG = { optional: T('可选'), reference: T('只查阅') }
+    const nos = new Map(L.items.filter(isMainItem).map((it, i) => [it.id, i + 1]))
+    for (const it of L.items) if (!isMainItem(it)) nos.set(it.id, ROLE_TAG[it.role] ?? '')
     // 打开的是 openId 那本；显示和筛选用条目的状态：替换版本里另一本读完了，这一条就显示读完（进度、读完日期取那本）
     const shown = it => {
       const b = it.inLibrary ? books.find(x => x.id === (it.openId ?? it.bookId)) : null
@@ -530,7 +539,7 @@ function draw() {
     }
     let rows = L.items.map(it => ({ it, b: shown(it) })).filter(r => r.b ? match(r.it.part ? { ...r.b, readStatus: r.it.status === 'missing' ? r.b.readStatus : r.it.status } : r.b) : filter.status === 'all' && !filter.tag && textMatch(r.it.title, r.it.author))
     if (sort !== 'list') rows = [...rows.filter(r => r.b).sort((x, y) => cmp[sort](x.b, y.b)), ...rows.filter(r => !r.b)]
-    const mark = it => (it.status === 'finished' ? ' done' : '') + (it.id === nextOf(L)?.id ? ' next' : '')
+    const mark = it => (it.status === 'finished' ? ' done' : '') + (it.id === nextOf(L)?.id ? ' next' : '') + (isMainItem(it) ? '' : ' minor')
     html = rows.map(({ it, b }) => !b ? ghost(it, nos.get(it.id), L, it.id === nextOf(L)?.id) : it.part ? partCard(b, it, nos.get(it.id), mark(it)) : card(b, nos.get(it.id), mark(it))).join('')
     if (!html && L.items.length) html = `<div class="empty" style="grid-column:1/-1">${T('这个书单里没有符合筛选的书。')} <button class="btn" id="clearFilter">${T('清除筛选')}</button></div>`
     else if (!html) html = `<div class="empty" style="grid-column:1/-1">${T('这个书单还是空的。')} <a class="btn" href="/lists.html?id=${L.id}">${T('去添加')}</a></div>`

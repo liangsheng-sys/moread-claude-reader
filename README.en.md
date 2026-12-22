@@ -151,7 +151,7 @@ Text recognition runs locally with [RapidOCR](https://github.com/RapidAI/RapidOC
 
 - **Library:** filter by status (reading / unread / finished / shelved), folder, tag and reading list, with several sort orders and real covers. Selecting a reading list sorts by the list, with "up next" first.
 - **Import web pages:** paste URLs (several at once) or pick from a browser bookmarks export; each page becomes a book.
-- **Reading lists:** ordered reading plans that can include books you don't have yet; ask Claude to recommend or reorder.
+- **Reading lists:** ordered reading plans that can include books you don't have yet; ask Claude to recommend or reorder. Mark a book as core, optional or reference only (the last two don't count toward progress), and attach backup books to switch to if one doesn't work out, with one-click switch and switch back.
 - **Review:** browse all highlights and notes across books; select a few and send them to Claude for a recap or a quiz.
 - **Keepsake page:** one page per book: when you started and finished, total time, the hours you usually read, every reading session, your favorite lines.
 - **Journey:** days since you met Claude, conversations, books read together, favorite times of day, plus reading time, streaks and a heatmap. Undelivered margin notes and program errors are listed at the top, with a resend button and a "copy error report" for GitHub issues.

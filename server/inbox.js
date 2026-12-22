@@ -4,7 +4,7 @@
 import path from 'node:path'
 import { getBook } from './library.js'
 import * as store from './store.js'
-import { getList, isFiction, itemLabel, READ_STATUS_LABEL, spoilerOk } from './shelf.js'
+import { getList, isFiction, itemLabel, READ_STATUS_LABEL, ROLES, spoilerOk } from './shelf.js'
 import { formatLangItem } from './lang-ai.js'
 import { attachmentFile } from './attachments.js'
 import { replyLangLine } from './i18n.js'
@@ -19,7 +19,7 @@ function formatListItem(i) {
   const lines = [`在书单「${l.name}」（list_id=${l.id}）给你留言：`, i.text || '（没写要求，请看看这个书单，按顺序推荐接下来该读的书）']
   if (l.description) lines.push('', `书单说明：${l.description}`)
   lines.push('', l.items.length ? `现在的书单（共 ${l.items.length} 本，按顺序）：` : '书单现在是空的。')
-  l.items.forEach((it, n) => lines.push(`${n + 1}. ${itemLabel(it)}${it.author ? ` ${it.author}` : ''} · ${READ_STATUS_LABEL[it.status]}${it.alts?.length ? ` · 替换版本 ${it.alts.map(x => `《${x.title}》`).join('')}` : ''}${it.note ? ` · ${it.note.slice(0, 60)}` : ''}`))
+  l.items.forEach((it, n) => lines.push(`${n + 1}. ${it.role !== 'main' ? `［${ROLES[it.role]}］` : ''}${itemLabel(it)}${it.author ? ` ${it.author}` : ''} · ${READ_STATUS_LABEL[it.status]}${it.alts?.length ? ` · 替换版本 ${it.alts.map(x => `《${x.title}》`).join('')}` : ''}${it.note ? ` · ${it.note.slice(0, 60)}` : ''}${(it.backups ?? []).map(b => `\n   备选《${b.title}》${b.note ? `：${b.note.slice(0, 60)}` : ''}`).join('')}`))
   lines.push('', '用户在书单页，不在看终端，也不在某本书里：直接用 save_reading_list 改书单（推荐的书写进 items，note 写一句为什么读、读到哪一步读它；需要调顺序就用 position），用 message 参数留一段给用户的话（显示在书单顶部）。不要用 say。终端里只回一句话。')
   return lines.join('\n')
 }

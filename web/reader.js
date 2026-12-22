@@ -301,12 +301,15 @@ setInterval(() => {
   if (!isPdf && focused()) for (const f of document.querySelector('foliate-view')?.renderer?.getContents?.() ?? []) if (f.doc?.hasFocus()) lastActive = Date.now()
   beat()
 }, 30000)
-// 离开阅读器（回书库、关标签页）时补报最后不到 30 秒，书库的「刚才读了多久」才对得上
+// 离开阅读器（回书库、关标签页）时补报最后不到 30 秒，书库的「刚才读了多久」才对得上；
+// 没在读（不在前台 / 好久没动 / 朗读中）的这一段补报成「开着没读」
 addEventListener('pagehide', () => {
   const secs = Math.min(120, Math.round((Date.now() - tick) / 1000))
   tick = Date.now()
-  if (secs < 1 || Date.now() - lastActive >= 3 * 60000 || tts?.isPlaying()) return
-  fetch(`${base}/progress`, { method: 'POST', keepalive: true, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ activeSeconds: secs, ...(timeSection != null && { activeSection: timeSection, ...readingStamp() }) }) }).catch(() => {})
+  if (secs < 1) return
+  const active = Date.now() - lastActive < 3 * 60000 && !tts?.isPlaying()
+  const body = active ? { activeSeconds: secs, ...(timeSection != null && { activeSection: timeSection, ...readingStamp() }) } : { idleSeconds: secs }
+  fetch(`${base}/progress`, { method: 'POST', keepalive: true, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).catch(() => {})
 })
 
 // ---------- 顶栏：书签 / 在线状态 / 主题 / 读完 ----------
@@ -1631,12 +1634,16 @@ addEventListener('blur', () => { if (Date.now() > menuKeep) menu.hidden = true }
 // 朗读：只用浏览器自带语音；「读完本章」定时需要知道本章最后一节 / 页
 tts = await initTts({
   api, base, book, getViewer: () => viewer, toast,
+  // 开始 / 暂停 / 停止朗读之前，先按旧状态把这段时间结算掉：听了 29 秒再暂停，这 29 秒仍是「开着没读」；
+  // 读了一会儿再开朗读，读的那段照常算认真读
+  onPlayChange: () => beat({ settle: true }),
   chapterEnd: section => {
     const next = book.toc.filter(t => t.section != null && t.section > section).reduce((m, t) => Math.min(m, t.section), Infinity)
     return next === Infinity ? Infinity : next - 1
   },
 })
 window.moreadTts = tts // 调试 / 自动化测试用
+window.moreadViewer = () => viewer // 自动化测试用（scripts/test-tts.mjs 给句子来源加延时）
 $('#zoomIn').onclick = () => viewer.zoom(1)
 $('#zoomOut').onclick = () => viewer.zoom(-1)
 $('#zoomFit').onclick = () => viewer.zoom(0)

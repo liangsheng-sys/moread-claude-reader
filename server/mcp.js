@@ -274,7 +274,7 @@ export function createMcpServer() {
       current: p ? { section: p.section, where: sectionName(meta, p.section), label: p.label, chapter: p.tocLabel ?? tocItemFor(meta, p.section), percent: Math.round((p.fraction ?? 0) * 100), updated_at: p.updatedAt } : null,
       chapter_range: p && chapterAt(meta, p.section) ? (({ title, start, end }) => ({ title, start, end }))(chapterAt(meta, p.section)) : undefined,
       learning_summary: getBookSummary(id) ?? undefined,
-      reading_lists: (l => l.length ? l.map(x => `「${x.name}」${shelf.placeLabel(x)}${x.item?.part ? `（书单里是其中的「${x.item.title}」）` : ''}${x.next ? `，下一本${shelf.itemLabel(x.next)}` : ''}`) : undefined)(shelf.listsWithBook(id)),
+      reading_lists: (l => l.length ? l.map(x => `「${x.name}」${shelf.placeLabel(x)}${x.item?.part ? `（书单里是其中的「${x.item.title}」）` : ''}${x.next ? `，下一本${shelf.itemLabel(x.next)}` : x.allDone ? '，书单的主读都读完了' : ''}`) : undefined)(shelf.listsWithBook(id)),
       reading_list_backup: (b => b.length ? b.map(x => `这本书是书单「${x.listName}」里《${x.itemTitle}》的备选（还没改用）${x.note ? `，备注：${x.note}` : ''}。用户明确说要换成它时，用 save_reading_list 的 edit_items.use_backup（item_id=${x.itemId}，backup_id=${x.backupId}）。`) : undefined)(shelf.backupsWithBook(id)),
       furthest_read: state.furthest != null ? sectionName(meta, state.furthest) : null,
       ...readingLines(meta, state),

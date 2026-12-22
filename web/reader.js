@@ -1636,6 +1636,7 @@ tts = await initTts({
     return next === Infinity ? Infinity : next - 1
   },
 })
+window.moreadTts = tts // 调试 / 自动化测试用
 $('#zoomIn').onclick = () => viewer.zoom(1)
 $('#zoomOut').onclick = () => viewer.zoom(-1)
 $('#zoomFit').onclick = () => viewer.zoom(0)

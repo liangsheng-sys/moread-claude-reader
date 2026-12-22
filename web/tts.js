@@ -156,9 +156,9 @@ export async function initTts(ctx) {
       if (my !== gen || state !== 'playing') return
       const stopWhy = timeUpWhy()
       if (stopWhy) return stop({ say: stopWhy })
-      const s = await src.next().catch(e => { console.warn('[朗读] 取下一句失败', e); return null })
+      const s = await src.next(timer.kind === 'chapter' && timer.section != null ? timer.section : Infinity).catch(e => { console.warn('[朗读] 取下一句失败', e); return null })
       if (my !== gen || state !== 'playing') return
-      if (!s) return stop({ say: T('读完了'), end: true })
+      if (!s) return stop({ say: src.limited?.() ? T('本章读完了，已停止朗读') : T('读完了'), end: true })
       if (timer.kind === 'chapter' && timer.section != null && s.section > timer.section) return stop({ say: T('本章读完了，已停止朗读') })
       render()
       speak(s)

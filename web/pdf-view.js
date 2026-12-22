@@ -270,7 +270,7 @@ export async function createPdfViewer({ stage, url, initial, onRelocate, onSelec
   function ttsSource({ onDetach, note, lang }) {
     const CJK = /[\u3000-\u9fff\uff00-\uffef]/
     const seg = new Intl.Segmenter(lang || 'zh', { granularity: 'sentence' })
-    let pg = null, idx = -1, following = true, selfUntil = 0, why = ''
+    let pg = null, idx = -1, following = true, selfUntil = 0, why = '', limited = false
     let lit = []
     const sentences = () => pg?.sents ?? []
     const gotoPage = n => { selfUntil = Date.now() + 1200; viewer.currentPageNumber = n }
@@ -369,6 +369,7 @@ export async function createPdfViewer({ stage, url, initial, onRelocate, onSelec
 
     return {
       why: () => why,
+      limited: () => limited,
       setFollow: b => { following = b },
       reveal: () => { following = true; reveal() },
       clear: () => {
@@ -416,8 +417,9 @@ export async function createPdfViewer({ stage, url, initial, onRelocate, onSelec
         }
         return show()
       },
-      async next() {
+      async next(stopAfter = Infinity) {
         if (pg && idx + 1 < pg.sents.length) { idx++; return show() }
+        if ((pg?.n ?? 0) >= stopAfter) { limited = true; return null }
         const p = await findPage((pg?.n ?? 0) + 1, 1, { go: true })
         if (!p) return null
         pg = p; idx = 0

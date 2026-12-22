@@ -284,7 +284,7 @@ export async function createEpubViewer({ stage, url, initial, onRelocate, onSele
   // 不进叠加层的登记表，所以不会和批注高亮抢点击；朗读时页面跟着句子翻（翻页 / 跨章），用户自己翻页就不再跟 ----
   function ttsSource({ onDetach, note, lang }) {
     const BLOCK_NS = 'http://www.w3.org/2001/10/synthesis'
-    let sents = [], idx = -1, following = true, hlRange = null, hlEl = null, busy = 0, why = ''
+    let sents = [], idx = -1, following = true, hlRange = null, hlEl = null, busy = 0, why = '', limit = Infinity, limited = false
     const content = () => r.getContents()[0]
     const clear = () => { hlEl?.remove(); hlEl = null }
     function draw() {
@@ -313,7 +313,7 @@ export async function createEpubViewer({ stage, url, initial, onRelocate, onSele
     }
     async function follow() {
       if (!hlRange || !following) return
-      if (!visible(hlRange)) { busy++; try { await r.scrollToAnchor(hlRange, true) } catch {} finally { setTimeout(() => busy--, 400) } }
+      if (!visible(hlRange)) { try { await r.scrollToAnchor(hlRange, true) } catch {} } // reason 为 selection，onReloc 不会当成用户翻页
       draw()
     }
     // 用户自己翻页 / 跳转：不再跟随（控制条出现「从这里读」）。我们自己的滚动 reason 是 selection / anchor
@@ -363,7 +363,7 @@ export async function createEpubViewer({ stage, url, initial, onRelocate, onSele
       const before = section()
       busy++
       try { await (dir > 0 ? r.nextSection() : r.prevSection()) } catch { /* 到头了 */ }
-      finally { setTimeout(() => busy--, 600) }
+      finally { setTimeout(() => busy--, 300) }
       if (section() === before) return false
       await ensure()
       return true
@@ -373,6 +373,7 @@ export async function createEpubViewer({ stage, url, initial, onRelocate, onSele
       for (let guard = 0; guard < 300; guard++) {
         let ssml = view.tts.next()
         if (!ssml) {
+          if (section() >= limit) { limited = true; return false } // 「读完本章」：不再翻到下一章
           if (!(await goSection(1))) return false
           ssml = view.tts.start()
         }
@@ -397,6 +398,7 @@ export async function createEpubViewer({ stage, url, initial, onRelocate, onSele
     const markRange = mark => { let got = null; const old = hlRange; view.tts.highlight = rg => { got = rg }; try { view.tts.setMark(mark) } finally { view.tts.highlight = hl } hlRange = old; return got }
     return {
       why: () => why,
+      limited: () => limited,
       setFollow: b => { following = b },
       reveal: () => { following = true; follow() },
       clear: () => { clear(); hlRange = null; r.removeEventListener('relocate', onReloc) },
@@ -427,7 +429,8 @@ export async function createEpubViewer({ stage, url, initial, onRelocate, onSele
         }
         return show()
       },
-      async next() {
+      async next(stopAfter = Infinity) {
+        limit = stopAfter
         if (idx + 1 < sents.length) { idx++; return show() }
         return (await loadForward()) ? show() : null
       },

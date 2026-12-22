@@ -512,6 +512,18 @@ export function createRealEngine({ companionOnline = () => false, onClaude, earl
 
 /** index.js 启动时调用。服务开着时自己每分钟看一次（比计划任务的 15 分钟准）；计划任务那边见服务开着就请服务来做（POST /api/reminders/tick） */
 /**
+ * 把计划任务脚本写的久未读消息存进对话。id 由脚本生成（rem-日期-随机），对话里已有同 id 的就跳过：
+ * POST 成功但回应丢了、脚本又放进待合并文件，或追加和认领交错，都只会留一条。返回 true = 新写入。
+ */
+export const AWAY_ID = /^rem-[A-Za-z0-9-]{1,48}$/
+export function addAwayMessage({ id, bookId, text, at, section }) {
+  if (typeof id !== 'string' || !AWAY_ID.test(id) || typeof bookId !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(bookId) || typeof text !== 'string' || !text.trim()) throw Object.assign(new Error('bad away message'), { status: 400 })
+  if (store.listMessages(bookId).some(m => m.id === id)) return false
+  store.addMessage(bookId, 'claude', text.slice(0, 300), { id, ...(typeof at === 'string' && { at }), ...(Number.isFinite(section) && { section }), reminder: true })
+  return true
+}
+
+/**
  * 计划任务脚本拿不准服务在不在跑时，把久未读消息放进 data/pending-messages.json（见 scripts/remind-tick.mjs）。
  * 服务把它们并进各书的对话（保留原来的时间）后删掉。先改名「认领」再读，脚本同时追加的会落进新文件、下次再并。
  */
@@ -529,11 +541,9 @@ export function mergePendingMessages() {
     let list
     try { list = JSON.parse(fs.readFileSync(f, 'utf8')) } catch (e) { fs.renameSync(f, `${file}.broken-${Date.now()}`); recordError('reminders', e, { where: 'pending' }); continue }
     for (const m of Array.isArray(list) ? list : []) {
-      if (typeof m?.bookId !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(m.bookId) || typeof m.text !== 'string' || !m.text.trim()) continue
-      store.addMessage(m.bookId, 'claude', m.text.slice(0, 300), { ...(typeof m.at === 'string' && { at: m.at }), ...(Number.isFinite(m.section) && { section: m.section }), reminder: true })
-      n++
+      try { if (addAwayMessage(m)) n++ } catch {}   // 不合格的条目丢掉
     }
-    store.flushAll()   // 写进对话后再删认领的文件：中途崩了最多重复一条，不会丢
+    store.flushAll()   // 写进对话后再删认领的文件：中途崩了下次再并，按 id 去重，不丢也不重复
     fs.rmSync(f, { force: true })
   }
   return n

@@ -980,14 +980,54 @@ await test('复核 #11 探测服务超时（服务在跑但忙）：不碰对话
 
 await test('复核 #11 服务合并 pending-messages.json：保留原时间、并完删掉；上次没并完的认领文件也并', () => {
   const f = store.dataFile('pending-messages.json')
-  fs.writeFileSync(f, JSON.stringify([{ bookId: 'pendbook1', text: '第一条', at: '2026-01-01T00:00:00.000Z', section: 3 }, { bookId: '../x', text: '坏 id' }, { bookId: 'pendbook1', text: '' }]))
-  fs.writeFileSync(`${f}.merging-1-1`, JSON.stringify([{ bookId: 'pendbook2', text: '残留的' }]))
+  fs.writeFileSync(f, JSON.stringify([{ id: 'rem-2026-01-01-aa', bookId: 'pendbook1', text: '第一条', at: '2026-01-01T00:00:00.000Z', section: 3 }, { id: 'rem-x1', bookId: '../x', text: '坏 id' }, { id: 'rem-x2', bookId: 'pendbook1', text: '' }, { bookId: 'pendbook1', text: '没有 id' }]))
+  fs.writeFileSync(`${f}.merging-1-1`, JSON.stringify([{ id: 'rem-2026-01-01-bb', bookId: 'pendbook2', text: '残留的' }]))
   assert.equal(R.mergePendingMessages(), 2)
   const m1 = JSON.parse(fs.readFileSync(path.join(store.bookDir('pendbook1'), 'messages.json'), 'utf8'))
   assert.equal(m1.length, 1); assert.equal(m1[0].text, '第一条'); assert.equal(m1[0].at, '2026-01-01T00:00:00.000Z'); assert.equal(m1[0].reminder, true); assert.equal(m1[0].role, 'claude')
   assert.equal(store.listMessages('pendbook2')[0].text, '残留的')
   assert.ok(!fs.readdirSync(path.dirname(f)).some(x => x.startsWith('pending-messages.json')), '都删干净')
   assert.equal(R.mergePendingMessages(), 0)
+})
+
+await test('第三轮 #11 POST 成功但回应丢了：脚本又放进待合并文件，服务按 id 去重只留一条', async () => {
+  const fx = scriptFixture({ claudeAway: true, awayDays: 1 })
+  const old = addDays(R.dayOf(Date.now()), -5)
+  fs.writeFileSync(path.join(fx.data, 'books', fx.id, 'state.json'), JSON.stringify({ progress: { fraction: 0.3, section: 1 }, readingLog: { [old]: 900 }, lastActiveAt: new Date(`${old}T21:00:00`).toISOString() }))
+  fs.writeFileSync(path.join(fx.dir, 'fake.mjs'), `process.stdin.resume(); process.stdin.on('end', () => console.log(JSON.stringify({ type: 'result', is_error: false, result: '回应丢了的那条' })))`)
+  fs.writeFileSync(path.join(fx.dir, 'fake.cmd'), '@node "%~dp0fake.mjs" %*\r\n')
+  let statusCalls = 0, posted = null
+  const srv = http.createServer((req, res) => {
+    let body = ''
+    req.on('data', d => { body += d }).on('end', () => {
+      if (req.url === '/api/status') { if (statusCalls++ === 0) { res.statusCode = 503; return res.end() } return res.end(JSON.stringify({ root })) }
+      if (req.url === '/api/reminders/message') { posted = JSON.parse(body); R.addAwayMessage(posted); return res.destroy() }   // 收下了，但回应没送到
+      res.statusCode = 404; res.end('{}')
+    })
+  })
+  await new Promise(r => srv.listen(0, '127.0.0.1', r))
+  try {
+    const r = await runNode(['scripts/remind-tick.mjs'], { ...fx.env, MOREAD_PORT: String(srv.address().port), MOREAD_TEST_CLAUDE: path.join(fx.dir, 'fake.cmd') })
+    assert.equal(r.code, 0, r.out)
+    assert.match(posted?.id ?? '', R.AWAY_ID)
+    const pend = JSON.parse(fs.readFileSync(path.join(fx.data, 'pending-messages.json'), 'utf8'))
+    assert.equal(pend.length, 1); assert.equal(pend[0].id, posted.id, '待合并文件带同一个 id')
+    fs.writeFileSync(store.dataFile('pending-messages.json'), JSON.stringify(pend))
+    assert.equal(R.mergePendingMessages(), 0, '已经存过，不再写')
+    assert.equal(store.listMessages(fx.id).filter(m => m.text === '回应丢了的那条').length, 1)
+  } finally { srv.close(); fs.rmSync(fx.dir, { recursive: true, force: true }) }
+})
+
+await test('第三轮 #11 追加和认领交错：同一条既在认领文件里、又被重新写进待合并文件，只并一次', () => {
+  const f = store.dataFile('pending-messages.json')
+  const m = { id: 'rem-2026-02-02-cc', bookId: 'pendbook3', text: '交错的那条', at: '2026-02-02T00:00:00.000Z' }
+  fs.writeFileSync(`${f}.merging-9-9`, JSON.stringify([m]))
+  fs.writeFileSync(f, JSON.stringify([m, { ...m, id: 'rem-2026-02-02-dd', text: '后来的' }]))
+  assert.equal(R.mergePendingMessages(), 2)
+  assert.deepEqual(store.listMessages('pendbook3').map(x => x.text), ['交错的那条', '后来的'])
+  fs.writeFileSync(f, JSON.stringify([m]))   // 下一轮又来一次
+  assert.equal(R.mergePendingMessages(), 0)
+  assert.equal(store.listMessages('pendbook3').length, 2)
 })
 
 await test('审查 #12 #14 注册没确认成功就算失败；?page=constructor 之类不通过', async () => {

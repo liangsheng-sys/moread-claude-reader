@@ -45,6 +45,12 @@ function flushFile(file) {
   fs.renameSync(tmp, file)
 }
 
+/** 只把这一个文件马上写盘（计划任务脚本只写自己该写的，别的缓存改动不落盘） */
+export function flushOne(scope, name) {
+  const file = fileFor(scope, name)
+  if (timers.has(file)) { clearTimeout(timers.get(file)); flushFile(file) }
+}
+
 export function flushAll() {
   for (const [file, timer] of timers) { clearTimeout(timer); flushFile(file) }
 }

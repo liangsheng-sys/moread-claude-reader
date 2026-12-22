@@ -16,13 +16,13 @@ export async function alive() {
   try { return (await fetch(`${base}/api/books`, { signal: AbortSignal.timeout(1500) })).ok } catch { return false }
 }
 
-async function runningStatus() {
+export async function runningStatus() {
   try { return await (await fetch(`${base}/api/status`, { signal: AbortSignal.timeout(1500) })).json() } catch { return null }
 }
 
 // 在跑的服务是不是从这个目录启动的。从 git worktree / 别的拷贝里启动伴读时，不能停掉用户正在用的那个服务。
 // 0.8.0 之前的服务不报 root，就比书库目录（worktree 没有 config.local.json，书库目录不同）。
-async function sameInstall(status) {
+export async function sameInstall(status) {
   const norm = p => path.resolve(p).toLowerCase()
   if (status?.root) return norm(status.root) === norm(root)
   try {

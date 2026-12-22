@@ -85,6 +85,24 @@ export const getLibraryDir = () => libraryDir
 /** 书库认的文件扩展名（扫描、加书共用）。 */
 export const BOOK_EXT = /\.(pdf|epub|txt|md|markdown|mobi|azw3|azw|fb2|fbz|cbz)$/i
 
+/**
+ * 只读地载入已知的书（data/paths.json 里、文件还在书库里的），不解析、不排队、不写文件。
+ * 读书提醒的计划任务脚本（scripts/remind-tick.mjs）在阅读器没开时用它拿书名、进度、书单。
+ */
+export function loadKnownBooks() {
+  const paths = load(null, 'paths', {})
+  for (const [rel, p] of Object.entries(paths)) {
+    if (!p?.id || books.has(p.id)) continue
+    const file = path.join(libraryDir, ...rel.split('/'))
+    let stat
+    try { stat = fs.statSync(file) } catch { continue }
+    let meta = null
+    try { meta = JSON.parse(fs.readFileSync(path.join(bookDir(p.id), 'meta.json'), 'utf8')) } catch {}
+    books.set(p.id, { id: p.id, file, rel, size: stat.size, mtime: stat.mtimeMs, born: Date.parse(p.addedAt) || stat.mtimeMs, meta, status: meta?.status ?? { stage: 'queued' } })
+  }
+  return books.size
+}
+
 export function scan(retryVectors = false) {
   const found = []
   const walk = dir => {

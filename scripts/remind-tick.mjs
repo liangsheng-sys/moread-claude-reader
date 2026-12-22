@@ -21,7 +21,8 @@ if (rest.includes('--uninstall')) {
 }
 
 const launcher = await import('../server/launcher.js')
-/** 不留连接的小请求（fetch 留着 keep-alive 连接时 process.exit 在 Windows 上会触发 libuv 断言）。连不上返回 null */
+/** 不留连接的小请求（fetch 留着 keep-alive 连接时 process.exit 在 Windows 上会触发 libuv 断言）。
+ *  连不上返回 null；端口明确没人监听（ECONNREFUSED）时 null 上带不了信息，另返回 { refused: true } */
 function call(method, p, body, timeoutMs = 3000) {
   return new Promise(resolve => {
     const data = body ? Buffer.from(JSON.stringify(body)) : null
@@ -29,11 +30,12 @@ function call(method, p, body, timeoutMs = 3000) {
       let text = ''
       res.setEncoding('utf8').on('data', d => { text += d }).on('end', () => { let json = null; try { json = JSON.parse(text) } catch {} resolve({ status: res.statusCode, json }) })
     })
-    req.on('timeout', () => req.destroy()).on('error', () => resolve(null))
+    req.on('timeout', () => req.destroy()).on('error', e => resolve(e.code === 'ECONNREFUSED' ? { refused: true } : null))
     req.end(data)
   })
 }
 const serverStatus = async () => { const r = await call('GET', '/api/status'); return r?.status === 200 && r.json ? r.json : null }
+const probe = () => call('GET', '/api/status')
 
 const status = await serverStatus()
 if (status && !rest.includes('--standalone') && await launcher.sameInstall(status)) {
@@ -63,20 +65,32 @@ const { createRealEngine, setLinks } = await import('../server/reminders.js')
 const { schedulerAllowed, INTERVAL_MIN } = await import('../server/scheduler.js')
 setLinks({ port: Number(process.env.MOREAD_PORT) || config.port, protocol: schedulerAllowed() })
 
-/** 久未读消息存进对话：服务这时已经起来了就交给它；否则重读文件、追加这一条、先写临时文件再改名 */
+/**
+ * 久未读消息存进对话：
+ *   - 服务在跑（同一安装）：交给服务存（POST /api/reminders/message）；
+ *   - 端口明确没人监听：重读对话文件、追加这一条、先写临时文件再改名；
+ *   - 说不准（探测超时、服务忙、端口上是别的服务、POST 没成功）：不碰对话文件，追加进 data/pending-messages.json，
+ *     服务启动时和运行中每分钟合并进对话（server/reminders.js mergePendingMessages），免得被服务的内存缓存盖掉。
+ */
 async function saveAway(msg, ctx) {
   const section = ctx.lastBookRaw?.progress?.section
-  const st = await serverStatus()
-  if (st && await launcher.sameInstall(st)) {
+  const item = { bookId: msg.bookId, role: 'claude', text: msg.body, at: store.now(), ...(section != null && { section }), reminder: true }
+  const p = await probe()
+  if (p?.status === 200 && p.json && await launcher.sameInstall(p.json)) {
     const r = await call('POST', '/api/reminders/message', { bookId: msg.bookId, text: msg.body, section })
     if (r?.status === 200) return
-    throw new Error(`服务没收下这条消息（${r?.status ?? '连不上'}）`)
+  } else if (p?.refused) {
+    const { bookId, ...rest } = item
+    return appendJson(path.join(store.bookDir(bookId), 'messages.json'), { id: store.newId(), ...rest })
   }
-  const file = path.join(store.bookDir(msg.bookId), 'messages.json')
+  appendJson(store.dataFile('pending-messages.json'), item)
+  log('服务状态说不准，消息先放进 pending-messages.json')
+}
+function appendJson(file, entry) {
   let list = []
   try { list = JSON.parse(fs.readFileSync(file, 'utf8')) } catch (e) { if (e.code !== 'ENOENT') throw e }
-  if (!Array.isArray(list)) throw new Error('messages.json 不是列表')
-  list.push({ id: store.newId(), role: 'claude', text: msg.body, at: store.now(), ...(section != null && { section }), reminder: true })
+  if (!Array.isArray(list)) throw new Error(`${path.basename(file)} 不是列表`)
+  list.push(entry)
   fs.mkdirSync(path.dirname(file), { recursive: true })
   const tmp = `${file}.${process.pid}.tmp`
   fs.writeFileSync(tmp, JSON.stringify(list, null, 1))

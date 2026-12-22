@@ -455,7 +455,7 @@ export async function initTts(ctx) {
     const common = top.length ? `<optgroup label="${T('常用')}" data-g="common">${top.map(opt).join('')}</optgroup>` : ''
     const all = m.length
       ? `<optgroup label="${T('全部语音')}" data-g="all">${m.map(opt).join('')}</optgroup>`
-      : `<option value="" selected>${T('没有{lang}语音（用系统默认）', { lang: langName(L?.code) })}</option>`
+      : `<option value=""${cv ? '' : ' selected'}>${T('没有{lang}语音（用系统默认）', { lang: langName(L?.code) })}</option>`
     return common + all + (others.length ? `<optgroup label="${T('其他语言')}">${others.map(opt).join('')}</optgroup>` : '')
   }
   function render() {

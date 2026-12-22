@@ -20,6 +20,9 @@ if (!demo) {
 const dataDir = path.join(work, 'data'), libDir = path.join(work, 'library')
 fs.cpSync(path.join(demo, 'data'), dataDir, { recursive: true })
 fs.cpSync(path.join(demo, 'library'), libDir, { recursive: true })
+// 同名的另一版：同一本《呐喊（选）》放在另一个文件夹（书名相同、id 不同）
+fs.mkdirSync(path.join(libDir, '另一版'))
+fs.copyFileSync(path.join(libDir, '文学', '呐喊（选）.epub'), path.join(libDir, '另一版', '呐喊（选）.epub'))
 
 // 旧格式书单（1.1 及以前：条目没有 alts / part）：再手写一个只有最少字段的
 const shelfFile = path.join(dataDir, 'shelf.json')
@@ -50,13 +53,20 @@ const mcp = async (name, args) => {
 
 let ok = 0
 // 存盘有 300ms 延迟（store.save），等它写完再读文件
-const rawShelf = async () => { await new Promise(r => setTimeout(r, 600)); return JSON.parse(fs.readFileSync(shelfFile, 'utf8')) }
+const rawShelf = async listId => {
+  for (let i = 0; ; i++) {
+    await new Promise(r => setTimeout(r, 500))
+    const j = JSON.parse(fs.readFileSync(shelfFile, 'utf8'))
+    if (!listId || j.lists.some(l => l.id === listId)) return j
+    if (i > 20) throw new Error(`shelf.json 里迟迟没有书单 ${listId}：${j.lists.map(l => l.name).join('、')}`)
+  }
+}
 const check = async (name, fn) => { await fn(); ok++; console.log(`  ✓ ${name}`) }
 
 try {
   for (let i = 0; ; i++) {
     // 等书都解析好（meta 读进来之前书名、目录都还没有）
-    try { const r = await fetch(`${base}/api/books`); if (r.ok && (await r.json()).books.every(b => b.status.stage === 'ready' || b.status.stage === 'embedding')) break } catch {}
+    try { const r = await fetch(`${base}/api/books`); if (r.ok && (await r.json()).books.every(b => b.status.stage === 'ready')) break } catch {}
     if (i > 100) throw new Error('测试服务没起来：\n' + log)
     await new Promise(r => setTimeout(r, 200))
   }
@@ -65,7 +75,9 @@ try {
   const gw = byTitle('古文观止'), lunyu = byTitle('论语'), gitPdf = books.find(b => b.title === 'Git 图解入门'), gitEpub = byTitle('Git 图解入门（EPUB')
   assert.ok(gw && lunyu && gitPdf && gitEpub, '演示库里缺书')
   const list = id => api('/api/lists').then(ls => ls.find(l => l.id === id))
-  const progress = (id, section, extra = {}) => api(`/api/books/${id}/progress`, { section, fraction: 0, ...extra })
+  // 带 activeSeconds 时，这段时间算在 section 上（阅读器的心跳会带 activeSection）
+  const progress = (id, section, extra = {}) => api(`/api/books/${id}/progress`, { section, fraction: 0, ...(extra.activeSeconds && { activeSection: section }), ...extra })
+  const beat = (id, section, secs, extra = {}) => api(`/api/books/${id}/progress`, { activeSeconds: secs, activeSection: section, ...extra })
   const stamp = async id => { const b = await api(`/api/books/${id}`); return { reading: b.reading.n, readingSince: b.reading.startedAt } }
 
   console.log('旧格式')
@@ -102,7 +114,7 @@ try {
     assert.equal(m.openId, byTitle('道德经').id)
   })
   await check('书名自动匹配只管主书：主书名不在书库时 bookId 仍为空', async () => {
-    const raw = (await rawShelf()).lists.find(l => l.id === L.id).items[1]
+    const raw = (await rawShelf(L.id)).lists.find(l => l.id === L.id).items[1]
     assert.equal(raw.bookId, null)
   })
   await check('替换版本读起来：状态取进度最好的那本，打开在读的那本', async () => {
@@ -130,7 +142,7 @@ try {
   await check('添加 / 移除替换（按书名找），书库里没有的书报错', async () => {
     let it = await api(`/api/lists/${L.id}/items/${N.id}`, { addAlt: '论语' }, 'PATCH')
     assert.equal(it.alts, undefined, '主书本身不能当替换')
-    it = await api(`/api/lists/${L.id}/items/${N.id}`, { addAlt: '呐喊（选）' }, 'PATCH')
+    it = await api(`/api/lists/${L.id}/items/${N.id}`, { addAlt: byTitle('呐喊').id }, 'PATCH')
     assert.equal(it.alts.length, 1)
     it = await api(`/api/lists/${L.id}/items/${N.id}`, { removeAlt: it.alts[0].bookId }, 'PATCH')
     assert.equal(it.alts, undefined)
@@ -218,7 +230,7 @@ try {
     let it = await api(`/api/lists/${P.id}/items/${P1.id}`, { partDone: false }, 'PATCH')
     assert.equal((await item(P1.id)).status, 'reading')
     it = await api(`/api/lists/${P.id}/items/${P1.id}`, { partDone: true }, 'PATCH')
-    assert.equal(it.part.done.by, 'me')
+    assert.ok(Object.values(it.part.runs).some(x => x.done?.by === 'me'))
     assert.equal((await item(P1.id)).status, 'finished')
   })
   await check('第 2 遍重读：按这一遍算，以前读到过的不算这一遍读完', async () => {
@@ -232,8 +244,8 @@ try {
     assert.equal((await item(P2.id)).status, 'reading')
     r = await progress(gw.id, 2, { secEnd: 1, activeSeconds: 120, ...s })
     assert.equal(r.partsDone?.[0]?.itemId, P2.id)
-    const raw = (await rawShelf()).lists.find(l => l.id === P.id).items.find(i => i.id === P2.id)
-    assert.equal(raw.part.done.n, 2)
+    const raw = (await rawShelf(P.id)).lists.find(l => l.id === P.id).items.find(i => i.id === P2.id)
+    assert.ok(Object.entries(raw.part.runs).some(([k, x]) => k.startsWith('2@') && x.done))
   })
   await check('分册打开位置：书的当前位置不在这一段时跳到这一段', async () => {
     const p1 = await item(P1.id)
@@ -275,19 +287,110 @@ try {
     assert.equal(r.partsDone, undefined, '打开就在结尾，没读时间不算')
     r = await progress(nh.id, 3, { secEnd: 0.1 })
     assert.equal(r.partsDone, undefined, '马上翻走也不算')
-    r = await api(`/api/books/${nh.id}/progress`, { activeSeconds: 30 })
+    r = await beat(nh.id, 3, 30)
     assert.equal(r.partsDone, undefined, '在别的地方读的时间不算这一段的')
     assert.equal(await st(), 'reading')
     await progress(nh.id, 2, { secEnd: 1 })
-    r = await api(`/api/books/${nh.id}/progress`, { activeSeconds: 10 })
+    r = await beat(nh.id, 2, 10)
     assert.equal(r.partsDone, undefined, '不到 20 秒不算')
     let beats = 1
-    while (!r.partsDone && beats < 40) { r = await api(`/api/books/${nh.id}/progress`, { activeSeconds: 10 }); beats++ }
+    while (!r.partsDone && beats < 40) { r = await beat(nh.id, 2, 10); beats++ }
     assert.equal(r.partsDone?.[0]?.itemId, h.id, '停够了在心跳时算读完')
     assert.ok(beats >= 2)
     assert.equal(await st(), 'finished')
-    const raw = (await rawShelf()).lists.find(l => l.id === H.id).items[0].part
-    assert.ok(raw.reach.active >= 20)
+    const raw = (await rawShelf(H.id)).lists.find(l => l.id === H.id).items[0].part
+    assert.ok(Object.values(raw.runs)[0].active >= 20)
+  })
+
+  console.log('审查回归')
+  const ddj = byTitle('道德经')
+  const D = await api('/api/lists', { name: '测试：道德经分章' })
+  // 道德经：第一章(0) 第八章(1) 第十一章(2) 第三十三章(3) …
+  const { added: [D1, D2, D3] } = await api(`/api/lists/${D.id}/items`, { items: [0, 1, 3].map(k => ({ part: { bookId: ddj.id, from: k, to: k } })) })
+  const ditem = async id => (await list(D.id)).items.find(i => i.id === id)
+  const druns = async id => Object.values((await rawShelf(D.id)).lists.find(l => l.id === D.id).items.find(i => i.id === id).part.runs ?? {})
+  await check('1 分册串计时：在甲读 27 秒、翻到一页的乙 3 秒，心跳只把 3 秒记给乙，不判乙读完', async () => {
+    await progress(ddj.id, 0, { secEnd: 0.3 })
+    await beat(ddj.id, 0, 27)
+    let r = await progress(ddj.id, 1, { secEnd: 1 })
+    assert.ok(!r.partsDone?.some(p => p.itemId === D2.id), '甲接着翻出结尾、读够了，甲算读完可以；乙不行')
+    r = await beat(ddj.id, 1, 3)
+    assert.equal(r.partsDone, undefined)
+    assert.equal((await druns(D2.id))[0].active, 3)
+    assert.equal((await druns(D1.id))[0].active, 27)
+    const s = await stamp(ddj.id)
+    r = await beat(ddj.id, 1, 60, { reading: s.reading + 1, readingSince: 'x' })
+    assert.equal(r.partsDone, undefined, '别的一遍（旧标签页）的心跳不记')
+    assert.equal((await ditem(D2.id)).status, 'reading')
+  })
+  await check('5 自动读完后手动取消，翻到别处再回来也不再自动判完', async () => {
+    const r = await beat(ddj.id, 1, 30)
+    assert.equal(r.partsDone?.[0]?.itemId, D2.id)
+    await api(`/api/lists/${D.id}/items/${D2.id}`, { partDone: false }, 'PATCH')
+    await progress(ddj.id, 0, { secEnd: 0.5 })
+    await progress(ddj.id, 1, { secEnd: 1, activeSeconds: 120 })
+    await beat(ddj.id, 1, 60)
+    assert.equal((await ditem(D2.id)).status, 'reading')
+  })
+  await check('6 两遍都读完短篇后撤回第二遍：第一遍的读完还在；再开第二遍从头算', async () => {
+    let r = await progress(ddj.id, 3, { secEnd: 1, activeSeconds: 120 })
+    assert.equal(r.partsDone?.[0]?.itemId, D3.id)
+    assert.equal((await api(`/api/books/${ddj.id}/reread`, {})).n, 2)
+    assert.equal((await ditem(D3.id)).status, 'unread')
+    let s = await stamp(ddj.id)
+    r = await progress(ddj.id, 3, { secEnd: 1, activeSeconds: 120, ...s })
+    assert.equal(r.partsDone?.[0]?.itemId, D3.id)
+    const u = await api(`/api/books/${ddj.id}/reread`, null, 'DELETE')
+    assert.equal(u.n, 1, JSON.stringify(u))
+    assert.equal((await ditem(D3.id)).status, 'finished', '撤回后回到第一遍：第一遍读完过')
+    assert.equal((await api(`/api/books/${ddj.id}/reread`, {})).n, 2)
+    assert.equal((await ditem(D3.id)).status, 'unread', '重新开的第二遍从头算')
+    s = await stamp(ddj.id)
+    r = await progress(ddj.id, 3, { secEnd: 1, ...s })
+    assert.equal(r.partsDone, undefined)
+    assert.equal((await ditem(D3.id)).status, 'reading')
+  })
+  await check('2 同名两版：添加替换按 id 加到指定那本；只改备注不清空主书', async () => {
+    const twins = books.filter(b => b.title === byTitle('呐喊').title)
+    assert.equal(twins.length, 2, '演示库里要有两本同名的呐喊')
+    const S2 = await api('/api/lists', { name: '测试：同名' })
+    const { added: [x] } = await api(`/api/lists/${S2.id}/items`, { bookId: twins[1].id })
+    assert.equal(x.bookId, twins[1].id)
+    let it = await api(`/api/lists/${S2.id}/items/${x.id}`, { addAlt: twins[0].id }, 'PATCH')
+    assert.deepEqual(it.alts.map(a => a.bookId), [twins[0].id])
+    it = await api(`/api/lists/${S2.id}/items/${x.id}`, { note: '改个备注', author: '鲁迅' }, 'PATCH')
+    assert.equal(it.bookId, twins[1].id)
+    it = await api(`/api/lists/${S2.id}/items/${x.id}`, { title: x.title, note: '再改一次' }, 'PATCH')
+    assert.equal(it.bookId, twins[1].id, '书名没变就不重新匹配')
+    assert.equal((await list(S2.id)).items[0].bookId, twins[1].id)
+  })
+  await check('4 主版未读、替换版读完：条目算读完，bestId 指向读完的那本，打开主版', async () => {
+    const S4 = await api('/api/lists', { name: '测试：替换读完' })
+    // 主版：没碰过的那本同名《呐喊》；替换：Git PDF（前面只读了几页）
+    const mainB = books.filter(b => b.title === byTitle('呐喊').title)[1]
+    assert.equal(mainB.readStatus, 'unread')
+    const { added: [x] } = await api(`/api/lists/${S4.id}/items`, { bookId: mainB.id, alts: [gitPdf.id] })
+    await api(`/api/books/${gitPdf.id}/finished`, { on: true })
+    const v = (await list(S4.id)).items[0]
+    assert.equal(v.status, 'finished')
+    assert.equal(v.bestId, gitPdf.id)
+    assert.equal(v.openId, x.bookId)
+    assert.equal((await list(S4.id)).done, 1)
+  })
+  await check('3 同一合集甲乙丙：读甲时下一本是乙不是丙；只读完甲，小结也问下一本', async () => {
+    const R = await api('/api/lists', { name: '测试：甲乙丙' })
+    await api(`/api/lists/${R.id}/items`, { items: [0, 1, 2].map(k => ({ part: { bookId: lunyu.id, from: k, to: k } })) })
+    await progress(lunyu.id, 0, { secEnd: 0.2 })
+    let out = await mcp('get_reading_progress', { book_id: lunyu.id })
+    assert.match(out, /「测试：甲乙丙」第 1\/3 本（书单里是其中的「学而第一」），下一本《论语》里的「为政第二」/)
+    const r = await progress(lunyu.id, 0, { secEnd: 1, activeSeconds: 120 })
+    assert.equal(r.partsDone?.find(p => p.listId === R.id)?.next?.title, '为政第二')
+    const sum = (await api('/api/session-summary')).summary
+    assert.equal(sum.bookId, lunyu.id)
+    assert.equal(sum.partDone?.title, '学而第一')
+    assert.equal(sum.next?.title, '为政第二')
+    out = await mcp('get_reading_progress', { book_id: lunyu.id })
+    assert.match(out, /「测试：甲乙丙」第 1\/3 本[^，]*，下一本《论语》里的「为政第二」/)
   })
 
   console.log('MCP 工具')

@@ -3,7 +3,7 @@
 // - 标签就是字符串，不单独建表；所在文件夹另作「分类」（library.categoryOf），不用手动打。
 // - 书单有顺序，条目可以是书库里还没有的书（只记书名作者），书放进书库后按书名自动对上。
 // - Claude 可以直接往书单里加书（MoRead 要用户在界面确认；这里书单只是清单，不动书和正文，加错了删掉即可）。
-import { events, getState, load, newId, now, readingNo, save } from './store.js'
+import { events, getState, load, newId, now, readingNo, readingStartedAt, save } from './store.js'
 import { getBook, listBooks } from './library.js'
 import { T } from './i18n.js'
 import { getSettings } from './settings.js'
@@ -108,10 +108,11 @@ export function looksLikeFiction(meta, { category = '', tags = [] } = {}) {
 // 条目：{ id, bookId, title, author, note, addedBy, addedAt }，1.2 起还可以有（旧书单没有这两个字段，照常读）：
 // - alts: [{ bookId, title, author }]：替换版本，书库里同一本书的其他译本 / 版本 / 文件。任一本在书库就算「在书库」；
 //   状态取进度最好的那本（任一本读完即读完）；打开时用在读的那本，没有就用主书。书名自动匹配（matchBook）只管主书。
-// - part: { from, end, fromTitle, toTitle, bookTitle, reach?, done? }：只读 bookId 这本（合集式）书里的一部分，
+// - part: { from, end, fromTitle, toTitle, bookTitle, runs? }：只读 bookId 这本（合集式）书里的一部分，
 //   从目录项 fromTitle 到 toTitle，from / end 是起止节号（含）；条目的 title 是这一部分自己的名字。
-//   reach = { n, section, f }：第 n 遍在这一段里读到的最远一节（f：那一节看到了多少，EPUB 才有）；
-//   done = { n, at, by }：第 n 遍读完了这一段。两者都只认当前这一遍，开启第 n 遍重读后自然从头算。
+//   runs：每一遍各记一份，键是「第几遍@这一遍的开始时间」（readKey）。{ section, f, active, atEnd, done?, undone? }：
+//   这一遍在这一段里读到的最远一节（f：那一节看到了多少，EPUB 才有）、认真读了多少秒、到没到过结尾、读完（{ at, by }）、
+//   用户手动取消过读完（之后不再自动判读完）。按开始时间分开，撤回第 n 遍时上一遍的记录原样还在，再开一遍是新的键、从头算。
 //   分册读完不影响整本书的读完状态，整本书读完也不会把各分册标成读完；同一本书的几个分册各算各的。
 
 // 书名比较：去掉书名号、标点、空格，「设计心理学1：日常的设计」和「设计心理学1 日常的设计」算同一本
@@ -193,9 +194,10 @@ const RANK = { finished: 3, reading: 2, shelved: 1, unread: 0 }
 
 /** 分册条目的状态：只看这一段、这一遍。openSection：打开时跳到哪一节（null = 照常打开，回到上次读到的地方）。 */
 function partView(it, b) {
-  const p = it.part, n = b.reading?.n ?? 1
-  const done = p.done?.n === n
-  const reach = p.reach?.n === n ? p.reach : null
+  const p = it.part
+  const run = p.runs?.[readKey(b.reading?.n ?? 1, b.reading?.startedAt)] ?? null
+  const done = !!run?.done
+  const reach = run && run.section != null ? run : null
   const span = p.end - p.from + 1
   const fraction = done ? 1 : reach ? Math.min(0.99, Math.max(0, (reach.section - p.from + (reach.f ?? 1)) / span)) : 0
   const status = done ? 'finished' : reach ? 'reading' : b.shelved ? 'shelved' : 'unread'
@@ -226,7 +228,7 @@ const view = (l, books) => {
     // 打开哪本：在读的（最近打开的那本），没有就用主书，主书不在书库就用状态最好的那本
     const reading = cands.filter(b => b.readStatus === 'reading').sort((x, y) => (y.lastOpened ?? '').localeCompare(x.lastOpened ?? ''))[0]
     const open = reading ?? main ?? best
-    return { ...base, bookId: main?.id ?? null, inLibrary: true, status: best.readStatus, fraction: best.progress?.fraction ?? 0, openId: open.id, bookTitle: open.title, format: open.format }
+    return { ...base, bookId: main?.id ?? null, inLibrary: true, status: best.readStatus, fraction: best.progress?.fraction ?? 0, openId: open.id, bestId: best.id, bookTitle: open.title, format: open.format }
   })
   const next = items.find(i => i.status !== 'finished')
   return { ...l, items, done: items.filter(i => i.status === 'finished').length, nextItemId: next?.id ?? null }
@@ -362,8 +364,9 @@ export function updateItem(listId, itemId, patch) {
       delete it.part
     }
   }
+  const renamed = patch.title != null && !patch.part && norm(patch.title) !== norm(it.title)
   for (const k of ['title', 'author', 'note']) if (patch[k] != null && !(k === 'title' && patch.part)) it[k] = String(patch[k]).trim()
-  if (patch.title != null && !it.part) it.bookId = null   // 改了书名就重新对一次（分册的书名只是这一段的名字，不用对）
+  if (renamed && !it.part) it.bookId = null   // 真改了书名才重新对一次（只改备注、作者时不动；分册的书名只是这一段的名字，不用对）
   if (patch.addAlt != null && !it.part) {
     const a = altOf(patch.addAlt, books)
     if (!a) return { error: T('书库里找不到这本书') }
@@ -388,9 +391,9 @@ export function updateItem(listId, itemId, patch) {
     }
   }
   if (patch.partDone != null && it.part && it.bookId) {
-    const n = readingNo(getState(it.bookId))
-    it.part.done = patch.partDone ? { n, at: now(), by: 'me' } : null
-    if (!patch.partDone) delete it.part.done
+    const run = ensureRun(it.part, curKey(it.bookId))
+    if (patch.partDone) { run.done = { at: now(), by: 'me' }; delete run.undone }
+    else { delete run.done; run.undone = true }   // 这一遍里不再自动判读完，免得翻到别处又被标上
   }
   if (patch.position != null) {
     l.items.splice(i, 1)
@@ -432,12 +435,24 @@ export function partNeedSeconds(bookId, p) {
   return Math.max(PART_MIN_SECONDS, Math.round(tens * per10 * 60))
 }
 
-/** 读到结尾、且认真读够了时间：标记这一段这一遍读完。返回是否刚标上。 */
-function settlePart(bookId, p, n) {
-  const r = p.reach
-  if (!r?.atEnd || r.n !== n || p.done?.n === n) return false
-  if ((r.active ?? 0) < partNeedSeconds(bookId, p)) return false
-  p.done = { n, at: now(), by: 'auto' }
+// 每一遍的键：第几遍 + 这一遍的开始时间（第 1 遍没有开始时间）。撤回第 n 遍会回到上一遍的键，重新开启是新键
+const readKey = (n, since) => `${n}@${since ?? ''}`
+const curKey = bookId => { const st = getState(bookId); return readKey(readingNo(st), readingStartedAt(st)) }
+function ensureRun(p, key) {
+  p.runs ??= {}
+  if (!p.runs[key]) {
+    p.runs[key] = { section: null, active: 0 }
+    const keys = Object.keys(p.runs)
+    for (const k of keys.slice(0, Math.max(0, keys.length - 6))) delete p.runs[k]   // 只留最近几遍
+  }
+  return p.runs[key]
+}
+
+/** 读到结尾、且认真读够了时间：标记这一段这一遍读完。用户这一遍手动取消过就不再自动标。返回是否刚标上。 */
+function settlePart(bookId, p, run) {
+  if (!run?.atEnd || run.done || run.undone) return false
+  if ((run.active ?? 0) < partNeedSeconds(bookId, p)) return false
+  run.done = { at: now(), by: 'auto' }
   return true
 }
 
@@ -452,54 +467,73 @@ function settlePart(bookId, p, n) {
  */
 export function notePartProgress(bookId, prev, section, secEnd) {
   if (!Number.isInteger(section)) return []
-  return eachPart(bookId, (p, n, r) => {
+  return eachPart(bookId, (p, key, r) => {
     let hit = null, hf = null
     if (section >= p.from && section <= p.end) { hit = section; hf = f(secEnd) }
     // 这一遍已经读到这一段最后一节、又从那里翻到了下一节：最后一屏没停够就翻走了，也算读到结尾
     else if (section === p.end + 1 && prev === p.end && r?.section === p.end) { hit = p.end; hf = 1 }
     if (hit == null) return false
-    let changed = false
-    if (!r) { p.reach = { n, section: hit, ...(hf != null && { f: hf }), active: 0 }; changed = true }
-    else if (hit > r.section || (hit === r.section && hf != null && r.f != null && hf > r.f)) {
-      r.section = hit
-      if (hf != null) r.f = hf; else delete r.f
+    const run = r ?? ensureRun(p, key)
+    let changed = !r
+    if (run.section == null || hit > run.section || (hit === run.section && hf != null && run.f != null && hf > run.f)) {
+      run.section = hit
+      if (hf != null) run.f = hf; else delete run.f
       changed = true
     }
-    if (hit >= p.end && (hf == null || hf >= 0.95) && !p.reach.atEnd) { p.reach.atEnd = true; changed = true }
+    if (hit >= p.end && (hf == null || hf >= 0.95) && !run.atEnd) { run.atEnd = true; changed = true }
     return changed
   })
 }
 const f = x => typeof x === 'number' && x >= 0 ? Math.min(1, Math.round(x * 1000) / 1000) : null
 
-/** 阅读心跳（认真读了 seconds 秒，此刻在 section）：落在哪段分册里就记到那一段这一遍的读书时间上。返回新读完的分册，同上。 */
-export function notePartActive(bookId, section, seconds) {
+/**
+ * 阅读心跳：在 section 认真读了 seconds 秒，记到那一节所在分册这一遍的读书时间上。返回新读完的分册，同上。
+ * section 是阅读器报上来的「这段时间在哪一节」（换节时阅读器会先把上一节的时间结算掉），不是服务端此刻记的位置；
+ * stamp（{ reading, readingSince }）对不上当前这一遍（旧标签页）就不记。
+ */
+export function notePartActive(bookId, section, seconds, stamp = {}) {
   if (!Number.isInteger(section) || !(seconds > 0)) return []
-  return eachPart(bookId, (p, n, r) => {
+  if (stamp.reading != null) {
+    const st = getState(bookId)
+    if (Number(stamp.reading) !== readingNo(st) || (stamp.readingSince ?? null) !== readingStartedAt(st)) return []
+  }
+  return eachPart(bookId, (p, key, r) => {
     if (section < p.from || section > p.end) return false
-    if (!r) p.reach = { n, section, active: 0 }
-    p.reach.active = (p.reach.active ?? 0) + Math.min(seconds, 120)
+    const run = r ?? ensureRun(p, key)
+    run.active = (run.active ?? 0) + Math.min(seconds, 120)
     return true
   })
 }
 
-/** 这本书的每个分册条目（这一遍还没读完的）跑一遍 fn(part, n, 这一遍的 reach)，有改动就存盘；最后统一判断读完。 */
+/** 这本书的每个分册条目（这一遍还没读完的）跑一遍 fn(part, 这一遍的键, 这一遍的记录)，有改动就存盘；最后统一判断读完。 */
 function eachPart(bookId, fn) {
   const d = data()
-  let n = null, changed = false
+  let key = null, changed = false
   const done = []
   for (const l of d.lists) for (const it of l.items) {
     const p = it.part
     if (!p || it.bookId !== bookId) continue
-    n ??= readingNo(getState(bookId))
-    if (p.done?.n === n) continue
-    if (fn(p, n, p.reach?.n === n ? p.reach : null)) changed = true
-    if (settlePart(bookId, p, n)) {
+    key ??= curKey(bookId)
+    if (p.runs?.[key]?.done) continue
+    if (fn(p, key, p.runs?.[key] ?? null)) changed = true
+    if (settlePart(bookId, p, p.runs?.[key])) {
       changed = true
       done.push({ listId: l.id, itemId: it.id, title: it.title, bookTitle: p.bookTitle })
     }
   }
   if (changed) commit(d, { bookId })
   return done
+}
+
+/** 这一遍里 since 之后读完的分册（最近的在前），合上书时的小结用。 */
+export function partsDoneSince(bookId, since) {
+  const key = curKey(bookId), t = Date.parse(since)
+  const out = []
+  for (const l of data().lists) for (const it of l.items) {
+    const at = it.part && it.bookId === bookId ? it.part.runs?.[key]?.done?.at : null
+    if (at && Date.parse(at) >= t) out.push({ listId: l.id, itemId: it.id, title: it.title, bookTitle: it.part.bookTitle, at })
+  }
+  return out.sort((a, b) => b.at.localeCompare(a.at))
 }
 
 // ---------- 下一本 ----------
@@ -513,16 +547,31 @@ export const itemLabel = it => it.part ? `《${it.bookTitle ?? it.part.bookTitle
 
 /**
  * 这本书所在的书单，以及每个书单里它后面的下一本（读完一本时提示接着读什么）。
- * 整本书优先认整本的条目（主书或替换版本）；书单里只有它的分册时，认最后一个分册。给了 itemId 就从那一条往后找。
+ * 整本书优先认整本的条目（主书或替换版本）；书单里只有它的分册时，按当前位置认分册（见 whereInList）。给了 itemId 就从那一条往后找。
  */
 export function listsWithBook(bookId, { itemId } = {}) {
+  const st = getState(bookId), key = readKey(readingNo(st), readingStartedAt(st)), at = st.progress?.section
   return listLists().map(l => {
-    let i = itemId ? l.items.findIndex(x => x.id === itemId) : l.items.findIndex(x => !x.part && holds(x, bookId))
-    if (i < 0 && !itemId) i = l.items.findLastIndex(x => x.part && x.bookId === bookId)
+    const i = itemId ? l.items.findIndex(x => x.id === itemId) : whereInList(l, bookId, key, at)
     if (i < 0) return null
     const next = l.items.slice(i + 1).find(x => x.status !== 'finished') ?? null
     return { id: l.id, name: l.name, position: i + 1, total: l.items.length, item: l.items[i], next: next && nextOut(next) }
   }).filter(Boolean)
+}
+
+/**
+ * 这本书在书单里算哪一条：整本的条目（主书或替换版本）优先；只有分册时，先认当前位置所在的那一段，
+ * 再认这一遍最近读完的那一段，都没有就认第一段（不能认最后一段：读甲的时候会直接跳过乙推荐丙）。
+ */
+function whereInList(l, bookId, key, at) {
+  const whole = l.items.findIndex(x => !x.part && holds(x, bookId))
+  if (whole >= 0) return whole
+  const parts = l.items.map((x, i) => [x, i]).filter(([x]) => x.part && x.bookId === bookId)
+  if (!parts.length) return -1
+  const inside = parts.find(([x]) => at != null && at >= x.part.from && at <= x.part.end)
+  if (inside) return inside[1]
+  const done = parts.filter(([x]) => x.part.runs?.[key]?.done).sort(([a], [b]) => b.part.runs[key].done.at.localeCompare(a.part.runs[key].done.at))[0]
+  return (done ?? parts[0])[1]
 }
 
 /**

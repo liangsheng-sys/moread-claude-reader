@@ -224,6 +224,7 @@ $('#eta').onclick = () => {
 
 let progressTimer
 function relocate(p) {
+  if (!switching && Number.isInteger(p.section)) noteTimeSection(p.section)
   S.pos = { ...S.pos, ...p }
   $('#where').textContent = [p.tocLabel ?? (isPdf ? tocTitleAt(p.section) : ''), p.label].filter(Boolean).join(' · ')
   $('#progressBar i').style.width = `${Math.round((p.fraction ?? 0) * 100)}%`
@@ -274,21 +275,33 @@ let lastActive = Date.now()
 const focused = () => document.visibilityState === 'visible' && document.hasFocus()
 for (const ev of ['mousemove', 'keydown', 'wheel', 'pointerdown']) document.addEventListener(ev, () => { if (focused()) lastActive = Date.now() }, { passive: true })
 let tick = Date.now()
+// 这段时间是在哪一节读的：换节时先把上一节的时间结算掉（书单分册按节记读书时间，不能把在甲读的时间算给刚翻到的乙）
+let timeSection = null
+function beat({ settle = false } = {}) {
+  const secs = Math.min(120, Math.round((Date.now() - tick) / 1000))
+  if (settle && secs < 1) return
+  tick = Date.now()
+  const active = focused() && Date.now() - lastActive < 3 * 60000
+  const at = timeSection != null ? { activeSection: timeSection, ...readingStamp() } : {}
+  // 书单里的分册读到结尾后还要认真读够时间才算读完，可能在心跳时才凑够
+  api(`${base}/progress`, { method: 'POST', body: active ? { activeSeconds: secs, ...at } : { idleSeconds: secs } }).then(r => { if (r?.partsDone?.length) celebratePart(r.partsDone[0]) }).catch(() => {})
+}
+function noteTimeSection(section) {
+  if (section === timeSection) return
+  if (timeSection != null) beat({ settle: true })
+  timeSection = section
+}
 setInterval(() => {
   // EPUB 的内容在 iframe 里，事件不冒泡到外层；iframe 有焦点时 document.hasFocus() 也为真
   if (!isPdf && focused()) for (const f of document.querySelector('foliate-view')?.renderer?.getContents?.() ?? []) if (f.doc?.hasFocus()) lastActive = Date.now()
-  const secs = Math.min(120, Math.round((Date.now() - tick) / 1000))
-  tick = Date.now()
-  const active = focused() && Date.now() - lastActive < 3 * 60000
-  // 书单里的分册读到结尾后还要认真读够时间才算读完，可能在心跳时才凑够
-  api(`${base}/progress`, { method: 'POST', body: active ? { activeSeconds: secs } : { idleSeconds: secs } }).then(r => { if (r?.partsDone?.length) celebratePart(r.partsDone[0]) }).catch(() => {})
+  beat()
 }, 30000)
 // 离开阅读器（回书库、关标签页）时补报最后不到 30 秒，书库的「刚才读了多久」才对得上
 addEventListener('pagehide', () => {
   const secs = Math.min(120, Math.round((Date.now() - tick) / 1000))
   tick = Date.now()
   if (secs < 1 || Date.now() - lastActive >= 3 * 60000) return
-  fetch(`${base}/progress`, { method: 'POST', keepalive: true, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ activeSeconds: secs }) }).catch(() => {})
+  fetch(`${base}/progress`, { method: 'POST', keepalive: true, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ activeSeconds: secs, ...(timeSection != null && { activeSection: timeSection, ...readingStamp() }) }) }).catch(() => {})
 })
 
 // ---------- 顶栏：书签 / 在线状态 / 主题 / 读完 ----------

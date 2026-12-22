@@ -185,8 +185,8 @@ app.post('/api/books/:id/progress', (req, res) => {
   }
   if (activeSeconds) {
     store.addReadingTime(book.id, activeSeconds)
-    // 分册要在那一段里认真读够时间才算读完：心跳时记到所在的那一段上
-    try { partsDone.push(...shelf.notePartActive(book.id, store.getState(book.id).progress?.section, activeSeconds).map(p => ({ ...p, next: shelf.nextBookInLists(book.id, p.itemId) }))) } catch (e) { recordError('shelf', e, { where: 'notePartActive', bookId: book.id }) }
+    // 分册要在那一段里认真读够时间才算读完：心跳带着「这段时间在哪一节」和第几遍，只记到那一节所在的分册上（没带的老页面不记）
+    try { partsDone.push(...shelf.notePartActive(book.id, req.body.activeSection, activeSeconds, req.body).map(p => ({ ...p, next: shelf.nextBookInLists(book.id, p.itemId) }))) } catch (e) { recordError('shelf', e, { where: 'notePartActive', bookId: book.id }) }
     try { proactive.onHeartbeat(book.id, Math.min(activeSeconds, 120)) } catch (e) { recordError('proactive', e, { where: 'onHeartbeat', bookId: book.id }) }
     try { companionContext.onHeartbeat(book.id, Math.min(activeSeconds, 120)) } catch (e) { recordError('companion', e, { where: 'context.onHeartbeat', bookId: book.id }) }
   }
@@ -499,7 +499,10 @@ app.get('/api/books/:id/keepsake', (req, res) => {
 app.get('/api/books/:id/session-summary', (req, res) => res.json({ summary: sessionSummary(req.params.id) }))
 app.get('/api/session-summary', (req, res) => {
   const summary = latestSessionSummary()
-  res.json({ summary: summary?.finishedNow ? { ...summary, next: shelf.nextBookInLists(summary.bookId) } : summary })
+  if (summary?.finishedNow) return res.json({ summary: { ...summary, next: shelf.nextBookInLists(summary.bookId) } })
+  // 这一段里读完了书单上的某个分册（只是合集里的一篇）：小结里也问一句下一本
+  const p = summary?.bookId && summary.start ? shelf.partsDoneSince(summary.bookId, new Date(Date.parse(summary.start) - 60000).toISOString())[0] : null
+  res.json({ summary: p ? { ...summary, partDone: { title: p.title, bookTitle: p.bookTitle, listId: p.listId }, next: shelf.nextBookInLists(summary.bookId, p.itemId) } : summary })
 })
 
 app.get('/api/stats', (req, res) => {

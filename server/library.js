@@ -117,12 +117,18 @@ export function scan(retryVectors = false) {
   const rels = new Set(found.map(f => relOf(f)))
   const paths = load(null, 'paths', {})
   let pathsChanged = false
+  const cold = books.size === 0   // 刚启动的第一次扫描：不知道文件有没有在服务停着时被换过，沿用旧记录
+  const owner = new Map(Object.entries(paths).map(([r, v]) => [v.id, r]))   // id → 路径：新书的 id 不能和已有的重
   for (const file of found) {
     const rel = relOf(file)
     const stat = fs.statSync(file)
-    const known = paths[rel]
+    let known = paths[rel]
+    // 这个路径的记录还在、书却已经不在了（删除 / 移走过），现在同路径出现大小不同的文件：是另一本书，不沿用旧 id
+    let replaced = false
+    if (known && !cold && known.size !== stat.size) { const p = books.get(known.id); if (!p || p.rel !== rel) { known = null; replaced = true } }
     const moved = known ? null : movedFrom(paths, rels, rel, stat.size)
-    const id = known?.id ?? moved?.id ?? createHash('sha1').update(rel).digest('hex').slice(0, 12)
+    const id = known?.id ?? moved?.id ?? newId(rel, owner, replaced)
+    owner.set(id, rel)
     // 加入书库的时间：第一次见到这个路径时记下；旧记录没有的，用文件创建时间补一次；挪动位置的沿用原记录
     const addedAt = known?.addedAt ?? moved?.addedAt ?? ((known || moved) ? new Date(stat.birthtimeMs || stat.mtimeMs).toISOString() : new Date().toISOString())
     if (!known || known.size !== stat.size || known.addedAt !== addedAt) { paths[rel] = { id, size: stat.size, name: path.basename(rel), addedAt }; pathsChanged = true }
@@ -151,6 +157,15 @@ export function scan(retryVectors = false) {
   return listBooks()
 }
 
+// 新书的 id：由路径算出（兼容老数据），已被别的路径占用、或这个路径上原来那本书被换掉了，就加盐再算
+function newId(rel, owner, force) {
+  for (let n = 0; ; n++) {
+    const id = createHash('sha1').update(n ? `${rel}#${n}` : rel).digest('hex').slice(0, 12)
+    const o = owner.get(id)
+    if (force && n === 0) continue
+    if (o === undefined || o === rel && !force) return id
+  }
+}
 const relOf = file => path.relative(libraryDir, file).split(path.sep).join('/')
 // 书的 id 原本由相对路径算出，挪进文件夹就会变成「另一本书」，阅读记录全丢。
 // 现在记下每个路径对应的 id（data/paths.json）；新出现的路径如果和一个已经不在的旧路径同名同大小，就认作同一本书。
@@ -167,9 +182,22 @@ function movedFrom(paths, rels, rel, size) {
  * 把书文件挪进另一个分类文件夹（dirAbs 是已校验过的目标目录），沿用原 id：先把 paths.json 里的路径改过去，再重新扫描。
  * 返回 { ok } 或 { error }。
  */
+export function bookFileCheck(book) {
+  try {
+    const real = fs.realpathSync(book.file), base = fs.realpathSync(libraryDir)
+    const norm = x => process.platform === 'win32' ? x.toLowerCase() : x
+    if (norm(real) !== norm(base) && !norm(real).startsWith(norm(base) + path.sep)) return { error: T('这个文件不在书库里，已跳过') }
+    const st = fs.statSync(real)
+    if (st.size !== book.size || Math.abs(st.mtimeMs - book.mtime) > 1) return { error: T('文件已被改动，请先重新扫描') }
+    return { ok: true }
+  } catch (e) { return { error: T('找不到这个文件，请先重新扫描') } }
+}
+
 export function moveBookFile(id, dirAbs) {
   const book = books.get(id)
   if (!book) return { error: T('书籍不存在') }
+  const chk = bookFileCheck(book)
+  if (chk.error) return chk
   const dest = path.join(dirAbs, path.basename(book.file))
   if (path.resolve(dest) === path.resolve(book.file)) return { ok: true, same: true }
   if (fs.existsSync(dest)) return { error: T('目标分类里已有同名文件') }

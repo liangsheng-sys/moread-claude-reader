@@ -703,6 +703,7 @@ function applySel() {
   document.body.classList.toggle('selecting', selecting)
   if (data) for (const id of [...sel]) if (!data.books.some(b => b.id === id)) sel.delete(id)
   document.querySelectorAll('#grid .book[data-id]').forEach(el => el.classList.toggle('picked', sel.has(el.dataset.id)))
+  if (panel && [...sel].sort().join() !== [...panelIds].sort().join()) closePanel()
   renderBar()
 }
 function pickBook(id, shift) {
@@ -723,6 +724,7 @@ function setSelecting(on) {
   applySel()
 }
 $('#selBtn').onclick = () => setSelecting(!selecting)
+let panelIds = []   // 打开面板那一刻选中的书；面板里的所有操作都按这份快照，选集一变面板就关
 let panel = null   // 当前展开的面板：tag-add / tag-del / status / move / trash
 const closePanel = () => { panel = null; $('#bulkPanel').hidden = true }
 function renderBar() {
@@ -739,6 +741,7 @@ const chosenBooks = () => data.books.filter(b => sel.has(b.id))
 async function openPanel(kind) {
   if (panel === kind) return closePanel()
   panel = kind
+  panelIds = [...sel]
   const books = chosenBooks()
   const P = $('#bulkPanel')
   if (kind === 'tag-add') {
@@ -752,6 +755,7 @@ async function openPanel(kind) {
     P.innerHTML = `<h4>${T('把选中的 {n} 本书设为', { n: books.length })}</h4><div class="chips">${[['unread', T('未读')], ['reading', T('在读')], ['finished', T('读完')], ['shelved', T('搁置')]].map(([k, l]) => `<button class="chip" data-setstatus="${k}">${l}</button>`).join('')}</div><div class="hint" style="margin-top:8px;color:var(--ink-3)">${T('「未读」「在读」只是去掉「读完」「搁置」的标记，有阅读进度的书仍会显示为在读。')}</div>`
   } else if (kind === 'move') {
     const cats = (await fetch('/api/library/categories').then(r => r.json()).catch(() => ({ categories: [] }))).categories
+    if (panel !== kind) return   // 等分类列表时选集变了、面板已关
     P.innerHTML = `<h4>${T('把选中的 {n} 本书移到', { n: books.length })}</h4><select id="moveCat" data-no-i18n><option value="">${esc(T('书库根目录'))}</option>${cats.map(c => `<option value="${esc(c)}">${esc(c)}</option>`).join('')}</select><div class="hint" style="margin-top:8px;color:var(--ink-3)">${T('移动的是书库里的文件，阅读进度、批注、标签都跟着走。目标分类里有同名文件的会跳过。')}</div><div class="row"><span class="sp"></span><button class="btn primary" data-domove>${T('移动')}</button></div>`
   } else if (kind === 'trash') {
     const names = books.slice(0, 3).map(b => '《' + b.title + '》').join('')
@@ -762,7 +766,7 @@ async function openPanel(kind) {
   P.querySelector('input')?.focus()
 }
 async function bulk(body, okText) {
-  const ids = [...sel]
+  const ids = [...panelIds]
   const r = await fetch('/api/library/batch', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ids, ...body }) })
   const j = await r.json().catch(() => ({}))
   if (!r.ok) return shelfToast(j.error ?? T('操作失败'))

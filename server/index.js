@@ -499,7 +499,8 @@ app.get('/api/books/:id/keepsake', (req, res) => {
 app.get('/api/books/:id/session-summary', (req, res) => res.json({ summary: sessionSummary(req.params.id) }))
 app.get('/api/session-summary', (req, res) => {
   const summary = latestSessionSummary()
-  if (summary?.finishedNow) return res.json({ summary: { ...summary, next: shelf.nextBookInLists(summary.bookId) } })
+  // 没有下一本时，看看是不是把整个书单（主读）读完了；「后面没有下一本」不等于读完书单
+  if (summary?.finishedNow) { const next = shelf.nextBookInLists(summary.bookId); return res.json({ summary: { ...summary, next, ...(!next && { listsDone: shelf.listsDoneWith(summary.bookId) }) } }) }
   // 这一段里读完了书单上的某个分册（只是合集里的一篇）：小结里也问一句下一本
   const p = summary?.bookId && summary.start ? shelf.partsDoneSince(summary.bookId, new Date(Date.parse(summary.start) - 60000).toISOString())[0] : null
   res.json({ summary: p ? { ...summary, partDone: { title: p.title, bookTitle: p.bookTitle, listId: p.listId }, next: shelf.nextBookInLists(summary.bookId, p.itemId) } : summary })
@@ -577,7 +578,7 @@ app.post('/api/companion/launch', (req, res) => {
   events.emit('change', { type: 'status' })
   res.json({ ok: true, launching: true })
 })
-app.get('/api/books/:id/next-in-list', (req, res) => res.json({ next: shelf.nextBookInLists(req.params.id) }))
+app.get('/api/books/:id/next-in-list', (req, res) => { const next = shelf.nextBookInLists(req.params.id); res.json({ next, ...(!next && { listsDone: shelf.listsDoneWith(req.params.id) }) }) })
 // 伴读会话的 hooks 上报：{ model } 当前模型；{ idle: true } 这一轮结束。只有伴读会话（MOREAD_COMPANION=1）才会调用。
 app.post('/api/companion/status', (req, res) => {
   if (req.body?.idle) companionContext.noteIdle()

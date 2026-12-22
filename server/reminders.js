@@ -15,7 +15,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { listBooks } from './library.js'
-import { listsWithBook } from './shelf.js'
+import { listsWithBook, nextLabel } from './shelf.js'
 import { getBookSummary, listMemories } from './memory.js'
 import { getSettings } from './settings.js'
 import { loadConfig } from './config.js'
@@ -394,7 +394,8 @@ export function awayPrompt(ctx) {
   const summary = getBookSummary(b.id)?.content
   const mems = listMemories()
   const pick = [...mems.filter(m => m.bookId === b.id).slice(-5), ...mems.filter(m => !m.bookId).slice(-3)]
-  const next = listsWithBook(b.id).find(l => l.next)?.next
+  const inLists = listsWithBook(b.id)
+  const next = inLists.find(l => l.next)?.next
   const pct = Math.round((b.progress?.fraction ?? 0) * 100)
   return [
     `用户已经 ${ctx.daysSinceRead} 天没有读书了。你是陪用户读书的朋友，请写一条很短的消息（一两句话，60 字以内），像朋友随手发来的一样，让用户想回来接着读。`,
@@ -403,7 +404,7 @@ export function awayPrompt(ctx) {
     `[最后在读的书] 《${b.title}》${b.author ? `（${b.author}）` : ''}，${b.readStatus === 'finished' ? '已读完' : `读到 ${b.progress?.tocLabel || b.progress?.label || '?'}，约 ${pct}%`}`,
     ...(summary ? ['[这本书的学习摘要]', String(summary).slice(0, 1500)] : []),
     ...(pick.length ? ['[记得的事]', ...pick.map(m => `- ${String(m.content).slice(0, 200)}`)] : []),
-    ...(next ? [`[书单里的下一本] 《${next.title}》`] : []),
+    ...(next ? [`[书单里的下一本] 《${next.title}》`] : b.readStatus === 'finished' ? inLists.map(l => `[书单「${l.name}」] ${nextLabel(l)}`) : []),
     '',
     replyLangLine() || '用简体中文写。',
   ].join('\n')

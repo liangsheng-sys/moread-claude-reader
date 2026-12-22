@@ -47,6 +47,10 @@ let n = 0
 const fresh = () => { const d = path.join(work, `c${++n}`); fs.mkdirSync(path.join(d, 'data'), { recursive: true }); fs.mkdirSync(path.join(d, 'lib'), { recursive: true }); return { data: path.join(d, 'data'), lib: path.join(d, 'lib') } }
 /** 起一次服务（子进程），按顺序做 ops，返回每个 ids / move 的结果 */
 const life = (env, ...ops) => JSON.parse(execFileSync(process.execPath, [self, '--life', env.data, env.lib, JSON.stringify(ops)], { encoding: 'utf8' }).split('@@RESULT@@').pop())   // 结果前面可能有书库的日志行
+/** 起一次服务，在移动书时「挪完文件就崩溃」（MOREAD_TEST_MOVE_CRASH） */
+const crashLife = (env, ...ops) => { try { execFileSync(process.execPath, [self, '--life', env.data, env.lib, JSON.stringify(ops)], { encoding: 'utf8', stdio: 'pipe', env: { ...process.env, MOREAD_TEST_MOVE_CRASH: '1' } }); assert.fail('应该崩溃') } catch (e) { assert.equal(e.status, 3, String(e.stderr)) } }
+const JF = env => path.join(env.data, 'move-journal.json')
+const badJournals = env => fs.readdirSync(env.data).filter(f => f.startsWith('move-journal.bad-'))
 const S = { do: 'scan' }, IDS = { do: 'ids' }
 const W = (rel, text) => ({ do: 'write', rel, text }), RM = rel => ({ do: 'rm', rel })
 const paths = env => JSON.parse(fs.readFileSync(path.join(env.data, 'paths.json'), 'utf8'))
@@ -137,7 +141,7 @@ try {
     const env = fresh()
     const ids = setup(env)
     // 模拟：日志写了、文件挪了，paths.json 还是旧的
-    fs.writeFileSync(path.join(env.data, 'move-journal.json'), JSON.stringify({ id: ids['a/书.txt'], from: 'a/书.txt', to: 'b/书.txt', at: new Date().toISOString() }))
+    fs.writeFileSync(path.join(env.data, 'move-journal.json'), JSON.stringify({ id: ids['a/书.txt'], from: 'a/书.txt', to: 'b/书.txt', size: Buffer.byteLength('同一本书的内容'), at: new Date().toISOString() }))
     fs.renameSync(path.join(env.lib, 'a', '书.txt'), path.join(env.lib, 'b', '书.txt'))
     assert.notEqual(paths(env)['b/书.txt'].id, ids['a/书.txt'], '前提：目标处有别的旧记录')
     const [r] = life(env, S, IDS)
@@ -148,10 +152,80 @@ try {
   await check('写了日志、文件还没挪就崩溃：回滚，id 不变，日志删掉', async () => {
     const env = fresh()
     const ids = setup(env)
-    fs.writeFileSync(path.join(env.data, 'move-journal.json'), JSON.stringify({ id: ids['a/书.txt'], from: 'a/书.txt', to: 'b/书.txt', at: new Date().toISOString() }))
+    fs.writeFileSync(path.join(env.data, 'move-journal.json'), JSON.stringify({ id: ids['a/书.txt'], from: 'a/书.txt', to: 'b/书.txt', size: Buffer.byteLength('同一本书的内容'), at: new Date().toISOString() }))
     const [r] = life(env, S, IDS)
     assert.equal(r['a/书.txt'], ids['a/书.txt'])
     assert.ok(!fs.existsSync(path.join(env.data, 'move-journal.json')))
+  })
+
+  await check('真的在挪完文件后崩溃：重启按日志补完，原 id 不变；日志丢了也不会顶着目标处旧书的 id', async () => {
+    for (const lose of [false, 'missing', 'garbage']) {
+      const env = fresh()
+      const ids = setup(env)
+      crashLife(env, S, { do: 'move', rel: 'a/书.txt', dir: 'b' })
+      assert.ok(fs.existsSync(path.join(env.lib, 'b', '书.txt')) && fs.existsSync(JF(env)), '前提：文件已挪、日志还在')
+      if (lose === 'missing') fs.rmSync(JF(env))
+      if (lose === 'garbage') fs.writeFileSync(JF(env), '{"id": 坏')
+      const [r] = life(env, S, IDS)
+      const got = r['b/书.txt']
+      if (!lose) assert.equal(got, ids['a/书.txt'])
+      assert.notEqual(got, ids['b/书.txt'], `${lose}：不能用目标处旧书的 id`)
+      assert.notEqual(got, ids['c/书.txt'], `${lose}：不能用别的旧书的 id`)
+      assert.ok(!fs.existsSync(JF(env)))
+      assert.equal(badJournals(env).length, lose === 'garbage' ? 1 : 0, '损坏的日志改名隔离')
+    }
+  })
+  await check('日志和现状对不上（id 不在 paths、目标大小不同、路径出了书库、结构不对）：隔离日志，映射一点不动', async () => {
+    const T2 = '同一本书的内容'
+    const bads = [
+      ids => ({ id: 'ffffffffffff', from: 'a/书.txt', to: 'b/书.txt', size: Buffer.byteLength(T2) }),
+      ids => ({ id: ids['a/书.txt'], from: 'a/书.txt', to: 'b/书.txt', size: 1 }),
+      ids => ({ id: ids['a/书.txt'], from: 'a/书.txt', to: '../外面/书.txt', size: Buffer.byteLength(T2) }),
+      ids => ({ id: ids['a/书.txt'], from: 'a/书.txt', to: 'b/书.txt' }),
+      ids => [ids['a/书.txt']],
+    ]
+    for (const bad of bads) {
+      const env = fresh()
+      const ids = setup(env)
+      // 目标处放了另一本书（d 的内容），源文件不在：日志如果被信任，就会把 a 的 id 安到这本书上
+      fs.renameSync(path.join(env.lib, 'a', '书.txt'), path.join(env.lib, 'b', '书.txt'))
+      const p0 = paths(env)
+      fs.writeFileSync(JF(env), JSON.stringify(bad(ids)))
+      life(env, { do: 'ids' })   // 只启动、不扫描：映射不该被日志改动
+      const [r] = life(env, S, IDS)
+      assert.equal(badJournals(env).length, 1, JSON.stringify(bad(ids)))
+      assert.ok(!fs.existsSync(JF(env)))
+      if (bad(ids).size === 1) assert.notEqual(r['b/书.txt'], ids['a/书.txt'], '大小对不上时不信日志')
+      for (const [k, v] of Object.entries(p0)) if (k !== 'b/书.txt' && k !== 'a/书.txt') assert.equal(paths(env)[k]?.id, v.id)
+    }
+  })
+  await check('恢复后、删日志前又崩溃：日志再来一遍，结果一样', async () => {
+    const env = fresh()
+    const ids = setup(env)
+    const j = JSON.stringify({ id: ids['a/书.txt'], from: 'a/书.txt', to: 'b/书.txt', size: Buffer.byteLength('同一本书的内容') })
+    fs.writeFileSync(JF(env), j)
+    fs.renameSync(path.join(env.lib, 'a', '书.txt'), path.join(env.lib, 'b', '书.txt'))
+    const [r1] = life(env, S, IDS)
+    fs.writeFileSync(JF(env), j)   // 映射已落盘，日志还没删
+    const [r2] = life(env, S, IDS)
+    assert.equal(r1['b/书.txt'], ids['a/书.txt'])
+    assert.deepEqual(r2, r1)
+    assert.equal(badJournals(env).length, 0)
+  })
+
+  console.log('book-ids.json 损坏')
+  await check('book-ids.json 是 {} / 字符串 / 混了别的值 / 读不出：照常启动，id 不变，记录重建', async () => {
+    for (const junk of ['{}', '"x"', '[1, null, "abc"]', '{坏', 'null']) {
+      const env = fresh()
+      const [ids] = life(env, W('一.txt', '一'), W('a/二.txt', '二'), S, IDS)
+      fs.writeFileSync(path.join(env.data, 'book-ids.json'), junk)
+      const [r] = life(env, S, IDS)
+      assert.deepEqual(r, ids, junk)
+      const rec = JSON.parse(fs.readFileSync(path.join(env.data, 'book-ids.json'), 'utf8'))
+      assert.ok(Array.isArray(rec) && Object.values(ids).every(id => rec.includes(id)), junk)
+      const [r2] = life(env, W('三.txt', '三'), S, IDS)
+      assert.ok(!Object.values(ids).includes(r2['三.txt']))
+    }
   })
 
   console.log(`\n全部通过（${ok} 项）`)

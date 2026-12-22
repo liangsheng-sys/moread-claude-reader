@@ -279,6 +279,168 @@ export async function createEpubViewer({ stage, url, initial, onRelocate, onSele
   }
   view.addEventListener('wheel', onWheel, { passive: false })
 
+
+  // ---- 朗读：句子来自 foliate 的 tts.js（按句切分、给每句标记），高亮画在叠加层 SVG 里单独一个元素，
+  // 不进叠加层的登记表，所以不会和批注高亮抢点击；朗读时页面跟着句子翻（翻页 / 跨章），用户自己翻页就不再跟 ----
+  function ttsSource({ onDetach, note, lang }) {
+    const BLOCK_NS = 'http://www.w3.org/2001/10/synthesis'
+    let sents = [], idx = -1, following = true, hlRange = null, hlEl = null, busy = 0, why = '', limit = Infinity, limited = false
+    const content = () => r.getContents()[0]
+    const clear = () => { hlEl?.remove(); hlEl = null }
+    function draw() {
+      clear()
+      const ov = content()?.overlayer
+      if (!ov || !hlRange) return
+      let rects
+      try { rects = [...hlRange.getClientRects()] } catch { return }
+      const g = document.createElementNS(NS, 'g')
+      g.setAttribute('class', 'mo-tts-hl')
+      const dark = document.documentElement.dataset.mode === 'dark'
+      for (const rc of rects) {
+        if (rc.width < 1) continue
+        const el = document.createElementNS(NS, 'rect')
+        el.setAttribute('x', rc.left - 1); el.setAttribute('y', rc.top); el.setAttribute('width', rc.width + 2); el.setAttribute('height', rc.height); el.setAttribute('rx', 3)
+        el.setAttribute('fill', dark ? 'rgba(120,170,255,.28)' : 'rgba(70,120,230,.2)')
+        g.append(el)
+      }
+      ov.element.append(g)
+      hlEl = g
+    }
+    const visible = range => {
+      const v = view.lastLocation?.range
+      if (!v) return false
+      try { return range.compareBoundaryPoints(Range.START_TO_START, v) >= 0 && range.compareBoundaryPoints(Range.END_TO_END, v) <= 0 } catch { return false }
+    }
+    async function follow() {
+      if (!hlRange || !following) return
+      if (!visible(hlRange)) { try { await r.scrollToAnchor(hlRange, true) } catch {} } // reason 为 selection，onReloc 不会当成用户翻页
+      draw()
+    }
+    // 用户自己翻页 / 跳转：不再跟随（控制条出现「从这里读」）。我们自己的滚动 reason 是 selection / anchor
+    const onReloc = e => {
+      const reason = e.detail?.reason
+      if (busy > 0 || reason === 'selection' || reason === 'anchor') return draw()
+      if (following) { following = false; onDetach?.() }
+      draw()
+    }
+    r.addEventListener('relocate', onReloc)
+    const hl = range => { hlRange = range }
+    async function ensure() {
+      const c = content()
+      if (c?.doc && !c.doc.documentElement.lang) c.doc.documentElement.lang = lang || 'zh'
+      await view.initTTS('sentence', hl)
+      return view.tts
+    }
+    const clean = t => t.replace(/\s+/g, ' ').trim().replace(/([\u3000-\u9fff\uff00-\uffef]) (?=[\u3000-\u9fff\uff00-\uffef])/g, '$1')
+    function parse(ssml) {
+      if (!ssml) return []
+      const doc = new DOMParser().parseFromString(ssml, 'application/xml')
+      const out = []
+      let curS = { mark: null, text: '' }
+      const flush = () => { const t = clean(curS.text); if (t && /[\p{L}\p{N}]/u.test(t)) out.push({ mark: curS.mark, text: t }) }
+      const walk = n => {
+        for (const c of n.childNodes) {
+          if (c.nodeType === 3 || c.nodeType === 4) curS.text += c.nodeValue
+          else if (c.nodeType === 1) {
+            if (c.localName === 'mark' && c.namespaceURI === BLOCK_NS) { flush(); curS = { mark: c.getAttribute('name'), text: '' } }
+            else if (c.localName === 'break') curS.text += ' '
+            else walk(c)
+          }
+        }
+      }
+      walk(doc.documentElement)
+      flush()
+      return out
+    }
+    const section = () => content()?.index ?? 0
+    const show = () => {
+      const s = sents[idx]
+      view.tts.setMark(s.mark)
+      follow()
+      return { text: s.text, section: section() }
+    }
+    async function goSection(dir) {
+      const before = section()
+      busy++
+      try { await (dir > 0 ? r.nextSection() : r.prevSection()) } catch { /* 到头了 */ }
+      finally { setTimeout(() => busy--, 300) }
+      if (section() === before) return false
+      await ensure()
+      return true
+    }
+    /** 载入下一块有字的 SSML；section 到头就翻到下一章 */
+    async function loadForward() {
+      for (let guard = 0; guard < 300; guard++) {
+        let ssml = view.tts.next()
+        if (!ssml) {
+          if (section() >= limit) { limited = true; return false } // 「读完本章」：不再翻到下一章
+          if (!(await goSection(1))) return false
+          ssml = view.tts.start()
+        }
+        const p = parse(ssml)
+        if (p.length) { sents = p; idx = 0; return true }
+      }
+      return false
+    }
+    async function loadBackward() {
+      for (let guard = 0; guard < 300; guard++) {
+        let ssml = view.tts.prev()
+        if (!ssml) {
+          if (!(await goSection(-1))) return false
+          while (view.tts.next()) { /* 走到本章最后一块 */ }
+          ssml = view.tts.resume()
+        }
+        const p = parse(ssml)
+        if (p.length) { sents = p; idx = p.length - 1; return true }
+      }
+      return false
+    }
+    const markRange = mark => { let got = null; const old = hlRange; view.tts.highlight = rg => { got = rg }; try { view.tts.setMark(mark) } finally { view.tts.highlight = hl } hlRange = old; return got }
+    return {
+      why: () => why,
+      limited: () => limited,
+      setFollow: b => { following = b },
+      reveal: () => { following = true; follow() },
+      clear: () => { clear(); hlRange = null; r.removeEventListener('relocate', onReloc) },
+      async begin() {
+        following = true
+        why = T('这一页没有可朗读的文字')
+        const tts = await ensure()
+        const c = content()
+        const sel = c.doc.getSelection()
+        const selRange = sel && !sel.isCollapsed && sel.toString().trim() ? sel.getRangeAt(0).cloneRange() : null
+        const from = selRange ?? view.lastLocation?.range
+        let ssml = null
+        try { ssml = from ? tts.from(from) : tts.start() } catch { ssml = null }
+        if (!ssml) { try { ssml = tts.start() } catch { ssml = null } }
+        let first = /<mark name="([^"]*)"/.exec(ssml ?? '')?.[1]
+        // 从块的开头重新取一遍整块（from 返回的是从选中处切掉前半的版本），好支持「上一句」
+        let full
+        try { full = tts.resume() } catch { full = ssml }
+        sents = parse(full)
+        if (!sents.length) { if (!(await loadForward())) return null }
+        else if (selRange) {
+          // 选中处所在的那一句（选在句子中间也从这一句读起）
+          const i = sents.findIndex(s => { const rg = s.mark != null && markRange(s.mark); return rg && rg.comparePoint(selRange.startContainer, selRange.startOffset) <= 0 })
+          idx = i >= 0 ? i : 0
+        } else {
+          const i = first != null ? sents.findIndex(s => s.mark === first) : 0
+          idx = i >= 0 ? i : 0
+        }
+        return show()
+      },
+      async next(stopAfter = Infinity) {
+        limit = stopAfter
+        if (idx + 1 < sents.length) { idx++; return show() }
+        return (await loadForward()) ? show() : null
+      },
+      async prev() {
+        if (idx > 0) { idx--; return show() }
+        return (await loadBackward()) ? show() : null
+      },
+    }
+  }
+
   await view.init({ lastLocation: initial?.cfi ?? null, showTextStart: !initial })
 
   return {
@@ -307,6 +469,7 @@ export async function createEpubViewer({ stage, url, initial, onRelocate, onSele
         else r.setStyles?.(css())
       }
     },
+    ttsSource,
     goTo: target => view.goTo(target),
     goToFraction: frac => view.goToFraction(Math.max(0, Math.min(1, frac))),
     // 返回原处用：CFI 能精确回到那一屏

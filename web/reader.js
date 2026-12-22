@@ -3,6 +3,7 @@ import { icon } from './icons.js'
 import { fillColor, lineColor, swatches } from './anchor.js'
 import { createFiction, kindGroup, setKind, suggestKind } from './fiction.js'
 import { initLang } from './lang.js'
+import { initTts } from './tts.js'
 import { onServerEvent } from './events.js'
 import { estimate, fmtMinutes } from './eta.js'
 import { attach, thumbsHtml } from './attach.js'
@@ -272,6 +273,8 @@ function onOffset(section, offset) {
 // 「在读」：页面在前台、窗口有焦点、3 分钟内有过操作。切到别的程序、别的标签页、最小化都立刻不算，
 // 只是鼠标从窗口上划过也不算（窗口没有焦点时的鼠标移动不记）。不算在读的时间另记为「开着没读」。
 let lastActive = Date.now()
+// 朗读（听书）：朗读中的时间一律记作「开着没读」，见下面 beat()
+let tts = null
 const focused = () => document.visibilityState === 'visible' && document.hasFocus()
 for (const ev of ['mousemove', 'keydown', 'wheel', 'pointerdown']) document.addEventListener(ev, () => { if (focused()) lastActive = Date.now() }, { passive: true })
 let tick = Date.now()
@@ -281,7 +284,9 @@ function beat({ settle = false } = {}) {
   const secs = Math.min(120, Math.round((Date.now() - tick) / 1000))
   if (settle && secs < 1) return
   tick = Date.now()
-  const active = focused() && Date.now() - lastActive < 3 * 60000
+  // 朗读中不算「认真读」：挂着听无法确认用户在读，也不该把随读段评 / 分册读完的「读够时间」刷满。
+  // 位置照常记（自动翻页会触发进度保存），只是这段时间记作「开着没读」；用户暂停朗读自己翻着读，就照常计时
+  const active = focused() && Date.now() - lastActive < 3 * 60000 && !tts?.isPlaying()
   const at = timeSection != null ? { activeSection: timeSection, ...readingStamp() } : {}
   // 书单里的分册读到结尾后还要认真读够时间才算读完，可能在心跳时才凑够
   api(`${base}/progress`, { method: 'POST', body: active ? { activeSeconds: secs, ...at } : { idleSeconds: secs } }).then(r => { if (r?.partsDone?.length) celebratePart(r.partsDone[0]) }).catch(() => {})
@@ -300,7 +305,7 @@ setInterval(() => {
 addEventListener('pagehide', () => {
   const secs = Math.min(120, Math.round((Date.now() - tick) / 1000))
   tick = Date.now()
-  if (secs < 1 || Date.now() - lastActive >= 3 * 60000) return
+  if (secs < 1 || Date.now() - lastActive >= 3 * 60000 || tts?.isPlaying()) return
   fetch(`${base}/progress`, { method: 'POST', keepalive: true, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ activeSeconds: secs, ...(timeSection != null && { activeSection: timeSection, ...readingStamp() }) }) }).catch(() => {})
 })
 
@@ -1435,6 +1440,7 @@ function hotkey(e) {
   if (key === 'b') return done(() => $('#bookmark').click())
   if (key === '[' || key === '【') return done(toggleSide)
   if (key === 'f') return done(() => setChrome(!chromeOff))
+  if (key === 'r') return done(() => tts ? tts.toggle() : null)
   return false
 }
 document.addEventListener('keydown', hotkey)
@@ -1461,6 +1467,7 @@ const KEYS = () => [
     ['B', T('在这一页加书签 / 去掉书签')],
     ['[', T('打开 / 收起侧栏')],
     ['F', T('专注：收起 / 展开顶栏和侧栏')],
+    ['R', T('朗读：开始 / 暂停 / 继续（先选中文字则从选中处读起）')],
     ['?', T('这张快捷键表')],
   ]],
   [T('写字的时候'), [
@@ -1621,6 +1628,15 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape') menu.hidden 
 let menuKeep = 0
 menu.addEventListener('click', () => { menuKeep = Date.now() + 2000 })
 addEventListener('blur', () => { if (Date.now() > menuKeep) menu.hidden = true })
+// 朗读：只用浏览器自带语音；「读完本章」定时需要知道本章最后一节 / 页
+tts = await initTts({
+  api, base, book, getViewer: () => viewer, toast,
+  chapterEnd: section => {
+    const next = book.toc.filter(t => t.section != null && t.section > section).reduce((m, t) => Math.min(m, t.section), Infinity)
+    return next === Infinity ? Infinity : next - 1
+  },
+})
+window.moreadTts = tts // 调试 / 自动化测试用
 $('#zoomIn').onclick = () => viewer.zoom(1)
 $('#zoomOut').onclick = () => viewer.zoom(-1)
 $('#zoomFit').onclick = () => viewer.zoom(0)

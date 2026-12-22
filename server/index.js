@@ -38,7 +38,9 @@ import { mountPersonaRoutes, worldInfoFor, isCompanionSession } from './persona-
 import { sectionInfo } from './eta.js'
 import * as updater from './updater.js'
 import { i18nRouter, replyLangLine, T, uiLang } from './i18n.js'
-import { createShortcuts, shortcutStatus } from '../scripts/shortcuts.mjs'
+import { createShortcuts, shortcutStatus, setStartup, startupStatus } from '../scripts/shortcuts.mjs'
+import { startReminders, reminderEngine } from './reminders.js'
+import { notifySupported } from './notify.js'
 import { marked } from 'marked'
 
 const config = loadConfig()
@@ -526,7 +528,8 @@ const newMarkSince = (() => {
 app.get('/api/settings', (req, res) => res.json({ settings: getSettings(), quota: proactive.quotaStatus(), newMarkSince }))
 app.post('/api/settings', (req, res) => {
   const settings = updateSettings(req.body)
-  if (req.body?.companion) events.emit('change', { type: 'status' })   // 显示 / 隐藏模型，打开着的阅读器跟着变
+  if (req.body?.companion) events.emit('change', { type: 'status' })
+  if (req.body?.reminders) { try { reminderEngine()?.replan() } catch (e) { recordError('reminders', e, { where: 'replan' }) } }   // 显示 / 隐藏模型，打开着的阅读器跟着变
   res.json({ settings, quota: proactive.quotaStatus() })
 })
 mountPersonaRoutes(app)   // 伴读角色 / 阅读风格 / 世界书（server/persona-api.js）
@@ -623,6 +626,24 @@ app.post('/api/update/apply', async (req, res) => {
 app.get('/api/shortcuts', async (req, res) => { try { res.json(await shortcutStatus(uiLang())) } catch (e) { res.json({ error: e.message }) } })
 app.post('/api/shortcuts', async (req, res) => {
   try { res.json({ made: await createShortcuts({ desktop: req.body?.desktop !== false, startmenu: req.body?.startmenu !== false, lang: uiLang() }), ...await shortcutStatus(uiLang()) }) } catch (e) { res.status(500).json({ error: e.message }) }
+})
+
+// 开机启动（「启动」文件夹里的快捷方式），设置页「读书提醒」一节
+app.get('/api/autostart', async (req, res) => { try { res.json({ ...await startupStatus(), open: !!getSettings().autostart?.open }) } catch (e) { res.json({ error: e.message }) } })
+app.post('/api/autostart', async (req, res) => {
+  try {
+    const open = req.body?.open != null ? !!req.body.open : !!getSettings().autostart?.open
+    if (req.body?.open != null) updateSettings({ autostart: { open } })
+    const enabled = req.body?.enabled != null ? !!req.body.enabled : (await startupStatus()).enabled
+    res.json({ ...await setStartup({ enabled, open, lang: uiLang() }), open })
+  } catch (e) { res.status(500).json({ error: e.message }) }
+})
+
+// 读书提醒（server/reminders.js）
+app.get('/api/reminders', (req, res) => res.json({ supported: notifySupported(), ...(reminderEngine()?.status() ?? {}) }))
+app.post('/api/reminders/test', async (req, res) => {
+  try { const m = await reminderEngine().test(); res.json({ ok: true, title: m.title, body: m.body }) }
+  catch (e) { recordError('reminders', e, { where: 'test' }); res.status(500).json({ error: T('通知没能弹出：{error}', { error: e.message }) }) }
 })
 
 app.post('/api/shutdown', (req, res) => {
@@ -760,6 +781,7 @@ setInterval(() => { try { scan() } catch (e) { console.error(e); recordError('li
 for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => { flushAll(); process.exit(0) })
 process.on('exit', flushAll)
 
+startReminders({ port: config.port })
 updater.startAutoCheck(() => getSettings().update?.autoCheck !== false)
 
 app.listen(config.port, '127.0.0.1', () => {

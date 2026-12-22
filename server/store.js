@@ -16,6 +16,8 @@ export function initStore(dir) {
   fs.mkdirSync(path.join(dataDir, 'books'), { recursive: true })
 }
 
+/** 数据目录下的一个文件（不经缓存，给自己管读写的模块用） */
+export const dataFile = name => path.join(dataDir, name)
 export const bookDir = id => path.join(dataDir, 'books', id)
 const fileFor = (scope, name) => scope ? path.join(bookDir(scope), `${name}.json`) : path.join(dataDir, `${name}.json`)
 

@@ -66,6 +66,11 @@ export const DEFAULTS = {
   library: { listOrder: 'recent', hideFinishedLists: false, showContinue: true },
   // 一键更新：autoCheck 每天最多一次在后台 git fetch，有新版本时顶栏「设置」旁出现小圆点（只提示，不自动更新）
   update: { autoCheck: true },
+  // 读书提醒（server/reminders.js）：服务在跑时每天弹一条 Windows 通知。mode 'random' 在 from~to 之间每天随机一个时刻 | 'fixed' 每天 at；
+  // claudeAway：超过 awayDays 天没读时，改为请 Claude（一次性 claude -p）写一条，默认关
+  reminders: { enabled: true, mode: 'random', from: '09:00', to: '22:00', at: '20:00', claudeAway: false, awayDays: 3 },
+  // 开机启动（是否开着看「启动」文件夹里有没有快捷方式，见 scripts/shortcuts.mjs）；open：开机时也打开阅读器
+  autostart: { open: false },
   // 小说（书的类型设为小说时）：读完一章整理人物 / 伏笔 / 剧情摘要，代替术语和大纲
   fiction: {
     chapterNotes: true,
@@ -124,6 +129,17 @@ export function updateSettings(patch) {
     if ('compactWindow' in c) c.compactWindow = Number(c.compactWindow)
     if ('onBookSwitch' in c && !['none', 'compact', 'new'].includes(c.onBookSwitch)) c.onBookSwitch = DEFAULTS.companion.onBookSwitch
     if ('replyLang' in c && !['ui', 'zh-CN', 'zh-TW', 'en', 'ja', 'ko'].includes(c.replyLang)) c.replyLang = 'ui'
+  }
+  if (next.reminders) {
+    const r = next.reminders, d = DEFAULTS.reminders
+    if ('mode' in r && !['random', 'fixed'].includes(r.mode)) r.mode = d.mode
+    for (const k of ['from', 'to', 'at']) if (k in r && !/^([01]\d|2[0-3]):[0-5]\d$/.test(String(r[k]))) r[k] = d[k]
+    // 时段至少半小时；结束早于开始时两头对调
+    const from = r.from ?? d.from, to = r.to ?? d.to
+    const m = t => Number(t.slice(0, 2)) * 60 + Number(t.slice(3))
+    if (m(to) < m(from)) { r.from = to; r.to = from }
+    else if (m(to) - m(from) < 30) r.to = `${String(Math.min(23, Math.floor((m(from) + 30) / 60))).padStart(2, '0')}:${m(from) + 30 >= 24 * 60 ? '59' : String((m(from) + 30) % 60).padStart(2, '0')}`
+    if ('awayDays' in r) r.awayDays = clamp(r.awayDays, 1, 60, d.awayDays)
   }
   if ('highlightColors' in next) next.highlightColors = cleanColors(next.highlightColors)
   save(null, 'settings', next)

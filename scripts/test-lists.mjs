@@ -27,6 +27,8 @@ const shelf0 = JSON.parse(fs.readFileSync(shelfFile, 'utf8'))
 shelf0.lists.push({ id: 'legacy01', name: '旧书单', description: '', items: [{ id: 'old1', title: '论语' }, { id: 'old2', title: '一本不存在的书', author: '某人' }] })
 fs.writeFileSync(shelfFile, JSON.stringify(shelf0, null, 1))
 
+// 端口上已经有服务（上次没关掉的测试服务）就别跑：请求会打到它那里
+if (await fetch(`http://127.0.0.1:${port}/api/books`).then(() => true, () => false)) throw new Error(`端口 ${port} 已被占用，先关掉那个服务或换 MOREAD_TEST_PORT`)
 const server = spawn(process.execPath, [path.join(root, 'server/index.js')], {
   cwd: root, stdio: ['ignore', 'pipe', 'pipe'],
   env: { ...process.env, MOREAD_DATA_DIR: dataDir, MOREAD_LIBRARY_DIR: libDir, MOREAD_PORT: String(port) },
@@ -53,7 +55,8 @@ const check = async (name, fn) => { await fn(); ok++; console.log(`  ✓ ${name}
 
 try {
   for (let i = 0; ; i++) {
-    try { if ((await fetch(`${base}/api/books`)).ok) break } catch {}
+    // 等书都解析好（meta 读进来之前书名、目录都还没有）
+    try { const r = await fetch(`${base}/api/books`); if (r.ok && (await r.json()).books.every(b => b.status.stage === 'ready' || b.status.stage === 'embedding')) break } catch {}
     if (i > 100) throw new Error('测试服务没起来：\n' + log)
     await new Promise(r => setTimeout(r, 200))
   }

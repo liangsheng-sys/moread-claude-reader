@@ -147,7 +147,7 @@ function item(l, it, i) {
   // 替换版本：每本一个小标签，点书名打开；可以换成主书、移除
   const alts = it.alts?.length ? `<div class="alts"><span>${T('替换版本')}</span>${it.alts.map(a => `<span class="alt${a.bookId === it.openId ? ' open' : ''}${a.inLibrary ? '' : ' gone'}"><span data-no-i18n>${a.inLibrary ? `<a href="/reader.html?id=${encodeURIComponent(a.bookId)}" title="${T('打开阅读')}">${esc(a.title)}</a>` : esc(a.title)}</span> · ${a.status === 'reading' ? T('在读 {n}%', { n: Math.round(a.fraction * 100) }) : STATUS[a.status]}<button data-main="${it.id}" data-book="${a.bookId}" title="${T('把这本设为主书，原来的主书变成替换版本')}">${T('设为主书')}</button><button data-unalt="${it.id}" data-book="${a.bookId}" title="${T('移除这个替换版本')}">${icon('x', { size: 11 })}</button></span>`).join('')}</div>` : ''
   const reading = !it.part && it.alts?.length && it.inLibrary && it.openId !== it.bookId ? `<span>${T('在读的是《{title}》', { title: esc(it.bookTitle) })}</span>` : ''
-  const partOf = it.part ? `<span class="part-of">${T('《{title}》里的一部分', { title: esc(it.part.bookTitle) })}${it.part.fromTitle ? ` · <span data-no-i18n>${esc(range(it.part))}</span>` : ''}</span>` : ''
+  const partOf = it.part ? `<span class="part-of">${T('《{title}》里的一部分', { title: esc(it.part.bookTitle) })}${it.part.fromTitle && range(it.part) !== it.title ? ` · <span data-no-i18n>${esc(range(it.part))}</span>` : ''}</span>` : ''
   return `<li class="item${it.status === 'finished' ? ' done' : ''}${isNext ? ' next' : ''}">
     <div class="no">${it.status === 'finished' ? icon('check', { size: 14 }) : i + 1}</div>
     <div><div class="t" data-no-i18n>${it.inLibrary ? `<a href="${openUrl(it)}" title="${T('打开阅读')}">${esc(it.title)}</a>` : esc(it.title)}</div>

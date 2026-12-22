@@ -6,7 +6,7 @@ import { extractBook } from './extract.js'
 import { convertToEpub, needsConvert, CONVERT_FORMATS } from './convert.js'
 import { chunkSections, BookIndex } from './search.js'
 import { embeddingEnabled, embedPassages } from './embed.js'
-import { bookDir, events, flushAll, getState, load, readingInfo, save } from './store.js'
+import { bookDir, dataFile, events, flushAll, getState, load, readingInfo, save } from './store.js'
 import { bookKind, bookTags, kindChosen, looksLikeFiction, spoilerOk } from './shelf.js'
 import { recordError } from './errors.js'
 import { bookEta } from './eta.js'
@@ -103,6 +103,29 @@ export function loadKnownBooks() {
   return books.size
 }
 
+// ---------- 书的 id ----------
+// 书的 id 是阅读记录（data/books/<id>/）的钥匙，首要原则：已有的书升级后 id 一个都不能变。规则：
+// - data/paths.json 记着每个路径对应的 id（存的路径保持原样）。扫描时路径比较在 Windows 上不分大小写：
+//   只改了文件名大小写还是同一本书。
+// - 新出现的路径如果和一个已经不在的旧路径同名同大小（movedFrom），认作挪了位置，沿用原 id。
+// - 真正的新书：id 由路径算出（兼容老数据），但绝不和「用过的 id」重复——data/book-ids.json 里记着的、paths.json 里的、
+//   data/books/ 下已有目录的都算用过，重复了就加盐再算。被删掉的书的 id 也不会再发给别的书。
+// - 已经记着的路径（known）：服务运行中同一路径的文件大小变了、而那本书已经不在这个路径上（删掉 / 移走过），是另一本新书。
+//   服务停着时同一路径的文件被换成了别的书，启动后的第一次扫描分不出来，仍沿用旧 id——这是 1.0 起就有的行为，保持不变。
+// - 老数据（paths.json 出现之前）没有记录的书：只在启动后的第一次扫描里，路径算出的 id 有现成的数据目录、又没被任何记录占用时沿用。
+// - 移动书文件（moveBookFile）先写 data/move-journal.json，挪完文件、映射落盘后再删；启动时按日志补完或回滚（recoverMove）。
+const caseless = process.platform === 'win32'
+const relKey = rel => caseless ? rel.toLowerCase() : rel
+const pathId = (rel, n = 0) => createHash('sha1').update(n ? `${rel}#${n}` : rel).digest('hex').slice(0, 12)
+let scannedOnce = false   // 服务启动后的第一次扫描之前为 false
+const dataDirs = () => { try { return new Set(fs.readdirSync(path.dirname(bookDir('_')))) } catch { return new Set() } }
+/** 在 paths 里找这个路径的记录：先找原样的，再（Windows）不分大小写地找。返回存着的那个键或 undefined。 */
+function storedRel(paths, rel, keys) {
+  if (paths[rel]) return rel
+  const k = keys?.get(relKey(rel))
+  return k && paths[k] ? k : undefined
+}
+
 export function scan(retryVectors = false) {
   const found = []
   const walk = dir => {
@@ -114,24 +137,39 @@ export function scan(retryVectors = false) {
   }
   walk(libraryDir)
   const seen = new Set()
-  const rels = new Set(found.map(f => relOf(f)))
   const paths = load(null, 'paths', {})
   let pathsChanged = false
-  const cold = books.size === 0   // 刚启动的第一次扫描：不知道文件有没有在服务停着时被换过，沿用旧记录
-  const owner = new Map(Object.entries(paths).map(([r, v]) => [v.id, r]))   // id → 路径：新书的 id 不能和已有的重
+  const cold = !scannedOnce
+  if (cold && recoverMove(paths)) pathsChanged = true
+  const relKeys = new Set(found.map(f => relKey(relOf(f))))
+  const keys = new Map(Object.keys(paths).map(r => [relKey(r), r]))
+  // 用过的 id：记下来的、paths.json 里的；data/books/ 下的目录也不能发给新书（老数据例外，见上）
+  const recorded = new Set(load(null, 'book-ids', []))
+  const before = recorded.size
+  for (const v of Object.values(paths)) if (v?.id) recorded.add(v.id)
+  const dirs = dataDirs()
+  const used = new Set([...recorded, ...dirs])
   for (const file of found) {
-    const rel = relOf(file)
+    let rel = relOf(file)
     const stat = fs.statSync(file)
+    // 只改了大小写（Windows）：把记录的键改成现在的写法，id 不变
+    const sk = storedRel(paths, rel, keys)
+    if (sk && sk !== rel) { paths[rel] = paths[sk]; delete paths[sk]; keys.set(relKey(rel), rel); pathsChanged = true }
     let known = paths[rel]
-    // 这个路径的记录还在、书却已经不在了（删除 / 移走过），现在同路径出现大小不同的文件：是另一本书，不沿用旧 id
+    // 这个路径的记录还在、书却已经不在了（删除 / 移走过），现在同路径出现大小不同的文件：是另一本书，不沿用旧 id。
+    // 服务停着时换掉的分不出来（cold），沿用旧 id（1.0 起的行为）
     let replaced = false
-    if (known && !cold && known.size !== stat.size) { const p = books.get(known.id); if (!p || p.rel !== rel) { known = null; replaced = true } }
-    const moved = known ? null : movedFrom(paths, rels, rel, stat.size)
-    const id = known?.id ?? moved?.id ?? newId(rel, owner, replaced)
-    owner.set(id, rel)
+    if (known && !cold && known.size !== stat.size) { const p = books.get(known.id); if (!p || relKey(p.rel) !== relKey(rel)) { known = null; replaced = true } }
+    const moved = known ? null : movedFrom(paths, relKeys, rel, stat.size)
+    let id = known?.id ?? moved?.id
+    if (!id) {
+      const legacy = pathId(rel)
+      id = cold && !replaced && dirs.has(legacy) && !recorded.has(legacy) ? legacy : newId(rel, used)
+    }
+    used.add(id); recorded.add(id)
     // 加入书库的时间：第一次见到这个路径时记下；旧记录没有的，用文件创建时间补一次；挪动位置的沿用原记录
     const addedAt = known?.addedAt ?? moved?.addedAt ?? ((known || moved) ? new Date(stat.birthtimeMs || stat.mtimeMs).toISOString() : new Date().toISOString())
-    if (!known || known.size !== stat.size || known.addedAt !== addedAt) { paths[rel] = { id, size: stat.size, name: path.basename(rel), addedAt }; pathsChanged = true }
+    if (!known || known.size !== stat.size || known.addedAt !== addedAt) { paths[rel] = { id, size: stat.size, name: path.basename(rel), addedAt }; keys.set(relKey(rel), rel); pathsChanged = true }
     seen.add(id)
     const prev = books.get(id)
     // 文件挪了位置（比如放进分类文件夹）：沿用原来的 id，阅读记录、批注都跟着走
@@ -153,30 +191,51 @@ export function scan(retryVectors = false) {
     else if (embeddingEnabled() && !meta.status.vectors && hasText(meta)) enqueue(id)
   }
   for (const id of books.keys()) if (!seen.has(id)) { books.delete(id); loaded.delete(id) }
+  scannedOnce = true
   if (pathsChanged) save(null, 'paths', paths)
+  if (recorded.size !== before) save(null, 'book-ids', [...recorded])
+  if (pathsChanged || recorded.size !== before) flushAll()   // id 的记录立刻落盘，崩溃也不会把发过的 id 再发一次
   return listBooks()
 }
 
-// 新书的 id：由路径算出（兼容老数据），已被别的路径占用、或这个路径上原来那本书被换掉了，就加盐再算
-function newId(rel, owner, force) {
-  for (let n = 0; ; n++) {
-    const id = createHash('sha1').update(n ? `${rel}#${n}` : rel).digest('hex').slice(0, 12)
-    const o = owner.get(id)
-    if (force && n === 0) continue
-    if (o === undefined || o === rel && !force) return id
-  }
+// 新书的 id：由路径算出（兼容老数据），和用过的 id 重了就加盐再算
+function newId(rel, used) {
+  for (let n = 0; ; n++) { const id = pathId(rel, n); if (!used.has(id)) return id }
 }
 const relOf = file => path.relative(libraryDir, file).split(path.sep).join('/')
 // 书的 id 原本由相对路径算出，挪进文件夹就会变成「另一本书」，阅读记录全丢。
 // 现在记下每个路径对应的 id（data/paths.json）；新出现的路径如果和一个已经不在的旧路径同名同大小，就认作同一本书。
-function movedFrom(paths, rels, rel, size) {
-  const name = path.basename(rel)
-  const gone = Object.entries(paths).filter(([r, v]) => !rels.has(r) && v.name === name && v.size === size)
+function movedFrom(paths, relKeys, rel, size) {
+  const name = relKey(path.basename(rel))
+  const gone = Object.entries(paths).filter(([r, v]) => !relKeys.has(relKey(r)) && relKey(v.name ?? '') === name && v.size === size)
   if (gone.length !== 1) return null
   const [oldRel, v] = gone[0]
   delete paths[oldRel]
   console.log(`[书库] ${oldRel} → ${rel}，沿用原来的阅读记录`)
   return v
+}
+
+// 移动书文件的日志：{ id, from, to, at }。先写日志，再挪文件，再改 paths.json 并落盘，最后删日志。
+const journalFile = () => dataFile('move-journal.json')
+/** 启动后第一次扫描前：上次移动做到一半就停了（崩溃、断电）。文件已经在新位置就补上映射，还在原处就当没挪（回滚）。 */
+function recoverMove(paths) {
+  let j
+  try { j = JSON.parse(fs.readFileSync(journalFile(), 'utf8')) } catch { return false }
+  const abs = rel => path.join(libraryDir, ...String(rel).split('/'))
+  let changed = false
+  try {
+    if (j?.id && j.from && j.to && fs.existsSync(abs(j.to)) && !fs.existsSync(abs(j.from))) {
+      const keys = new Map(Object.keys(paths).map(r => [relKey(r), r]))
+      const fk = storedRel(paths, j.from, keys), tk = storedRel(paths, j.to, keys)
+      const entry = fk && paths[fk]?.id === j.id ? paths[fk] : Object.values(paths).find(v => v.id === j.id) ?? {}
+      if (tk && tk !== j.to) delete paths[tk]
+      paths[j.to] = { ...entry, id: j.id, size: fs.statSync(abs(j.to)).size, name: path.basename(j.to), addedAt: entry.addedAt ?? new Date().toISOString() }
+      for (const [r, v] of Object.entries(paths)) if (r !== j.to && v.id === j.id) delete paths[r]
+      changed = true
+      console.log(`[书库] 补完上次没做完的移动：${j.from} → ${j.to}`)
+    }
+  } finally { fs.rmSync(journalFile(), { force: true }) }
+  return changed
 }
 /**
  * 把书文件挪进另一个分类文件夹（dirAbs 是已校验过的目标目录），沿用原 id：先把 paths.json 里的路径改过去，再重新扫描。
@@ -201,10 +260,23 @@ export function moveBookFile(id, dirAbs) {
   const dest = path.join(dirAbs, path.basename(book.file))
   if (path.resolve(dest) === path.resolve(book.file)) return { ok: true, same: true }
   if (fs.existsSync(dest)) return { error: T('目标分类里已有同名文件') }
-  try { fs.renameSync(book.file, dest) } catch (e) { return { error: T('移动失败：{reason}', { reason: e.code === 'EBUSY' || e.code === 'EPERM' ? T('文件正被占用') : e.message }) } }
-  const paths = load(null, 'paths', {})
   const oldRel = book.rel, newRel = relOf(dest)
-  if (paths[oldRel]) { paths[newRel] = paths[oldRel]; delete paths[oldRel]; save(null, 'paths', paths) }
+  // 先写日志再动文件：中途崩溃时，下次启动按日志补完映射或回滚（recoverMove），不会因为目标处有旧记录而丢了原 id
+  fs.writeFileSync(journalFile(), JSON.stringify({ id, from: oldRel, to: newRel, at: new Date().toISOString() }))
+  try { fs.renameSync(book.file, dest) } catch (e) {
+    fs.rmSync(journalFile(), { force: true })
+    return { error: T('移动失败：{reason}', { reason: e.code === 'EBUSY' || e.code === 'EPERM' ? T('文件正被占用') : e.message }) }
+  }
+  const paths = load(null, 'paths', {})
+  const keys = new Map(Object.keys(paths).map(r => [relKey(r), r]))
+  const ok = storedRel(paths, oldRel, keys), tk = storedRel(paths, newRel, keys)
+  const entry = ok && paths[ok].id === id ? paths[ok] : { id, size: book.size, name: path.basename(newRel), addedAt: new Date(book.born || Date.now()).toISOString() }
+  if (ok) delete paths[ok]
+  if (tk && tk !== newRel) delete paths[tk]
+  paths[newRel] = { ...entry, name: path.basename(newRel) }
+  save(null, 'paths', paths)
+  flushAll()
+  fs.rmSync(journalFile(), { force: true })
   return { ok: true }
 }
 

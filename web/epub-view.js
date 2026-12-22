@@ -75,10 +75,19 @@ export async function createEpubViewer({ stage, url, initial, onRelocate, onSele
   const byValue = new Map()
   const drawn = new Map() // section index -> Set(cfi)
 
+  // 这一节看到了多少（0~1，到屏幕下沿 / 这一屏末尾为止）：书单里的分册按它判断读没读到结尾
+  const seenInSection = () => {
+    const p = view.renderer
+    try {
+      if (p.scrolled) return p.viewSize > 0 ? Math.min(1, p.end / p.viewSize) : null
+      return p.pages > 2 ? Math.min(1, p.page / (p.pages - 2)) : null
+    } catch { return null }
+  }
+
   view.addEventListener('relocate', ({ detail: d }) => {
     const section = d.section?.current ?? 0
     onRelocate({
-      section, fraction: d.fraction ?? 0, cfi: d.cfi, tocLabel: d.tocItem?.label?.trim(),
+      section, fraction: d.fraction ?? 0, cfi: d.cfi, tocLabel: d.tocItem?.label?.trim(), secEnd: seenInSection(),
       label: T('{pct}% · 位置 {cur}/{total}', { pct: Math.round((d.fraction ?? 0) * 100), cur: d.location?.current != null ? d.location.current + 1 : '?', total: d.location?.total ?? '?' }),
     })
   })

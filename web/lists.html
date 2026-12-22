@@ -137,6 +137,8 @@ function render() {
   if (ed) fillRange(ed)
 }
 
+// 下拉框里的书：同名的几本（不同格式 / 版本）要分得清，带上格式和所在分类
+const bookLabel = b => [b.title, (b.format || '').toUpperCase(), b.category].filter(Boolean).join(' · ')
 const pctText = it => it.status === 'reading' ? T('在读 {n}%', { n: Math.round(it.fraction * 100) }) : STATUS[it.status]
 const openUrl = it => `/reader.html?id=${encodeURIComponent(it.openId)}${it.part && it.openSection != null ? `&section=${it.openSection}` : ''}`
 const range = p => p.fromTitle === p.toTitle ? p.fromTitle : T('{from} 至 {to}', { from: p.fromTitle, to: p.toTitle })
@@ -160,10 +162,10 @@ function item(l, it, i) {
 
 // 编辑一条：书名、作者、说明；替换版本（从书库选）；只读某本书里的一部分（选书 + 起止目录项）
 function editItem(l, it, i) {
-  const opts = books.map(b => `<option value="${b.id}"${b.id === (it.part ? it.bookId : it.bookId ?? it.openId) ? ' selected' : ''}>${esc(b.title)}</option>`).join('')
+  const opts = books.map(b => `<option value="${b.id}"${b.id === (it.part ? it.bookId : it.bookId ?? it.openId) ? ' selected' : ''}>${esc(bookLabel(b))}</option>`).join('')
   const altBox = it.part ? '' : `<div class="more-box${focusBox === 'alt' ? ' hl' : ''}" id="altBox"><h4>${T('替换版本')}</h4>
       <div class="hint">${T('同一本书的其他译本、版本或文件。读哪一本都算数：任一本读完，这一条就算读完。')}</div>
-      <div class="line"><input type="text" id="altTitle" list="libraryTitles" placeholder="${T('书库里的书名')}"><button class="btn" data-addalt="${it.id}">${T('添加替换')}</button></div></div>`
+      <div class="line"><select id="altBook" data-no-i18n><option value="">${esc(T('选一本书'))}</option>${books.filter(b => b.id !== it.bookId && !(it.alts ?? []).some(a => a.bookId === b.id)).map(b => `<option value="${b.id}">${esc(bookLabel(b))}</option>`).join('')}</select><button class="btn" data-addalt="${it.id}">${T('添加替换')}</button></div></div>`
   const partBox = `<div class="more-box${focusBox === 'part' ? ' hl' : ''}" id="partBox"><h4>${T('只读其中一部分')}</h4>
       <div class="hint">${T('合集、全集、多卷本里只读一篇或一册：选书和起止的目录项。读到这一部分结尾就算这一条读完。')}</div>
       <div class="line"><select id="pBook"><option value="">${T('选一本书')}</option>${opts}</select></div>
@@ -218,11 +220,10 @@ document.addEventListener('click', async e => {
     return true
   }
   if (t.dataset.addalt) {
-    const v = $('#altTitle').value.trim()
-    if (!v) return $('#altTitle').focus()
-    const b = books.find(x => x.title === v)
+    const v = $('#altBook').value
+    if (!v) return $('#altBook').focus()
     focusBox = 'alt'
-    if (await patch(t.dataset.addalt, { addAlt: b?.id ?? v })) $('#altTitle')?.focus()
+    if (await patch(t.dataset.addalt, { addAlt: v })) $('#altBook')?.focus()
     return
   }
   if (t.dataset.unalt) return patch(t.dataset.unalt, { removeAlt: t.dataset.book })
@@ -237,7 +238,12 @@ document.addEventListener('click', async e => {
     if (ok) { editing = null; focusBox = null; render() }
     return
   }
-  if (t.dataset.saveitem) { await send(`${base}/items/${t.dataset.saveitem}`, { title: $('#iTitle').value, author: $('#iAuthor').value, note: $('#iNote').value }, 'PATCH'); editing = null; return load() }
+  if (t.dataset.saveitem) {
+    // 书名没改就不传：服务端改了书名会按新书名重新对书，同名的两本书会对不上
+    const old = lists.find(x => x.id === current)?.items.find(x => x.id === t.dataset.saveitem)
+    const title = $('#iTitle').value
+    await send(`${base}/items/${t.dataset.saveitem}`, { ...(title.trim() !== old?.title && { title }), author: $('#iAuthor').value, note: $('#iNote').value }, 'PATCH'); editing = null; return load()
+  }
   if (t.dataset.del) { await fetch(`${base}/items/${t.dataset.del}`, { method: 'DELETE' }); return load() }
 })
 // 分册：换书时重新列目录；「到」不能在「从」前面

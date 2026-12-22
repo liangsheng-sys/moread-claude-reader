@@ -463,11 +463,13 @@ function recapHtml(s) {
   const pages = s.from === s.to ? (pdf ? T('第 {n} 页', { n: s.from }) : T('第 {n} 节', { n: s.from })) : (pdf ? T('第 {a}–{b} 页', { a: s.from, b: s.to }) : T('第 {a}–{b} 节', { a: s.from, b: s.to }))
   const l1 = [T('刚才在《{title}》读了 {n} 分钟', { title: esc(s.title), n: s.minutes }), pages, s.highlights ? T('划了 {n} 处', { n: s.highlights }) : '', s.rounds ? T('和 Claude 聊了 {n} 轮', { n: s.rounds }) : ''].filter(Boolean).join(' · ')
   const l2 = [T('今天一共读了 {n} 分钟', { n: Math.max(s.todayMinutes, s.minutes) }), s.streak ? T('已经连续 {n} 天翻开书', { n: s.streak }) : ''].join(' · ')
-  const nx = s.finishedNow && s.next ? (s.next.inLibrary
+  const nx = (s.finishedNow || s.partDone) && s.next ? (s.next.inLibrary
     ? (s.next.part ? T('下一本：《{book}》里的「{title}」，<a href="{url}">现在打开</a>', { book: esc(s.next.bookTitle), title: esc(s.next.title), url: `/reader.html?id=${s.next.bookId}${s.next.section != null ? `&amp;section=${s.next.section}` : ''}` })
       : T('下一本：《{title}》，<a href="/reader.html?id={id}">现在打开</a>', { title: esc(s.next.title), id: s.next.bookId }))
     : T('下一本：《{title}》（还不在书库里），<a href="/lists.html?id={id}">去书单看看</a>', { title: esc(s.next.part ? s.next.bookTitle : s.next.title), id: s.next.listId })) : ''
-  const fin = s.finishedNow ? `<div>${T('🎉 今天读完了这本书。<a href="/book.html?id={id}">看看纪念页</a>', { id: s.bookId })}${nx ? `<div>${nx}</div>` : ''}</div>` : ''
+  const fin = s.finishedNow ? `<div>${T('🎉 今天读完了这本书。<a href="/book.html?id={id}">看看纪念页</a>', { id: s.bookId })}${nx ? `<div>${nx}</div>` : ''}</div>`
+    // 只读完了书单上的一个分册（合集里的一篇）
+    : s.partDone ? `<div>${T('读完了《{book}》里的「{title}」 🎉', { book: esc(s.partDone.bookTitle), title: esc(s.partDone.title) })}${nx ? `<div>${nx}</div>` : ''}</div>` : ''
   return `<div class="recap" data-key="${esc(s.key)}"><div>${fin}${s.minutes ? `<div>${l1}</div>` : ''}<div class="l2">${l2}</div></div><button class="x" title="${T('关掉')}" aria-label="${T('关掉小结')}">${icon('x', { size: 15 })}</button></div>`
 }
 async function renderRecap() {
@@ -502,7 +504,14 @@ function draw() {
   let html
   if (L) {
     const nos = new Map(L.items.map((it, i) => [it.id, i + 1]))
-    let rows = L.items.map(it => ({ it, b: it.inLibrary ? books.find(x => x.id === (it.openId ?? it.bookId)) : null })).filter(r => r.b ? match(r.it.part ? { ...r.b, readStatus: r.it.status === 'missing' ? r.b.readStatus : r.it.status } : r.b) : filter.status === 'all' && !filter.tag && textMatch(r.it.title, r.it.author))
+    // 打开的是 openId 那本；显示和筛选用条目的状态：替换版本里另一本读完了，这一条就显示读完（进度、读完日期取那本）
+    const shown = it => {
+      const b = it.inLibrary ? books.find(x => x.id === (it.openId ?? it.bookId)) : null
+      if (!b || it.part) return b
+      const best = it.bestId && it.bestId !== b.id ? books.find(x => x.id === it.bestId) : null
+      return best ? { ...b, readStatus: best.readStatus, finished: best.finished, shelved: best.shelved, progress: best.progress, reading: best.reading, eta: null } : b
+    }
+    let rows = L.items.map(it => ({ it, b: shown(it) })).filter(r => r.b ? match(r.it.part ? { ...r.b, readStatus: r.it.status === 'missing' ? r.b.readStatus : r.it.status } : r.b) : filter.status === 'all' && !filter.tag && textMatch(r.it.title, r.it.author))
     if (sort !== 'list') rows = [...rows.filter(r => r.b).sort((x, y) => cmp[sort](x.b, y.b)), ...rows.filter(r => !r.b)]
     const mark = it => (it.status === 'finished' ? ' done' : '') + (it.id === nextOf(L)?.id ? ' next' : '')
     html = rows.map(({ it, b }) => !b ? ghost(it, nos.get(it.id), L, it.id === nextOf(L)?.id) : it.part ? partCard(b, it, nos.get(it.id), mark(it)) : card(b, nos.get(it.id), mark(it))).join('')

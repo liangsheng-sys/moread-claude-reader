@@ -245,12 +245,23 @@ function dayTotals() {
 export function sessionSummary(id) {
   const book = getBook(id)
   const st = book && store.getState(id)
-  const run = st?.lastRun
-  if (!run || !(run.active >= MIN_DAY)) return null
-  const info = bookSummary(book)
-  const from = run.start, to = run.lastBeat + store.RUN_GAP_MS
-  const inWin = iso => { const t = Date.parse(iso); return t >= from - 1000 && t <= to }
+  if (!st) return null
   const today = store.today()
+  // 今天读完了这本书（自动或手动标记）：这一段读得不到一分钟、甚至没有读秒，也要出小结（问下一本）
+  const finAt = st.finished?.at ? Date.parse(st.finished.at) : null
+  const finishedToday = finAt != null && dayOf(finAt) === today
+  let run = st.lastRun
+  if (!(run?.active >= MIN_DAY)) {
+    if (!finishedToday) return null
+    // 最近一段和读完时刻挨着就用它，否则只拿读完这件事做一张小结
+    if (!run || run.lastBeat + store.RUN_GAP_MS < finAt - 120000 || run.start > finAt + 120000) {
+      const s = st.progress?.section ?? st.furthest ?? 0
+      run = { start: finAt, lastBeat: finAt, active: 0, from: s, to: s }
+    }
+  }
+  const info = bookSummary(book)
+  const from = run.start, to = Math.max(run.lastBeat + store.RUN_GAP_MS, finAt ?? 0)
+  const inWin = iso => { const t = Date.parse(iso); return t >= from - 1000 && t <= to }
   const by = dayTotals()
   let streak = 0
   for (let d = by[today] >= MIN_DAY ? today : addDays(today, -1); by[d] >= MIN_DAY; d = addDays(d, -1)) streak++
@@ -260,7 +271,7 @@ export function sessionSummary(id) {
     bookId: id, title: info.title, unit,
     start: new Date(run.start).toISOString(), end: new Date(run.lastBeat).toISOString(),
     day: dayOf(run.lastBeat), isToday: dayOf(run.lastBeat) === today,
-    minutes: Math.max(1, Math.round(run.active / 60)),
+    minutes: run.active >= MIN_DAY ? Math.max(1, Math.round(run.active / 60)) : 0,   // 0：只有读完、没怎么读
     from: run.from, to: run.to,
     highlights: store.listAnnotations(id).filter(a => a.author === 'me' && inWin(a.createdAt)).length,
     rounds: roundsOf(id).filter(r => inWin(r.at)).length,
@@ -274,8 +285,11 @@ export function sessionSummary(id) {
 export function latestSessionSummary() {
   let best = null
   for (const b of listBooks()) {
-    const run = store.getState(b.id).lastRun
-    if (run && run.active >= MIN_DAY && (!best || run.lastBeat > best.beat)) best = { id: b.id, beat: run.lastBeat }
+    const st = store.getState(b.id)
+    const run = st.lastRun
+    const finAt = st.finished?.at ? Date.parse(st.finished.at) : null
+    const beat = Math.max(run && run.active >= MIN_DAY ? run.lastBeat : -Infinity, finAt != null && dayOf(finAt) === store.today() ? finAt : -Infinity)
+    if (beat > -Infinity && (!best || beat > best.beat)) best = { id: b.id, beat }
   }
   return best ? sessionSummary(best.id) : null
 }

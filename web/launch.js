@@ -1,5 +1,7 @@
 // 「和Claude一起读」启动按钮（书库页、阅读器顶栏共用）：只在 Windows 上、伴读不在线时显示；
 // 点了由服务端在新的终端窗口里运行 和Claude一起读.bat。伴读上线后（/api/events 的 status 事件）按钮自动消失。
+import { onServerEvent } from '/events.js'
+
 const btn = document.querySelector('[data-launch]')
 if (btn) {
   const style = document.createElement('style')
@@ -32,5 +34,5 @@ if (btn) {
     refresh()
   })
   refresh()
-  try { new EventSource('/api/events').addEventListener('message', ev => { try { if (JSON.parse(ev.data).type === 'status') refresh() } catch {} }) } catch {}
+  onServerEvent(e => { if (e.type === 'status') refresh() })
 }

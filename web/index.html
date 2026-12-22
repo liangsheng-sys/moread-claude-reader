@@ -144,6 +144,7 @@
 <div class="menu" id="menu" hidden></div>
 <script type="module">
 import { fmtMinutes } from '/eta.js'
+import { onServerEvent } from '/events.js'
 import { pinyinInitials } from '/pinyin.js'
 import { icon } from '/icons.js'
 const $ = s => document.querySelector(s)
@@ -411,7 +412,7 @@ function recapHtml(s) {
     ? T('下一本：《{title}》，<a href="/reader.html?id={id}">现在打开</a>', { title: esc(s.next.title), id: s.next.bookId })
     : T('下一本：《{title}》（还不在书库里），<a href="/lists.html?id={id}">去书单看看</a>', { title: esc(s.next.title), id: s.next.listId })) : ''
   const fin = s.finishedNow ? `<div>${T('🎉 今天读完了这本书。<a href="/book.html?id={id}">看看纪念页</a>', { id: s.bookId })}${nx ? `<div>${nx}</div>` : ''}</div>` : ''
-  return `<div class="recap" data-key="${esc(s.key)}"><div>${fin}<div>${l1}</div><div class="l2">${l2}</div></div><button class="x" title="${T('关掉')}" aria-label="${T('关掉小结')}">${icon('x', { size: 15 })}</button></div>`
+  return `<div class="recap" data-key="${esc(s.key)}"><div>${fin}${s.minutes ? `<div>${l1}</div>` : ''}<div class="l2">${l2}</div></div><button class="x" title="${T('关掉')}" aria-label="${T('关掉小结')}">${icon('x', { size: 15 })}</button></div>`
 }
 async function renderRecap() {
   let s = null
@@ -494,9 +495,9 @@ $('#q').addEventListener('input', e => { if (composing) return; query = e.target
 $('#q').addEventListener('keydown', e => { if (e.key === 'Escape' && query) { e.target.value = query = ''; draw() } })
 $('#rescan').onclick = async () => { await fetch('/api/rescan', { method: 'POST' }); render() }
 let t
-new EventSource('/api/events').onmessage = e => {
-  if (['book', 'shelf'].includes(JSON.parse(e.data).type) && !menuFor) { clearTimeout(t); t = setTimeout(render, 300) }
-}
+onServerEvent(e => {
+  if (['book', 'shelf'].includes(e.type) && !menuFor) { clearTimeout(t); t = setTimeout(render, 300) }
+})
 // ---------- 导入网页：粘贴网址，或从浏览器导出的收藏夹文件里挑 ----------
 let bm = null   // 解析出来的收藏夹 { folders }
 function renderImport(jobs) {

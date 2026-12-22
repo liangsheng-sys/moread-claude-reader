@@ -64,7 +64,7 @@ export function splitChunks(text, max = CHUNK) {
 }
 
 export async function initTts(ctx) {
-  const { api, base, book, getViewer, toast, chapterEnd, titleAt } = ctx
+  const { api, base, book, getViewer, toast, chapterEnd, onPlayChange } = ctx
   const synth = window.speechSynthesis
   const supported = !!synth && typeof SpeechSynthesisUtterance !== 'undefined'
   document.head.insertAdjacentHTML('beforeend', `<style>${CSS}</style>`)
@@ -74,17 +74,39 @@ export async function initTts(ctx) {
   const save = () => { try { localStorage.setItem(KEY, JSON.stringify(cfg)) } catch {} }
 
   // ---- 状态 ----
+  // 两种「代次」分开管：
+  // - sgen（说话）：每次开口 / 取消 +1，过期的语音回调、延时开口一律丢掉；
+  // - ngen（取句）：开读 / 从这里读 / 停止 +1，过期的取句结果丢掉。暂停不动它：暂停期间取回来的句子照样记成当前句，
+  //   继续时读的就是它（视图那边的游标已经走到这一句了，丢掉就会错位）。
   let state = 'idle'            // idle / playing / paused
   let src = null                // 阅读视图给的句子来源
   let cur = null                // 正在读（或暂停在）的句子 { text, section }
-  let gen = 0                   // 每次开读 / 取消 +1，过期的回调一律丢掉
+  let sgen = 0, ngen = 0
+  let fetching = 0              // 正在取句的操作数：取句途中「继续」不重读旧句，等取回来读新句
   let chain = Promise.resolve() // 动句子来源的操作排队，免得用户连点上一句 / 下一句时错位
   let live = null               // 正在说的那一小段
   let detached = false          // 用户手动翻页 / 跳转后，页面不再跟着朗读走
+  let starting = 0              // 开读的准备（读语言、等语音列表）进行中：值是这次开读的令牌；停止会作废它
+  let startTok = 0
+  let fails = 0                 // 连续几次没发出声音（合成失败 / 迟迟不开口）
   let L = null                  // { code, bcp }
   let timer = { kind: '0', until: 0, section: null, softStop: false }
   let playMs = 0, lastTick = Date.now()
   let lastKeep = 0
+  const FAIL_MAX = 3
+
+  // 多个标签页同时朗读会抢媒体键、两个声音叠在一起：谁新开始读，就让别的标签页暂停
+  const tabId = Math.random().toString(36).slice(2)
+  const bc = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('moread.tts') : null
+  if (bc) bc.onmessage = e => { if (e.data?.type === 'playing' && e.data.tab !== tabId && state === 'playing') { pause(); toast(T('另一个页面开始朗读，这里已暂停')) } }
+
+  /** 换状态。「在不在朗读」变化之前先通知阅读器结算时长（这之前的时间按旧状态算，见 reader.js 的 beat()） */
+  function setState(s) {
+    if (s === state) return
+    if ((s === 'playing') !== (state === 'playing')) { try { onPlayChange?.() } catch {} }
+    state = s
+    if (s === 'playing') { try { bc?.postMessage({ type: 'playing', tab: tabId }) } catch {} }
+  }
 
   const mainEl = document.querySelector('main')
   const bar = document.createElement('div')
@@ -118,53 +140,89 @@ export async function initTts(ctx) {
     if (live) { live.done = true; live.u.onend = live.u.onerror = live.u.onstart = live.u.onboundary = null }
     live = null
   }
-  function speak(sent) {
-    cur = sent
-    const my = ++gen
+  /** 不说了：作废正在说的和排着要说的 */
+  function hush() {
+    sgen++
     dropLive()
+    try { synth.cancel() } catch {}
+  }
+  /** 读这一句（从头读）。delay：刚取消过语音时隔一会儿再开口（Chrome 取消后立刻 speak 偶尔会吞掉） */
+  function say(sent, delay = 0) {
+    cur = sent
+    hush()
+    const my = sgen
+    const go = () => { if (my === sgen && state === 'playing' && cur === sent) speakChunks(sent, my) }
+    delay ? setTimeout(go, delay) : go()
+  }
+  function speakChunks(sent, my) {
     const chunks = splitChunks(sent.text)
     let i = 0
     const next = () => {
-      if (my !== gen || state !== 'playing') return
+      if (my !== sgen || state !== 'playing') return
       if (i >= chunks.length) return advance(my)
+      // 长句分成好几块时，定时每块都查：到点了就不再往下读
+      if (i > 0) { const why = timeUpWhy(); if (why) return stop({ say: why }) }
       const text = chunks[i++]
       const u = new SpeechSynthesisUtterance(text)
       const v = chooseVoice()
       if (v) { u.voice = v; u.lang = v.lang } else u.lang = L?.bcp ?? 'zh-CN'
       u.rate = cfg.rate
-      const l = { u, my, done: false, started: false, t: Date.now(), len: text.length, local: v ? v.localService : true, retried: false, text }
-      const finish = () => { if (l.done || my !== gen) return; l.done = true; live = null; next() }
-      l.finish = finish
-      u.onstart = () => { l.started = true; l.t = Date.now() }
+      const l = { u, my, done: false, started: false, t: Date.now(), len: text.length, local: v ? v.localService : true, text }
+      const end = () => { if (l.done || my !== sgen) return false; l.done = true; live = null; return true }
+      // 说完了：只有确认开过口（onstart）才往下读；没开口就结束的当作失败
+      l.finish = () => { if (!l.started) return l.fail(); if (end()) next() }
+      // 没发出声音：重读这一块，连续失败几次就暂停并提示，不会无声地一路读（翻页、触发入章段评和读完）下去
+      l.fail = why => {
+        if (!end()) return
+        fails++
+        console.warn('[朗读] 没有发出声音', why ?? '')
+        if (fails >= FAIL_MAX) { pause(); toast(T('语音没有发出声音，已暂停朗读；可以换一个语音再试')); return }
+        i--
+        try { synth.cancel() } catch {}
+        setTimeout(() => { if (my === sgen) next() }, 300)
+      }
+      u.onstart = () => { if (my !== sgen) return; l.started = true; l.t = Date.now(); fails = 0 }
       u.onboundary = () => { l.t = Date.now() }
-      u.onend = finish
+      u.onend = () => l.finish()
       u.onerror = e => {
-        if (l.done || my !== gen) return
+        if (l.done || my !== sgen) return
         if (e.error === 'canceled' || e.error === 'interrupted') return
-        console.warn('[朗读] 语音出错', e.error)
-        finish()
+        l.fail(e.error)
       }
       live = l
-      try { synth.speak(u) } catch (e) { console.warn('[朗读]', e); finish() }
+      try { synth.speak(u) } catch (e) { l.fail(e) }
     }
     next()
   }
 
+  /** 排队动句子来源：fn 拿到取句时的 ngen，结果回来时 ngen 变了（停止 / 重新开读）就丢掉 */
+  const run = fn => { chain = chain.then(fn).catch(e => console.warn('[朗读]', e)); return chain }
+  const fetchSent = async (f, label) => {
+    fetching++
+    try { return await f().catch(e => { console.warn(`[朗读] ${label}失败`, e); return null }) } finally { fetching-- }
+  }
+  /** 取回来的句子记成当前句；在播放就读（暂停中就等继续时读） */
+  function commit(s, delay = 0) {
+    cur = s
+    render()
+    if (state === 'playing') say(s, delay)
+  }
+  const chapterLimit = () => (timer.kind === 'chapter' && timer.section != null ? timer.section : Infinity)
+
   /** 这一句读完：取下一句（排队，过期就丢） */
   function advance(my) {
     run(async () => {
-      if (my !== gen || state !== 'playing') return
+      if (my !== sgen || state !== 'playing' || !src) return
       const stopWhy = timeUpWhy()
       if (stopWhy) return stop({ say: stopWhy })
-      const s = await src.next(timer.kind === 'chapter' && timer.section != null ? timer.section : Infinity).catch(e => { console.warn('[朗读] 取下一句失败', e); return null })
-      if (my !== gen || state !== 'playing') return
-      if (!s) return stop({ say: src.limited?.() ? T('本章读完了，已停止朗读') : T('读完了'), end: true })
+      const nav = ngen, from = src
+      const s = await fetchSent(() => from.next(chapterLimit()), '取下一句')
+      if (nav !== ngen || src !== from || state === 'idle') return
+      if (!s) return stop({ say: from.limited?.() ? T('本章读完了，已停止朗读') : from.endWhy?.() || T('读完了'), end: true })
       if (timer.kind === 'chapter' && timer.section != null && s.section > timer.section) return stop({ say: T('本章读完了，已停止朗读') })
-      render()
-      speak(s)
+      commit(s)
     })
   }
-  const run = fn => { chain = chain.then(fn).catch(e => console.warn('[朗读]', e)); return chain }
 
   // ---- 定时 ----
   function timeUpWhy() {
@@ -195,15 +253,12 @@ export async function initTts(ctx) {
       const age = now - l.t
       if (l.started && !synth.speaking && !synth.pending && age > 1200) { console.debug('[朗读] 看门狗：没收到 onend，接着读'); l.finish() }
       else if (synth.paused) synth.resume()
-      else if (age > (l.started ? 8000 + l.len * 450 / cfg.rate : 6000)) {
-        // 迟迟不开口 / 说到一半没了动静：重试一次，还不行就跳过这一小段
-        console.debug('[朗读] 看门狗：卡住了', l.started ? '' : '（没开口）')
-        if (!l.started && !l.retried) {
-          l.retried = true; l.t = now
-          try { synth.cancel(); synth.resume() } catch {}
-          const u = l.u
-          setTimeout(() => { if (!l.done && live === l) try { synth.speak(u) } catch {} }, 80)
-        } else { try { synth.cancel() } catch {} l.finish() }
+      else if (!l.started && age > 6000) { console.debug('[朗读] 看门狗：迟迟没开口'); l.fail('timeout') }
+      else if (l.started && age > 8000 + l.len * 450 / cfg.rate) {
+        // 说到一半没了动静：跳过这一小段
+        console.debug('[朗读] 看门狗：卡住了')
+        try { synth.cancel() } catch {}
+        l.finish()
       } else if (!l.local && now - lastKeep > 10000 && synth.speaking) {
         // Chrome 的在线语音讲满 15 秒左右会自己停：隔一会儿 pause + resume 一下
         lastKeep = now
@@ -211,109 +266,110 @@ export async function initTts(ctx) {
       }
     }
     renderTimer()
-    if (!l && timeUpWhy() && !timer.softStop) { timer.softStop = true }
   }, 1000)
 
   // ---- 控制 ----
   async function start() {
     if (!supported) return toast(T('这个浏览器不支持朗读'))
-    if (state !== 'idle') return
+    if (state !== 'idle' || starting) return   // 连点两下只开一次
     const viewer = getViewer()
     if (!viewer?.ttsSource) return toast(T('这本书暂时不支持朗读'))
-    await bookLang()
-    if (!allVoices().length) await new Promise(r => { synth.addEventListener('voiceschanged', r, { once: true }); setTimeout(r, 1200) })
+    const tok = starting = ++startTok
+    try {
+      await bookLang()
+      if (!allVoices().length) await new Promise(r => { synth.addEventListener('voiceschanged', r, { once: true }); setTimeout(r, 1200) })
+    } finally { if (starting === tok) starting = 0 }
+    if (tok !== startTok || state !== 'idle') return   // 准备期间点了停止（或又开了一次）
     if (!matching().length && L.code !== 'zh') toast(T('没有找到{lang}的语音，用默认语音读；可以在系统设置里添加语音包', { lang: langName(L.code) }))
-    src = viewer.ttsSource({ onDetach: () => { if (state === 'idle' || detached) return; detached = true; render() }, note: toast, lang: L.code })
-    state = 'playing'
+    const from = src = viewer.ttsSource({ onDetach: () => { if (state === 'idle' || detached || src !== from) return; detached = true; render() }, note: toast, lang: L.code })
+    setState('playing')
     detached = false
+    fails = 0
     timer.softStop = false
     playMs = 0; lastTick = Date.now()
     try { synth.cancel(); synth.resume() } catch {}
     startMedia()
+    if (state !== 'playing') setMedia('paused')   // 开头这一下就被暂停了（别的标签页、媒体键）
     render()
-    const my = ++gen
+    const nav = ++ngen
     run(async () => {
-      const s = await src.begin().catch(e => { console.warn('[朗读] 开始失败', e); return null })
-      if (my !== gen || state !== 'playing') return
-      if (!s) { toast(src.why?.() || T('这里没有可朗读的文字')); return stop({}) }
+      const s = await fetchSent(() => from.begin(), '开始')
+      if (nav !== ngen || src !== from || state === 'idle') return
+      if (!s) { toast(from.why?.() || T('这里没有可朗读的文字')); return stop({}) }
       if (timer.kind === 'chapter') timer.section = chapterEnd(s.section)
-      render()
-      speak(s)
+      commit(s)
     })
   }
   function pause() {
     if (state !== 'playing') return
-    state = 'paused'
-    gen++
-    dropLive()
-    try { synth.cancel() } catch {}
+    setState('paused')
+    hush()
     setMedia('paused')
     render()
   }
   function resume() {
     if (state !== 'paused') return
-    state = 'playing'
+    setState('playing')
+    fails = 0
     lastTick = Date.now()
     setMedia('playing')
     audio?.play().catch(() => {})
     render()
-    if (cur) speak(cur)
+    // 正在取下一句：等取回来读新的那句；否则从暂停的这句开头重读
+    if (!fetching && cur) say(cur)
   }
-  function stop({ say, end } = {}) {
+  function stop({ say: msg } = {}) {
+    startTok++   // 还在准备的开读作废
+    starting = 0
     if (state === 'idle') return
-    state = 'idle'
-    gen++
-    dropLive()
-    try { synth.cancel() } catch {}
+    ngen++
+    setState('idle')
+    hush()
     src?.clear?.()
     src = null
     cur = null
     detached = false
     stopMedia()
     render()
-    if (say) toast(say)
+    if (msg) toast(msg)
   }
-  /** 重新读当前这句（改语速 / 换语音后） */
+  /** 重新读当前这句（改语速 / 换语音后）。连着改好几次只读最后一次 */
   function restartCurrent() {
-    if (state !== 'playing' || !cur) return
-    gen++
-    dropLive()
-    try { synth.cancel() } catch {}
-    const s = cur
-    setTimeout(() => state === 'playing' && cur === s && speak(s), 30)
+    if (state !== 'playing' || !cur || fetching) return
+    say(cur, 30)
   }
   function step(dir) {
     if (state === 'idle' || !src) return
-    const wasPaused = state === 'paused'
-    const my = ++gen
-    dropLive()
-    try { synth.cancel() } catch {}
+    hush()
+    const from = src
     run(async () => {
-      if (my !== gen) return
-      const s = await (dir > 0 ? src.next() : src.prev()).catch(() => null)
-      if (my !== gen) return
-      if (!s) return toast(dir > 0 ? T('已经是最后一句了') : T('已经是第一句了'))
-      cur = s
-      render()
-      if (!wasPaused) setTimeout(() => state === 'playing' && cur === s && my === gen && speak(s), 30)
+      const nav = ngen
+      const s = await fetchSent(() => (dir > 0 ? from.next() : from.prev()), dir > 0 ? '下一句' : '上一句')
+      if (nav !== ngen || src !== from || state === 'idle') return
+      if (!s) {
+        toast(dir > 0 ? T('已经是最后一句了') : T('已经是第一句了'))
+        // 到头了：接着读当前这句（刚才为了换句已经把它停了），不会停在「播放中」却没声音
+        if (state === 'playing' && cur && !fetching) say(cur, 30)
+        return
+      }
+      commit(s, 30)
     })
   }
   /** 手动翻页之后「从这里读」：从现在看到的页（或选中的文字）重新开始 */
   function readHere() {
     if (state === 'idle' || !src) return
-    if (state === 'paused') { state = 'playing'; setMedia('playing'); audio?.play().catch(() => {}) }
+    if (state === 'paused') { setState('playing'); fails = 0; setMedia('playing'); audio?.play().catch(() => {}) }
     detached = false
     src.setFollow?.(true)
-    const my = ++gen
-    dropLive()
-    try { synth.cancel() } catch {}
+    hush()
     render()
+    const nav = ++ngen, from = src
     run(async () => {
-      const s = await src.begin().catch(() => null)
-      if (my !== gen) return
-      if (!s) return toast(src.why?.() || T('这里没有可朗读的文字'))
+      const s = await fetchSent(() => from.begin(), '从这里读')
+      if (nav !== ngen || src !== from || state === 'idle') return
+      if (!s) { toast(from.why?.() || T('这里没有可朗读的文字')); return pause() }
       if (timer.kind === 'chapter') timer.section = chapterEnd(s.section)
-      speak(s)
+      commit(s, 30)
     })
   }
   function backToReading() {
@@ -322,7 +378,7 @@ export async function initTts(ctx) {
     src?.reveal?.()
     render()
   }
-  const toggle = () => { if (state === 'idle') start(); else if (state === 'playing') pause(); else resume() }
+  const toggle = () => { if (starting) stop({}); else if (state === 'idle') start(); else if (state === 'playing') pause(); else resume() }
 
   // ---- 系统媒体键 / 锁屏控件 + 静音循环音频 ----
   let audio = null
@@ -357,7 +413,8 @@ export async function initTts(ctx) {
     // 回到前台：页面跟着朗读追上来
     if (document.visibilityState === 'visible' && state !== 'idle' && !detached) src?.reveal?.()
   })
-  addEventListener('pagehide', () => { try { synth?.cancel() } catch {} })
+  // 离开页面：完整停止（不只是让语音闭嘴：状态、媒体键、句子来源都收掉）
+  addEventListener('pagehide', () => { stop({}); try { synth?.cancel() } catch {} })
 
   // ---- 界面 ----
   const langName = code => ({ zh: T('中文'), en: T('英语'), ja: T('日语'), ko: T('韩语'), fr: T('法语'), de: T('德语'), es: T('西班牙语'), it: T('意大利语'), pt: T('葡萄牙语'), ru: T('俄语') })[code] ?? code

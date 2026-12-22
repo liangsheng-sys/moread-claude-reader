@@ -270,7 +270,9 @@ export async function createPdfViewer({ stage, url, initial, onRelocate, onSelec
   function ttsSource({ onDetach, note, lang }) {
     const CJK = /[\u3000-\u9fff\uff00-\uffef]/
     const seg = new Intl.Segmenter(lang || 'zh', { granularity: 'sentence' })
-    let pg = null, idx = -1, following = true, selfUntil = 0, why = '', limited = false
+    let pg = null, idx = -1, following = true, selfUntil = 0, why = '', limited = false, endWhy = ''
+    let dead = false   // 停止朗读后：还在找页的循环立刻收手，不再翻页
+    const BLANK_MAX = 20   // 连着这么多页没有文字就不再往下找（长扫描书没识别时不会把全书翻一遍）
     let lit = []
     const sentences = () => pg?.sents ?? []
     const gotoPage = n => { selfUntil = Date.now() + 1200; viewer.currentPageNumber = n }
@@ -324,14 +326,33 @@ export async function createPdfViewer({ stage, url, initial, onRelocate, onSelec
       return false
     }
     const rangeText = ns => ns.length === 1 ? `${ns[0]}` : `${ns[0]}–${ns.at(-1)}`
-    /** 从第 n 页起往 dir 方向找到有文字的一页（没有文字的页跳过并提示） */
-    async function findPage(n, dir, { go = false } = {}) {
+    /**
+     * 从第 n 页起往 dir 方向找到有文字的一页（没有文字的页跳过并提示）。max：往后找不越过这一页（「读完本章」）。
+     * 先只读文字、不翻页：找到有字的那一页才翻过去（跟随时），空白页不会一页页闪过；每一步都看是不是已经停止了。
+     */
+    async function findPage(n, dir, { go = false, max = Infinity } = {}) {
       const skipped = []
       const report = () => { if (skipped.length) note?.(T('第 {pages} 页没有文字，已跳过', { pages: rangeText(skipped.slice().sort((x, y) => x - y)) })) }
       for (; n >= 1 && n <= total; n += dir) {
-        if (go && following) { gotoPage(n); if (!document.hidden) await waitLayer(n) }
-        const p = await loadPage(n)
-        if (p.sents.length) { report(); return p }
+        if (dead) return null
+        if (dir > 0 && n > max) { limited = true; report(); return null }
+        if (skipped.length >= BLANK_MAX) {
+          report()
+          endWhy = T('连续 {n} 页没有文字，已停止朗读（扫描版请先等本机识别完成）', { n: BLANK_MAX })
+          return null
+        }
+        let p = await loadPage(n)
+        if (dead) return null
+        if (p.sents.length) {
+          if (go && following) {
+            gotoPage(n)
+            // 翻过去之后用文字层重新取一遍，才有可以高亮的 span
+            if (!document.hidden && await waitLayer(n)) { if (dead) return null; const q = await loadPage(n); if (q.sents.length) p = q }
+            if (dead) return null
+          }
+          report()
+          return p
+        }
         skipped.push(n)
       }
       report()
@@ -370,9 +391,11 @@ export async function createPdfViewer({ stage, url, initial, onRelocate, onSelec
     return {
       why: () => why,
       limited: () => limited,
+      endWhy: () => endWhy,
       setFollow: b => { following = b },
-      reveal: () => { following = true; reveal() },
+      reveal: () => { following = true; if (pg && !sentences()[idx]?.spans[0]?.isConnected) gotoPage(pg.n); reveal() },
       clear: () => {
+        dead = true
         clear()
         container.removeEventListener('wheel', user); container.removeEventListener('touchmove', user); container.removeEventListener('pointerdown', onDown)
         document.removeEventListener('keydown', onKey, true); eventBus.off('pagechanging', onPage)
@@ -419,14 +442,16 @@ export async function createPdfViewer({ stage, url, initial, onRelocate, onSelec
       },
       async next(stopAfter = Infinity) {
         if (pg && idx + 1 < pg.sents.length) { idx++; return show() }
+        limited = false; endWhy = ''
         if ((pg?.n ?? 0) >= stopAfter) { limited = true; return null }
-        const p = await findPage((pg?.n ?? 0) + 1, 1, { go: true })
+        const p = await findPage((pg?.n ?? 0) + 1, 1, { go: true, max: stopAfter })
         if (!p) return null
         pg = p; idx = 0
         return show()
       },
       async prev() {
         if (pg && idx > 0) { idx--; return show() }
+        endWhy = ''
         const p = await findPage((pg?.n ?? 2) - 1, -1, { go: true })
         if (!p) return null
         pg = p; idx = p.sents.length - 1

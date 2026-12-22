@@ -872,6 +872,103 @@ await test('计划任务脚本：任务名和地址里的中文、空格经 Base
   try { assert.equal(S.schedulerAllowed(), false) } finally { if (save.d == null) delete process.env.MOREAD_DATA_DIR; else process.env.MOREAD_DATA_DIR = save.d; if (save.t != null) process.env.MOREAD_REMIND_TASK = save.t }
 })
 
+await test('审查 #5 计划任务 15 分钟一跑：固定 23:59、随机时段末尾不漏发（下一轮在截止后就提前这一轮发）', async () => {
+  const W = 16 * 60000
+  const mk = settings => {
+    const r = rig({ settings })
+    r.engine = R.createEngine({ now: () => r.t, settings: () => r.s, load: () => structuredClone(r.state), save: st => { r.state = structuredClone(st) },
+      context: () => r.ctx, deliver: async m => { r.sent.push({ ...m, t: r.t }) }, rand: seeded(3), earlyWindow: W })
+    return r
+  }
+  // 任务落在 xx:01 / 16 / 31 / 46
+  const walk = async (r, day) => { for (let m = 1; m < 24 * 60; m += 15) { r.t = at(day, `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`); await r.engine.tick() } }
+  for (let i = 0; i < 3; i++) {
+    const r = mk({ mode: 'fixed', at: '23:59' })
+    const day = addDays('2026-03-02', i)
+    await walk(r, day)
+    assert.equal(r.sent.length, 1, `第 ${i} 天固定 23:59 漏发`)
+    assert.equal(R.dayOf(r.sent[0].t), day); assert.ok(r.sent[0].t >= at(day, '23:44'), '不会提前太多')
+  }
+  // 随机时段 20:00~22:00：抽到哪个时刻都能在当天发出
+  for (let seed = 1; seed <= 40; seed++) {
+    const r = mk({ mode: 'random', from: '20:00', to: '22:00' })
+    r.engine = R.createEngine({ now: () => r.t, settings: () => r.s, load: () => structuredClone(r.state), save: st => { r.state = structuredClone(st) },
+      context: () => r.ctx, deliver: async m => { r.sent.push({ ...m, t: r.t }) }, rand: seeded(seed), earlyWindow: W })
+    await walk(r, '2026-03-02')
+    assert.equal(r.sent.length, 1, `seed ${seed} 漏发（时刻 ${new Date(r.state.target).toTimeString().slice(0, 5)}）`)
+    assert.ok(r.sent[0].t >= r.state.target - W)
+  }
+  // 固定 20:00：下一轮 20:01 还来得及，不提前
+  const r = mk({ mode: 'fixed', at: '20:00' })
+  await walk(r, '2026-03-02')
+  assert.equal(r.sent.length, 1); assert.equal(r.sent[0].t, at('2026-03-02', '20:01'))
+})
+
+await test('审查 #11 store 只读模式：save 只进缓存，不落盘', async () => {
+  const f = path.join(tmp, 'ro-check.json')
+  store.setReadOnly(true)
+  try {
+    store.save(null, 'ro-check', { a: 1 })
+    await new Promise(r => setTimeout(r, 500))
+    assert.ok(!fs.existsSync(f)); assert.deepEqual(store.load(null, 'ro-check', null), { a: 1 })
+  } finally { store.setReadOnly(false) }
+})
+
+await test('审查 #11 离线生成久未读消息期间服务起来了：消息交给服务存，脚本不写对话文件', async () => {
+  const fx = scriptFixture({ claudeAway: true, awayDays: 1 })
+  const old = addDays(R.dayOf(Date.now()), -5)
+  fs.writeFileSync(path.join(fx.data, 'books', fx.id, 'state.json'), JSON.stringify({ progress: { fraction: 0.3, tocLabel: '第一章', section: 1 }, lastOpened: new Date(`${old}T21:00:00`).toISOString(), readingLog: { [old]: 900 }, lastActiveAt: new Date(`${old}T21:00:00`).toISOString() }))
+  fs.writeFileSync(path.join(fx.dir, 'fake.mjs'), `process.stdin.resume(); process.stdin.on('end', () => console.log(JSON.stringify({ type: 'result', is_error: false, result: '回来接着读吧' })))`)
+  fs.writeFileSync(path.join(fx.dir, 'fake.cmd'), '@node "%~dp0fake.mjs" %*\r\n')
+  let statusCalls = 0, got = null
+  const srv = http.createServer((req, res) => {
+    let body = ''
+    req.on('data', d => { body += d }).on('end', () => {
+      // 第一次问：服务还没起来；之后（写对话前）：起来了
+      if (req.url === '/api/status') { if (statusCalls++ === 0) { res.statusCode = 503; return res.end() } return res.end(JSON.stringify({ root })) }
+      if (req.url === '/api/reminders/message') { got = JSON.parse(body); return res.end('{"ok":true}') }
+      res.statusCode = 404; res.end('{}')
+    })
+  })
+  await new Promise(r => srv.listen(0, '127.0.0.1', r))
+  try {
+    const r = await runNode(['scripts/remind-tick.mjs'], { ...fx.env, MOREAD_PORT: String(srv.address().port), MOREAD_TEST_CLAUDE: path.join(fx.dir, 'fake.cmd'), MOREAD_TICK_VERBOSE: '1' })
+    assert.equal(r.code, 0, r.out)
+    assert.equal(got?.text, '回来接着读吧', r.out); assert.equal(got.bookId, fx.id)
+    assert.ok(!fs.existsSync(path.join(fx.data, 'books', fx.id, 'messages.json')), '服务在跑时脚本不自己写')
+  } finally { srv.close(); fs.rmSync(fx.dir, { recursive: true, force: true }) }
+})
+
+await test('审查 #11 离线写对话：重读文件再追加，不丢别人刚写的', async () => {
+  const fx = scriptFixture({ claudeAway: true, awayDays: 1 })
+  const old = addDays(R.dayOf(Date.now()), -5)
+  fs.writeFileSync(path.join(fx.data, 'books', fx.id, 'state.json'), JSON.stringify({ progress: { fraction: 0.3, section: 1 }, readingLog: { [old]: 900 }, lastActiveAt: new Date(`${old}T21:00:00`).toISOString() }))
+  const mf = path.join(fx.data, 'books', fx.id, 'messages.json')
+  fs.writeFileSync(mf, JSON.stringify([{ id: 'old1', role: 'me', text: '旧消息', at: 'x' }]))
+  // 假 claude 在「生成期间」往对话里写一条（模拟别处的写入）
+  fs.writeFileSync(path.join(fx.dir, 'fake.mjs'), `const fs=require('fs');process.stdin.resume(); process.stdin.on('end', () => { const l=JSON.parse(fs.readFileSync(${JSON.stringify(mf)},'utf8')); l.push({id:'mid',role:'me',text:'生成期间写的'}); fs.writeFileSync(${JSON.stringify(mf)},JSON.stringify(l)); console.log(JSON.stringify({ type: 'result', is_error: false, result: '新的一句' })) })`.replace('const fs', 'const fs'))
+  fs.renameSync(path.join(fx.dir, 'fake.mjs'), path.join(fx.dir, 'fake.cjs'))
+  fs.writeFileSync(path.join(fx.dir, 'fake.cmd'), '@node "%~dp0fake.cjs" %*\r\n')
+  try {
+    const r = await runNode(['scripts/remind-tick.mjs'], { ...fx.env, MOREAD_PORT: String(await freePort()), MOREAD_TEST_CLAUDE: path.join(fx.dir, 'fake.cmd') })
+    assert.equal(r.code, 0, r.out)
+    assert.deepEqual(JSON.parse(fs.readFileSync(mf, 'utf8')).map(m => m.text), ['旧消息', '生成期间写的', '新的一句'])
+  } finally { fs.rmSync(fx.dir, { recursive: true, force: true }) }
+})
+
+await test('审查 #12 #14 注册没确认成功就算失败；?page=constructor 之类不通过', async () => {
+  const S = await import('../server/scheduler.js')
+  for (const p of ['constructor', '__proto__', 'toString', 'hasOwnProperty', 'valueOf']) assert.equal(S.parseOpenUrl(`${S.PROTO}://open?page=${p}`), null, p)
+  assert.equal(S.parseOpenUrl(`${S.PROTO}://open?page=library`), '/')
+  assert.doesNotThrow(() => S.expectOk('WARNING: x\nok'))
+  assert.throws(() => S.expectOk('')); assert.throws(() => S.expectOk('ok\nsomething'))
+  if (process.platform === 'win32') {
+    const { powershell } = await import('../server/notify.js')
+    // 非终止错误在 Stop 下会中断，不会再输出 ok
+    await assert.rejects(powershell("$ErrorActionPreference = 'Stop'\nGet-Item 'HKCU:\\Software\\NoSuchKeyMoread' | Out-Null\n'ok'"))
+  }
+})
+
 await test('设置页不再说「只在阅读器运行时提醒」；开机启动说明不再提提醒', () => {
   const html = fs.readFileSync(path.join(root, 'web', 'settings.html'), 'utf8')
   assert.ok(!html.includes('阅读器在后台运行时，每天弹一条'))

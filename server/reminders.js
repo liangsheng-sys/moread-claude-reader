@@ -176,7 +176,10 @@ export function validState(st) {
  * companionOnline() 伴读在线时不另调 Claude；onClaude(msg, ctx) 存进伴读对话；rand()。
  * 状态的读改写都是同步的一口气做完（mutate），等 Claude / 弹通知的 await 前后各读一次最新状态，不拿旧快照覆盖。
  */
-export function createEngine({ now = () => Date.now(), settings, load, save, quarantine = () => {}, context, deliver, generate, companionOnline = () => false, onClaude, onError = () => {}, rand = Math.random, sendingTtl = 5 * 60000 }) {
+export function createEngine({ now = () => Date.now(), settings, load, save, quarantine = () => {}, context, deliver, generate, companionOnline = () => false, onClaude, onError = () => {}, rand = Math.random, sendingTtl = 5 * 60000, earlyWindow = 0 }) {
+  // 还没到时刻？earlyWindow：多久才轮询一次（计划任务 15 分钟）。下一次轮询会落在截止之后（固定 23:59、随机时段末尾），
+  // 而时刻在这一轮之后 earlyWindow 以内，就这一轮提前发，不然天天漏发
+  const notYet = (st, t) => t < st.target && !(earlyWindow > 0 && t >= st.target - earlyWindow && t + earlyWindow > st.deadline)
   let busy = false
   let sentDay = null   // 这个进程今天已经弹出过（万一记录没写进文件，也不会在占用过期后再弹一次）
   const fresh = () => ({ log: [], recent: [] })
@@ -237,7 +240,7 @@ export function createEngine({ now = () => Date.now(), settings, load, save, qua
       if (sentDay === today) return { action: 'done', why: 'sent' }
       if (st.handledDay === today) return { action: 'done', why: st.handled }
       if (ctx.readToday) return end('read')
-      if (t < st.target) return { action: 'wait', target: st.target }
+      if (notYet(st, t)) return { action: 'wait', target: st.target }
       if (t > st.deadline) return end('missed')
       const b = backoff(st.log, st.lastReadAt, today)
       if (b.stop) return end('stopped')
@@ -267,7 +270,7 @@ export function createEngine({ now = () => Date.now(), settings, load, save, qua
           noteRead(st, ctx2, t2)
           if (ctx2.readToday) { release('read'); return { action: 'read' } }
           plan(st, s2, t2)   // 等的时候可能改了提醒时间：按新时刻，没到就先放开
-          if (t2 < st.target) { release(null); return { action: 'wait', target: st.target } }
+          if (notYet(st, t2)) { release(null); return { action: 'wait', target: st.target } }
           if (t2 > st.deadline) { release('missed'); return { action: 'missed' } }
           return null
         })
@@ -295,7 +298,7 @@ export function createEngine({ now = () => Date.now(), settings, load, save, qua
         try { mutate(st => { const last = st.log.at(-1); if (last?.at === t && last.id === msg.id) last.failed = true }) } catch (e2) { onError(e2, 'record') }
         return { action: 'error', error: e.message }
       }
-      if (msg.group === 'claude' && onClaude) { try { onClaude(msg, ctx) } catch (e) { onError(e, 'store') } }
+      if (msg.group === 'claude' && onClaude) { try { await onClaude(msg, ctx) } catch (e) { onError(e, 'store') } }
       return { action: 'sent', msg, ignored: b.ignored }
     } finally { busy = false }
   }
@@ -487,12 +490,13 @@ export async function withLock(file, fn, { staleMs = 10 * 60000, pidCheck = pidA
 }
 
 /** 接上真实数据的引擎，服务和计划任务脚本共用。tick 带跨进程锁。 */
-export function createRealEngine({ companionOnline = () => false, onClaude }) {
+export function createRealEngine({ companionOnline = () => false, onClaude, earlyWindow = 0 }) {
   const ttl = (claudeConf().timeoutSec + 120) * 1000   // 等 Claude 的最长时间 + 余量
   const e = createEngine({
     settings: remSettings,
     ...stateFile(store.dataFile('reminders.json')),
     sendingTtl: ttl,
+    earlyWindow,
     context: readingContext,
     companionOnline,
     deliver: deliverToast,

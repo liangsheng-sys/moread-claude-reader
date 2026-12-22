@@ -451,6 +451,7 @@
   "分类 / 标签": "Category / tags",
   "分类 {icon}{name}（文件夹）": "Category {icon}{name} (folder)",
   "分类不存在": "Category does not exist",
+  "分类列表读不出来，先不能加书。收起面板再打开会重试。": "Couldn’t load the category list, so adding books is paused. Close the panel and open it again to retry.",
   "分类名不能为空": "Category name can’t be empty",
   "分类名里不能有 < > : \" | ? * 这些字符，也不能以点或空格结尾": "Category names can’t contain < > : \" | ? * or end with a dot or space",
   "分类已建好，但列表没刷新出来，请收起面板再打开": "Category created, but the list didn’t refresh. Close the panel and open it again",

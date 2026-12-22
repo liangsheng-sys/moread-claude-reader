@@ -667,17 +667,21 @@ document.addEventListener('keydown', e => {
 async function renderAddPanel() {
   const p = $('#add')
   const cur = $('#addCat')?.value ?? ''
-  const cats = (await fetch('/api/library/categories').then(r => r.json()).catch(() => ({ categories: [] }))).categories
+  const got = (await fetch('/api/library/categories').then(r => r.ok ? r.json() : null).catch(() => null))?.categories
+  // 分类列表读不出来：不能让下拉只剩「书库根目录」（会把书放错地方），先停用选文件，下次打开再试
+  catsStale = !got
+  const cats = got ?? []
   const jobs = $('#addJobs')?.innerHTML ?? ''
-  p.innerHTML = `<div class="acts"><button class="btn primary" id="addPick">${T('选择文件…')}</button>
+  p.innerHTML = `<div class="acts"><button class="btn primary" id="addPick"${catsStale ? ' disabled' : ''}>${T('选择文件…')}</button>
     <label>${T('放进')} <select id="addCat" data-catsel data-no-i18n>${catOptions(cats, cur)}</select></label>
     <span class="sp"></span><button class="btn" id="addClose">${T('收起')}</button></div>
     <div class="hint">${T('也可以把文件直接拖到这个页面上。支持 PDF、EPUB、TXT、Markdown、MOBI、AZW3、FB2、CBZ。同名同大小的文件会跳过，同名不同大小的会加序号。')}</div>
+    ${catsStale ? `<div class="hint" style="color:var(--danger, #b42318)">${T('分类列表读不出来，先不能加书。收起面板再打开会重试。')}</div>` : ''}
     <div class="add-jobs" id="addJobs" data-no-i18n>${jobs}</div>`
 }
 async function openAdd() {
   $('#add').hidden = false
-  if (!$('#addPick') || catsStale) { catsStale = false; await renderAddPanel() }
+  if (!$('#addPick') || catsStale) await renderAddPanel()
 }
 function sendFile(file, category, row) {
   return new Promise(resolve => {
@@ -704,6 +708,7 @@ async function addFiles(files) {
   files = [...files]
   if (!files.length) return
   await openAdd()
+  if (catsStale) { shelfToast(T('分类列表读不出来，先不能加书。收起面板再打开会重试。')); return }
   const category = $('#addCat').value
   const jobs = $('#addJobs')
   const rows = files.map(f => {

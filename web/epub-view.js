@@ -288,11 +288,13 @@ export async function createEpubViewer({ stage, url, initial, onRelocate, onSele
     const BLOCK_NS = 'http://www.w3.org/2001/10/synthesis'
     let sents = [], idx = -1, following = true, hlRange = null, hlEl = null, busy = 0, why = '', limit = Infinity, limited = false
     let own = null   // { tts, doc, sec }：朗读所在的文档（跟随时就是视图里的那个）
+    let dead = false // 停止朗读后：还在进行的异步（跨章载入、回到朗读处）回来时什么都不做，不再画高亮、不再翻页
     const content = () => r.getContents()[0]
     const onView = () => !!own && content()?.doc === own.doc
     const clear = () => { hlEl?.remove(); hlEl = null }
     function draw() {
       clear()
+      if (dead) return
       const ov = content()?.overlayer
       if (!ov || !hlRange || hlRange.startContainer.ownerDocument !== content()?.doc) return
       let rects
@@ -316,6 +318,7 @@ export async function createEpubViewer({ stage, url, initial, onRelocate, onSele
       try { return range.compareBoundaryPoints(Range.START_TO_START, v) >= 0 && range.compareBoundaryPoints(Range.END_TO_END, v) <= 0 } catch { return false }
     }
     async function follow() {
+      if (dead) return
       if (!hlRange || !following || !onView()) return draw()
       if (!visible(hlRange)) { busy++; try { await r.scrollToAnchor(hlRange, true) } catch {} finally { setTimeout(() => busy--, 300) } }
       draw()
@@ -373,6 +376,7 @@ export async function createEpubViewer({ stage, url, initial, onRelocate, onSele
       return out
     }
     const show = () => {
+      if (dead) return null
       const s = sents[idx]
       own.tts.setMark(s.mark)
       follow()
@@ -380,6 +384,7 @@ export async function createEpubViewer({ stage, url, initial, onRelocate, onSele
     }
     /** 朗读换到相邻的一章：跟随且视图就在朗读的这章时翻视图，否则另取文档 */
     async function goSection(dir) {
+      if (dead) return false
       const to = adjacent(own.sec, dir)
       if (to == null) return false
       if (following && onView()) {
@@ -394,10 +399,11 @@ export async function createEpubViewer({ stage, url, initial, onRelocate, onSele
     /** 载入下一块有字的 SSML；section 到头就换到下一章 */
     async function loadForward() {
       for (let guard = 0; guard < 300; guard++) {
+        if (dead) return false
         let ssml = own.tts.next()
         if (!ssml) {
           if (own.sec >= limit) { limited = true; return false } // 「读完本章」：不再换到下一章
-          if (!(await goSection(1))) return false
+          if (!(await goSection(1)) || dead) return false
           ssml = own.tts.start()
         }
         const p = parse(ssml)
@@ -407,9 +413,10 @@ export async function createEpubViewer({ stage, url, initial, onRelocate, onSele
     }
     async function loadBackward() {
       for (let guard = 0; guard < 300; guard++) {
+        if (dead) return false
         let ssml = own.tts.prev()
         if (!ssml) {
-          if (!(await goSection(-1))) return false
+          if (!(await goSection(-1)) || dead) return false
           while (own.tts.next()) { /* 走到本章最后一块 */ }
           ssml = own.tts.resume()
         }
@@ -443,12 +450,14 @@ export async function createEpubViewer({ stage, url, initial, onRelocate, onSele
     }
     /** 视图翻到朗读的那一章、那一句，并改用视图里的文档接着读（之后的高亮、翻页都在视图上） */
     async function sync() {
+      if (dead) return
       if (!own || onView() || !hlRange) return follow()
       const cfi = view.getCFI(own.sec, hlRange)
       const at = sents[idx]?.text
       busy++
       try {
         await view.goTo(cfi)
+        if (dead) return
         const c = content()
         const rg = c?.index === own.sec ? view.resolveCFI(cfi).anchor(c.doc) : null
         if (rg && await seek(rg)) { const i = sents.findIndex(s => s.text === at); if (i >= 0) idx = i; show() }
@@ -458,6 +467,7 @@ export async function createEpubViewer({ stage, url, initial, onRelocate, onSele
     async function step(load) {
       const saved = { own, sents, idx }
       if (await load()) return show()
+      if (dead) return null
       const moved = own !== saved.own
       ;({ own, sents, idx } = saved)
       if (moved && following && !onView()) await sync()
@@ -469,14 +479,14 @@ export async function createEpubViewer({ stage, url, initial, onRelocate, onSele
       setFollow: b => { following = b },
       // 回到朗读处：朗读的那章不在视图里（用户跳走了，或朗读已经另取文档读到了下一章）就先把视图翻过去
       reveal: () => { following = true; return sync() },
-      clear: () => { clear(); hlRange = null; r.removeEventListener('relocate', onReloc) },
+      clear: () => { dead = true; clear(); hlRange = null; r.removeEventListener('relocate', onReloc) },
       async begin() {
         following = true
         why = T('这一页没有可朗读的文字')
         const c = content()
         const sel = c.doc.getSelection()
         const selRange = sel && !sel.isCollapsed && sel.toString().trim() ? sel.getRangeAt(0).cloneRange() : null
-        if (!(await seek(selRange ?? view.lastLocation?.range ?? null, !!selRange))) return null
+        if (!(await seek(selRange ?? view.lastLocation?.range ?? null, !!selRange)) || dead) return null
         return show()
       },
       async next(stopAfter = Infinity) {

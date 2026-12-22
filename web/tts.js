@@ -100,11 +100,13 @@ export async function initTts(ctx) {
   const bc = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('moread.tts') : null
   if (bc) bc.onmessage = e => { if (e.data?.type === 'playing' && e.data.tab !== tabId && state === 'playing') { pause(); toast(T('另一个页面开始朗读，这里已暂停')) } }
 
-  /** 换状态。「在不在朗读」变化之前先通知阅读器结算时长（这之前的时间按旧状态算，见 reader.js 的 beat()） */
+  /** 换状态。「在不在朗读」变化前后各通知阅读器一次：之前的时间按旧状态记，之后按新状态记（见 reader.js 的 accrue()） */
   function setState(s) {
     if (s === state) return
-    if ((s === 'playing') !== (state === 'playing')) { try { onPlayChange?.() } catch {} }
+    const flip = (s === 'playing') !== (state === 'playing')
+    if (flip) { try { onPlayChange?.() } catch {} }
     state = s
+    if (flip) { try { onPlayChange?.() } catch {} }
     if (s === 'playing') { try { bc?.postMessage({ type: 'playing', tab: tabId }) } catch {} }
   }
 
@@ -170,7 +172,8 @@ export async function initTts(ctx) {
       const l = { u, my, done: false, started: false, t: Date.now(), len: text.length, local: v ? v.localService : true, text }
       const end = () => { if (l.done || my !== sgen) return false; l.done = true; live = null; return true }
       // 说完了：只有确认开过口（onstart）才往下读；没开口就结束的当作失败
-      l.finish = () => { if (!l.started) return l.fail(); if (end()) next() }
+      // 好好读完了一块（开过口、没报错）才把失败计数清零：开口后紧接着报错的不算
+      l.finish = () => { if (!l.started) return l.fail(); if (end()) { fails = 0; next() } }
       // 没发出声音：重读这一块，连续失败几次就暂停并提示，不会无声地一路读（翻页、触发入章段评和读完）下去
       l.fail = why => {
         if (!end()) return
@@ -181,7 +184,7 @@ export async function initTts(ctx) {
         try { synth.cancel() } catch {}
         setTimeout(() => { if (my === sgen) next() }, 300)
       }
-      u.onstart = () => { if (my !== sgen) return; l.started = true; l.t = Date.now(); fails = 0 }
+      u.onstart = () => { if (my !== sgen) return; l.started = true; l.t = Date.now() }
       u.onboundary = () => { l.t = Date.now() }
       u.onend = () => l.finish()
       u.onerror = e => {
@@ -344,8 +347,10 @@ export async function initTts(ctx) {
     const from = src
     run(async () => {
       const nav = ngen
-      const s = await fetchSent(() => (dir > 0 ? from.next() : from.prev()), dir > 0 ? '下一句' : '上一句')
+      // 「读完本章」时手动点下一句也不越过本章
+      const s = await fetchSent(() => (dir > 0 ? from.next(chapterLimit()) : from.prev()), dir > 0 ? '下一句' : '上一句')
       if (nav !== ngen || src !== from || state === 'idle') return
+      if (dir > 0 && (s ? s.section > chapterLimit() : from.limited?.())) return stop({ say: T('本章读完了，已停止朗读') })
       if (!s) {
         toast(dir > 0 ? T('已经是最后一句了') : T('已经是第一句了'))
         // 到头了：接着读当前这句（刚才为了换句已经把它停了），不会停在「播放中」却没声音

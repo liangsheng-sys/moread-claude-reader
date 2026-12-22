@@ -30,9 +30,15 @@ export function load(scope, name, fallback) {
   return value
 }
 
+// 只读模式（读书提醒的计划任务脚本在服务没开时用）：别的模块顺手补的字段只留在内存，一律不落盘，
+// 免得几百毫秒后写回、盖掉刚启动的服务里的编辑
+let readOnly = false
+export const setReadOnly = on => { readOnly = !!on }
+
 export function save(scope, name, value) {
   const file = fileFor(scope, name)
   cache.set(file, value)
+  if (readOnly) return
   clearTimeout(timers.get(file))
   timers.set(file, setTimeout(() => flushFile(file), 300))
 }

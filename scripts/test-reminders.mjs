@@ -672,6 +672,384 @@ await test('弹失败不计入退让：连着 12 天弹不出来，之后能弹�
   assert.notEqual(r.sent[0].group, 'farewell')
 })
 
+// ---------- 1.2：计划任务脚本、只发一条 ----------
+const { spawn } = await import('node:child_process')
+const http = await import('node:http')
+const runNode = (args, env = {}, timeoutMs = 60000) => new Promise(resolve => {
+  const p = spawn(process.execPath, args, { cwd: root, env: { ...process.env, MOREAD_REMIND_TASK: '', MOREAD_PROTOCOL: '', ...env }, windowsHide: true })
+  let out = ''
+  p.stdout.on('data', d => { out += d }); p.stderr.on('data', d => { out += d })
+  const timer = setTimeout(() => p.kill(), timeoutMs)
+  p.on('close', code => { clearTimeout(timer); resolve({ code, out }) })
+})
+const freePort = () => new Promise(res => { const s = http.createServer(); s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => res(port)) }) })
+
+/** 一份最小的数据目录 + 书库：一本在读的书，昨天读过；今天的提醒时刻已经过了、还没发 */
+function scriptFixture(extraSettings = {}) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'moread-remind-script-'))
+  const data = path.join(dir, 'data'), lib = path.join(dir, '书库 lib')
+  fs.mkdirSync(lib, { recursive: true })
+  fs.writeFileSync(path.join(lib, '脚本测试书.txt'), '第一章\n正文')
+  const id = 'abc123def456'
+  const w = (rel, v) => { const f = path.join(data, rel); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, JSON.stringify(v)) }
+  const today = R.dayOf(Date.now()), yesterday = addDays(today, -1)
+  w('paths.json', { '脚本测试书.txt': { id, size: 5, name: '脚本测试书.txt', addedAt: '2026-01-01T00:00:00.000Z' } })
+  w(`books/${id}/meta.json`, { title: '脚本测试书', author: '某人' })
+  w(`books/${id}/state.json`, { progress: { fraction: 0.3, tocLabel: '第一章', section: 1 }, lastOpened: new Date(Date.now() - 864e5).toISOString(), readingLog: { [yesterday]: 900 }, lastActiveAt: new Date(`${yesterday}T21:00:00`).toISOString() })
+  w('settings.json', { reminders: { enabled: true, mode: 'random', from: '00:00', to: '23:59', ...extraSettings } })
+  w('reminders.json', { day: today, planKey: 'random 00:00-23:59', target: Date.now() - 60000, deadline: new Date(`${today}T23:59:00`).getTime(), log: [], recent: [] })
+  const notify = path.join(dir, 'notify.jsonl')
+  return { dir, data, lib, id, notify, env: { MOREAD_DATA_DIR: data, MOREAD_LIBRARY_DIR: lib, MOREAD_TEST_NOTIFY: notify } }
+}
+const snapshot = dir => {
+  const out = {}
+  const walk = d => { for (const e of fs.readdirSync(d, { withFileTypes: true })) { const f = path.join(d, e.name); if (e.isDirectory()) walk(f); else out[path.relative(dir, f)] = fs.readFileSync(f, 'utf8') } }
+  walk(dir); return out
+}
+const notes = f => fs.existsSync(f) ? fs.readFileSync(f, 'utf8').trim().split('\n').filter(Boolean).map(l => JSON.parse(l)) : []
+
+await test('脚本模式：服务没开时自己读数据目录提醒，只改 reminders.json', async () => {
+  const fx = scriptFixture()
+  try {
+    const before = snapshot(fx.data)
+    const r = await runNode(['scripts/remind-tick.mjs'], { ...fx.env, MOREAD_PORT: String(await freePort()), MOREAD_TICK_VERBOSE: '1' })
+    assert.equal(r.code, 0, r.out)
+    const n = notes(fx.notify)
+    assert.equal(n.length, 1, r.out)
+    assert.ok(n[0].url.includes(`reader.html?id=${fx.id}`) || n[0].body.includes('脚本测试书') || n[0].title.includes('脚本测试书'), JSON.stringify(n[0]))
+    const after = snapshot(fx.data)
+    const st = JSON.parse(after['reminders.json'])
+    assert.equal(st.handled, 'sent')
+    for (const k of Object.keys({ ...before, ...after })) if (k !== 'reminders.json') assert.equal(after[k], before[k], `${k} 不该被改动`)
+    // 再跑一次：今天已经发过，不再发
+    await runNode(['scripts/remind-tick.mjs'], { ...fx.env, MOREAD_PORT: String(await freePort()) })
+    assert.equal(notes(fx.notify).length, 1)
+  } finally { fs.rmSync(fx.dir, { recursive: true, force: true }) }
+})
+
+await test('脚本模式：注册了协议时通知点开的是 ccreader 一类地址（书 id）', async () => {
+  const fx = scriptFixture()
+  try {
+    const r = await runNode(['scripts/remind-tick.mjs'], { ...fx.env, MOREAD_PORT: String(await freePort()), MOREAD_REMIND_TASK: 'CCReader Test', MOREAD_PROTOCOL: 'ccrtest' })
+    assert.equal(r.code, 0, r.out)
+    const n = notes(fx.notify)
+    assert.equal(n.length, 1, r.out)
+    if (process.platform === 'win32') assert.match(n[0].url, /^ccrtest:\/\/open(\?(book=[A-Za-z0-9_-]+|page=lists))?$/)
+  } finally { fs.rmSync(fx.dir, { recursive: true, force: true }) }
+})
+
+await test('脚本模式：久未读消息写进那本书的对话（假 claude），别的文件不动', async () => {
+  const fx = scriptFixture({ claudeAway: true, awayDays: 1 })
+  const st = path.join(fx.data, 'books', fx.id, 'state.json')
+  const old = addDays(R.dayOf(Date.now()), -5)
+  fs.writeFileSync(st, JSON.stringify({ progress: { fraction: 0.3, tocLabel: '第一章', section: 1 }, lastOpened: new Date(`${old}T21:00:00`).toISOString(), readingLog: { [old]: 900 }, lastActiveAt: new Date(`${old}T21:00:00`).toISOString() }))
+  fs.writeFileSync(path.join(fx.dir, 'fake.mjs'), `process.stdin.resume(); process.stdin.on('end', () => console.log(JSON.stringify({ type: 'result', is_error: false, result: '那本书还在第一章等你' })))`)
+  fs.writeFileSync(path.join(fx.dir, 'fake.cmd'), '@node "%~dp0fake.mjs" %*\r\n')
+  try {
+    const before = snapshot(fx.data)
+    const r = await runNode(['scripts/remind-tick.mjs'], { ...fx.env, MOREAD_PORT: String(await freePort()), MOREAD_TEST_CLAUDE: path.join(fx.dir, 'fake.cmd') })
+    assert.equal(r.code, 0, r.out)
+    assert.equal(notes(fx.notify)[0]?.body, '那本书还在第一章等你', r.out)
+    const after = snapshot(fx.data)
+    const msgs = JSON.parse(after[path.join('books', fx.id, 'messages.json')])
+    assert.equal(msgs.length, 1); assert.equal(msgs[0].text, '那本书还在第一章等你'); assert.equal(msgs[0].reminder, true)
+    for (const k of Object.keys(before)) if (k !== 'reminders.json') assert.equal(after[k], before[k], `${k} 不该被改动`)
+    assert.deepEqual(Object.keys(after).filter(k => !(k in before)), [path.join('books', fx.id, 'messages.json')])
+  } finally { fs.rmSync(fx.dir, { recursive: true, force: true }) }
+})
+
+await test('只发一条：服务开着（同一安装）时脚本请服务来做，自己不弹；旧版服务（没有接口）时什么都不做', async () => {
+  for (const legacy of [false, true]) {
+    const fx = scriptFixture()
+    let hits = 0
+    const srv = http.createServer((req, res) => {
+      if (req.url === '/api/status') return res.end(JSON.stringify({ root }))
+      if (req.url === '/api/reminders/tick' && req.method === 'POST' && !legacy) { hits++; return res.end(JSON.stringify({ action: 'sent' })) }
+      res.statusCode = 404; res.end('{}')
+    })
+    await new Promise(r => srv.listen(0, '127.0.0.1', r))
+    try {
+      const r = await runNode(['scripts/remind-tick.mjs'], { ...fx.env, MOREAD_PORT: String(srv.address().port) })
+      assert.equal(r.code, 0, r.out)
+      assert.equal(hits, legacy ? 0 : 1)
+      assert.equal(notes(fx.notify).length, 0, '脚本自己不能再弹')
+      assert.equal(JSON.parse(fs.readFileSync(path.join(fx.data, 'reminders.json'), 'utf8')).handled, undefined, '状态由服务管，脚本不碰')
+    } finally { srv.close(); fs.rmSync(fx.dir, { recursive: true, force: true }) }
+  }
+})
+
+await test('只发一条：锁被活着的进程占着时脚本跳过；锁的主人死了就当残留清掉', async () => {
+  const fx = scriptFixture()
+  const lock = path.join(fx.data, 'reminders.lock')
+  try {
+    fs.writeFileSync(lock, JSON.stringify({ pid: process.pid, at: Date.now(), token: 'x' }))
+    let r = await runNode(['scripts/remind-tick.mjs'], { ...fx.env, MOREAD_PORT: String(await freePort()), MOREAD_TICK_VERBOSE: '1' })
+    assert.match(r.out, /locked/)
+    assert.equal(notes(fx.notify).length, 0)
+    fs.writeFileSync(lock, JSON.stringify({ pid: 999999, at: Date.now(), token: 'x' }))
+    r = await runNode(['scripts/remind-tick.mjs'], { ...fx.env, MOREAD_PORT: String(await freePort()) })
+    assert.equal(notes(fx.notify).length, 1, r.out)
+    assert.ok(!fs.existsSync(lock), '用完把锁删掉')
+  } finally { fs.rmSync(fx.dir, { recursive: true, force: true }) }
+})
+
+await test('只发一条：6 个进程同时走同一个状态文件，只弹一条', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'moread-remind-race-'))
+  const child = path.join(dir, 'child.mjs')
+  const url = p => JSON.stringify(new URL(`file:///${path.join(root, p).replace(/\\/g, '/')}`).href)
+  fs.writeFileSync(child, `
+const store = await import(${url('server/store.js')}); store.initStore(process.argv[2])
+const R = await import(${url('server/reminders.js')})
+const fs = await import('node:fs'); const path = await import('node:path')
+const file = path.join(process.argv[2], 'reminders.json')
+const e = R.createEngine({ settings: () => ({ enabled: true, mode: 'random', from: '00:00', to: '23:59' }), ...R.stateFile(file),
+  context: () => ({ readToday: false, daysSinceRead: 1, streak: 0, current: null, lastBook: null, next: null, homeUrl: 'h', listsUrl: 'l' }),
+  deliver: async m => { await new Promise(r => setTimeout(r, 150)); fs.appendFileSync(path.join(process.argv[2], 'sent.txt'), process.pid + '\\n') } })
+for (let i = 0; i < 5; i++) { await R.withLock(path.join(process.argv[2], 'reminders.lock'), () => e.tick()); await new Promise(r => setTimeout(r, 20)) }
+`)
+  const today = R.dayOf(Date.now())
+  fs.writeFileSync(path.join(dir, 'reminders.json'), JSON.stringify({ day: today, planKey: 'random 00:00-23:59', target: Date.now() - 60000, deadline: new Date(`${today}T23:59:00`).getTime(), log: [], recent: [] }))
+  try {
+    const rs = await Promise.all(Array.from({ length: 6 }, () => runNode([child, dir])))
+    for (const r of rs) assert.equal(r.code, 0, r.out)
+    assert.equal(fs.readFileSync(path.join(dir, 'sent.txt'), 'utf8').trim().split('\n').length, 1)
+  } finally { fs.rmSync(dir, { recursive: true, force: true }) }
+})
+
+await test('withLock：同时只有一个拿到；超时的锁当残留；别人的锁不会被我删', async () => {
+  const lock = path.join(tmp, 'x.lock')
+  let release
+  const a = R.withLock(lock, () => new Promise(r => { release = r }))
+  assert.equal((await R.withLock(lock, async () => ({ action: 'ran' }))).action, 'locked')
+  release({ action: 'a' }); assert.equal((await a).action, 'a')
+  assert.ok(!fs.existsSync(lock))
+  fs.writeFileSync(lock, JSON.stringify({ pid: process.pid, at: Date.now() - 3600e3, token: 'old' }))
+  assert.equal((await R.withLock(lock, async () => ({ action: 'ran' }), { staleMs: 60000 })).action, 'ran')
+  // 我的锁被当成残留删了、别人拿了新锁：我结束时不能删别人的
+  const b = R.withLock(lock, async () => { fs.writeFileSync(lock, JSON.stringify({ pid: process.pid, at: Date.now(), token: 'other' })); return { action: 'b' } })
+  await b
+  assert.equal(JSON.parse(fs.readFileSync(lock, 'utf8')).token, 'other')
+  fs.rmSync(lock)
+})
+
+await test('协议地址只认书 id 字符集；open-book 参数不对直接拒绝', async () => {
+  const S = await import('../server/scheduler.js')
+  const P = S.PROTO
+  assert.equal(S.parseOpenUrl(`${P}://open?book=abc123def456`), '/reader.html?id=abc123def456')
+  assert.equal(S.parseOpenUrl(`${P}://open/`), '/')
+  assert.equal(S.parseOpenUrl(`${P}://open?page=lists`), '/lists.html')
+  for (const bad of [`${P}://open?book=a%22b`, `${P}://open?book=../x`, `${P}://open?book=a b`, `${P}://open?book=a&c=1`, `${P}://open?book=a" --data "x`, `${P}://open?page=http://evil`, `${P}://evil?book=a`, 'http://open?book=a', `other://open?book=a`, `${P}://open?book=${'a'.repeat(65)}`, ''])
+    assert.equal(S.parseOpenUrl(bad), null, bad)
+  assert.equal(S.openUrl({ book: 'abc' }), `${P}://open?book=abc`)
+  const port = String(await freePort())
+  const env = S.envArgs()
+  for (const args of [[`${P}://open?book=a"`, ...env], [`${P}://open?book=a`], [`${P}://open?book=a`, '--env', 'e30=', '--data', 'C:\\evil', ...env], [`${P}://open?book=a`, '--env', '!!'], ['http://evil.example/', ...env]]) {
+    const r = await runNode(['scripts/open-book.mjs', ...args], { MOREAD_PORT: port }, 20000)
+    assert.equal(r.code, 2, `${JSON.stringify(args)} → ${r.code} ${r.out}`)
+  }
+})
+
+await test('计划任务脚本：任务名和地址里的中文、空格经 Base64 传入；测试环境不给名字时不注册', async () => {
+  const S = await import('../server/scheduler.js')
+  const E = await import('./env-args.mjs')
+  const env = { port: '18861', data: 'E:\\测试 目录\\data', task: 'CCReader 提醒 测试', protocol: 'ccrtest' }
+  const saved = { ...process.env }
+  try {
+    const { rest } = E.applyEnvArgs(['--x', '--env', E.encodeEnv(env)])
+    assert.deepEqual(rest, ['--x'])
+    assert.equal(process.env.MOREAD_DATA_DIR, env.data); assert.equal(process.env.MOREAD_REMIND_TASK, env.task)
+  } finally { for (const k of ['MOREAD_PORT', 'MOREAD_DATA_DIR', 'MOREAD_REMIND_TASK', 'MOREAD_PROTOCOL']) { if (k in saved) process.env[k] = saved[k]; else delete process.env[k] } }
+  const script = S.taskScript({ name: '任务 名', exe: 'C:\\w.exe', args: '"a b"', cwd: 'E:\\cc伴读', minutes: 15, desc: 'd' })
+  assert.ok(!script.includes('任务 名') && !script.includes('cc伴读'), '动态数据不直接拼进脚本')
+  if (process.platform === 'win32') {
+    const { powershell } = await import('../server/notify.js')
+    const out = await powershell(S.taskScript({ name: '任务 名', exe: 'C:\\w.exe', args: '"a b"', cwd: 'E:\\cc伴读', minutes: 15, desc: 'd' }, { dry: true }))
+    assert.equal(JSON.parse(out).name, '任务 名'); assert.equal(JSON.parse(out).cwd, 'E:\\cc伴读')
+  }
+  // 测试环境（这里 MOREAD_* 没设，但 tmp 数据目录）：显式给名字才允许
+  const save = { d: process.env.MOREAD_DATA_DIR, t: process.env.MOREAD_REMIND_TASK }
+  process.env.MOREAD_DATA_DIR = tmp; delete process.env.MOREAD_REMIND_TASK
+  try { assert.equal(S.schedulerAllowed(), false) } finally { if (save.d == null) delete process.env.MOREAD_DATA_DIR; else process.env.MOREAD_DATA_DIR = save.d; if (save.t != null) process.env.MOREAD_REMIND_TASK = save.t }
+})
+
+await test('审查 #5 计划任务 15 分钟一跑：固定 23:59、随机时段末尾不漏发（下一轮在截止后就提前这一轮发）', async () => {
+  const W = 16 * 60000
+  const mk = settings => {
+    const r = rig({ settings })
+    r.engine = R.createEngine({ now: () => r.t, settings: () => r.s, load: () => structuredClone(r.state), save: st => { r.state = structuredClone(st) },
+      context: () => r.ctx, deliver: async m => { r.sent.push({ ...m, t: r.t }) }, rand: seeded(3), earlyWindow: W })
+    return r
+  }
+  // 任务落在 xx:01 / 16 / 31 / 46
+  const walk = async (r, day) => { for (let m = 1; m < 24 * 60; m += 15) { r.t = at(day, `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`); await r.engine.tick() } }
+  for (let i = 0; i < 3; i++) {
+    const r = mk({ mode: 'fixed', at: '23:59' })
+    const day = addDays('2026-03-02', i)
+    await walk(r, day)
+    assert.equal(r.sent.length, 1, `第 ${i} 天固定 23:59 漏发`)
+    assert.equal(R.dayOf(r.sent[0].t), day); assert.ok(r.sent[0].t >= at(day, '23:44'), '不会提前太多')
+  }
+  // 随机时段 20:00~22:00：抽到哪个时刻都能在当天发出
+  for (let seed = 1; seed <= 40; seed++) {
+    const r = mk({ mode: 'random', from: '20:00', to: '22:00' })
+    r.engine = R.createEngine({ now: () => r.t, settings: () => r.s, load: () => structuredClone(r.state), save: st => { r.state = structuredClone(st) },
+      context: () => r.ctx, deliver: async m => { r.sent.push({ ...m, t: r.t }) }, rand: seeded(seed), earlyWindow: W })
+    await walk(r, '2026-03-02')
+    assert.equal(r.sent.length, 1, `seed ${seed} 漏发（时刻 ${new Date(r.state.target).toTimeString().slice(0, 5)}）`)
+    assert.ok(r.sent[0].t >= r.state.target - W)
+  }
+  // 固定 20:00：下一轮 20:01 还来得及，不提前
+  const r = mk({ mode: 'fixed', at: '20:00' })
+  await walk(r, '2026-03-02')
+  assert.equal(r.sent.length, 1); assert.equal(r.sent[0].t, at('2026-03-02', '20:01'))
+})
+
+await test('审查 #11 store 只读模式：save 只进缓存，不落盘', async () => {
+  const f = path.join(tmp, 'ro-check.json')
+  store.setReadOnly(true)
+  try {
+    store.save(null, 'ro-check', { a: 1 })
+    await new Promise(r => setTimeout(r, 500))
+    assert.ok(!fs.existsSync(f)); assert.deepEqual(store.load(null, 'ro-check', null), { a: 1 })
+  } finally { store.setReadOnly(false) }
+})
+
+await test('审查 #11 离线生成久未读消息期间服务起来了：消息交给服务存，脚本不写对话文件', async () => {
+  const fx = scriptFixture({ claudeAway: true, awayDays: 1 })
+  const old = addDays(R.dayOf(Date.now()), -5)
+  fs.writeFileSync(path.join(fx.data, 'books', fx.id, 'state.json'), JSON.stringify({ progress: { fraction: 0.3, tocLabel: '第一章', section: 1 }, lastOpened: new Date(`${old}T21:00:00`).toISOString(), readingLog: { [old]: 900 }, lastActiveAt: new Date(`${old}T21:00:00`).toISOString() }))
+  fs.writeFileSync(path.join(fx.dir, 'fake.mjs'), `process.stdin.resume(); process.stdin.on('end', () => console.log(JSON.stringify({ type: 'result', is_error: false, result: '回来接着读吧' })))`)
+  fs.writeFileSync(path.join(fx.dir, 'fake.cmd'), '@node "%~dp0fake.mjs" %*\r\n')
+  let statusCalls = 0, got = null
+  const srv = http.createServer((req, res) => {
+    let body = ''
+    req.on('data', d => { body += d }).on('end', () => {
+      // 第一次问：服务还没起来；之后（写对话前）：起来了
+      if (req.url === '/api/status') { if (statusCalls++ === 0) { res.statusCode = 503; return res.end() } return res.end(JSON.stringify({ root })) }
+      if (req.url === '/api/reminders/message') { got = JSON.parse(body); return res.end('{"ok":true}') }
+      res.statusCode = 404; res.end('{}')
+    })
+  })
+  await new Promise(r => srv.listen(0, '127.0.0.1', r))
+  try {
+    const r = await runNode(['scripts/remind-tick.mjs'], { ...fx.env, MOREAD_PORT: String(srv.address().port), MOREAD_TEST_CLAUDE: path.join(fx.dir, 'fake.cmd'), MOREAD_TICK_VERBOSE: '1' })
+    assert.equal(r.code, 0, r.out)
+    assert.equal(got?.text, '回来接着读吧', r.out); assert.equal(got.bookId, fx.id)
+    assert.ok(!fs.existsSync(path.join(fx.data, 'books', fx.id, 'messages.json')), '服务在跑时脚本不自己写')
+  } finally { srv.close(); fs.rmSync(fx.dir, { recursive: true, force: true }) }
+})
+
+await test('审查 #11 离线写对话：重读文件再追加，不丢别人刚写的', async () => {
+  const fx = scriptFixture({ claudeAway: true, awayDays: 1 })
+  const old = addDays(R.dayOf(Date.now()), -5)
+  fs.writeFileSync(path.join(fx.data, 'books', fx.id, 'state.json'), JSON.stringify({ progress: { fraction: 0.3, section: 1 }, readingLog: { [old]: 900 }, lastActiveAt: new Date(`${old}T21:00:00`).toISOString() }))
+  const mf = path.join(fx.data, 'books', fx.id, 'messages.json')
+  fs.writeFileSync(mf, JSON.stringify([{ id: 'old1', role: 'me', text: '旧消息', at: 'x' }]))
+  // 假 claude 在「生成期间」往对话里写一条（模拟别处的写入）
+  fs.writeFileSync(path.join(fx.dir, 'fake.mjs'), `const fs=require('fs');process.stdin.resume(); process.stdin.on('end', () => { const l=JSON.parse(fs.readFileSync(${JSON.stringify(mf)},'utf8')); l.push({id:'mid',role:'me',text:'生成期间写的'}); fs.writeFileSync(${JSON.stringify(mf)},JSON.stringify(l)); console.log(JSON.stringify({ type: 'result', is_error: false, result: '新的一句' })) })`.replace('const fs', 'const fs'))
+  fs.renameSync(path.join(fx.dir, 'fake.mjs'), path.join(fx.dir, 'fake.cjs'))
+  fs.writeFileSync(path.join(fx.dir, 'fake.cmd'), '@node "%~dp0fake.cjs" %*\r\n')
+  try {
+    const r = await runNode(['scripts/remind-tick.mjs'], { ...fx.env, MOREAD_PORT: String(await freePort()), MOREAD_TEST_CLAUDE: path.join(fx.dir, 'fake.cmd') })
+    assert.equal(r.code, 0, r.out)
+    assert.deepEqual(JSON.parse(fs.readFileSync(mf, 'utf8')).map(m => m.text), ['旧消息', '生成期间写的', '新的一句'])
+  } finally { fs.rmSync(fx.dir, { recursive: true, force: true }) }
+})
+
+await test('复核 #11 探测服务超时（服务在跑但忙）：不碰对话文件，消息放进 pending-messages.json', async () => {
+  const fx = scriptFixture({ claudeAway: true, awayDays: 1 })
+  const old = addDays(R.dayOf(Date.now()), -5)
+  fs.writeFileSync(path.join(fx.data, 'books', fx.id, 'state.json'), JSON.stringify({ progress: { fraction: 0.3, section: 2 }, readingLog: { [old]: 900 }, lastActiveAt: new Date(`${old}T21:00:00`).toISOString() }))
+  fs.writeFileSync(path.join(fx.dir, 'fake.mjs'), `process.stdin.resume(); process.stdin.on('end', () => console.log(JSON.stringify({ type: 'result', is_error: false, result: '忙的时候写的' })))`)
+  fs.writeFileSync(path.join(fx.dir, 'fake.cmd'), '@node "%~dp0fake.mjs" %*\r\n')
+  let calls = 0
+  const hung = []
+  const srv = http.createServer((req, res) => {
+    if (req.url === '/api/status' && calls++ === 0) { res.statusCode = 503; return res.end() }
+    hung.push(res)   // 之后一直不回：像服务忙得顾不上
+  })
+  await new Promise(r => srv.listen(0, '127.0.0.1', r))
+  try {
+    const r = await runNode(['scripts/remind-tick.mjs'], { ...fx.env, MOREAD_PORT: String(srv.address().port), MOREAD_TEST_CLAUDE: path.join(fx.dir, 'fake.cmd'), MOREAD_TICK_VERBOSE: '1' })
+    assert.equal(r.code, 0, r.out)
+    assert.ok(!fs.existsSync(path.join(fx.data, 'books', fx.id, 'messages.json')), '说不准时不直接写对话')
+    const pend = JSON.parse(fs.readFileSync(path.join(fx.data, 'pending-messages.json'), 'utf8'))
+    assert.equal(pend.length, 1); assert.equal(pend[0].text, '忙的时候写的'); assert.equal(pend[0].bookId, fx.id); assert.equal(pend[0].section, 2)
+  } finally { for (const res of hung) res.destroy(); srv.close(); fs.rmSync(fx.dir, { recursive: true, force: true }) }
+})
+
+await test('复核 #11 服务合并 pending-messages.json：保留原时间、并完删掉；上次没并完的认领文件也并', () => {
+  const f = store.dataFile('pending-messages.json')
+  fs.writeFileSync(f, JSON.stringify([{ id: 'rem-2026-01-01-aa', bookId: 'pendbook1', text: '第一条', at: '2026-01-01T00:00:00.000Z', section: 3 }, { id: 'rem-x1', bookId: '../x', text: '坏 id' }, { id: 'rem-x2', bookId: 'pendbook1', text: '' }, { bookId: 'pendbook1', text: '没有 id' }]))
+  fs.writeFileSync(`${f}.merging-1-1`, JSON.stringify([{ id: 'rem-2026-01-01-bb', bookId: 'pendbook2', text: '残留的' }]))
+  assert.equal(R.mergePendingMessages(), 2)
+  const m1 = JSON.parse(fs.readFileSync(path.join(store.bookDir('pendbook1'), 'messages.json'), 'utf8'))
+  assert.equal(m1.length, 1); assert.equal(m1[0].text, '第一条'); assert.equal(m1[0].at, '2026-01-01T00:00:00.000Z'); assert.equal(m1[0].reminder, true); assert.equal(m1[0].role, 'claude')
+  assert.equal(store.listMessages('pendbook2')[0].text, '残留的')
+  assert.ok(!fs.readdirSync(path.dirname(f)).some(x => x.startsWith('pending-messages.json')), '都删干净')
+  assert.equal(R.mergePendingMessages(), 0)
+})
+
+await test('第三轮 #11 POST 成功但回应丢了：脚本又放进待合并文件，服务按 id 去重只留一条', async () => {
+  const fx = scriptFixture({ claudeAway: true, awayDays: 1 })
+  const old = addDays(R.dayOf(Date.now()), -5)
+  fs.writeFileSync(path.join(fx.data, 'books', fx.id, 'state.json'), JSON.stringify({ progress: { fraction: 0.3, section: 1 }, readingLog: { [old]: 900 }, lastActiveAt: new Date(`${old}T21:00:00`).toISOString() }))
+  fs.writeFileSync(path.join(fx.dir, 'fake.mjs'), `process.stdin.resume(); process.stdin.on('end', () => console.log(JSON.stringify({ type: 'result', is_error: false, result: '回应丢了的那条' })))`)
+  fs.writeFileSync(path.join(fx.dir, 'fake.cmd'), '@node "%~dp0fake.mjs" %*\r\n')
+  let statusCalls = 0, posted = null
+  const srv = http.createServer((req, res) => {
+    let body = ''
+    req.on('data', d => { body += d }).on('end', () => {
+      if (req.url === '/api/status') { if (statusCalls++ === 0) { res.statusCode = 503; return res.end() } return res.end(JSON.stringify({ root })) }
+      if (req.url === '/api/reminders/message') { posted = JSON.parse(body); R.addAwayMessage(posted); return res.destroy() }   // 收下了，但回应没送到
+      res.statusCode = 404; res.end('{}')
+    })
+  })
+  await new Promise(r => srv.listen(0, '127.0.0.1', r))
+  try {
+    const r = await runNode(['scripts/remind-tick.mjs'], { ...fx.env, MOREAD_PORT: String(srv.address().port), MOREAD_TEST_CLAUDE: path.join(fx.dir, 'fake.cmd') })
+    assert.equal(r.code, 0, r.out)
+    assert.match(posted?.id ?? '', R.AWAY_ID)
+    const pend = JSON.parse(fs.readFileSync(path.join(fx.data, 'pending-messages.json'), 'utf8'))
+    assert.equal(pend.length, 1); assert.equal(pend[0].id, posted.id, '待合并文件带同一个 id')
+    fs.writeFileSync(store.dataFile('pending-messages.json'), JSON.stringify(pend))
+    assert.equal(R.mergePendingMessages(), 0, '已经存过，不再写')
+    assert.equal(store.listMessages(fx.id).filter(m => m.text === '回应丢了的那条').length, 1)
+  } finally { srv.close(); fs.rmSync(fx.dir, { recursive: true, force: true }) }
+})
+
+await test('第三轮 #11 追加和认领交错：同一条既在认领文件里、又被重新写进待合并文件，只并一次', () => {
+  const f = store.dataFile('pending-messages.json')
+  const m = { id: 'rem-2026-02-02-cc', bookId: 'pendbook3', text: '交错的那条', at: '2026-02-02T00:00:00.000Z' }
+  fs.writeFileSync(`${f}.merging-9-9`, JSON.stringify([m]))
+  fs.writeFileSync(f, JSON.stringify([m, { ...m, id: 'rem-2026-02-02-dd', text: '后来的' }]))
+  assert.equal(R.mergePendingMessages(), 2)
+  assert.deepEqual(store.listMessages('pendbook3').map(x => x.text), ['交错的那条', '后来的'])
+  fs.writeFileSync(f, JSON.stringify([m]))   // 下一轮又来一次
+  assert.equal(R.mergePendingMessages(), 0)
+  assert.equal(store.listMessages('pendbook3').length, 2)
+})
+
+await test('审查 #12 #14 注册没确认成功就算失败；?page=constructor 之类不通过', async () => {
+  const S = await import('../server/scheduler.js')
+  for (const p of ['constructor', '__proto__', 'toString', 'hasOwnProperty', 'valueOf']) assert.equal(S.parseOpenUrl(`${S.PROTO}://open?page=${p}`), null, p)
+  assert.equal(S.parseOpenUrl(`${S.PROTO}://open?page=library`), '/')
+  assert.doesNotThrow(() => S.expectOk('WARNING: x\nok'))
+  assert.throws(() => S.expectOk('')); assert.throws(() => S.expectOk('ok\nsomething'))
+  if (process.platform === 'win32') {
+    const { powershell } = await import('../server/notify.js')
+    // 非终止错误在 Stop 下会中断，不会再输出 ok
+    await assert.rejects(powershell("$ErrorActionPreference = 'Stop'\nGet-Item 'HKCU:\\Software\\NoSuchKeyMoread' | Out-Null\n'ok'"))
+  }
+})
+
+await test('设置页不再说「只在阅读器运行时提醒」；开机启动说明不再提提醒', () => {
+  const html = fs.readFileSync(path.join(root, 'web', 'settings.html'), 'utf8')
+  assert.ok(!html.includes('阅读器在后台运行时，每天弹一条'))
+  assert.ok(!html.includes('没打开阅读器的日子也能收到提醒'))
+  assert.ok(html.includes('计划任务'))
+})
+
 fs.rmSync(tmp, { recursive: true, force: true })
 console.log(failures ? `\n${failures} 项没通过` : '\n全部通过')
 process.exit(failures ? 1 : 0)

@@ -3,7 +3,7 @@
 import { getBook, listBooks, summary as bookSummary } from './library.js'
 import { getBookSummary } from './memory.js'
 import { buildRounds, DAYPARTS, daypartLabel } from './stats.js'
-import { isFiction } from './shelf.js'
+import { isFiction, partsDoneSince } from './shelf.js'
 import { listCharacters } from './fiction.js'
 import { listVocab } from './vocab.js'
 import * as store from './store.js'
@@ -248,11 +248,14 @@ export function sessionSummary(id) {
   if (!st) return null
   const today = store.today()
   // 今天读完了这本书（自动或手动标记）：这一段读得不到一分钟、甚至没有读秒，也要出小结（问下一本）
-  const finAt = st.finished?.at ? Date.parse(st.finished.at) : null
-  const finishedToday = finAt != null && dayOf(finAt) === today
+  const finAt0 = st.finished?.at ? Date.parse(st.finished.at) : null
+  const finishedToday = finAt0 != null && dayOf(finAt0) === today
+  // 今天读完了书单上的一个分册（合集里的一篇）：分册自己已经要求认真读够时间了，不再要求这一段满一分钟
+  const partAt = finishedToday ? null : partDoneToday(id)
+  const finAt = finishedToday ? finAt0 : partAt
   let run = st.lastRun
   let minutes
-  if (finishedToday) {
+  if (finishedToday || partAt != null) {
     // 「今天读完」的小结：只看读完时间是不是今天，不看阅读段落在哪天；读了多久按今天这本书实际的阅读秒数（0 就不写时长）
     const s = st.progress?.section ?? st.furthest ?? 0
     const todayRun = run && dayOf(run.lastBeat) === today ? run : null
@@ -270,7 +273,7 @@ export function sessionSummary(id) {
   for (let d = by[today] >= MIN_DAY ? today : addDays(today, -1); by[d] >= MIN_DAY; d = addDays(d, -1)) streak++
   const unit = book.meta?.format === 'pdf' ? '页' : '节'
   return {
-    key: finishedToday ? `${id}:fin:${finAt}` : `${id}:${run.start}`,
+    key: finishedToday ? `${id}:fin:${finAt}` : partAt != null && !(st.lastRun?.active >= MIN_DAY) ? `${id}:part:${partAt}` : `${id}:${run.start}`,
     bookId: id, title: info.title, unit,
     start: new Date(run.start).toISOString(), end: new Date(run.lastBeat).toISOString(),
     day: dayOf(run.lastBeat), isToday: dayOf(run.lastBeat) === today,
@@ -284,6 +287,17 @@ export function sessionSummary(id) {
   }
 }
 
+/**
+ * 最近一段阅读里读完书单上这本书某个分册的时间（毫秒），没有则 null。只认今天、并且落在最近一段阅读（state.lastRun）
+ * 里的：读完分册甲之后又在同书别处读了一段，那一段的小结就是普通小结，不再祝贺读完甲。
+ */
+function partDoneToday(id) {
+  const run = store.getState(id).lastRun
+  const inRun = x => !run || x >= run.start - 1000   // 读完之后另起了一段（隔了 10 分钟以上）就不算
+  const t = partsDoneSince(id, new Date(Date.now() - 36 * 3600000).toISOString()).map(p => Date.parse(p.at)).find(x => dayOf(x) === store.today() && inRun(x))
+  return t ?? null
+}
+
 /** 最近一段阅读（所有书里 lastBeat 最新的那本）。 */
 export function latestSessionSummary() {
   let best = null
@@ -291,7 +305,8 @@ export function latestSessionSummary() {
     const st = store.getState(b.id)
     const run = st.lastRun
     const finAt = st.finished?.at ? Date.parse(st.finished.at) : null
-    const beat = Math.max(run && run.active >= MIN_DAY ? run.lastBeat : -Infinity, finAt != null && dayOf(finAt) === store.today() ? finAt : -Infinity)
+    const partAt = partDoneToday(b.id)
+    const beat = Math.max(run && run.active >= MIN_DAY ? run.lastBeat : -Infinity, finAt != null && dayOf(finAt) === store.today() ? finAt : -Infinity, partAt ?? -Infinity)
     if (beat > -Infinity && (!best || beat > best.beat)) best = { id: b.id, beat }
   }
   return best ? sessionSummary(best.id) : null

@@ -3,9 +3,11 @@
 // - 标签就是字符串，不单独建表；所在文件夹另作「分类」（library.categoryOf），不用手动打。
 // - 书单有顺序，条目可以是书库里还没有的书（只记书名作者），书放进书库后按书名自动对上。
 // - Claude 可以直接往书单里加书（MoRead 要用户在界面确认；这里书单只是清单，不动书和正文，加错了删掉即可）。
-import { events, load, newId, now, save } from './store.js'
+import { events, getState, load, newId, now, pastReadings, readingNo, readingStartedAt, save } from './store.js'
 import { getBook, listBooks } from './library.js'
 import { T } from './i18n.js'
+import { getSettings } from './settings.js'
+import { sectionInfo } from './eta.js'
 
 const data = () => {
   const d = load(null, 'shelf', null) ?? {}
@@ -103,6 +105,15 @@ export function looksLikeFiction(meta, { category = '', tags = [] } = {}) {
 }
 
 // ---------- 书单 ----------
+// 条目：{ id, bookId, title, author, note, addedBy, addedAt }，1.2 起还可以有（旧书单没有这两个字段，照常读）：
+// - alts: [{ bookId, title, author }]：替换版本，书库里同一本书的其他译本 / 版本 / 文件。任一本在书库就算「在书库」；
+//   状态取进度最好的那本（任一本读完即读完）；打开时用在读的那本，没有就用主书。书名自动匹配（matchBook）只管主书。
+// - part: { from, end, fromTitle, toTitle, bookTitle, runs? }：只读 bookId 这本（合集式）书里的一部分，
+//   从目录项 fromTitle 到 toTitle，from / end 是起止节号（含）；条目的 title 是这一部分自己的名字。
+//   runs：每一遍各记一份，键是「第几遍@这一遍的开始时间」（readKey）。{ section, f, active, atEnd, done?, undone? }：
+//   这一遍在这一段里读到的最远一节（f：那一节看到了多少，EPUB 才有）、认真读了多少秒、到没到过结尾、读完（{ at, by }）、
+//   用户手动取消过读完（之后不再自动判读完）。按开始时间分开，撤回第 n 遍时上一遍的记录原样还在，再开一遍是新的键、从头算。
+//   分册读完不影响整本书的读完状态，整本书读完也不会把各分册标成读完；同一本书的几个分册各算各的。
 
 // 书名比较：去掉书名号、标点、空格，「设计心理学1：日常的设计」和「设计心理学1 日常的设计」算同一本
 const norm = s => String(s ?? '').toLowerCase().replace(/[《》〈〉「」『』“”"'‘’()（）[\]【】:：·・,，.。!！?？\-—_\s]/g, '')
@@ -118,23 +129,106 @@ function matchBook(item, books) {
   return loose.length === 1 ? loose[0] : null
 }
 
-/** 补上书单条目和书库的对应关系（书后来放进了书库）。返回是否有变化。 */
+/** 补上书单条目和书库的对应关系（书后来放进了书库）。分册按所在那本书的书名对。返回是否有变化。 */
 function link(d) {
   const books = listBooks()
   let changed = false
   for (const l of d.lists) for (const it of l.items) {
     if (it.bookId && getBook(it.bookId)) continue
-    const b = matchBook(it, books)
+    const b = matchBook(it.part ? { title: it.part.bookTitle } : it, books)
     if ((b?.id ?? null) !== (it.bookId ?? null)) { it.bookId = b?.id ?? null; changed = true }
   }
   return changed
 }
 
+// ---------- 分册：目录项 → 起止节号 ----------
+
+/** 目录第 fromIdx..toIdx 项（含）对应的起止节号。结尾是 toIdx 之后第一个同级或更高级目录项的前一节，后面没有就到全书最后一节。 */
+export function partRange(meta, fromIdx, toIdx = fromIdx) {
+  const toc = meta?.toc ?? []
+  if (fromIdx > toIdx) [fromIdx, toIdx] = [toIdx, fromIdx]
+  const a = toc[fromIdx], b = toc[toIdx]
+  if (a?.section == null || b?.section == null) return null
+  const last = meta.sectionBase + meta.sectionCount - 1
+  const after = toc.slice(toIdx + 1).find(t => t.section != null && t.depth <= b.depth)
+  // 下一项和这一项在同一节里（一个文件里放了好几篇）时，只能精确到节：这一段到那一节为止
+  const end = after ? (after.section > b.section ? after.section - 1 : b.section) : last
+  return { from: a.section, end: Math.max(a.section, b.section, end), fromTitle: a.title, toTitle: b.title }
+}
+
+/** 按目录项标题找它在目录里的位置（Claude 给的是 list_chapters 里看到的标题）：完全一致优先，其次去标点后一致，再次唯一包含。 */
+export function findTocIndex(meta, title) {
+  const toc = meta?.toc ?? []
+  const t = String(title ?? '').trim()
+  if (!t) return -1
+  let i = toc.findIndex(x => x.title.trim() === t)
+  if (i >= 0) return i
+  i = toc.findIndex(x => norm(x.title) === norm(t))
+  if (i >= 0) return i
+  const loose = toc.map((x, k) => [x, k]).filter(([x]) => norm(t) && norm(x.title).includes(norm(t)))
+  return loose.length === 1 ? loose[0][1] : -1
+}
+
+const partName = r => r.fromTitle === r.toTitle ? r.fromTitle : `${r.fromTitle}～${r.toTitle}`
+
+/**
+ * 把请求里的分册说明换成存盘的 part：{ bookId, from, to }（目录项下标）或 { bookId, fromTitle, toTitle }（目录项标题）。
+ * 返回 { bookId, title, part } 或 { error }。
+ */
+function resolvePart(spec) {
+  const book = spec?.bookId ? getBook(spec.bookId) : null
+  if (!book) return { error: T('找不到这本书') }
+  const meta = book.meta
+  if (!meta?.toc?.length) return { error: T('这本书没有目录，没法选其中一部分') }
+  const fi = Number.isInteger(spec.from) ? spec.from : findTocIndex(meta, spec.fromTitle)
+  const ti = Number.isInteger(spec.to) ? spec.to : spec.toTitle ? findTocIndex(meta, spec.toTitle) : fi
+  if (fi < 0 || ti < 0 || fi >= meta.toc.length || ti >= meta.toc.length) return { error: T('目录里找不到这一章') }
+  const r = partRange(meta, fi, ti)
+  if (!r) return { error: T('这一章在书里的位置不明，换一章试试') }
+  return { bookId: book.id, title: String(spec.title ?? '').trim().slice(0, 120) || partName(r), part: { ...r, bookTitle: meta.title ?? '' } }
+}
+
+// ---------- 条目的状态 ----------
+
+const RANK = { finished: 3, reading: 2, shelved: 1, unread: 0 }
+
+/** 分册条目的状态：只看这一段、这一遍。openSection：打开时跳到哪一节（null = 照常打开，回到上次读到的地方）。 */
+function partView(it, b) {
+  const p = it.part
+  const run = p.runs?.[readKey(b.reading?.n ?? 1, b.reading?.startedAt)] ?? null
+  const done = !!run?.done
+  const reach = run && run.section != null ? run : null
+  const span = p.end - p.from + 1
+  const fraction = done ? 1 : reach ? Math.min(0.99, Math.max(0, (reach.section - p.from + (reach.f ?? 1)) / span)) : 0
+  const status = done ? 'finished' : reach ? 'reading' : b.shelved ? 'shelved' : 'unread'
+  const at = b.progress?.section
+  const openSection = at != null && at >= p.from && at <= p.end && !done ? null : (reach && !done ? reach.section : p.from)
+  return { status, fraction, openSection, openId: b.id, bookTitle: b.title, format: b.format }
+}
+
 const view = (l, books) => {
+  const byId = new Map(books.map(b => [b.id, b]))
   const items = l.items.map(it => {
-    const s = it.bookId ? books.find(x => x.id === it.bookId) : null
-    if (!s) return { ...it, bookId: null, inLibrary: false, status: 'missing' }
-    return { ...it, inLibrary: true, status: s.readStatus, fraction: s.progress?.fraction ?? 0, bookTitle: s.title, format: s.format }
+    if (it.part) {
+      const b = it.bookId ? byId.get(it.bookId) : null
+      if (!b) return { ...it, bookId: null, inLibrary: false, status: 'missing', openId: null }
+      return { ...it, inLibrary: true, ...partView(it, b) }
+    }
+    const main = it.bookId ? byId.get(it.bookId) ?? null : null
+    const alts = (it.alts ?? []).map(a => {
+      const b = byId.get(a.bookId)
+      return b ? { bookId: b.id, title: b.title, author: b.author, format: b.format, inLibrary: true, status: b.readStatus, fraction: b.progress?.fraction ?? 0 }
+        : { bookId: a.bookId, title: a.title, author: a.author ?? '', inLibrary: false, status: 'missing', fraction: 0 }
+    })
+    const cands = [main, ...alts.filter(a => a.inLibrary).map(a => byId.get(a.bookId))].filter(Boolean)
+    const base = { ...it, ...(it.alts && { alts }) }
+    if (!cands.length) return { ...base, bookId: null, inLibrary: false, status: 'missing', openId: null }
+    const score = b => RANK[b.readStatus] * 10 + (b.progress?.fraction ?? 0)
+    const best = cands.reduce((x, y) => score(y) > score(x) ? y : x)
+    // 打开哪本：在读的（最近打开的那本），没有就用主书，主书不在书库就用状态最好的那本
+    const reading = cands.filter(b => b.readStatus === 'reading').sort((x, y) => (y.lastOpened ?? '').localeCompare(x.lastOpened ?? ''))[0]
+    const open = reading ?? main ?? best
+    return { ...base, bookId: main?.id ?? null, inLibrary: true, status: best.readStatus, fraction: best.progress?.fraction ?? 0, openId: open.id, bestId: best.id, bookTitle: open.title, format: open.format }
   })
   const next = items.find(i => i.status !== 'finished')
   return { ...l, items, done: items.filter(i => i.status === 'finished').length, nextItemId: next?.id ?? null }
@@ -184,22 +278,44 @@ export function deleteList(id) {
   return true
 }
 
+/** 替换版本：书库里的书（id 或书名），返回 { bookId, title, author } 或 null。 */
+function altOf(ref, books) {
+  const s = String(ref ?? '').trim()
+  if (!s) return null
+  const b = books.find(x => x.id === s) ?? matchBook({ title: s }, books)
+  return b ? { bookId: b.id, title: b.title, author: b.author ?? '' } : null
+}
+
+/** 两个条目是不是同一项：分册比书和范围，整本比书和书名。 */
+function sameItem(a, b) {
+  if (!!a.part !== !!b.part) return false
+  if (a.part) return a.bookId === b.bookId && a.part.from === b.part.from && a.part.end === b.part.end
+  return (a.bookId && (a.bookId === b.bookId || (b.alts ?? []).some(x => x.bookId === a.bookId))) || norm(a.title) === norm(b.title)
+}
+
 /**
- * 往书单里加书。item：{ bookId? , title?, author?, note? }；position 从 0 开始，省略则加在末尾。
- * 书单里已经有的书（同一本或同名）不重复加，返回 { added, skipped }。
+ * 往书单里加书。item：{ bookId?, title?, author?, note?, alts?, part? }；position 从 0 开始，省略则加在末尾。
+ * alts：替换版本，书库里的书 id 或书名；part：{ bookId, from, to }（目录项下标）或 { bookId, fromTitle, toTitle }，见上面。
+ * 书单里已经有的书（同一本或同名；分册是同一本书的同一段）不重复加，返回 { added, skipped, errors }。
  */
 export function addItems(listId, items, { position, by = 'me' } = {}) {
   const d = data()
   const l = d.lists.find(x => x.id === listId)
   if (!l) return null
-  const added = [], skipped = []
+  const added = [], skipped = [], errors = []
   const books = listBooks()
   for (const raw of items) {
-    const b = raw.bookId ? books.find(x => x.id === raw.bookId) : null
+    let part = null
+    if (raw.part) {
+      const r = resolvePart({ ...raw.part, bookId: raw.part.bookId ?? raw.bookId, title: raw.title })
+      if (r.error) { errors.push(`${raw.title ?? ''}：${r.error}`); continue }
+      part = r
+    }
+    const b = part ? books.find(x => x.id === part.bookId) : raw.bookId ? books.find(x => x.id === raw.bookId) : null
     const item = {
       id: newId(),
       bookId: b?.id ?? null,
-      title: String(b?.title ?? raw.title ?? '').trim().slice(0, 120),
+      title: String(part?.title ?? b?.title ?? raw.title ?? '').trim().slice(0, 120),
       // 作者栏留空时（前端会传空串）用书库里这本书的作者
       author: String((String(raw.author ?? '').trim() || b?.author) ?? '').trim().slice(0, 80),
       note: String(raw.note ?? '').trim().slice(0, 1000),
@@ -207,9 +323,14 @@ export function addItems(listId, items, { position, by = 'me' } = {}) {
       addedAt: now(),
     }
     if (!item.title) continue
-    if (!item.bookId) item.bookId = matchBook(item, books)?.id ?? null
+    if (part) item.part = part.part
+    if (!item.bookId && !part) item.bookId = matchBook(item, books)?.id ?? null
     if (!item.author && item.bookId) item.author = String(books.find(x => x.id === item.bookId)?.author ?? '').trim().slice(0, 80)
-    const dup = [...l.items, ...added].find(x => (item.bookId && x.bookId === item.bookId) || norm(x.title) === norm(item.title))
+    if (!part && Array.isArray(raw.alts)) {
+      const alts = raw.alts.map(a => altOf(typeof a === 'object' ? a.bookId ?? a.title : a, books)).filter(a => a && a.bookId !== item.bookId)
+      if (alts.length) item.alts = alts.filter((a, i) => alts.findIndex(x => x.bookId === a.bookId) === i)
+    }
+    const dup = [...l.items, ...added].find(x => sameItem(item, x) || sameItem(x, item))
     if (dup) { skipped.push(dup.title); continue }
     added.push(item)
   }
@@ -217,17 +338,63 @@ export function addItems(listId, items, { position, by = 'me' } = {}) {
   l.items.splice(at, 0, ...added)
   l.updatedAt = now()
   commit(d, { listId })
-  return { added, skipped }
+  return { added, skipped, ...(errors.length && { errors }) }
 }
 
+/**
+ * 改条目：title / author / note / position；替换版本 addAlt / removeAlt（书 id 或书名）、makeMain（把一个替换版本换成主书）；
+ * part：设成分册（同 addItems）或 null（改回整本书）；partDone：手动标记这一段读完 / 取消。出错时返回 { error }。
+ */
 export function updateItem(listId, itemId, patch) {
   const d = data()
   const l = d.lists.find(x => x.id === listId)
   const i = l?.items.findIndex(x => x.id === itemId) ?? -1
   if (i < 0) return null
   const it = l.items[i]
-  for (const k of ['title', 'author', 'note']) if (patch[k] != null) it[k] = String(patch[k]).trim()
-  if (patch.title != null) it.bookId = null   // 改了书名就重新对一次
+  const books = listBooks()
+  if (patch.part !== undefined) {
+    if (patch.part) {
+      const r = resolvePart({ ...patch.part, bookId: patch.part.bookId ?? it.bookId, title: patch.title })
+      if (r.error) return { error: r.error }
+      Object.assign(it, { bookId: r.bookId, title: r.title, part: r.part })
+      delete it.alts
+      if (patch.author == null) it.author = String(books.find(x => x.id === r.bookId)?.author ?? it.author ?? '').trim().slice(0, 80)
+    } else if (it.part) {
+      it.title = it.part.bookTitle || it.title
+      delete it.part
+    }
+  }
+  const renamed = patch.title != null && !patch.part && norm(patch.title) !== norm(it.title)
+  for (const k of ['title', 'author', 'note']) if (patch[k] != null && !(k === 'title' && patch.part)) it[k] = String(patch[k]).trim()
+  if (renamed && !it.part) it.bookId = null   // 真改了书名才重新对一次（只改备注、作者时不动；分册的书名只是这一段的名字，不用对）
+  if (patch.addAlt != null && !it.part) {
+    const a = altOf(patch.addAlt, books)
+    if (!a) return { error: T('书库里找不到这本书') }
+    if (a.bookId !== it.bookId && !(it.alts ?? []).some(x => x.bookId === a.bookId)) (it.alts ??= []).push(a)
+  }
+  if (patch.removeAlt != null && it.alts) {
+    it.alts = it.alts.filter(x => x.bookId !== patch.removeAlt)
+    if (!it.alts.length) delete it.alts
+  }
+  if (patch.makeMain != null && !it.part) {
+    const k = (it.alts ?? []).findIndex(x => x.bookId === patch.makeMain)
+    const nb = books.find(x => x.id === patch.makeMain)
+    if (k >= 0 && nb) {
+      const old = it.bookId ? books.find(x => x.id === it.bookId) : null
+      it.alts.splice(k, 1)
+      // 原来的主书变成替换版本；书名、作者跟着新的主书走（自动匹配只认主书名）
+      if (old) it.alts.unshift({ bookId: old.id, title: old.title, author: old.author ?? '' })
+      it.bookId = nb.id
+      it.title = nb.title
+      if (nb.author) it.author = nb.author
+      if (!it.alts.length) delete it.alts
+    }
+  }
+  if (patch.partDone != null && it.part && it.bookId) {
+    const run = ensureRun(it.part, curKey(it.bookId), it.bookId)
+    if (patch.partDone) { run.done = { at: now(), by: 'me' }; delete run.undone }
+    else { delete run.done; run.undone = true }   // 这一遍里不再自动判读完，免得翻到别处又被标上
+  }
   if (patch.position != null) {
     l.items.splice(i, 1)
     l.items.splice(Math.max(0, Math.min(patch.position, l.items.length)), 0, it)
@@ -235,7 +402,7 @@ export function updateItem(listId, itemId, patch) {
   l.updatedAt = now()
   link(d)
   // 换了一本书、作者栏留空：用书库里那本书的作者
-  if (patch.title != null && !it.author && it.bookId) it.author = String(listBooks().find(x => x.id === it.bookId)?.author ?? '').trim().slice(0, 80)
+  if (patch.title != null && !it.author && it.bookId) it.author = String(books.find(x => x.id === it.bookId)?.author ?? '').trim().slice(0, 80)
   commit(d, { listId })
   return it
 }
@@ -252,21 +419,176 @@ export function removeItems(listId, itemIds) {
   return before - l.items.length
 }
 
-/** 这本书所在的书单，以及每个书单里它后面的下一本（读完一本时提示接着读什么）。 */
-export function listsWithBook(bookId) {
-  return listLists().filter(l => l.items.some(i => i.bookId === bookId)).map(l => {
-    const i = l.items.findIndex(x => x.bookId === bookId)
-    const next = l.items.slice(i + 1).find(x => x.status !== 'finished') ?? null
-    return { id: l.id, name: l.name, position: i + 1, total: l.items.length, next }
+// ---------- 分册的进度：每次翻页都过一遍 ----------
+
+/** 一段分册至少要认真读多少秒才算读完：和随读段评的「读完一章」一样按篇幅（默认每 10 页 1 分钟，EPUB 每 6000 字算 10 页），至少 20 秒。 */
+export const PART_MIN_SECONDS = 20
+export function partNeedSeconds(bookId, p) {
+  const per10 = getSettings().proactive?.minMinutesPer10Pages ?? 1
+  const book = getBook(bookId)
+  let tens
+  if (book?.meta?.format === 'pdf') tens = (p.end - p.from + 1) / 10
+  else {
+    const chars = sectionInfo(bookId)?.sectionChars
+    tens = chars ? chars.slice(p.from, p.end + 1).reduce((x, y) => x + y, 0) / 6000 : (p.end - p.from + 1) / 10
+  }
+  return Math.max(PART_MIN_SECONDS, Math.round(tens * per10 * 60))
+}
+
+// 每一遍的键：第几遍 + 这一遍的开始时间（第 1 遍没有开始时间）。撤回第 n 遍会回到上一遍的键，重新开启是新键
+const readKey = (n, since) => `${n}@${since ?? ''}`
+const curKey = bookId => { const st = getState(bookId); return readKey(readingNo(st), readingStartedAt(st)) }
+function ensureRun(p, key, bookId) {
+  p.runs ??= {}
+  if (!p.runs[key]) {
+    p.runs[key] = { section: null, active: 0 }
+    // 清掉被撤回的那几遍（不是当前这一遍、也不在 pastReadings 里）；还算数的每一遍都留着，不按数量淘汰
+    const st = getState(bookId)
+    const live = new Set([key, readKey(readingNo(st), readingStartedAt(st)), ...pastReadings(st).map(r => readKey(r.n, r.startedAt))])
+    for (const k of Object.keys(p.runs)) if (!live.has(k)) delete p.runs[k]
+  }
+  return p.runs[key]
+}
+
+/** 读到结尾、且认真读够了时间：标记这一段这一遍读完。用户这一遍手动取消过就不再自动标。返回是否刚标上。 */
+function settlePart(bookId, p, run) {
+  if (!run?.atEnd || run.done || run.undone) return false
+  if ((run.active ?? 0) < partNeedSeconds(bookId, p)) return false
+  run.done = { at: now(), by: 'auto' }
+  return true
+}
+
+/**
+ * 阅读器上报进度时调用（index.js）：更新这本书各分册条目在这一遍里读到哪。
+ * prev：上一次的节号；secEnd：这一节看到了多少（0~1，EPUB 才有；没有就按整节算，PDF 一页就是一节）。
+ * 读到结尾 = 落在这一段最后一节、且这一节看到了 95% 以上；或者这一遍读到过最后一节、从那里接着翻到了下一节（最后一屏没停够 1.5 秒）。
+ * 从别处直接跳过来、跳到更后面、重读刚开始时的位置都不算。
+ * 读到结尾还不够：这一遍在这一段里认真读的时间（notePartActive 累计）也要够 partNeedSeconds，免得一屏的短篇一打开就算读完；
+ * 时间不够时先记下「到过结尾」，之后接着停留或翻回来读，攒够了再算。
+ * 返回这次新读完的分册 [{ listId, itemId, title, bookTitle }]。
+ */
+export function notePartProgress(bookId, prev, section, secEnd) {
+  if (!Number.isInteger(section)) return []
+  return eachPart(bookId, (p, key, r) => {
+    let hit = null, hf = null
+    if (section >= p.from && section <= p.end) { hit = section; hf = f(secEnd) }
+    // 这一遍已经读到这一段最后一节、又从那里翻到了下一节：最后一屏没停够就翻走了，也算读到结尾
+    else if (section === p.end + 1 && prev === p.end && r?.section === p.end) { hit = p.end; hf = 1 }
+    if (hit == null) return false
+    const run = r ?? ensureRun(p, key, bookId)
+    let changed = !r
+    if (run.section == null || hit > run.section || (hit === run.section && hf != null && run.f != null && hf > run.f)) {
+      run.section = hit
+      if (hf != null) run.f = hf; else delete run.f
+      changed = true
+    }
+    if (hit >= p.end && (hf == null || hf >= 0.95) && !run.atEnd) { run.atEnd = true; changed = true }
+    return changed
+  })
+}
+const f = x => typeof x === 'number' && x >= 0 ? Math.min(1, Math.round(x * 1000) / 1000) : null
+
+/**
+ * 阅读心跳：在 section 认真读了 seconds 秒，记到那一节所在分册这一遍的读书时间上。返回新读完的分册，同上。
+ * section 是阅读器报上来的「这段时间在哪一节」（换节时阅读器会先把上一节的时间结算掉），不是服务端此刻记的位置；
+ * stamp（{ reading, readingSince }）对不上当前这一遍（旧标签页）就不记。
+ */
+export function notePartActive(bookId, section, seconds, stamp = {}) {
+  if (!Number.isInteger(section) || !(seconds > 0)) return []
+  if (stamp.reading != null) {
+    const st = getState(bookId)
+    if (Number(stamp.reading) !== readingNo(st) || (stamp.readingSince ?? null) !== readingStartedAt(st)) return []
+  }
+  return eachPart(bookId, (p, key, r) => {
+    if (section < p.from || section > p.end) return false
+    const run = r ?? ensureRun(p, key, bookId)
+    run.active = (run.active ?? 0) + Math.min(seconds, 120)
+    return true
   })
 }
 
-/** 读完时问下一本：这本书所在的书单里，第一个有下一本的 { listId, listName, title, bookId, inLibrary }；没有则 null。 */
-export function nextBookInLists(bookId) {
-  const l = listsWithBook(bookId).find(x => x.next)
+/** 这本书的每个分册条目（这一遍还没读完的）跑一遍 fn(part, 这一遍的键, 这一遍的记录)，有改动就存盘；最后统一判断读完。 */
+function eachPart(bookId, fn) {
+  const d = data()
+  let key = null, changed = false
+  const done = []
+  for (const l of d.lists) for (const it of l.items) {
+    const p = it.part
+    if (!p || it.bookId !== bookId) continue
+    key ??= curKey(bookId)
+    if (p.runs?.[key]?.done) continue
+    if (fn(p, key, p.runs?.[key] ?? null)) changed = true
+    if (settlePart(bookId, p, p.runs?.[key])) {
+      changed = true
+      done.push({ listId: l.id, itemId: it.id, title: it.title, bookTitle: p.bookTitle })
+    }
+  }
+  if (changed) commit(d, { bookId })
+  return done
+}
+
+/** 这一遍里 since 之后读完的分册（最近的在前），合上书时的小结用。 */
+export function partsDoneSince(bookId, since) {
+  const key = curKey(bookId), t = Date.parse(since)
+  const out = []
+  for (const l of data().lists) for (const it of l.items) {
+    const at = it.part && it.bookId === bookId ? it.part.runs?.[key]?.done?.at : null
+    if (at && Date.parse(at) >= t) out.push({ listId: l.id, itemId: it.id, title: it.title, bookTitle: it.part.bookTitle, at })
+  }
+  return out.sort((a, b) => b.at.localeCompare(a.at))
+}
+
+// ---------- 下一本 ----------
+
+const holds = (it, id) => it.bookId === id || it.openId === id || (it.alts ?? []).some(a => a.bookId === id && a.inLibrary !== false)
+/** 下一本的出口：bookId 是打开时用的那本（替换版本里在读的那本），section 是分册要跳到的节。 */
+const nextOut = it => ({ ...it, bookId: it.inLibrary ? it.openId : null, ...(it.part && it.openSection != null && { section: it.openSection }) })
+
+/** 给 Claude / 通知看的条目名：整本是《书名》，分册是《合集》里的「这一部分」。 */
+export const itemLabel = it => it.part ? `《${it.bookTitle ?? it.part.bookTitle}》里的「${it.title}」` : `《${it.title}》`   // i18n-ignore 给 Claude 看的
+
+/**
+ * 这本书所在的书单，以及每个书单里它后面的下一本（读完一本时提示接着读什么）。
+ * 整本书优先认整本的条目（主书或替换版本）；书单里只有它的分册时，按当前位置认分册（见 whereInList）。给了 itemId 就从那一条往后找。
+ */
+export function listsWithBook(bookId, { itemId } = {}) {
+  const st = getState(bookId), key = readKey(readingNo(st), readingStartedAt(st)), at = st.progress?.section
+  return listLists().map(l => {
+    const i = itemId ? l.items.findIndex(x => x.id === itemId) : whereInList(l, bookId, key, at)
+    if (i < 0) return null
+    const next = l.items.slice(i + 1).find(x => x.status !== 'finished') ?? null
+    return { id: l.id, name: l.name, position: i + 1, total: l.items.length, item: l.items[i], next: next && nextOut(next) }
+  }).filter(Boolean)
+}
+
+/**
+ * 这本书在书单里算哪一条：整本的条目（主书或替换版本）优先；只有分册时，先认当前位置所在的那一段，
+ * 再认这一遍最近读完的那一段，都没有就认第一段（不能认最后一段：读甲的时候会直接跳过乙推荐丙）。
+ */
+function whereInList(l, bookId, key, at) {
+  const whole = l.items.findIndex(x => !x.part && holds(x, bookId))
+  if (whole >= 0) return whole
+  const parts = l.items.map((x, i) => [x, i]).filter(([x]) => x.part && x.bookId === bookId)
+  if (!parts.length) return -1
+  const inside = parts.find(([x]) => at != null && at >= x.part.from && at <= x.part.end)
+  if (inside) return inside[1]
+  const done = parts.filter(([x]) => x.part.runs?.[key]?.done).sort(([a], [b]) => b.part.runs[key].done.at.localeCompare(a.part.runs[key].done.at))[0]
+  return (done ?? parts[0])[1]
+}
+
+/**
+ * 读完时问下一本：这本书（或它的某个分册 itemId）所在的书单里，第一个有下一本的
+ * { listId, listName, title, bookId, inLibrary, section?, bookTitle?, part? }；没有则 null。
+ * 下一本是分册时 part 为真、bookTitle 是合集的书名、section 是打开时要跳到的节。
+ */
+export function nextBookInLists(bookId, itemId) {
+  const l = listsWithBook(bookId, { itemId }).find(x => x.next)
   if (!l) return null
   const n = l.next
-  return { listId: l.id, listName: l.name, title: n.title, bookId: n.inLibrary ? n.bookId : null, inLibrary: !!n.inLibrary }
+  return {
+    listId: l.id, listName: l.name, title: n.title, bookId: n.inLibrary ? n.bookId : null, inLibrary: !!n.inLibrary,
+    ...(n.part && { part: true, bookTitle: n.bookTitle ?? n.part.bookTitle }), ...(n.section != null && { section: n.section }),
+  }
 }
 
 // 书从书库里移走时不删它的标签：可能只是暂时挪开，放回来（同名同大小）会沿用原来的 id。

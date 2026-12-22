@@ -30,6 +30,7 @@ import { loadConfig, root } from './config.js'
 import { startImport, getJob, parseBookmarks, extractUrls } from './web-import.js'
 import { createLangRouter } from './lang-routes.js'
 import { errorReport, initErrors, listErrors, makeRedactor, recordError } from './errors.js'
+import { libraryOpsRouter } from './library-ops.js'
 import { fictionRouter } from './fiction-routes.js'
 import { ocrOrderRouter } from './ocr-order.js'
 import { ocrSetupRouter } from './ocr-setup.js'
@@ -40,7 +41,8 @@ import { sectionInfo } from './eta.js'
 import * as updater from './updater.js'
 import { i18nRouter, replyLangLine, T, uiLang } from './i18n.js'
 import { createShortcuts, shortcutStatus, setStartup, startupStatus } from '../scripts/shortcuts.mjs'
-import { startReminders, reminderEngine } from './reminders.js'
+import { startReminders, reminderEngine, setLinks, addAwayMessage } from './reminders.js'
+import { syncScheduler, schedulerState } from './scheduler.js'
 import { notifySupported } from './notify.js'
 import { marked } from 'marked'
 
@@ -104,6 +106,7 @@ const bookOr404 = (req, res) => {
 }
 
 app.get('/api/books', (req, res) => res.json({ libraryDir: getLibraryDir(), books: listBooks() }))
+app.use(libraryOpsRouter())   // 加书、批量操作（server/library-ops.js）
 app.post('/api/rescan', (req, res) => res.json({ books: scan(true) }))
 
 app.get('/api/books/:id', (req, res) => {
@@ -157,8 +160,8 @@ app.get('/api/books/:id/cover', async (req, res) => {
 app.post('/api/books/:id/progress', (req, res) => {
   const book = bookOr404(req, res)
   if (!book) return
-  const { section, fraction, label, tocLabel, cfi, offset, activeSeconds, idleSeconds } = req.body
-  let finished = false
+  const { section, fraction, label, tocLabel, cfi, offset, activeSeconds, idleSeconds, secEnd } = req.body
+  let finished = false, partsDone = []
   // 开启 / 撤回第 n 遍之后，还开着的旧阅读页会把旧位置写回来（立刻又判读完）：位置不是这一遍的就丢掉，时长照记
   const stale = Number.isInteger(section) && staleReading(store.getState(book.id), req.body)
   if (Number.isInteger(section) && !stale) {
@@ -172,6 +175,8 @@ app.post('/api/books/:id/progress', (req, res) => {
     if (before.shelved && prev != null && section !== prev) setShelved(book.id, false)
     // 主动陪读出错不能连累进度保存
     try { proactive.onProgress(book.id, prev, section) } catch (e) { recordError('proactive', e, { where: 'onProgress', bookId: book.id }) }
+    // 书单里指向这本书某一部分的条目（合集分册）：读到那一段的结尾就算这一条读完，问一句下一本
+    try { partsDone = shelf.notePartProgress(book.id, prev, section, secEnd).map(p => ({ ...p, next: shelf.nextBookInLists(book.id, p.itemId) })) } catch (e) { recordError('shelf', e, { where: 'notePartProgress', bookId: book.id }) }
     if (checkFinished(book.id, prevFurthest)) {
       finished = true
       store.logExchange({ role: 'system', kind: 'book_done', bookId: book.id, title: book.meta?.title })
@@ -180,12 +185,14 @@ app.post('/api/books/:id/progress', (req, res) => {
   }
   if (activeSeconds) {
     store.addReadingTime(book.id, activeSeconds)
+    // 分册要在那一段里认真读够时间才算读完：心跳带着「这段时间在哪一节」和第几遍，只记到那一节所在的分册上（没带的老页面不记）
+    try { partsDone.push(...shelf.notePartActive(book.id, req.body.activeSection, activeSeconds, req.body).map(p => ({ ...p, next: shelf.nextBookInLists(book.id, p.itemId) }))) } catch (e) { recordError('shelf', e, { where: 'notePartActive', bookId: book.id }) }
     try { proactive.onHeartbeat(book.id, Math.min(activeSeconds, 120)) } catch (e) { recordError('proactive', e, { where: 'onHeartbeat', bookId: book.id }) }
     try { companionContext.onHeartbeat(book.id, Math.min(activeSeconds, 120)) } catch (e) { recordError('companion', e, { where: 'context.onHeartbeat', bookId: book.id }) }
   }
   // 书开着但没在读（切到别的窗口、标签页在后台、长时间没操作）：单独记，不算阅读时长
   if (idleSeconds) store.addIdleTime(book.id, idleSeconds)
-  res.json({ ok: true, finished, ...(stale && { stale: true }) })
+  res.json({ ok: true, finished, ...(partsDone.length && { partsDone }), ...(stale && { stale: true }) })
 })
 
 /** 这次进度上报是不是来自别的一遍（旧标签页）。带了 reading / readingSince 就对照；没带（老页面）时只在第 2 遍及以后拒收，第 1 遍照旧。 */
@@ -441,7 +448,7 @@ app.patch('/api/lists/:list/items/:item', (req, res) => {
   const l = listOr404(req, res)
   if (!l) return
   const it = shelf.updateItem(l.id, req.params.item, req.body)
-  it ? res.json(it) : res.status(404).end()
+  !it ? res.status(404).end() : it.error ? res.status(400).json(it) : res.json(it)
 })
 app.delete('/api/lists/:list/items/:item', (req, res) => {
   const l = listOr404(req, res)
@@ -492,7 +499,10 @@ app.get('/api/books/:id/keepsake', (req, res) => {
 app.get('/api/books/:id/session-summary', (req, res) => res.json({ summary: sessionSummary(req.params.id) }))
 app.get('/api/session-summary', (req, res) => {
   const summary = latestSessionSummary()
-  res.json({ summary: summary?.finishedNow ? { ...summary, next: shelf.nextBookInLists(summary.bookId) } : summary })
+  if (summary?.finishedNow) return res.json({ summary: { ...summary, next: shelf.nextBookInLists(summary.bookId) } })
+  // 这一段里读完了书单上的某个分册（只是合集里的一篇）：小结里也问一句下一本
+  const p = summary?.bookId && summary.start ? shelf.partsDoneSince(summary.bookId, new Date(Date.parse(summary.start) - 60000).toISOString())[0] : null
+  res.json({ summary: p ? { ...summary, partDone: { title: p.title, bookTitle: p.bookTitle, listId: p.listId }, next: shelf.nextBookInLists(summary.bookId, p.itemId) } : summary })
 })
 
 app.get('/api/stats', (req, res) => {
@@ -531,7 +541,9 @@ const newMarkSince = (() => {
 })()
 app.get('/api/settings', (req, res) => res.json({ settings: getSettings(), quota: proactive.quotaStatus(), newMarkSince }))
 app.post('/api/settings', (req, res) => {
+  const wasOn = !!getSettings().reminders?.enabled
   const settings = updateSettings(req.body)
+  if (req.body?.reminders && !!settings.reminders?.enabled !== wasOn) syncRemindTask()   // 开关提醒：注册 / 删掉计划任务和 ccreader:// 协议
   if (req.body?.companion) events.emit('change', { type: 'status' })
   if (req.body?.reminders) { try { reminderEngine()?.replan() } catch (e) { recordError('reminders', e, { where: 'replan' }) } }   // 显示 / 隐藏模型，打开着的阅读器跟着变
   res.json({ settings, quota: proactive.quotaStatus() })
@@ -665,7 +677,19 @@ app.post('/api/autostart', async (req, res) => {
 })
 
 // 读书提醒（server/reminders.js）
-app.get('/api/reminders', (req, res) => res.json({ supported: notifySupported(), ...(reminderEngine()?.status() ?? {}) }))
+app.get('/api/reminders', (req, res) => res.json({ supported: notifySupported(), scheduler: schedulerState(), ...(reminderEngine()?.status() ?? {}) }))
+// 计划任务脚本（scripts/remind-tick.mjs）见服务开着，就请服务来走这一轮（服务的数据有内存缓存，脚本不能绕过它写）
+app.post('/api/reminders/tick', async (req, res) => {
+  try { const r = await reminderEngine()?.tick(); res.json({ action: r?.action ?? 'off' }) }
+  catch (e) { recordError('reminders', e, { where: 'tick' }); res.status(500).json({ error: e.message }) }
+})
+// 计划任务脚本离线时请 Claude 写了久未读消息，写进对话前发现服务起来了：交给服务存（服务的缓存里才是最新的对话）
+app.post('/api/reminders/message', (req, res) => {
+  const { id, bookId, text, at, section } = req.body ?? {}
+  if (!getBook(bookId)) return res.status(400).json({ error: 'bad request' })
+  try { res.json({ ok: true, added: addAwayMessage({ id, bookId, text, at, section }) }) }
+  catch (e) { res.status(e.status ?? 500).json({ error: e.message }) }
+})
 app.post('/api/reminders/test', async (req, res) => {
   try { const m = await reminderEngine().test(); res.json({ ok: true, title: m.title, body: m.body }) }
   catch (e) { recordError('reminders', e, { where: 'test' }); res.status(500).json({ error: T('通知没能弹出：{error}', { error: e.message }) }) }
@@ -807,6 +831,13 @@ for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => { flushAll(); pro
 process.on('exit', flushAll)
 
 startReminders({ port: config.port, companionOnline: () => proactive.channelOnline() })
+// 读书提醒的计划任务和 ccreader:// 协议跟着开关走；从 1.1 升级上来、提醒开着的，在这里补注册
+function syncRemindTask() {
+  return syncScheduler(!!getSettings().reminders?.enabled)
+    .catch(e => { console.error(`[提醒] 计划任务：${e.message}`); recordError('reminders', e, { where: 'scheduler' }) })
+    .finally(() => setLinks({ protocol: schedulerState().protocol }))
+}
+syncRemindTask()
 updater.startAutoCheck(() => getSettings().update?.autoCheck !== false)
 
 app.listen(config.port, '127.0.0.1', () => {

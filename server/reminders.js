@@ -1,4 +1,6 @@
-// 读书提醒：服务在跑时，每天在一个时刻弹一条 Windows 通知（server/notify.js），点开直接进书。
+// 读书提醒：每天在一个时刻弹一条 Windows 通知（server/notify.js），点开直接进书。
+// 1.2 起不依赖阅读器运行：计划任务每 15 分钟跑一次 scripts/remind-tick.mjs（server/scheduler.js）；服务开着时由服务来发，
+// 没开时脚本直接读数据目录自己发。同一时刻只有一个在发：跨进程锁 withLock + 状态文件里的「发送中 / 已发」。
 // 参考多邻国的做法：
 //   - 时刻：随机（每天在设定的时段里重新抽一个，有「偷袭」感）或固定；今天已经读过就不提醒；
 //     电脑睡眠 / 服务晚启动错过了时刻：随机模式在时段结束前、固定模式在之后 3 小时内补一次，过了就不补。
@@ -21,6 +23,7 @@ import { recordError } from './errors.js'
 import { runShell } from './ocr-order.js'
 import { showToast, notifySupported } from './notify.js'
 import { T, replyLangLine } from './i18n.js'
+import { openUrl } from './scheduler.js'
 import * as store from './store.js'
 
 // ---------- 时间 ----------
@@ -173,7 +176,10 @@ export function validState(st) {
  * companionOnline() 伴读在线时不另调 Claude；onClaude(msg, ctx) 存进伴读对话；rand()。
  * 状态的读改写都是同步的一口气做完（mutate），等 Claude / 弹通知的 await 前后各读一次最新状态，不拿旧快照覆盖。
  */
-export function createEngine({ now = () => Date.now(), settings, load, save, quarantine = () => {}, context, deliver, generate, companionOnline = () => false, onClaude, onError = () => {}, rand = Math.random, sendingTtl = 5 * 60000 }) {
+export function createEngine({ now = () => Date.now(), settings, load, save, quarantine = () => {}, context, deliver, generate, companionOnline = () => false, onClaude, onError = () => {}, rand = Math.random, sendingTtl = 5 * 60000, earlyWindow = 0 }) {
+  // 还没到时刻？earlyWindow：多久才轮询一次（计划任务 15 分钟）。下一次轮询会落在截止之后（固定 23:59、随机时段末尾），
+  // 而时刻在这一轮之后 earlyWindow 以内，就这一轮提前发，不然天天漏发
+  const notYet = (st, t) => t < st.target && !(earlyWindow > 0 && t >= st.target - earlyWindow && t + earlyWindow > st.deadline)
   let busy = false
   let sentDay = null   // 这个进程今天已经弹出过（万一记录没写进文件，也不会在占用过期后再弹一次）
   const fresh = () => ({ log: [], recent: [] })
@@ -234,7 +240,7 @@ export function createEngine({ now = () => Date.now(), settings, load, save, qua
       if (sentDay === today) return { action: 'done', why: 'sent' }
       if (st.handledDay === today) return { action: 'done', why: st.handled }
       if (ctx.readToday) return end('read')
-      if (t < st.target) return { action: 'wait', target: st.target }
+      if (notYet(st, t)) return { action: 'wait', target: st.target }
       if (t > st.deadline) return end('missed')
       const b = backoff(st.log, st.lastReadAt, today)
       if (b.stop) return end('stopped')
@@ -264,7 +270,7 @@ export function createEngine({ now = () => Date.now(), settings, load, save, qua
           noteRead(st, ctx2, t2)
           if (ctx2.readToday) { release('read'); return { action: 'read' } }
           plan(st, s2, t2)   // 等的时候可能改了提醒时间：按新时刻，没到就先放开
-          if (t2 < st.target) { release(null); return { action: 'wait', target: st.target } }
+          if (notYet(st, t2)) { release(null); return { action: 'wait', target: st.target } }
           if (t2 > st.deadline) { release('missed'); return { action: 'missed' } }
           return null
         })
@@ -292,7 +298,7 @@ export function createEngine({ now = () => Date.now(), settings, load, save, qua
         try { mutate(st => { const last = st.log.at(-1); if (last?.at === t && last.id === msg.id) last.failed = true }) } catch (e2) { onError(e2, 'record') }
         return { action: 'error', error: e.message }
       }
-      if (msg.group === 'claude' && onClaude) { try { onClaude(msg, ctx) } catch (e) { onError(e, 'store') } }
+      if (msg.group === 'claude' && onClaude) { try { await onClaude(msg, ctx) } catch (e) { onError(e, 'store') } }
       return { action: 'sent', msg, ignored: b.ignored }
     } finally { busy = false }
   }
@@ -318,8 +324,14 @@ export function createEngine({ now = () => Date.now(), settings, load, save, qua
 
 // ---------- 接到真实数据上 ----------
 export const READ_DAY_SECS = 60
+// 点通知打开哪里：注册了 ccreader:// 协议就用它（阅读器没开也能点开：scripts/open-book.mjs 先拉起服务），否则用 http 地址
 let base = 'http://127.0.0.1:8848'
-const bookUrl = id => `${base}/reader.html?id=${encodeURIComponent(id)}`
+let useProtocol = false
+export function setLinks({ port, protocol } = {}) {
+  if (port) base = `http://127.0.0.1:${port}`
+  if (protocol != null) useProtocol = !!protocol
+}
+const bookUrl = id => useProtocol && /^[A-Za-z0-9_-]{1,64}$/.test(id) ? openUrl({ book: id }) : `${base}/reader.html?id=${encodeURIComponent(id)}`
 
 /**
  * 从各书的阅读状态算：今天读没读、最近一个阅读日、最近一次有效阅读的时刻、连读天数（截至昨天）。
@@ -370,7 +382,7 @@ export function readingContext(t) {
   return {
     today, readToday, lastReadAt, daysSinceRead: lastDay ? daysBetween(lastDay, today) : null, streak,
     lastBook: view(lastBook), lastBookRaw: lastBook, current: view(current), next,
-    homeUrl: `${base}/`, listsUrl: `${base}/lists.html`,
+    homeUrl: useProtocol ? openUrl() : `${base}/`, listsUrl: useProtocol ? openUrl({ page: 'lists' }) : `${base}/lists.html`,
   }
 }
 
@@ -450,22 +462,99 @@ export function deliverToast(msg) {
   return showToast({ title: msg.title, body: msg.body, url: msg.url, appName: T('CC伴读'), iconPng: store.dataFile('notify-icon.png') })
 }
 
-/** index.js 启动时调用 */
-export function startReminders({ port, companionOnline = () => false }) {
-  base = `http://127.0.0.1:${port}`
-  engine = createEngine({
+/**
+ * 跨进程锁（data/reminders.lock）：服务和计划任务脚本（scripts/remind-tick.mjs）同一时刻只有一个在走提醒流程。
+ * 引擎本身是「读文件 → 改 → 写回」，两个进程同时走会都读到「今天还没发」；有了锁就是一个接一个，
+ * 后来的那个读到的已是「发送中 / 已发」，不会再发。拿不到锁就跳过这一轮（下一轮再来）。
+ * 锁的主人进程没了、或超过 staleMs（等 Claude 的最长时间 + 余量），当作残留删掉。
+ */
+const pidAlive = pid => { try { process.kill(pid, 0); return true } catch (e) { return e.code === 'EPERM' } }
+export async function withLock(file, fn, { staleMs = 10 * 60000, pidCheck = pidAlive } = {}) {
+  const token = `${process.pid}-${Math.random().toString(36).slice(2, 10)}`
+  const take = () => {
+    try { fs.writeFileSync(file, JSON.stringify({ pid: process.pid, at: Date.now(), token }), { flag: 'wx' }); return true } catch (e) {
+      if (e.code === 'EEXIST') return false
+      throw Object.assign(e, { transient: true })
+    }
+  }
+  if (!take()) {
+    let info = null, age = 0
+    try { age = Date.now() - fs.statSync(file).mtimeMs; info = JSON.parse(fs.readFileSync(file, 'utf8')) } catch {}
+    // 刚建好还没写完内容的（读出来是空的）不算残留
+    const stale = info ? (Date.now() - info.at > staleMs || !pidCheck(info.pid)) : age > 5000
+    if (!stale || !(fs.rmSync(file, { force: true }), take())) return { action: 'locked' }
+  }
+  try { return await fn() } finally {
+    try { if (JSON.parse(fs.readFileSync(file, 'utf8')).token === token) fs.rmSync(file, { force: true }) } catch {}
+  }
+}
+
+/** 接上真实数据的引擎，服务和计划任务脚本共用。tick 带跨进程锁。 */
+export function createRealEngine({ companionOnline = () => false, onClaude, earlyWindow = 0 }) {
+  const ttl = (claudeConf().timeoutSec + 120) * 1000   // 等 Claude 的最长时间 + 余量
+  const e = createEngine({
     settings: remSettings,
     ...stateFile(store.dataFile('reminders.json')),
-    sendingTtl: (claudeConf().timeoutSec + 120) * 1000,   // 等 Claude 的最长时间 + 余量
+    sendingTtl: ttl,
+    earlyWindow,
     context: readingContext,
     companionOnline,
     deliver: deliverToast,
     generate: generateAway,
-    onClaude: (msg, ctx) => {
+    onClaude: onClaude ?? ((msg, ctx) => {
       store.addMessage(msg.bookId, 'claude', msg.body, { section: ctx.lastBookRaw?.progress?.section, reminder: true })
-    },
+    }),
     onError: (e, where) => { console.error(`[提醒] ${where}：${e.message}`); recordError('reminders', e, { where }) },
   })
+  const lock = store.dataFile('reminders.lock')
+  return { ...e, tick: () => withLock(lock, () => e.tick(), { staleMs: ttl + 60000 }) }
+}
+
+/** index.js 启动时调用。服务开着时自己每分钟看一次（比计划任务的 15 分钟准）；计划任务那边见服务开着就请服务来做（POST /api/reminders/tick） */
+/**
+ * 把计划任务脚本写的久未读消息存进对话。id 由脚本生成（rem-日期-随机），对话里已有同 id 的就跳过：
+ * POST 成功但回应丢了、脚本又放进待合并文件，或追加和认领交错，都只会留一条。返回 true = 新写入。
+ */
+export const AWAY_ID = /^rem-[A-Za-z0-9-]{1,48}$/
+export function addAwayMessage({ id, bookId, text, at, section }) {
+  if (typeof id !== 'string' || !AWAY_ID.test(id) || typeof bookId !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(bookId) || typeof text !== 'string' || !text.trim()) throw Object.assign(new Error('bad away message'), { status: 400 })
+  if (store.listMessages(bookId).some(m => m.id === id)) return false
+  store.addMessage(bookId, 'claude', text.slice(0, 300), { id, ...(typeof at === 'string' && { at }), ...(Number.isFinite(section) && { section }), reminder: true })
+  return true
+}
+
+/**
+ * 计划任务脚本拿不准服务在不在跑时，把久未读消息放进 data/pending-messages.json（见 scripts/remind-tick.mjs）。
+ * 服务把它们并进各书的对话（保留原来的时间）后删掉。先改名「认领」再读，脚本同时追加的会落进新文件、下次再并。
+ */
+export function mergePendingMessages() {
+  const file = store.dataFile('pending-messages.json')
+  const dir = path.dirname(file), base = path.basename(file)
+  // 上次认领后没并完（服务中途退出）留下的，也一起并
+  const claimed = fs.existsSync(dir) ? fs.readdirSync(dir).filter(f => f.startsWith(`${base}.merging-`)).map(f => path.join(dir, f)) : []
+  if (fs.existsSync(file)) {
+    const mine = `${file}.merging-${process.pid}-${Date.now()}`
+    try { fs.renameSync(file, mine); claimed.push(mine) } catch (e) { if (e.code !== 'ENOENT') throw e }
+  }
+  let n = 0
+  for (const f of claimed) {
+    let list
+    try { list = JSON.parse(fs.readFileSync(f, 'utf8')) } catch (e) { fs.renameSync(f, `${file}.broken-${Date.now()}`); recordError('reminders', e, { where: 'pending' }); continue }
+    for (const m of Array.isArray(list) ? list : []) {
+      try { if (addAwayMessage(m)) n++ } catch {}   // 不合格的条目丢掉
+    }
+    store.flushAll()   // 写进对话后再删认领的文件：中途崩了下次再并，按 id 去重，不丢也不重复
+    fs.rmSync(f, { force: true })
+  }
+  return n
+}
+
+export function startReminders({ port, companionOnline = () => false }) {
+  setLinks({ port })
+  engine = createRealEngine({ companionOnline })
+  const merge = () => { try { mergePendingMessages() } catch (e) { recordError('reminders', e, { where: 'pending' }) } }
+  merge()
+  setInterval(merge, 60000).unref()
   if (!notifySupported()) return engine
   const run = () => engine.tick().then(r => { if (r.action === 'sent') console.log(`[提醒] 已提醒：${r.msg.group}`) }).catch(e => recordError('reminders', e, { where: 'tick' }))
   setTimeout(run, 20000).unref()

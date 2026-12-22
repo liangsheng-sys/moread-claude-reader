@@ -224,6 +224,7 @@ $('#eta').onclick = () => {
 
 let progressTimer
 function relocate(p) {
+  if (!switching && Number.isInteger(p.section)) noteTimeSection(p.section)
   S.pos = { ...S.pos, ...p }
   $('#where').textContent = [p.tocLabel ?? (isPdf ? tocTitleAt(p.section) : ''), p.label].filter(Boolean).join(' · ')
   $('#progressBar i').style.width = `${Math.round((p.fraction ?? 0) * 100)}%`
@@ -246,7 +247,7 @@ function relocate(p) {
         book.finished = { at: new Date().toISOString(), by: 'auto' }
         renderFinished()
         celebrateFinished()
-      }
+      } else if (r.partsDone?.length) celebratePart(r.partsDone[0])
     }).catch(() => {})
     if (S.furthest == null || p.section > S.furthest) S.furthest = p.section
     if (S.tab === 'toc' || S.tab === 'lang') renderPanel()
@@ -274,20 +275,33 @@ let lastActive = Date.now()
 const focused = () => document.visibilityState === 'visible' && document.hasFocus()
 for (const ev of ['mousemove', 'keydown', 'wheel', 'pointerdown']) document.addEventListener(ev, () => { if (focused()) lastActive = Date.now() }, { passive: true })
 let tick = Date.now()
+// 这段时间是在哪一节读的：换节时先把上一节的时间结算掉（书单分册按节记读书时间，不能把在甲读的时间算给刚翻到的乙）
+let timeSection = null
+function beat({ settle = false } = {}) {
+  const secs = Math.min(120, Math.round((Date.now() - tick) / 1000))
+  if (settle && secs < 1) return
+  tick = Date.now()
+  const active = focused() && Date.now() - lastActive < 3 * 60000
+  const at = timeSection != null ? { activeSection: timeSection, ...readingStamp() } : {}
+  // 书单里的分册读到结尾后还要认真读够时间才算读完，可能在心跳时才凑够
+  api(`${base}/progress`, { method: 'POST', body: active ? { activeSeconds: secs, ...at } : { idleSeconds: secs } }).then(r => { if (r?.partsDone?.length) celebratePart(r.partsDone[0]) }).catch(() => {})
+}
+function noteTimeSection(section) {
+  if (section === timeSection) return
+  if (timeSection != null) beat({ settle: true })
+  timeSection = section
+}
 setInterval(() => {
   // EPUB 的内容在 iframe 里，事件不冒泡到外层；iframe 有焦点时 document.hasFocus() 也为真
   if (!isPdf && focused()) for (const f of document.querySelector('foliate-view')?.renderer?.getContents?.() ?? []) if (f.doc?.hasFocus()) lastActive = Date.now()
-  const secs = Math.min(120, Math.round((Date.now() - tick) / 1000))
-  tick = Date.now()
-  const active = focused() && Date.now() - lastActive < 3 * 60000
-  api(`${base}/progress`, { method: 'POST', body: active ? { activeSeconds: secs } : { idleSeconds: secs } }).catch(() => {})
+  beat()
 }, 30000)
 // 离开阅读器（回书库、关标签页）时补报最后不到 30 秒，书库的「刚才读了多久」才对得上
 addEventListener('pagehide', () => {
   const secs = Math.min(120, Math.round((Date.now() - tick) / 1000))
   tick = Date.now()
   if (secs < 1 || Date.now() - lastActive >= 3 * 60000) return
-  fetch(`${base}/progress`, { method: 'POST', keepalive: true, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ activeSeconds: secs }) }).catch(() => {})
+  fetch(`${base}/progress`, { method: 'POST', keepalive: true, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ activeSeconds: secs, ...(timeSection != null && { activeSection: timeSection, ...readingStamp() }) }) }).catch(() => {})
 })
 
 // ---------- 顶栏：书签 / 在线状态 / 主题 / 读完 ----------
@@ -313,12 +327,21 @@ function celebrateFinished() {
   const text = readingNo() > 1 ? T('读完了这本书 🎉 第 {n} 遍读完了。以后随便重翻不会改掉「已读完」', { n: readingNo() }) : T('读完了这本书 🎉 以后随便重翻不会改掉「已读完」')
   const actions = [[T('看看纪念页'), () => { location.href = `/book.html?id=${id}` }], [T('再读一遍（第 {n} 遍）', { n: readingNo() + 1 }), askReread]]
   api(`${base}/next-in-list`).catch(() => null).then(r => {
-    const n = r?.next
-    if (n) actions.unshift(n.inLibrary
-      ? [T('下一本：《{title}》，现在打开', { title: n.title }), () => { location.href = `/reader.html?id=${n.bookId}` }]
-      : [T('下一本：《{title}》（还不在书库里）', { title: n.title }), () => { location.href = `/lists.html?id=${n.listId}` }])
+    if (r?.next) actions.unshift(nextAction(r.next))
     toastActions(text, actions, 15000)
   })
+}
+
+/** 「下一本」按钮：书库里有就直接打开（下一本是合集里的一部分时跳到那一部分），没有就去书单页那一项 */
+function nextAction(n) {
+  if (!n.inLibrary) return [n.part ? T('下一本：《{book}》里的「{title}」（还不在书库里）', { book: n.bookTitle, title: n.title }) : T('下一本：《{title}》（还不在书库里）', { title: n.title }), () => { location.href = `/lists.html?id=${n.listId}` }]
+  const url = `/reader.html?id=${encodeURIComponent(n.bookId)}${n.section != null ? `&section=${n.section}` : ''}`
+  return [n.part ? T('下一本：《{book}》里的「{title}」，现在打开', { book: n.bookTitle, title: n.title }) : T('下一本：《{title}》，现在打开', { title: n.title }), () => { if (n.bookId === id && n.section != null) viewer.locate(n.section, ''); else location.href = url }]   // 同一本合集里的下一部分：原地跳过去
+}
+
+/** 书单里的一条是这本书的一部分（合集里的一篇 / 一册），读到那一部分结尾时：和读完整本书一样问一句下一本 */
+function celebratePart(p) {
+  toastActions(T('读完了《{book}》里的「{title}」 🎉', { book: p.bookTitle || book.title, title: p.title }), p.next ? [nextAction(p.next)] : [[T('看看书单'), () => { location.href = `/lists.html?id=${p.listId}` }]], 15000)
 }
 
 const bookmarkHere = () => S.k.bookmarks.find(b => b.section === S.pos?.section)

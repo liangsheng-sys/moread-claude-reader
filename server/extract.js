@@ -4,7 +4,8 @@
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import { createRequire } from 'node:module'
-import { unzipSync, strFromU8 } from 'fflate'
+import { strFromU8 } from 'fflate'
+import { safeUnzip } from './safe-unzip.js'
 import { parse as parseHtml } from 'node-html-parser'
 import { T } from './i18n.js'
 
@@ -131,7 +132,7 @@ async function pdfOutline(doc) {
 // ---------- EPUB ----------
 
 async function extractEpub(filePath) {
-  const zip = unzipSync(new Uint8Array(await fs.readFile(filePath)))
+  const zip = safeUnzip(new Uint8Array(await fs.readFile(filePath)))
   const read = name => {
     const entry = zip[name] ?? zip[decodeURIComponent(name)]
     return entry ? strFromU8(entry) : null
@@ -228,7 +229,7 @@ function epubToc(opf, manifest, read, resolve, hrefToIndex) {
 
 /** 读取 EPUB 内的图片，供 MCP 的 get_image 返回给 Claude。 */
 export async function readEpubImage(filePath, innerPath) {
-  const zip = unzipSync(new Uint8Array(await fs.readFile(filePath)), { filter: f => f.name === innerPath })
+  const zip = safeUnzip(new Uint8Array(await fs.readFile(filePath)), f => f.name === innerPath)
   const bytes = zip[innerPath]
   if (!bytes) return null
   const ext = path.extname(innerPath).toLowerCase()
@@ -238,7 +239,7 @@ export async function readEpubImage(filePath, innerPath) {
 
 /** EPUB 的封面图：OPF 里 properties="cover-image"，或 <meta name="cover" content="id"> 指向的 manifest 项。没有就返回 null。 */
 export async function readEpubCover(filePath) {
-  const zip = unzipSync(new Uint8Array(await fs.readFile(filePath)), { filter: f => f.name.endsWith('.opf') || f.name === 'META-INF/container.xml' || /\.(jpe?g|png|gif|webp)$/i.test(f.name) })
+  const zip = safeUnzip(new Uint8Array(await fs.readFile(filePath)), f => f.name.endsWith('.opf') || f.name === 'META-INF/container.xml' || /\.(jpe?g|png|gif|webp)$/i.test(f.name))
   const read = name => { const e = zip[name] ?? zip[decodeURIComponent(name)]; return e ? strFromU8(e) : null }
   const opfPath = parseHtml(read('META-INF/container.xml') ?? '').querySelector('rootfile')?.getAttribute('full-path')
   if (!opfPath) return null

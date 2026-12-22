@@ -2,6 +2,28 @@
 
 版本号规则：`主版本.功能版本.修复版本`。加了新功能升中间一位，只修 bug 升最后一位。
 
+## 1.3.1 · 2026-12-22
+
+Fixes chapter detection in EPUB books, which made Claude's chapter annotations fire every few seconds on cover and title pages.
+
+- **EPUBs whose table of contents is only in `toc.ncx` (most Calibre conversions) had no chapters.** The reader fell back to treating every file inside the EPUB as a chapter, so the cover, title page and preface each counted as "chapter finished" a few seconds apart. These books are re-read once after updating (about a minute for a large library; the search index is kept, so nothing has to be recomputed). Reading positions, highlights and notes are unchanged.
+- **Flat tables of contents**: when "Chapter 1", "Section 1", "Section 2" (第一章 / 第一节 / 一、) sit on the same level, sections no longer count as chapters.
+- **Very short chapters** (cover, title page, copyright page, a chapter title page with almost no text) no longer get annotations or a "chapter finished" entry. The chapter list is unchanged.
+- If you were partway through one of these EPUBs, several old "chapters" now form one real chapter. Annotations Claude already left stay where they are; the chapter you're in may show as done or not get its annotation. Ask Claude in the side panel to annotate that chapter if you want it.
+
+Code review: GPT (Codex) reviewed this version; fixes include a reading session being dropped while the book was being re-read after updating, comic books being skipped entirely, and the self-test writing into the data folder.
+
+---
+
+修好 EPUB 的章节识别。以前读 EPUB 时，封面、书名页这些也算一章，几秒钟就「读完一章」，接连派好几次段评。
+
+- **目录只写在 `toc.ncx` 里的 EPUB（Calibre 转出来的大多是这样）读不出目录。** 读不出时只能把 EPUB 里的每个文件当成一章，封面、书名页、再版说明各算一章，读几秒就算读完。更新后这些书会自动重新读一遍目录（书多也就一分钟左右，检索索引照用，不用重算）。阅读进度、划线、批注都不变。
+- **平铺的目录**：「第一章」「第一节」「第二节」或「一、」「二、」排在同一级时，小节不再算作章。
+- **很短的章**（封面、书名页、版权页、几乎没字的章标题页）不再派段评，也不记「读完一章」。目录里照常显示。
+- 如果你正读到这类 EPUB 的中间：以前的几个「章」现在合成了一章，Claude 已经留下的批注不受影响，但你所在的这一章可能显示为已评，或者不再派段评。想要的话，在伴读面板里请 Claude 补写这一章。
+
+代码审查：GPT（Codex）审了这个版本，修掉的问题包括：升级后书在重新读目录时结束的那段阅读会被丢掉、漫画书整本不派段评、自检脚本写进数据目录。
+
 ## 1.3.0 · 2026-12-22
 
 Listen to your books, and create categories without leaving the library page.

@@ -15,6 +15,9 @@ import { OCR_LAYOUT, remapQuote } from './ocr-layout.js'
 import { T } from './i18n.js'
 
 const EXTRACT_VERSION = 2
+// EPUB 单独升到 3（1.3.1）：修好只有 toc.ncx 的书读不出目录。只重新解析 EPUB，PDF 不动（重新解析 PDF 很慢，扫描版还要并 OCR）
+const EPUB_VERSION = 3
+const versionFor = format => format === 'epub' ? EPUB_VERSION : EXTRACT_VERSION
 // 书名 / 作者：PDF 自带的信息常常是制作软件的名字（超星的「ssreader」、Word 的文件名……），
 // 这种就改用文件名。z-library 式文件名「书名 (作者) (z-library.sk, …)」拆成书名和作者。
 const JUNK = /^(ssreader|pdg\S*|untitled|unknown|anonymous|admin(istrator)?|user|无标题|未命名|microsoft word\b.*|.*\.(docx?|pdf|indd|tiff?|jpe?g|txt)|[\d\s_-]+)$/i
@@ -183,7 +186,7 @@ export function scan(retryVectors = false) {
     }
     let meta = null
     try { meta = JSON.parse(fs.readFileSync(path.join(bookDir(id), 'meta.json'), 'utf8')) } catch {}
-    const fresh = meta && meta.size === stat.size && meta.mtime === stat.mtimeMs && meta.version === EXTRACT_VERSION && (!needsConvert(file) || fs.existsSync(convertedPath(id)))
+    const fresh = meta && meta.size === stat.size && meta.mtime === stat.mtimeMs && meta.version === versionFor(meta.format) && (!needsConvert(file) || fs.existsSync(convertedPath(id)))
     if (fresh && fixTitle(meta, file)) fs.writeFileSync(path.join(bookDir(id), 'meta.json'), JSON.stringify(meta))
     if (fresh) applyToc(id, meta)
     const book = { id, file, rel, size: stat.size, mtime: stat.mtimeMs, born: Date.parse(addedAt) || stat.mtimeMs, meta: fresh ? meta : null, status: fresh ? meta.status : { stage: 'queued' } }
@@ -481,12 +484,17 @@ async function processBook(book) {
     if (ocr) migrateOcrAnnotations(book.id, ocr, prev?.ocr?.layout ?? 1)
     const chunks = chunkSections(data.sections)
     fs.writeFileSync(path.join(dir, 'sections.json'), JSON.stringify(data.sections))
-    fs.writeFileSync(path.join(dir, 'chunks.json'), JSON.stringify(chunks))
-    fs.rmSync(path.join(dir, 'vectors.bin'), { force: true })
+    // 分块和上次一模一样（比如 1.3.1 只修了目录）：向量照用，不重算（大书要算好几分钟）
+    const chunksJson = JSON.stringify(chunks)
+    let sameChunks = false
+    try { sameChunks = prev?.status?.vectors === true && Number.isInteger(prev.status.dim) && prev.status.dim > 0 && fs.statSync(path.join(dir, 'vectors.bin')).size === chunks.length * prev.status.dim * 4 && fs.readFileSync(path.join(dir, 'chunks.json'), 'utf8') === chunksJson } catch {}
+    // 先作废旧向量再写新分块：中途断电也不会留下「新分块 + 旧向量」
+    if (!sameChunks) fs.rmSync(path.join(dir, 'vectors.bin'), { force: true })
+    fs.writeFileSync(path.join(dir, 'chunks.json'), chunksJson)
     const { sections, ...rest } = data
     if (ocr) rest.ocr = ocrMeta(ocr)
     fixTitle(rest, book.file)
-    meta = { ...rest, version: EXTRACT_VERSION, size: book.size, mtime: book.mtime, chunkCount: chunks.length, status: { stage: 'ready', vectors: false } }
+    meta = { ...rest, version: versionFor(rest.format), size: book.size, mtime: book.mtime, chunkCount: chunks.length, status: sameChunks ? { stage: 'ready', vectors: true, dim: prev.status.dim } : { stage: 'ready', vectors: false } }
     fs.writeFileSync(path.join(dir, 'meta.json'), JSON.stringify(meta))
     book.meta = applyToc(book.id, meta)
     loaded.delete(book.id)

@@ -4,6 +4,7 @@
 import { isFiction, itemLabel, listsWithBook } from './shelf.js'
 import { fictionChapterLines, fictionSessionLines, fictionStuckLine, fictionWelcomeLines, NO_SPOILER } from './fiction-tasks.js'
 import { getBook } from './library.js'
+import { sectionInfo } from './eta.js'
 import { getSettings } from './settings.js'
 import * as store from './store.js'
 import { inGrace, channelConnected } from './companion-context.js'
@@ -29,6 +30,8 @@ export const channelOnline = () => channelClients > 0 || inGrace()
 
 // ---------- 章节划分 ----------
 
+// 章下面的小节：「第一节」「一、」「（一）」
+const SECTION_RE = /^\s*(第\s*[0-9０-９一二三四五六七八九十百零〇两]+\s*节|[一二三四五六七八九十百]+\s*[、．.]|[（(][一二三四五六七八九十百]+[)）])/
 const CHAPTER_RE = /^\s*(第\s*[0-9０-９一二三四五六七八九十百零〇两]+\s*[章讲課课回]|chapter\s+[0-9ivxlc]+\b|lesson\s+\d+\b)/i
 
 /**
@@ -58,7 +61,16 @@ export function chaptersOf(meta, fallbackStep = getSettings().proactive.segmentP
     for (const t of named) count[t.depth] = (count[t.depth] ?? 0) + 1
     const depth = Number(Object.entries(count).sort((a, b) => b[1] - a[1] || a[0] - b[0])[0][0])
     const first = Math.min(...named.filter(t => t.depth === depth).map(t => t.section))
-    return build(entries.filter(t => t.depth === depth && t.section >= first), entries.filter(t => t.depth <= depth))
+    // 有的书目录是平铺的：「第一章」「第一节」「第二节」或「一、」「二、」排在同一级（1.3.1 发现的《宋朝简史》《生于大宋》），小节不算章
+    // 启发式：至少两个「第X章」后面紧跟着小节样式的条目，才当作章节平铺的目录（只在一章后面出现的「一、」可能是后半本换了编号的真章）。
+    // 不核对编号是否真从「一」重新开始。
+    const level = entries.filter(t => t.depth === depth)
+    const owners = new Set()
+    let owner = null
+    for (const t of level) { if (CHAPTER_RE.test(t.title)) owner = t; else if (owner && SECTION_RE.test(t.title)) owners.add(owner) }
+    const flat = owners.size >= 2
+    const sub = t => flat && t.depth === depth && SECTION_RE.test(t.title)
+    return build(entries.filter(t => t.depth === depth && t.section >= first && !sub(t)), entries.filter(t => t.depth <= depth && !sub(t)))
   }
   if (entries.length) {
     const maxDepth = Math.max(...entries.map(t => t.depth))
@@ -307,7 +319,7 @@ export function onProgress(bookId, prevSection, section) {
   const oldCh = unitAt(meta, prevSection)
   const newCh = unitAt(meta, section)
   if (oldCh && newCh && newCh.start > oldCh.start) maybeComplete(bookId, meta, oldCh)
-  if (s.chapterAnnotations && timingOf(bookId) === 'entry' && newCh && newCh.start !== oldCh?.start && section > prevSection && !store.getState(bookId).finished) {
+  if (s.chapterAnnotations && timingOf(bookId) === 'entry' && newCh && newCh.start !== oldCh?.start && section > prevSection && !store.getState(bookId).finished && !isTinyUnit(bookId, meta, newCh)) {
     once(`${rk(bookId)}:entry:${newCh.start}`, () => {
       const t = chapterTask('chapter_entry', bookId, meta, newCh)
       const ok = emit('chapter_entry', bookId, t)
@@ -315,6 +327,26 @@ export function onProgress(bookId, prevSection, section) {
       return ok
     })
   }
+}
+
+// 封面、书名页、版权页这种几乎没字的「章」：读几秒就算读完，会接连派好几次段评（1.3.1）。
+// 不派段评、不记「读完一章」；章节划分不动（改了划分，正在读的书已记下的章会对不上）。
+// 字数用 eta.js 缓存的每节字数（不为这个加载整本书的检索索引），前缀和按书缓存。
+const TINY_CHARS = 150, TINY_BOOK_CHARS = 3000
+const prefixCache = new WeakMap()
+export function isTinyUnit(bookId, meta, ch) {
+  const pages = ch.end - ch.start + 1
+  // PDF 只看单页：扫描页没识别时没有文字，两页以上的章可能是正文
+  if (meta.format === 'pdf' && pages !== 1) return false
+  const info = sectionInfo(bookId)
+  if (!info) return false
+  let pre = prefixCache.get(info)
+  if (!pre) { pre = [0]; for (const n of info.sectionChars) pre.push(pre.at(-1) + n); prefixCache.set(info, pre) }
+  // 整本书几乎没字（漫画、纯图片 EPUB）：看不出哪章短，一律照常。PDF 不看这条，下面只认单页（目录里单独一页的「章」几乎都是封面、书名页、版权页）
+  if (meta.format !== 'pdf' && pre.at(-1) < TINY_BOOK_CHARS) return false
+  const lo = Math.max(0, ch.start - meta.sectionBase), hi = Math.min(info.sectionChars.length, ch.end - meta.sectionBase + 1)
+  if (hi <= lo) return false
+  return pre[hi] - pre[lo] < TINY_CHARS
 }
 
 /** 一段至少要认真读多少秒才算「读完」：按篇幅（默认每 10 页 1 分钟）或固定时长（0.6.5 及以前）。 */
@@ -363,6 +395,7 @@ function maybeComplete(bookId, meta, ch, { fromDwell = false } = {}) {
   const furthest = store.getState(bookId).furthest ?? -1
   const active = store.getState(bookId).chapterActive?.[ch.start] ?? 0
   if (furthest < ch.end) return
+  if (isTinyUnit(bookId, meta, ch)) return
   const need = minActiveSeconds(bookId, meta, ch)
   if (active < need) {
     if (!fromDwell && s.chapterAnnotations && timingOf(bookId) === 'after' && !ledger().done[`${rk(bookId)}:complete:${ch.start}`] && !store.getState(bookId).finished)
@@ -462,7 +495,8 @@ function endSession(bookId, r, { summarize = true } = {}) {
   const state = store.getState(bookId)
   if (state.session) { delete state.session; store.save(bookId, 'state', state) }
   const s = getSettings().proactive
-  if (!sess || !s.sessionMemory || !getBook(bookId)?.meta) return
+  // 只要书还在就先攒进队列：升级后重新解析期间 meta 是空的，这时丢掉就再也不会整理这段（1.3.1）
+  if (!sess || !s.sessionMemory || !getBook(bookId)) return
   // 先攒进待整理队列：太短的几段攒够了再整理；Claude 不在线时等它上线再补
   const p = ledger()
   const q = (p.pendingSummary ??= {})[bookId] ??= { active: 0, from: sess.from, to: sess.to, pieces: 0, since: new Date(sess.start ?? Date.now()).toISOString() }
@@ -612,6 +646,7 @@ export function companionStatus(bookId) {
     if (complete.has(u.start) || entry.has(u.start)) return { ...base, state: 'done' }
     if (p.resend?.[key]) return { ...base, state: 'queued' }
     if (furthest < u.end) return { ...base, state: count ? 'done' : 'unread' }
+    if (isTinyUnit(bookId, meta, u)) return { ...base, state: count ? 'done' : 'read' }
     if (p.dismissed?.[key]) return { ...base, state: 'read' }
     const m = p.missed?.[key]
     if (m) return { ...base, state: 'missed', reason: m.reason, at: m.at, active: m.active, need: m.need }
@@ -636,6 +671,7 @@ export function resendUnit(bookId, start) {
   if (!ch) return { ok: false, error: '这一段已经不在目录里了（目录或分段方式变过）' }
   const furthest = store.getState(bookId).furthest ?? -1
   if (furthest < ch.end) return { ok: false, error: '这一段还没读完' }
+  if (isTinyUnit(bookId, meta, ch)) return { ok: false, error: '这一段几乎没字，不派段评' }
   const s = getSettings().proactive
   const p = ledger()
   const key = `${rk(bookId)}:${start}`
@@ -677,6 +713,8 @@ export function dismissUnit(bookId, start) {
 function flushResends() {
   for (const r of Object.values(ledger().resend ?? {})) {
     if (!channelOnline()) return
+    // 书还在解析（比如升级后重新读目录）：先留着，下次再补
+    if (getBook(r.bookId) && !getBook(r.bookId).meta) continue
     const res = resendUnit(r.bookId, r.start)
     // 补不了（目录变了）就不再排队
     if (!res.ok && !res.queued) {

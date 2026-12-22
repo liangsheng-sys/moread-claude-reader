@@ -86,6 +86,7 @@ const FAKE = `(() => {
     speak(u) {
       cur = u; synth.speaking = true
       spoken.push({ text: u.text, rate: u.rate, t: Date.now() })
+      if (window.__failAfterStart) { setTimeout(() => { if (cur === u) u.onstart?.({}) }, 5); setTimeout(() => { if (cur === u) { cur = null; synth.speaking = false; u.onerror?.({ error: 'synthesis-failed' }) } }, 25); return }
       if (window.__fail) { setTimeout(() => { if (cur === u) { cur = null; synth.speaking = false; u.onerror?.({ error: 'synthesis-failed' }) } }, 20); return }
       const ms = Math.max(60, u.text.length * (window.__msPerChar ?? 3) / u.rate)
       setTimeout(() => { if (cur === u) u.onstart?.({}) }, 5)
@@ -151,11 +152,12 @@ try {
   // 服务端记下的「认真读」/「开着没读」总秒数（离开页面时的补报是 keepalive 请求，从服务端看才准）
   const totals = async () => { await sleep(600); const r = (await api('/api/stats')).reading; return { active: r.seconds, idle: r.idleSeconds } }
   await check('1 听了几秒再暂停：这几秒算「开着没读」，暂停后补报也不算认真读', async use => {
+    const t0 = await totals(), opened = Date.now()
     const { page } = await open(epub.id, { msPerChar: 60 }); use(page)
     await page.bringToFront(); await page.mouse.move(400, 300)
     await page.evaluate(() => window.moreadTts.start())
     assert.ok(await waitFor(page, () => window.__spoken.length > 0))
-    const t0 = await totals()   // 开朗读之前那一小段（刚打开页面）照常算认真读，不计在内
+    const pre = Math.ceil((Date.now() - opened) / 1000)   // 开朗读之前那一小段（刚打开页面）照常算认真读，最多这么多秒
     await sleep(4000)
     await page.evaluate(() => window.moreadTts.pause())
     await sleep(600)
@@ -163,7 +165,7 @@ try {
     await page.goto('about:blank')
     const t1 = await totals()
     const active = t1.active - t0.active, idle = t1.idle - t0.idle
-    assert.ok(active <= 1, `听书的时间被算成认真读了：认真读 ${active} 秒，开着没读 ${idle} 秒`)
+    assert.ok(active <= pre + 1, `听书的时间被算成认真读了：认真读 ${active} 秒（开朗读前最多 ${pre} 秒），开着没读 ${idle} 秒`)
     assert.ok(idle >= 3, `听书的时间没有记成开着没读：开着没读 ${idle} 秒`)
   })
   await check('1 读了几秒再开朗读：读的这几秒照常算认真读；朗读中离开页面补报「开着没读」', async use => {
@@ -395,6 +397,71 @@ try {
     await page.evaluate(() => dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true })))
     await sleep(200)
     assert.equal((await st(page)).state, 'idle')
+  })
+
+  console.log('第二轮复核')
+  await check('复核 1 每次开口后紧接着报错：失败照样计数，三次后暂停', async use => {
+    const { page } = await open(multi.id); use(page)
+    const sec = await epubSec(page)
+    await page.evaluate(() => { window.__failAfterStart = true })
+    await page.evaluate(() => window.moreadTts.start())
+    await waitFor(page, () => window.moreadTts._state().state === 'paused', null, 4000)
+    await sleep(800)
+    const s = await st(page)
+    assert.equal(s.state, 'paused', `状态 ${s.state}，已经试了 ${await spokenN(page)} 次`)
+    assert.ok(await spokenN(page) <= 4, `试了 ${await spokenN(page)} 次`)
+    assert.equal(await epubSec(page), sec)
+  })
+  await check('复核 2 EPUB 跨章载入途中停止：载入回来后不再画出高亮', async use => {
+    const { page } = await open(multi.id, { msPerChar: 2 }); use(page)
+    const k = (await page.evaluate(() => window.moreadViewer().getPosition())).section + 1
+    await go(page, k); await sleep(800)
+    // 让翻到下一章慢一点：翻章一开始就停止朗读
+    await page.evaluate(() => {
+      const r = document.querySelector('foliate-view').renderer, orig = r.nextSection.bind(r)
+      r.nextSection = async () => { setTimeout(() => window.moreadTts.stop(), 0); await new Promise(res => setTimeout(res, 300)); return orig() }
+    })
+    await page.evaluate(() => window.moreadTts.start())
+    assert.ok(await waitFor(page, () => window.__spoken.length > 0 && window.moreadTts._state().state === 'idle', null, 60000), '没读到章末')
+    await sleep(1500)
+    assert.ok(!(await deepHas(page, 'g.mo-tts-hl')), '停止后又画出了高亮')
+  })
+  await check('复核 3「读完本章」时在章末手动点「下一句」：不读到下一章', async use => {
+    const { page } = await open(blank.id, { msPerChar: 200 }); use(page)
+    await go(page, 1); await sleep(800)
+    await page.evaluate(() => window.moreadTts.start())
+    assert.ok(await waitFor(page, () => window.__spoken.length > 0))
+    await page.evaluate(() => { const s = document.querySelector('.tts-bar .tm'); s.value = 'chapter'; s.dispatchEvent(new Event('change')) })
+    for (let i = 0; i < 6; i++) { await page.evaluate(() => document.querySelector('.tts-bar .next')?.click()); await sleep(250) }
+    await sleep(1000)
+    assert.ok(!(await page.evaluate(() => window.__spoken.some(s => /6/.test(s.text)))), '读到了下一章：' + JSON.stringify(await page.evaluate(() => window.__spoken.map(s => s.text))))
+    assert.ok(await pdfPage(page) < 6, `翻到了第 ${await pdfPage(page)} 页`)
+  })
+  await check('复核 4 播放 0.4 秒、暂停 0.1 秒地来回切：只有暂停的那些时间算认真读', async use => {
+    const { page } = await open(epub.id, { msPerChar: 60 }); use(page)
+    await page.bringToFront(); await page.mouse.move(400, 300)
+    await page.evaluate(() => window.moreadTts.start())
+    assert.ok(await waitFor(page, () => window.__spoken.length > 0))
+    const t0 = await totals()
+    await page.evaluate(() => new Promise(res => {
+      // 先暂停 0.5 秒，之后每轮「继续 → 读 0.4 秒 → 暂停 0.1 秒」：每次继续都落在 0.5 秒整，
+      // 按「切换那一刻的状态」四舍五入归类的话，每 0.5 秒就会多记 1 秒认真读
+      const t = window.moreadTts, end = Date.now() + 10000
+      const mv = () => document.dispatchEvent(new MouseEvent('mousemove'))
+      const loop = () => {
+        if (Date.now() > end) return res()
+        t.resume()
+        setTimeout(() => { t.pause(); mv(); setTimeout(loop, 100) }, 400)
+      }
+      t.pause(); mv()
+      setTimeout(loop, 500)
+    }))
+    await page.evaluate(() => window.moreadTts.pause())
+    await page.goto('about:blank')
+    const t1 = await totals()
+    const active = t1.active - t0.active, idle = t1.idle - t0.idle
+    assert.ok(active <= 4, `10 秒里大多在朗读，却记了认真读 ${active} 秒（开着没读 ${idle} 秒）`)
+    assert.ok(idle >= 6, `开着没读只记了 ${idle} 秒`)
   })
 
   console.log(failed ? `\n${failed} 项没通过，${ok} 项通过` : `\n全部通过（${ok} 项）`)

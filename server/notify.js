@@ -14,9 +14,8 @@ export const AUMID = 'CCReader.Moread'
 const ICON = path.join(root, 'web', 'icon.ico')
 
 const xmlEsc = s => String(s ?? '').replace(/[<>&"']/g, c => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;', "'": '&apos;' })[c])
-const psq = s => `'${String(s).replace(/'/g, "''")}'`
 
-function powershell(script, timeout = 20000) {
+export function powershell(script, timeout = 20000) {
   const encoded = Buffer.from('[Console]::OutputEncoding = [Text.Encoding]::UTF8\n' + script, 'utf16le').toString('base64')
   return new Promise((resolve, reject) => {
     execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', encoded], { windowsHide: true, timeout }, (err, stdout, stderr) => {
@@ -58,23 +57,34 @@ export async function showToast({ title, body, url, appName = 'CC伴读', iconPn
     return { ok: true, test: true }
   }
   if (process.platform !== 'win32') throw new Error('notifications are only supported on Windows')
+  await powershell(toastScript({ title, body, url, appName, icon: iconPng && ensureIcon(iconPng) ? iconPng : '' }))
+  return { ok: true }
+}
+
+/**
+ * 弹通知的 PowerShell 脚本。书名、路径这些动态数据一律 JSON → UTF-8 → Base64 放进脚本，在脚本里解码，
+ * 不拼进 PowerShell 字符串（PowerShell 把 ’ ‘ “ ” 也当引号，单纯把 ' 写成 '' 挡不住）。
+ * dry：只解码、把收到的数据原样打印出来（自检用，不弹）。
+ */
+export function toastScript({ title, body, url, appName, icon = '' }, { dry = false } = {}) {
   const xml = `<toast activationType="protocol" launch="${xmlEsc(url)}"><visual><binding template="ToastGeneric">`
     + `<text>${xmlEsc(title)}</text><text>${xmlEsc(body)}</text></binding></visual></toast>`
-  const key = `HKCU:\\Software\\Classes\\AppUserModelId\\${AUMID}`
-  const script = [
+  const data = Buffer.from(JSON.stringify({ xml, appName, icon, aumid: AUMID }), 'utf8').toString('base64')
+  return [
+    `$d = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${data}')) | ConvertFrom-Json`,
+    ...(dry ? ['$d | ConvertTo-Json -Compress', 'return'] : []),
     // 登记来源名和图标（每次都写一遍：界面语言换了，来源名跟着换）
-    `New-Item -Path ${psq(key)} -Force | Out-Null`,
-    `Set-ItemProperty -Path ${psq(key)} -Name DisplayName -Value ${psq(appName)}`,
-    ...(iconPng && ensureIcon(iconPng) ? [`Set-ItemProperty -Path ${psq(key)} -Name IconUri -Value ${psq(iconPng)}`] : []),
+    "$key = 'HKCU:\\Software\\Classes\\AppUserModelId\\' + $d.aumid",
+    'New-Item -Path $key -Force | Out-Null',
+    'Set-ItemProperty -Path $key -Name DisplayName -Value $d.appName',
+    'if ($d.icon) { Set-ItemProperty -Path $key -Name IconUri -Value $d.icon }',
     '[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null',
     '[Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime] | Out-Null',
     '$x = New-Object Windows.Data.Xml.Dom.XmlDocument',
-    `$x.LoadXml(${psq(xml)})`,
+    '$x.LoadXml($d.xml)',
     '$t = New-Object Windows.UI.Notifications.ToastNotification $x',
-    `$t.Tag = 'moread'`,
-    `[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier(${psq(AUMID)}).Show($t)`,
-    `'ok'`,
+    "$t.Tag = 'moread'",
+    '[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($d.aumid).Show($t)',
+    "'ok'",
   ].join('\n')
-  await powershell(script)
-  return { ok: true }
 }

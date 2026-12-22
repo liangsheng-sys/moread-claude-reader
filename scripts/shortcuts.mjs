@@ -40,9 +40,33 @@ const items = lang => {
   ]
 }
 
-const q = s => `'${String(s).replace(/'/g, "''")}'`
+/**
+ * 建快捷方式的 PowerShell 脚本：路径、名字这些动态数据 JSON → Base64 传进去、在脚本里解码，不拼进 PowerShell 字符串
+ * （PowerShell 把 ’ ‘ “ ” 也当引号，文件夹名里有它们时单纯转义 ' 挡不住）。
+ * list：[{ lnk, target, args?, workdir, style?, desc, icon? }]。dry：只打印解码出来的数据（自检用）。
+ */
+export function shortcutScript(list, { dry = false } = {}) {
+  const data = Buffer.from(JSON.stringify(list), 'utf8').toString('base64')
+  return [
+    `$list = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${data}')) | ConvertFrom-Json`,
+    ...(dry ? ['ConvertTo-Json -InputObject @($list) -Compress', 'return'] : []),
+    '$sh = New-Object -ComObject WScript.Shell',
+    'foreach ($it in @($list)) {',
+    '  New-Item -ItemType Directory -Force -Path ([IO.Path]::GetDirectoryName($it.lnk)) | Out-Null',
+    '  $s = $sh.CreateShortcut($it.lnk)',
+    '  $s.TargetPath = $it.target',
+    '  if ($it.args) { $s.Arguments = $it.args }',
+    '  $s.WorkingDirectory = $it.workdir',
+    '  if ($it.style) { $s.WindowStyle = [int]$it.style }',
+    '  $s.Description = $it.desc',
+    '  if ($it.icon) { $s.IconLocation = $it.icon }',
+    '  $s.Save()',
+    '}',
+  ].join('\n')
+}
+const iconLoc = () => fs.existsSync(ICON) ? ICON + ',0' : ''
 
-function powershell(script) {
+export function powershell(script) {
   const encoded = Buffer.from('[Console]::OutputEncoding = [Text.Encoding]::UTF8\n' + script, 'utf16le').toString('base64')
   return new Promise((resolve, reject) => {
     execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', encoded], { windowsHide: true, timeout: 20000 }, (err, stdout, stderr) => {
@@ -95,21 +119,16 @@ export async function shortcutStatus(lang = 'zh-CN') {
 export async function createShortcuts({ desktop = true, startmenu = true, lang = 'zh-CN' } = {}) {
   const f = await specialFolders()
   removeOtherLangs(f, lang)
-  const made = []
-  const lines = ['$sh = New-Object -ComObject WScript.Shell']
+  const list = []
   for (const where of ['desktop', 'startmenu']) {
     if (!(where === 'desktop' ? desktop : startmenu)) continue
     const dir = dirOf(f, where, lang)
-    lines.push(`New-Item -ItemType Directory -Force -Path ${q(dir)} | Out-Null`)
     for (const item of items(lang).filter(i => i.where.includes(where))) {
-      const lnk = lnkPath(dir, item)
-      lines.push(`$s = $sh.CreateShortcut(${q(lnk)})`, `$s.TargetPath = ${q(path.join(root, item.target))}`, `$s.WorkingDirectory = ${q(root)}`,
-        `$s.WindowStyle = ${item.style}`, `$s.Description = ${q(item.desc)}`, ...(fs.existsSync(ICON) ? [`$s.IconLocation = ${q(ICON + ',0')}`] : []), '$s.Save()')
-      made.push(lnk)
+      list.push({ lnk: lnkPath(dir, item), target: path.join(root, item.target), workdir: root, style: item.style, desc: item.desc, icon: iconLoc() })
     }
   }
-  if (made.length) await powershell(lines.join('\n'))
-  return made
+  if (list.length) await powershell(shortcutScript(list))
+  return list.map(x => x.lnk)
 }
 
 // ---------- 开机启动 ----------
@@ -133,13 +152,7 @@ export async function setStartup({ enabled, open = false, lang = 'zh-CN' }) {
   const name = (NAMES[lang] ?? NAMES.en).reader
   const lnk = path.join(f.startup, `${name}.lnk`)
   const vbs = path.join(root, 'scripts', 'autostart.vbs')
-  await powershell([
-    `New-Item -ItemType Directory -Force -Path ${q(f.startup)} | Out-Null`,
-    '$sh = New-Object -ComObject WScript.Shell',
-    `$s = $sh.CreateShortcut(${q(lnk)})`, `$s.TargetPath = ${q(WSCRIPT)}`, `$s.Arguments = ${q(`"${vbs}"${open ? ' /open' : ''}`)}`,
-    `$s.WorkingDirectory = ${q(root)}`, `$s.Description = ${q((DESC[lang] ?? DESC.en)[0])}`,
-    ...(fs.existsSync(ICON) ? [`$s.IconLocation = ${q(ICON + ',0')}`] : []), '$s.Save()',
-  ].join('\n'))
+  await powershell(shortcutScript([{ lnk, target: WSCRIPT, args: `"${vbs}"${open ? ' /open' : ''}`, workdir: root, desc: (DESC[lang] ?? DESC.en)[0], icon: iconLoc() }]))
   return startupStatus()
 }
 

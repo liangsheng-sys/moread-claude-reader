@@ -515,6 +515,93 @@ await test('#12 claude 退出码非 0：哪怕输出像正常 JSON 也不当消�
 })
 
 
+// ================= 复核后的 3 条 =================
+await test('#6b 昨天读了 10 分钟、今天直接手动标记读完：书库小结照样出现', async () => {
+  const L = await import('../server/library.js')
+  const K = await import('../server/keepsake.js')
+  const b = L.listBooks()[0]
+  const st = store.getState(b.id)
+  const y = Date.now() - 864e5
+  st.lastRun = { start: y - 600000, lastBeat: y, active: 600, from: 1, to: 1 }
+  st.finished = { at: new Date().toISOString(), by: 'me' }
+  store.save(b.id, 'state', st)
+  const s = K.latestSessionSummary()
+  assert.ok(s && s.finishedNow && s.isToday, JSON.stringify(s))
+})
+
+await test('#8b 「发送中」占用：服务在等 Claude 时重启，过了时限可以重来；没过时限不重复', async () => {
+  const r = rig({ settings: { mode: 'fixed', at: '20:00' } })
+  r.state = { log: [], recent: [], day: '2026-03-02', planKey: 'fixed 20:00', target: at('2026-03-02', '20:00'), deadline: at('2026-03-02', '23:00'), handledDay: '2026-03-02', handled: 'sending', sendingAt: at('2026-03-02', '20:00') }
+  r.t = at('2026-03-02', '20:02')
+  assert.equal((await r.engine.tick()).action, 'done', '占用还没过期')
+  r.t = at('2026-03-02', '20:10')
+  assert.equal((await r.engine.tick()).action, 'sent', '过期（默认 5 分钟）后重来')
+  assert.equal(r.sent.length, 1)
+})
+
+await test('#8c 等 Claude 期间把提醒改晚：回来后没到新时刻就不发，到了再发', async () => {
+  const r = rig({ settings: { claudeAway: true, mode: 'fixed', at: '20:00' }, ctx: { daysSinceRead: 5 } })
+  let first = true
+  r.engine = R.createEngine({
+    now: () => r.t, settings: () => r.s, load: () => structuredClone(r.state), save: st => { r.state = structuredClone(st) },
+    context: () => r.ctx, deliver: async m => { r.sent.push(m) },
+    generate: async () => { if (first) { first = false; r.s = { ...r.s, at: '21:00' }; r.t += 60000 } return '好久不见' }, onError: () => {}, rand: seeded(1),
+  })
+  r.t = at('2026-03-02', '20:00')
+  assert.equal((await r.engine.tick()).action, 'wait')
+  assert.equal(r.sent.length, 0)
+  r.t = at('2026-03-02', '21:00')
+  assert.equal((await r.engine.tick()).action, 'sent')
+  assert.equal(r.sent.length, 1)
+})
+
+await test('#11b 状态文件暂时读不了（被占用等）：这一轮跳过，不投递、不重建', async () => {
+  const r = rig({ settings: { mode: 'fixed', at: '20:00' } })
+  r.state = Object.assign(new Error('EBUSY: resource busy or locked'), { code: 'EBUSY', transient: true })
+  r.t = at('2026-03-02', '20:00')
+  await assert.rejects(r.engine.tick(), /EBUSY/)
+  assert.equal(r.sent.length, 0)
+  assert.equal(r.quarantined, 0)
+  assert.ok(r.state instanceof Error, '没有用空状态覆盖')
+  // 真实文件：读的时候不是「不存在」而是别的错误（这里用同名文件夹造 EISDIR）
+  const dir = path.join(tmp, 'busy')
+  const file = path.join(dir, 'reminders.json')
+  fs.mkdirSync(file, { recursive: true })
+  const sf = R.stateFile(file)
+  assert.throws(() => sf.load(), e => e.transient === true)
+  const q = rig({ settings: { mode: 'fixed', at: '20:00' } })
+  q.engine = R.createEngine({ ...sf, now: () => q.t, settings: () => q.s, context: () => q.ctx, deliver: async m => { q.sent.push(m) }, onError: () => {}, rand: seeded(1) })
+  q.t = at('2026-03-02', '20:00')
+  await assert.rejects(q.engine.tick())
+  assert.equal(q.sent.length, 0)
+  assert.ok(fs.statSync(file).isDirectory() && fs.readdirSync(dir).length === 1, '没被改名、没重建')
+  // 不存在才当空状态；写入用带进程号和随机后缀的临时文件，写完不留临时文件
+  const f2 = path.join(dir, 'ok.json')
+  const sf2 = R.stateFile(f2)
+  assert.equal(sf2.load(), null)
+  sf2.save({ log: [], recent: [] }); sf2.save({ log: [], recent: ['a'] })
+  assert.deepEqual(sf2.load(), { log: [], recent: ['a'] })
+  assert.ok(!fs.readdirSync(dir).some(f => f.endsWith('.tmp')))
+  assert.ok(/process\.pid/.test(fs.readFileSync(path.join(root, 'server', 'reminders.js'), 'utf8')))
+})
+
+await test('#10b 试发和正式提醒同时：不会选到同一条文案', async () => {
+  for (let seed = 1; seed <= 20; seed++) {
+    const r = rig({ settings: { mode: 'fixed', at: '20:00' }, seed })
+    let release
+    const gate = new Promise(res => { release = res })
+    let n = 0
+    r.deliverHook = async () => { if (n++ === 0) await gate }
+    r.t = at('2026-03-02', '20:00')
+    const ticking = r.engine.tick()
+    await new Promise(res => setTimeout(res, 5))
+    await r.engine.test()
+    release(); await ticking
+    assert.equal(r.sent.length, 2)
+    assert.notEqual(r.sent[0].id, r.sent[1].id, `seed ${seed}`)
+  }
+})
+
 fs.rmSync(tmp, { recursive: true, force: true })
 console.log(failures ? `\n${failures} 项没通过` : '\n全部通过')
 process.exit(failures ? 1 : 0)

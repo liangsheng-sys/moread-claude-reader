@@ -162,7 +162,7 @@ export function validState(st) {
   if (!st || typeof st !== 'object' || Array.isArray(st)) return false
   if (st.log !== undefined && !(Array.isArray(st.log) && st.log.every(e => e && typeof e === 'object' && Number.isFinite(e.at) && typeof e.day === 'string' && typeof e.group === 'string'))) return false
   if (st.recent !== undefined && !(Array.isArray(st.recent) && st.recent.every(x => typeof x === 'string'))) return false
-  for (const k of ['target', 'deadline', 'lastReadAt']) if (st[k] != null && !Number.isFinite(st[k])) return false
+  for (const k of ['target', 'deadline', 'lastReadAt', 'sendingAt']) if (st[k] != null && !Number.isFinite(st[k])) return false
   for (const k of ['day', 'planKey', 'handledDay', 'handled']) if (st[k] != null && typeof st[k] !== 'string') return false
   return true
 }
@@ -173,13 +173,17 @@ export function validState(st) {
  * companionOnline() 伴读在线时不另调 Claude；onClaude(msg, ctx) 存进伴读对话；rand()。
  * 状态的读改写都是同步的一口气做完（mutate），等 Claude / 弹通知的 await 前后各读一次最新状态，不拿旧快照覆盖。
  */
-export function createEngine({ now = () => Date.now(), settings, load, save, quarantine = () => {}, context, deliver, generate, companionOnline = () => false, onClaude, onError = () => {}, rand = Math.random }) {
+export function createEngine({ now = () => Date.now(), settings, load, save, quarantine = () => {}, context, deliver, generate, companionOnline = () => false, onClaude, onError = () => {}, rand = Math.random, sendingTtl = 5 * 60000 }) {
   let busy = false
+  let sentDay = null   // 这个进程今天已经弹出过（万一记录没写进文件，也不会在占用过期后再弹一次）
   const fresh = () => ({ log: [], recent: [] })
 
   function read() {
     let raw
-    try { raw = load() } catch (e) { raw = { broken: e } }
+    try { raw = load() } catch (e) {
+      if (e.transient) throw e   // 文件被占用之类的暂时读不了：这一轮跳过，不投递、不重建
+      raw = { broken: e }
+    }
     if (raw == null) return fresh()
     if (raw.broken || !validState(raw)) {
       onError(new Error(`reminders.json 结构不对，已改名隔离：${raw.broken?.message ?? JSON.stringify(raw).slice(0, 120)}`), 'state')
@@ -225,6 +229,9 @@ export function createEngine({ now = () => Date.now(), settings, load, save, qua
       noteRead(st, ctx, t)
       plan(st, s, t)
       const end = action => { st.handledDay = today; st.handled = action; return { action } }
+      // 「发送中」的占用超过时限（服务在等 Claude 时重启了）就作废，可以重来
+      if (st.handledDay === today && st.handled === 'sending' && !(t - (st.sendingAt ?? 0) <= sendingTtl)) { st.handledDay = null; st.handled = null }
+      if (sentDay === today) return { action: 'done', why: 'sent' }
       if (st.handledDay === today) return { action: 'done', why: st.handled }
       if (ctx.readToday) return end('read')
       if (t < st.target) return { action: 'wait', target: st.target }
@@ -232,7 +239,7 @@ export function createEngine({ now = () => Date.now(), settings, load, save, qua
       const b = backoff(st.log, st.lastReadAt, today)
       if (b.stop) return end('stopped')
       if (b.wait) return { ...end('backoff'), gap: b.gap }
-      st.handledDay = today; st.handled = 'sending'   // 先占住今天，等 Claude / 弹通知期间不会再来一次
+      st.handledDay = today; st.handled = 'sending'; st.sendingAt = t   // 先占住今天，等 Claude / 弹通知期间不会再来一次
       return { action: 'go', b, recent: st.recent }
     })
     if (pre.action !== 'go') return pre
@@ -256,21 +263,24 @@ export function createEngine({ now = () => Date.now(), settings, load, save, qua
           if (dayOf(t2) !== today) { release(null); return { action: 'expired' } }
           noteRead(st, ctx2, t2)
           if (ctx2.readToday) { release('read'); return { action: 'read' } }
-          if (t2 > deadlineOf(today, s2)) { release('missed'); return { action: 'missed' } }
+          plan(st, s2, t2)   // 等的时候可能改了提醒时间：按新时刻，没到就先放开
+          if (t2 < st.target) { release(null); return { action: 'wait', target: st.target } }
+          if (t2 > st.deadline) { release('missed'); return { action: 'missed' } }
           return null
         })
         if (stop) return stop
       }
-      msg ??= compose(pickGroup(ctx, rand), ctx, read().recent, rand)
+      // 挑文案和记下「用过」一口气做完，按最新的 recent：同时在试发的那条不会被选成同一条
+      msg = mutate(st => { const m = msg ?? compose(pickGroup(ctx, rand), ctx, st.recent, rand); st.recent = [...st.recent, m.id].slice(-30); return m })
       try { await deliver(msg) } catch (e) {
         onError(e, 'deliver')
         mutate(st => { st.handledDay = today; st.handled = 'error' })
         return { action: 'error', error: e.message }
       }
+      sentDay = today
       mutate(st => {
         st.handledDay = today; st.handled = 'sent'
         st.log = [...st.log, { at: t, day: today, group: msg.group, id: msg.id }].slice(-60)
-        st.recent = [...st.recent, msg.id].slice(-30)
       })
       if (msg.group === 'claude' && onClaude) { try { onClaude(msg, ctx) } catch (e) { onError(e, 'store') } }
       return { action: 'sent', msg, ignored: b.ignored }
@@ -280,9 +290,8 @@ export function createEngine({ now = () => Date.now(), settings, load, save, qua
   /** 「现在试一条」：照当前情况挑一条马上弹，不计入退让；只往最新状态里并进用过的文案 */
   async function test() {
     const ctx = context(now())
-    const msg = compose(pickGroup(ctx, rand), ctx, read().recent, rand)
+    const msg = mutate(st => { const m = compose(pickGroup(ctx, rand), ctx, st.recent, rand); st.recent = [...st.recent, m.id].slice(-30); return m })
     await deliver(msg)
-    mutate(st => { st.recent = [...st.recent, msg.id].slice(-30) })
     return msg
   }
 
@@ -405,8 +414,20 @@ export async function generateAway(ctx) {
 /** 状态文件：自己读写（不走 store 的缓存），解析不了时抛错让引擎隔离；写入先写临时文件再改名 */
 export function stateFile(file) {
   return {
-    load: () => { let text; try { text = fs.readFileSync(file, 'utf8') } catch { return null } return JSON.parse(text) },
-    save: st => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file + '.tmp', JSON.stringify(st, null, 1)); fs.renameSync(file + '.tmp', file) },
+    load: () => {
+      let text
+      try { text = fs.readFileSync(file, 'utf8') } catch (e) {
+        if (e.code === 'ENOENT') return null   // 还没有：当空状态
+        throw Object.assign(e, { transient: true })   // EBUSY / EPERM 之类：这一轮跳过
+      }
+      return JSON.parse(text)
+    },
+    save: st => {
+      fs.mkdirSync(path.dirname(file), { recursive: true })
+      const tmp = `${file}.${process.pid}.${Math.random().toString(36).slice(2, 8)}.tmp`   // 多个进程不共用同一个临时文件
+      fs.writeFileSync(tmp, JSON.stringify(st, null, 1))
+      try { fs.renameSync(tmp, file) } catch (e) { fs.rmSync(tmp, { force: true }); throw e }
+    },
     quarantine: () => { if (fs.existsSync(file)) fs.renameSync(file, `${file}.broken-${new Date().toISOString().replace(/[:.]/g, '-')}`) },
   }
 }
@@ -425,6 +446,7 @@ export function startReminders({ port, companionOnline = () => false }) {
   engine = createEngine({
     settings: remSettings,
     ...stateFile(store.dataFile('reminders.json')),
+    sendingTtl: (claudeConf().timeoutSec + 120) * 1000,   // 等 Claude 的最长时间 + 余量
     context: readingContext,
     companionOnline,
     deliver: deliverToast,

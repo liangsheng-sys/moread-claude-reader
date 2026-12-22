@@ -251,14 +251,12 @@ export function sessionSummary(id) {
   const finAt = st.finished?.at ? Date.parse(st.finished.at) : null
   const finishedToday = finAt != null && dayOf(finAt) === today
   let run = st.lastRun
-  if (!(run?.active >= MIN_DAY)) {
-    if (!finishedToday) return null
-    // 最近一段和读完时刻挨着就用它，否则只拿读完这件事做一张小结
-    if (!run || run.lastBeat + store.RUN_GAP_MS < finAt - 120000 || run.start > finAt + 120000) {
-      const s = st.progress?.section ?? st.furthest ?? 0
-      run = { start: finAt, lastBeat: finAt, active: 0, from: s, to: s }
-    }
-  }
+  // 今天读完的：读完时刻不在这一段里（比如这一段是昨天读的、今天直接手动标记读完），就按读完时刻另起一段
+  const covers = r => r && finAt >= r.start - 120000 && finAt <= r.lastBeat + store.RUN_GAP_MS
+  if (finishedToday && !covers(run)) {
+    const s = st.progress?.section ?? st.furthest ?? 0
+    run = { start: finAt, lastBeat: finAt, active: 0, from: s, to: s }
+  } else if (!(run?.active >= MIN_DAY) && !finishedToday) return null
   const info = bookSummary(book)
   const from = run.start, to = Math.max(run.lastBeat + store.RUN_GAP_MS, finAt ?? 0)
   const inWin = iso => { const t = Date.parse(iso); return t >= from - 1000 && t <= to }

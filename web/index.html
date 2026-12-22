@@ -165,7 +165,9 @@
   .bulkpanel .warn { line-height: 1.6; }
   .bulkpanel .btn.danger { background: #b4533a; border-color: #b4533a; color: #fff; }
   .bulkpanel .btn { font-size: 13px; }
+  .tcpop { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 8px 12px; max-height: 40vh; overflow: auto; }
 </style>
+<style id="tagCss"></style>
 </head>
 <body>
 <div class="wrap">
@@ -183,7 +185,9 @@
   <div class="imp" id="imp" hidden></div>
   <div id="recap"></div>
   <div id="continue"></div>
-  <div class="searchbar" id="searchbar"><input type="search" id="q" placeholder="搜索书名、作者，或拼音首字母（如 sjgdjk）" aria-label="搜索书库" autocomplete="off"><button class="btn" id="selBtn">选择</button><span style="flex:1"></span><button class="btn" id="rescan">重新扫描</button></div>
+  <div class="searchbar" id="searchbar"><input type="search" id="q" placeholder="搜索书名、作者，或拼音首字母（如 sjgdjk）" aria-label="搜索书库" autocomplete="off"><button class="btn" id="selBtn">选择</button><button class="btn" id="tagAiBtn">请 Claude 整理标签</button><span style="flex:1"></span><button class="btn" id="rescan">重新扫描</button></div>
+  <div id="tagNotice"></div>
+  <div id="tagai" hidden></div>
   <div class="filters" id="filters"></div>
   <div class="grid" id="grid"></div>
 </div>
@@ -196,7 +200,10 @@ import { fmtMinutes } from '/eta.js'
 import { onServerEvent } from '/events.js'
 import { pinyinInitials } from '/pinyin.js'
 import { icon } from '/icons.js'
+import { setTagPrefs, tagCls, tagColorsOn, tagPrefs, colorEditor, editorCss } from '/tag-color.js'
+import { initTagAi, openTagAi, selectionChanged, tagAiCss } from '/tag-ai.js'
 const $ = s => document.querySelector(s)
+$('#tagCss').textContent = tagAiCss + editorCss
 const palette = ['#6b4f3a', '#3d5a6c', '#5b4a7a', '#4a6b52', '#7a4a4a', '#5a5a3d', '#3d4f6b', '#6b3d5a']
 const hue = s => palette[[...s].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7) % palette.length]
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c])
@@ -269,7 +276,8 @@ const textMatch = (title, author) => {
 const match = b => (filter.status === 'all' || b.readStatus === filter.status)
   && (!filter.tag || (filter.tag.startsWith('cat:') ? b.category === filter.tag.slice(4) : b.tags.includes(filter.tag.slice(4))))
   && textMatch(b.title, b.author)
-const tagLine = b => (b.category || b.tags.length || b.kind === 'fiction') ? `<div class="tags" data-no-i18n>${[b.kind === 'fiction' && T('小说'), b.category && icon('folder', { size: 13 }) + ' ' + esc(b.category), ...b.tags.map(t => '#' + esc(t))].filter(Boolean).join(' ')}</div>` : ''
+const tagText = t => tagColorsOn() ? `<span class="${tagCls(t).trim()}">#${esc(t)}</span>` : '#' + esc(t)
+const tagLine = b => (b.category || b.tags.length || b.kind === 'fiction') ? `<div class="tags" data-no-i18n>${[b.kind === 'fiction' && T('小说'), b.category && icon('folder', { size: 13 }) + ' ' + esc(b.category), ...b.tags.map(tagText)].filter(Boolean).join(' ')}</div>` : ''
 // ---------- 排序 ----------
 const SORTS = [['recent', T('最近阅读')], ['added', T('加入书库时间')], ['title', T('书名')], ['author', T('作者')], ['progress', T('阅读进度')], ['time', T('阅读时长')], ['list', T('书单顺序')]]
 const zh = (a, b) => String(a).localeCompare(String(b), 'zh-Hans-CN')
@@ -305,7 +313,14 @@ function renderFilters(books, allLists, L) {
   const sortOpts = SORTS.filter(([k]) => k !== 'list' || L).map(([k, label]) => `<option value="${k}"${sort === k ? ' selected' : ''}>${label}</option>`).join('')
   $('#filters').innerHTML = !books.length ? '' : `<div class="row">${STATUS.map(([k, label]) => `<button class="chip${filter.status === k ? ' on' : ''}" data-status="${k}">${label}<span class="n">${count(k)}</span></button>`).join('')}<select class="sortsel" id="sort" title="${T('排序')}" aria-label="${T('排序')}">${sortOpts}</select></div>`
     + (lists.length ? `<div class="row"><span class="label">${T('书单')}</span>${lists.map(l => `<button class="chip${filter.list === l.id ? ' on' : ''}" data-list-filter="${l.id}" title="${T('按这个书单的顺序读')}">${esc(l.name)}<span class="n">${l.done}/${l.items.length}</span></button>`).join('')}${L ? `<a class="chip edit" href="/lists.html?id=${L.id}">${T('编辑书单')}</a>` : ''}</div>` : '')
-    + (all.length ? `<div class="row"><span class="label">${T('分类 / 标签')}</span>${all.map(t => `<button class="chip${filter.tag === tagKey(t) ? ' on' : ''}" data-tag="${esc(tagKey(t))}" title="${t.cat ? T('书库里的文件夹') : T('标签')}">${t.cat ? icon('folder', { size: 13 }) + ' ' : '#'}${esc(t.name)}<span class="n">${t.n}</span></button>`).join('')}</div>` : '')
+    + (all.length ? `<div class="row"><span class="label">${T('分类 / 标签')}</span>${all.map(t => `<button class="chip${filter.tag === tagKey(t) ? ' on' : ''}${t.cat ? '' : tagCls(t.name)}" data-tag="${esc(tagKey(t))}" title="${t.cat ? T('书库里的文件夹') : T('标签')}">${t.cat ? icon('folder', { size: 13 }) + ' ' : '#'}${esc(t.name)}<span class="n">${t.n}</span></button>`).join('')}${tagColorsOn() && tags.length ? `<button class="chip edit" data-tcedit title="${T('给标签选颜色')}">${T('标签颜色')}</button>` : ''}</div>${tcOpen && tagColorsOn() ? '<div class="tcpop" id="tcPop"></div>' : ''}` : '')
+  if (tcOpen && tagColorsOn() && $('#tcPop')) colorEditor($('#tcPop'), tags.map(t => t.name), pickColor, esc, T)
+}
+let tcOpen = false
+async function pickColor(name, i) {
+  const r = await post('/api/settings', { tags: { colorMap: { [name]: i } } }, 'POST').then(x => x.json())
+  setTagPrefs(r.settings.tags)
+  draw()
 }
 
 // ---------- 每本书的「⋯」菜单：标签、搁置、读完、加入书单 ----------
@@ -319,8 +334,8 @@ async function openMenu(id, anchor) {
   const m = $('#menu')
   m.dataset.tags = JSON.stringify(b.tags)
   m.innerHTML = `<a class="mlink" href="/book.html?id=${id}" title="${T('读了多久、留下了什么、收藏')}">${icon('book-open', { size: 14 })} ${T('这本书的纪念页')}</a><h4>${T('标签')}${b.category ? ` <span class="hint">· ${T('分类 {icon}{name}（文件夹）', { icon: icon('folder', { size: 13 }) + ' ', name: esc(b.category) })}</span>` : ''}</h4>
-    <div class="tagset">${b.tags.map(t => `<button class="chip on" data-untag="${esc(t)}" title="${T('去掉这个标签')}">#${esc(t)} ${icon('x', { size: 12 })}</button>`).join('') || `<span class="hint">${T('还没有标签')}</span>`}</div>
-    ${known.length ? `<div class="tagset">${known.slice(0, 12).map(t => `<button class="chip sug" data-addtag="${esc(t)}" title="${T('加上')}">+ ${esc(t)}</button>`).join('')}</div>` : ''}
+    <div class="tagset">${b.tags.map(t => `<button class="chip on${tagCls(t)}" data-untag="${esc(t)}" title="${T('去掉这个标签')}">#${esc(t)} ${icon('x', { size: 12 })}</button>`).join('') || `<span class="hint">${T('还没有标签')}</span>`}</div>
+    ${known.length ? `<div class="tagset">${known.slice(0, 12).map(t => `<button class="chip sug${tagCls(t)}" data-addtag="${esc(t)}" title="${T('加上')}">+ ${esc(t)}</button>`).join('')}</div>` : ''}
     <input type="text" id="newTag" placeholder="${T('新标签，回车添加')}">
     <h4>${T('类型')}${b.kind !== 'fiction' && b.kindHint === 'fiction' ? ` <span class="hint">· ${T('看起来像小说')}</span>` : ''}</h4>
     <button class="act${b.kind !== 'fiction' ? ' on' : ''}" data-kind="study" title="${T('Claude 整理术语、大纲、自测题')}">${T('学习类')}</button>
@@ -489,6 +504,7 @@ async function render() {
   renderRecap()
   const [{ books, libraryDir }, lists, st] = await Promise.all([fetch('/api/books').then(r => r.json()), fetch('/api/lists').then(r => r.json()), fetch('/api/settings').then(r => r.json()).catch(() => null)])
   if (st?.settings?.library) shelfPrefs = { ...shelfPrefs, ...st.settings.library }
+  setTagPrefs(st?.settings?.tags)
   data = { books, libraryDir, lists }
   draw()
 }
@@ -539,6 +555,8 @@ document.addEventListener('click', async e => {
   if (menuFor) return closeMenu()
   const st = e.target.closest('[data-status]')
   if (st) { filter.status = st.dataset.status; saveFilter(); return render() }
+  if (e.target.closest('[data-tcedit]')) { tcOpen = !tcOpen; return draw() }
+  if (e.target.closest('#tcPop')) return
   const tg = e.target.closest('[data-tag]')
   if (tg) { filter.tag = filter.tag === tg.dataset.tag ? null : tg.dataset.tag; saveFilter(); return render() }
   const lf = e.target.closest('[data-list-filter]')
@@ -755,6 +773,7 @@ function applySel() {
   document.querySelectorAll('#grid .book[data-id]').forEach(el => el.classList.toggle('picked', sel.has(el.dataset.id)))
   if (panel && [...sel].sort().join() !== [...panelIds].sort().join()) closePanel()
   renderBar()
+  selectionChanged()
 }
 function pickBook(id, shift) {
   if (shift && lastPicked && lastPicked !== id) {
@@ -784,7 +803,7 @@ function renderBar() {
   const n = sel.size, off = n ? '' : ' disabled'
   requestAnimationFrame(() => { $('#bulkPanel').style.bottom = (bar.offsetHeight + 28) + 'px' })
   const b = (k, label, cls = '') => `<button data-bulk="${k}" class="${cls}${panel === k ? ' on' : ''}"${off}>${label}</button>`
-  bar.innerHTML = `<span class="cnt">${T('已选 {n} 本', { n })}</span><button data-bulk="all">${T('全选当前筛选结果')}</button>${n ? `<button data-bulk="none">${T('清空')}</button>` : ''}<span class="sep"></span>${b('tag-add', T('加标签'))}${b('tag-del', T('去标签'))}${b('status', T('设状态'))}${b('move', T('移到分类'))}${b('trash', T('删除'), 'danger')}<span class="sep"></span><button data-bulk="exit">${T('完成')}</button>`
+  bar.innerHTML = `<span class="cnt">${T('已选 {n} 本', { n })}</span><button data-bulk="all">${T('全选当前筛选结果')}</button>${n ? `<button data-bulk="none">${T('清空')}</button>` : ''}<span class="sep"></span>${b('tag-add', T('加标签'))}${b('tag-del', T('去标签'))}${b('status', T('设状态'))}${b('move', T('移到分类'))}<button data-bulk="tag-ai"${off}>${T('请 Claude 整理')}</button>${b('trash', T('删除'), 'danger')}<span class="sep"></span><button data-bulk="exit">${T('完成')}</button>`
   if (!n && panel) closePanel()
 }
 const chosenBooks = () => data.books.filter(b => sel.has(b.id))
@@ -796,11 +815,11 @@ async function openPanel(kind) {
   const P = $('#bulkPanel')
   if (kind === 'tag-add') {
     const known = [...new Set(data.books.flatMap(b => b.tags))].sort()
-    P.innerHTML = `<h4>${T('给选中的 {n} 本书加标签', { n: books.length })}</h4><div class="chips" data-no-i18n>${known.map(t => `<button class="chip" data-addtag="${esc(t)}">+ ${esc(t)}</button>`).join('') || `<span class="hint">${T('还没有标签')}</span>`}</div><input type="text" id="bulkTag" placeholder="${T('新标签，回车添加（逗号隔开可以一次加几个）')}">`
+    P.innerHTML = `<h4>${T('给选中的 {n} 本书加标签', { n: books.length })}</h4><div class="chips" data-no-i18n>${known.map(t => `<button class="chip${tagCls(t)}" data-addtag="${esc(t)}">+ ${esc(t)}</button>`).join('') || `<span class="hint">${T('还没有标签')}</span>`}</div><input type="text" id="bulkTag" placeholder="${T('新标签，回车添加（逗号隔开可以一次加几个）')}">`
   } else if (kind === 'tag-del') {
     const count = new Map()
     for (const b of books) for (const t of b.tags) count.set(t, (count.get(t) ?? 0) + 1)
-    P.innerHTML = `<h4>${T('从选中的 {n} 本书里去掉标签', { n: books.length })}</h4><div class="chips" data-no-i18n>${[...count].map(([t, c]) => `<button class="chip" data-deltag="${esc(t)}">#${esc(t)} <span class="n">${c}</span> ${icon('x', { size: 12 })}</button>`).join('') || `<span class="hint">${T('选中的书都没有标签')}</span>`}</div>`
+    P.innerHTML = `<h4>${T('从选中的 {n} 本书里去掉标签', { n: books.length })}</h4><div class="chips" data-no-i18n>${[...count].map(([t, c]) => `<button class="chip${tagCls(t)}" data-deltag="${esc(t)}">#${esc(t)} <span class="n">${c}</span> ${icon('x', { size: 12 })}</button>`).join('') || `<span class="hint">${T('选中的书都没有标签')}</span>`}</div>`
   } else if (kind === 'status') {
     P.innerHTML = `<h4>${T('把选中的 {n} 本书设为', { n: books.length })}</h4><div class="chips">${[['unread', T('未读')], ['reading', T('在读')], ['finished', T('读完')], ['shelved', T('搁置')]].map(([k, l]) => `<button class="chip" data-setstatus="${k}">${l}</button>`).join('')}</div><div class="hint" style="margin-top:8px;color:var(--ink-3)">${T('「未读」「在读」只是去掉「读完」「搁置」的标记，有阅读进度的书仍会显示为在读。')}</div>`
   } else if (kind === 'move') {
@@ -832,6 +851,7 @@ $('#bulkbar').addEventListener('click', async e => {
   if (k === 'all') { shownIds().forEach(id => sel.add(id)); return applySel() }
   if (k === 'none') { sel.clear(); return applySel() }
   if (k === 'exit') return setSelecting(false)
+  if (k === 'tag-ai') return openTagAi({ scope: 'selected' })
   openPanel(k)
 })
 $('#bulkPanel').addEventListener('click', async e => {
@@ -860,6 +880,10 @@ $('#bulkPanel').addEventListener('keydown', async e => {
   openPanelAgain('tag-add')
 })
 addEventListener('keydown', e => { if (e.key === 'Escape' && selecting && !menuFor && !e.isComposing) panel ? (closePanel(), renderBar()) : setSelecting(false) })
+initTagAi({
+  panel: $('#tagai'), notice: $('#tagNotice'), selection: () => [...sel], toast: shelfToast, applied: () => render(),
+})
+$('#tagAiBtn').onclick = () => openTagAi()
 render()
 </script>
 </body>

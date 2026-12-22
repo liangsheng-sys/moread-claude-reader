@@ -1,0 +1,136 @@
+// 书库页「请 Claude 整理标签」：整理面板（方式 / 范围 / 进度 / 待确认的建议）和「有新书的标签建议」提示条。
+// 服务端在 server/tag-suggest.js：一律先建议、用户确认才写入；新加的书由服务端后台自动建议。
+import { onServerEvent } from '/events.js'
+import { icon } from '/icons.js'
+import { tagCls } from '/tag-color.js'
+
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c])
+const api = (url, body) => fetch(url, body ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : undefined).then(async r => { const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error || T('操作失败')); return j })
+const SEEN = 'moread.tagNoticeSeen'
+
+let ctx = null, view = null, counts = { all: 0, untagged: 0 }
+let open = false, scope = 'untagged', scheme = 'mine', err = '', busy = false
+const off = new Set()   // 取消勾选的 `${书 id}|${标签}`
+let lastJob = null
+
+export function initTagAi(c) {
+  ctx = c
+  refresh()
+  onServerEvent(e => { if (e.type === 'tag-suggest') refresh() })
+  ctx.panel.addEventListener('click', onClick)
+  ctx.notice.addEventListener('click', e => {
+    if (e.target.closest('[data-tn-open]')) return openTagAi()
+    if (e.target.closest('[data-tn-x]')) { try { localStorage.setItem(SEEN, sig()) } catch {} draw() }
+  })
+}
+const sig = () => (view?.pending ?? []).map(p => p.id).sort().join(',')
+
+export async function refresh() {
+  try {
+    view = await api('/api/tag-suggest')
+    if (open) counts = (await api('/api/tag-suggest/count')).scopes
+    if (view.scheme) scheme = view.scheme
+    // 刚跑完：用一句话告诉用户
+    const j = view.job
+    if (j && lastJob?.stage === 'running' && j.stage !== 'running' && j.source === 'manual' && j.stage === 'done') ctx.toast(j.got ? T('Claude 给 {n} 本书提了标签建议，请确认', { n: j.got }) : T('这次没有新的标签建议'))
+    lastJob = j
+  } catch {}
+  draw()
+}
+
+export async function openTagAi({ scope: s } = {}) {
+  open = true
+  err = ''
+  counts = (await api('/api/tag-suggest/count').catch(() => ({ scopes: counts }))).scopes
+  const n = ctx.selection().length
+  scope = s === 'selected' && n ? 'selected' : counts.untagged ? 'untagged' : 'all'
+  draw()
+  ctx.panel.scrollIntoView({ behavior: 'smooth', block: 'start' })
+}
+export const isOpen = () => open
+export function selectionChanged() { if (open) draw() }
+
+function draw() {
+  if (!ctx) return
+  const pend = view?.pending ?? []
+  // 提示条：面板没开、有待确认的建议、且这一批还没关过
+  let seen = ''
+  try { seen = localStorage.getItem(SEEN) || '' } catch {}
+  ctx.notice.innerHTML = !open && pend.length && seen !== sig()
+    ? `<div class="recap tagnotice"><div>${T('有 {n} 本书的标签建议待确认', { n: pend.length })} · <a href="#" data-tn-open>${T('看看')}</a></div><button class="x" data-tn-x title="${T('先不看')}" aria-label="${T('先不看')}">${icon('x', { size: 15 })}</button></div>` : ''
+  ctx.panel.hidden = !open
+  if (!open) return
+  const job = view?.job, running = job?.stage === 'running'
+  const sel = ctx.selection().length
+  const opt = (name, val, label, n, dis) => `<label class="tgopt${dis ? ' dis' : ''}"><input type="radio" name="${name}" value="${val}"${(name === 'tgscope' ? scope : scheme) === val ? ' checked' : ''}${dis || running ? ' disabled' : ''}> ${label}${n != null ? ` <span class="muted">${n}</span>` : ''}</label>`
+  const claudeBad = view && view.claude && !view.claude.ok
+  const lastErr = err || (job?.stage === 'error' ? job.error : '') || (!running && view?.lastError?.source === 'auto' ? view.lastError.message : '')
+  const ctl = `<div class="tgrow"><span class="tglabel">${T('方式')}</span>${opt('tgscheme', 'mine', T('我的标签'))}${opt('tgscheme', 'clc', T('按中图法'))}<span class="muted tghint">${scheme === 'clc' ? T('标签写成「K24 宋史」这样的类号 + 类名，只到二级类目，不求严谨') : T('优先沿用你已有的标签，不造近义词')}</span></div>
+    <div class="tgrow"><span class="tglabel">${T('范围')}</span>${opt('tgscope', 'untagged', T('还没打标签的'), counts.untagged)}${opt('tgscope', 'all', T('全部'), counts.all)}${opt('tgscope', 'selected', T('当前选中的'), sel, !sel)}</div>
+    <div class="tgrow"><button class="btn primary" data-tg="run"${running || busy || claudeBad ? ' disabled' : ''}>${T('开始整理')}</button><span class="muted tghint">${T('Claude 只看书名、作者、目录，不读正文；整理完先给你看建议，你确认了才会加上。')}</span></div>`
+  const prog = running ? `<div class="tgrow"><progress max="${job.total}" value="${job.done}"></progress><span>${T('正在整理 {done}/{total} 本…', { done: job.done, total: job.total })}</span><button class="btn" data-tg="cancel">${T('取消')}</button></div>` : ''
+  const list = pend.length ? `<div class="tghead"><b>${T('待确认的建议（{n} 本）', { n: pend.length })}</b><span style="flex:1"></span><button class="btn primary" data-tg="apply">${T('采纳勾选的')}</button><button class="btn" data-tg="dismissall">${T('全部忽略')}</button></div>
+    <div class="tglist">${pend.map(p => `<div class="tgitem" data-id="${p.id}"><div class="tgbook" data-no-i18n><span class="tgt">${esc(p.title)}</span>${p.author ? ` <span class="muted">${esc(p.author)}</span>` : ''}${p.existing.length ? ` <span class="muted">${p.existing.map(t => '#' + esc(t)).join(' ')}</span>` : ''}</div>
+      <div class="tgtags">${p.tags.map(t => `<label class="chip sug${off.has(p.id + '|' + t.name) ? ' offc' : ''}${tagCls(t.name)}"><input type="checkbox" data-tg-tag="${esc(t.name)}"${off.has(p.id + '|' + t.name) ? '' : ' checked'}> <span data-no-i18n>${esc(t.name)}</span>${t.isNew ? ` <i class="tgnew" title="${T('书库里还没有这个标签')}">${T('新')}</i>` : ''}</label>`).join('')}<button class="btn tgi" data-tg="apply1">${T('采纳这本')}</button><button class="btn tgi" data-tg="dismiss1">${T('忽略')}</button></div></div>`).join('')}</div>` : ''
+  ctx.panel.innerHTML = `<div class="tgtop"><b>${T('请 Claude 整理标签')}</b><span style="flex:1"></span><button class="x" data-tg="close" title="${T('关闭')}" aria-label="${T('关闭')}">${icon('x', { size: 15 })}</button></div>
+    ${claudeBad ? `<div class="tgerr">${esc(view.claude.reason)}</div>` : ''}${lastErr ? `<div class="tgerr">${esc(lastErr)}</div>` : ''}
+    ${ctl}${prog}${list}`
+}
+
+async function onClick(e) {
+  const t = e.target.closest('[data-tg]')
+  const radio = e.target.closest('input[type=radio]')
+  if (radio) { if (radio.name === 'tgscope') scope = radio.value; else scheme = radio.value; return draw() }
+  const cb = e.target.closest('input[data-tg-tag]')
+  if (cb) { const k = cb.closest('.tgitem').dataset.id + '|' + cb.dataset.tgTag; cb.checked ? off.delete(k) : off.add(k); return cb.closest('.chip').classList.toggle('offc', !cb.checked) }
+  if (!t) return
+  const act = t.dataset.tg
+  const item = t.closest('.tgitem')?.dataset.id
+  try {
+    busy = true
+    if (act === 'close') { open = false; return draw() }
+    if (act === 'cancel') await api('/api/tag-suggest/cancel', {})
+    else if (act === 'run') {
+      err = ''
+      view = await api('/api/tag-suggest/run', { scope, scheme, ids: scope === 'selected' ? ctx.selection() : undefined })
+      lastJob = view.job
+    } else if (act === 'apply' || act === 'apply1') {
+      const items = (view.pending).filter(p => !item || p.id === item).map(p => ({ id: p.id, tags: p.tags.map(x => x.name).filter(n => !off.has(p.id + '|' + n)) }))
+      const r = await api('/api/tag-suggest/apply', { items })
+      view = r
+      ctx.toast(r.applied ? T('已给 {books} 本书加上 {n} 个标签', { books: r.books, n: r.applied }) : T('没有加标签'))
+      await ctx.applied()
+    } else if (act === 'dismissall') view = await api('/api/tag-suggest/dismiss', { all: true })
+    else if (act === 'dismiss1') view = await api('/api/tag-suggest/dismiss', { ids: [item] })
+  } catch (x) { err = x.message } finally { busy = false }
+  if (act !== 'close') counts = (await api('/api/tag-suggest/count').catch(() => ({ scopes: counts }))).scopes
+  draw()
+}
+
+export const tagAiCss = `
+.tagnotice { margin: 14px 0 14px; }
+.tagnotice a { color: var(--accent); }
+#tagai { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 14px 18px; margin: 0 0 16px; }
+#tagai[hidden] { display: none; }
+#tagai .tgtop { display: flex; align-items: center; margin-bottom: 8px; }
+#tagai .x { border: 0; background: none; color: var(--ink-3); cursor: pointer; padding: 2px 6px; }
+#tagai .tgrow { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; margin: 8px 0; font-size: 13px; }
+#tagai .tglabel { color: var(--ink-3); font-size: 12px; min-width: 32px; }
+#tagai .tgopt { cursor: pointer; }
+#tagai .tgopt.dis { opacity: .5; cursor: default; }
+#tagai .tghint { font-size: 12px; }
+#tagai .tgerr { background: color-mix(in srgb, #e03131 12%, transparent); border-radius: 8px; padding: 6px 10px; font-size: 13px; margin: 6px 0; }
+#tagai .tghead { display: flex; align-items: center; gap: 8px; margin: 16px 0 6px; padding-top: 12px; border-top: 1px solid var(--line); flex-wrap: wrap; }
+#tagai .tglist { max-height: 46vh; overflow: auto; }
+#tagai .tgitem { padding: 7px 0; border-top: 1px solid var(--line); }
+#tagai .tgitem:first-child { border-top: 0; }
+#tagai .tgbook { font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#tagai .tgt { font-weight: 600; }
+#tagai .tgtags { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 4px; }
+#tagai .chip.sug { border-style: dashed; cursor: pointer; display: inline-flex; align-items: center; gap: 4px; }
+#tagai .chip.sug input { margin: 0; }
+#tagai .chip.offc { opacity: .45; text-decoration: line-through; }
+#tagai .tgnew { font-style: normal; font-size: 10px; border-radius: 8px; padding: 0 5px; background: var(--accent); color: #fff; }
+#tagai .btn.tgi { font-size: 12px; padding: 1px 10px; }
+#tagai progress { width: 160px; height: 8px; }
+`

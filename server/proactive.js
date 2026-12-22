@@ -1,7 +1,7 @@
 // 主动陪读：观察阅读行为，在合适的时机给 Claude 派任务（经 channel 推送）。
 // 对应 MoRead 的 ProactiveAnnotationService（随读段评）与陪伴提醒，但触发在本地判断，
 // Claude 只在真正需要它的时候被叫醒。所有触发都受设置开关、每日上限和「Claude 是否在线」约束。
-import { isFiction, itemLabel, listsWithBook } from './shelf.js'
+import { isFiction, itemLabel, listsWithBook, placeLabel } from './shelf.js'
 import { fictionChapterLines, fictionSessionLines, fictionStuckLine, fictionWelcomeLines, NO_SPOILER } from './fiction-tasks.js'
 import { getBook } from './library.js'
 import { sectionInfo } from './eta.js'
@@ -521,7 +521,7 @@ function readingNote(bookId) {
 function nextInLists(bookId) {
   const lists = listsWithBook(bookId)
   if (!lists.length) return ''
-  return `这本书在用户的书单里：${lists.map(l => `「${l.name}」第 ${l.position}/${l.total} 本${l.item?.part ? `（书单里只列了其中的「${l.item.title}」）` : ''}，${l.next ? `下一本是${itemLabel(l.next)}${l.next.inLibrary ? '' : '（还不在书库里）'}` : '书单已经读完了'}`).join('；')}。祝贺时顺带提一句接下来读什么，并把这本书和下一本联系起来说一句。`
+  return `这本书在用户的书单里：${lists.map(l => `「${l.name}」${placeLabel(l)}${l.item?.part ? `（书单里只列了其中的「${l.item.title}」）` : ''}，${l.next ? `下一本是${itemLabel(l.next)}${l.next.inLibrary ? '' : '（还不在书库里）'}` : '书单已经读完了'}`).join('；')}。祝贺时顺带提一句接下来读什么，并把这本书和下一本联系起来说一句。`
 }
 
 /** 攒够时长（或攒了两天以上、至少 5 分钟）且 Claude 在线时，派一次「整理学习摘要」。 */

@@ -40,7 +40,8 @@ import { sectionInfo } from './eta.js'
 import * as updater from './updater.js'
 import { i18nRouter, replyLangLine, T, uiLang } from './i18n.js'
 import { createShortcuts, shortcutStatus, setStartup, startupStatus } from '../scripts/shortcuts.mjs'
-import { startReminders, reminderEngine } from './reminders.js'
+import { startReminders, reminderEngine, setLinks } from './reminders.js'
+import { syncScheduler, schedulerState } from './scheduler.js'
 import { notifySupported } from './notify.js'
 import { marked } from 'marked'
 
@@ -531,7 +532,9 @@ const newMarkSince = (() => {
 })()
 app.get('/api/settings', (req, res) => res.json({ settings: getSettings(), quota: proactive.quotaStatus(), newMarkSince }))
 app.post('/api/settings', (req, res) => {
+  const wasOn = !!getSettings().reminders?.enabled
   const settings = updateSettings(req.body)
+  if (req.body?.reminders && !!settings.reminders?.enabled !== wasOn) syncRemindTask()   // 开关提醒：注册 / 删掉计划任务和 ccreader:// 协议
   if (req.body?.companion) events.emit('change', { type: 'status' })
   if (req.body?.reminders) { try { reminderEngine()?.replan() } catch (e) { recordError('reminders', e, { where: 'replan' }) } }   // 显示 / 隐藏模型，打开着的阅读器跟着变
   res.json({ settings, quota: proactive.quotaStatus() })
@@ -665,7 +668,12 @@ app.post('/api/autostart', async (req, res) => {
 })
 
 // 读书提醒（server/reminders.js）
-app.get('/api/reminders', (req, res) => res.json({ supported: notifySupported(), ...(reminderEngine()?.status() ?? {}) }))
+app.get('/api/reminders', (req, res) => res.json({ supported: notifySupported(), scheduler: schedulerState(), ...(reminderEngine()?.status() ?? {}) }))
+// 计划任务脚本（scripts/remind-tick.mjs）见服务开着，就请服务来走这一轮（服务的数据有内存缓存，脚本不能绕过它写）
+app.post('/api/reminders/tick', async (req, res) => {
+  try { const r = await reminderEngine()?.tick(); res.json({ action: r?.action ?? 'off' }) }
+  catch (e) { recordError('reminders', e, { where: 'tick' }); res.status(500).json({ error: e.message }) }
+})
 app.post('/api/reminders/test', async (req, res) => {
   try { const m = await reminderEngine().test(); res.json({ ok: true, title: m.title, body: m.body }) }
   catch (e) { recordError('reminders', e, { where: 'test' }); res.status(500).json({ error: T('通知没能弹出：{error}', { error: e.message }) }) }
@@ -807,6 +815,13 @@ for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => { flushAll(); pro
 process.on('exit', flushAll)
 
 startReminders({ port: config.port, companionOnline: () => proactive.channelOnline() })
+// 读书提醒的计划任务和 ccreader:// 协议跟着开关走；从 1.1 升级上来、提醒开着的，在这里补注册
+function syncRemindTask() {
+  return syncScheduler(!!getSettings().reminders?.enabled)
+    .catch(e => { console.error(`[提醒] 计划任务：${e.message}`); recordError('reminders', e, { where: 'scheduler' }) })
+    .finally(() => setLinks({ protocol: schedulerState().protocol }))
+}
+syncRemindTask()
 updater.startAutoCheck(() => getSettings().update?.autoCheck !== false)
 
 app.listen(config.port, '127.0.0.1', () => {

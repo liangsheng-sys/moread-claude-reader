@@ -140,7 +140,7 @@ export function saveOrder(id, page, { blocks, aside, by = 'me' } = {}) {
 // 提示词走 stdin。
 
 let avail = null // { at, value: { ok, reason?, version? } }
-function runShell(cmd, args, { input, timeoutMs, cwd } = {}) {
+export function runShell(cmd, args, { input, timeoutMs, cwd } = {}) {
   const env = { ...process.env }
   for (const k of ['CLAUDECODE', 'CLAUDE_CODE_ENTRYPOINT', 'CLAUDE_CODE_SESSION_ID', 'MCP_CONNECTION_NONBLOCKING']) delete env[k]
   const quoted = /\s/.test(cmd) && !/^".*"$/.test(cmd) ? `"${cmd}"` : cmd

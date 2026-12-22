@@ -58,8 +58,8 @@ async function specialFolders() {
   if (process.platform !== 'win32') throw new Error('快捷方式只支持 Windows')
   // 测试用：MOREAD_SHORTCUT_DIR 把「桌面」「开始菜单」换成这个目录下的两个子目录，不碰真的桌面
   const t = process.env.MOREAD_SHORTCUT_DIR
-  if (t) return { desktop: path.join(t, 'desktop'), programs: path.join(t, 'startmenu') }
-  folders ??= JSON.parse(await powershell(`@{ desktop = [Environment]::GetFolderPath('Desktop'); programs = [Environment]::GetFolderPath('Programs') } | ConvertTo-Json -Compress`))
+  if (t) return { desktop: path.join(t, 'desktop'), programs: path.join(t, 'startmenu'), startup: path.join(t, 'startup') }
+  folders ??= JSON.parse(await powershell(`@{ desktop = [Environment]::GetFolderPath('Desktop'); programs = [Environment]::GetFolderPath('Programs'); startup = [Environment]::GetFolderPath('Startup') } | ConvertTo-Json -Compress`))
   return folders
 }
 // 开始菜单里的文件夹也按语言起名
@@ -110,6 +110,37 @@ export async function createShortcuts({ desktop = true, startmenu = true, lang =
   }
   if (made.length) await powershell(lines.join('\n'))
   return made
+}
+
+// ---------- 开机启动 ----------
+// 「启动」文件夹里放一个快捷方式：wscript 跑 scripts/autostart.vbs，它用隐藏窗口运行 node scripts/autostart.mjs，
+// 静默拉起阅读器服务（不开浏览器、没有黑窗口）；带 /open 时服务起来后也打开阅读器。
+// 快捷方式名和桌面上的「CC伴读」一样（按语言），换语言、关掉时把所有语言名字的都删掉。
+const startupNames = () => [...new Set(Object.values(NAMES).map(n => n.reader))]
+const WSCRIPT = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'wscript.exe')
+
+/** { enabled }：「启动」文件夹里有没有我们的快捷方式 */
+export async function startupStatus() {
+  const f = await specialFolders()
+  return { enabled: startupNames().some(n => fs.existsSync(path.join(f.startup, `${n}.lnk`))) }
+}
+
+/** 打开 / 关掉开机启动。open：开机时也打开阅读器 */
+export async function setStartup({ enabled, open = false, lang = 'zh-CN' }) {
+  const f = await specialFolders()
+  for (const n of startupNames()) { try { fs.rmSync(path.join(f.startup, `${n}.lnk`), { force: true }) } catch {} }
+  if (!enabled) return startupStatus()
+  const name = (NAMES[lang] ?? NAMES.en).reader
+  const lnk = path.join(f.startup, `${name}.lnk`)
+  const vbs = path.join(root, 'scripts', 'autostart.vbs')
+  await powershell([
+    `New-Item -ItemType Directory -Force -Path ${q(f.startup)} | Out-Null`,
+    '$sh = New-Object -ComObject WScript.Shell',
+    `$s = $sh.CreateShortcut(${q(lnk)})`, `$s.TargetPath = ${q(WSCRIPT)}`, `$s.Arguments = ${q(`"${vbs}"${open ? ' /open' : ''}`)}`,
+    `$s.WorkingDirectory = ${q(root)}`, `$s.Description = ${q((DESC[lang] ?? DESC.en)[0])}`,
+    ...(fs.existsSync(ICON) ? [`$s.IconLocation = ${q(ICON + ',0')}`] : []), '$s.Save()',
+  ].join('\n'))
+  return startupStatus()
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

@@ -2,6 +2,56 @@
 
 版本号规则：`主版本.功能版本.修复版本`。加了新功能升中间一位，只修 bug 升最后一位。
 
+## 1.2.0 · 2026-12-22
+
+Reminders without the reader open, adding and managing books from the library page, and smarter reading lists.
+
+**Reading reminders no longer need the reader running**
+- Reminders are now sent by a Windows scheduled task (current user only, no admin rights) that checks every 15 minutes and exits right away. Nothing stays in the background. If you turned reminders on in 1.1, the task is set up automatically after updating.
+- Clicking a reminder starts the reader first if it isn't running, then opens the book (via a `ccreader://` link registered for your user).
+- The reader and the scheduled task never both send one: you get at most one reminder a day.
+- A fixed 23:59 reminder (or one at the very end of the random window) is sent at the last check before it, up to about 16 minutes early, so it isn't missed.
+- Turning reminders off removes the scheduled task and the link registration. If you delete the program folder without turning reminders off first, run `node scripts/remind-tick.mjs --uninstall` in it beforehand (or remove the "CCReader Reminders" task in Task Scheduler).
+- "Start on boot" is still there for people who want the reader ready when they sit down; it's no longer needed for reminders.
+
+**Library: add books, select many**
+- "Add books" button and drag-and-drop anywhere on the library page; choose a category (sub-folder). Large files are written as they arrive; same name and size is skipped as already there, same name with a different size gets a number. Uploads are capped at 2 GB.
+- "Select" mode: click or Shift-click books, or select everything in the current filter. Then add or remove tags, set the status, move to another category, or delete.
+- Delete moves the file to the Windows Recycle Bin. Annotations, progress and tags are kept; put the file back and everything returns.
+- Book IDs are safer: renaming a file by case only, moving a book, or deleting a book and adding another with the same name no longer mixes up or loses reading records. Moves keep a recovery journal in case the reader is closed halfway.
+
+**Reading lists: substitute editions and parts of an omnibus**
+- An entry can have substitute editions (another translation, edition or file). Any of them in your library counts; finishing any of them finishes the entry; "next" opens the one you're reading.
+- An entry can be part of a bigger book: pick a book and a range of chapters from its table of contents (one story in an anthology, one volume of an omnibus). It opens at that part, and counts as finished when you reach its end after reading it for a reasonable time. Then you get the same "Next: “X” — open now" prompt as for a whole book. Several parts of the same book are tracked separately, and the whole book's status isn't affected.
+- In reading-list view, the library shows each part as its own card with its own progress. Claude can set substitutes and parts through the reading-list tools.
+
+Code review: GPT (Codex) reviewed this version over several rounds; fixes include book ID mix-ups after moves, deleting the wrong book after changing the selection, the missed 23:59 reminder, and duplicate messages.
+
+---
+
+不开阅读器也能收到提醒；在书库页加书、批量整理；书单更聪明。
+
+**读书提醒不再需要开着阅读器**
+- 提醒改由 Windows 计划任务发（只对当前用户，不要管理员权限）：每 15 分钟检查一次，查完马上退出，后台不常驻。1.1 里开着提醒的，更新后自动设好。
+- 点提醒时阅读器没开会先启动，再打开那本书（通过给当前用户登记的 `ccreader://` 链接）。
+- 阅读器和计划任务不会各发一条：每天最多一条。
+- 固定 23:59（或随机时段最末尾）的提醒会在它之前最后一次检查时发出，最多提前约 16 分钟，不会漏掉。
+- 关掉提醒会删掉计划任务和链接登记。如果不关提醒就直接删程序文件夹，请先在文件夹里运行 `node scripts/remind-tick.mjs --uninstall`（或在「任务计划程序」里删掉「CCReader Reminders」）。
+- 「开机启动」还在，想一坐下阅读器就开着可以用；收提醒已经不需要它了。
+
+**书库：加书、批量整理**
+- 书库页「加书」按钮，或把文件拖到书库页任意位置；可选放进哪个分类（子文件夹）。大文件边收边写；同名同大小算已有、跳过，同名不同大小自动加序号；单个文件上限 2GB。
+- 「选择」模式：点选或 Shift 连选，也可以全选当前筛选结果；然后加 / 去标签、设状态、移到分类、删除。
+- 删除是把文件放进 Windows 回收站：批注、进度、标签都保留，文件放回来一切照旧。
+- 书的编号更稳：只改文件名大小写、移动书、删掉一本再放进同名的另一本，都不会再串记录或丢记录。移动时记一份恢复日志，中途关掉也能补完。
+
+**书单：替换版本、合集里的一部分**
+- 书单里的一本可以挂「替换版本」（别的译本、版本或文件）：任一本在书库就算在，任一本读完就算读完，「下一本」打开你正在读的那本。
+- 书单里的一本可以是某本书里的一部分：选一本书，再从目录里选起止章节（选集里的一篇、合集里的一册）。打开时跳到那一部分；读到结尾、而且确实读了一段时间才算读完，然后和整本书一样提示「下一本：《X》，现在打开」。同一本书的几个部分各算各的，整本书的状态不受影响。
+- 书库的书单视图里，每个部分是一张单独的卡片，显示自己的进度。Claude 也能通过书单工具设置替换版本和部分。
+
+代码审查：GPT（Codex）分几轮审查了这一版，修掉了移动后书的编号串用、改选择后删错书、23:59 提醒漏发、消息重复等问题。
+
 ## 1.1.0 · 2026-12-22
 
 Getting back to reading: so finishing one book doesn't turn into a few days off.

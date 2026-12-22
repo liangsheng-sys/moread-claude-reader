@@ -3,7 +3,7 @@
 // - 标签就是字符串，不单独建表；所在文件夹另作「分类」（library.categoryOf），不用手动打。
 // - 书单有顺序，条目可以是书库里还没有的书（只记书名作者），书放进书库后按书名自动对上。
 // - Claude 可以直接往书单里加书（MoRead 要用户在界面确认；这里书单只是清单，不动书和正文，加错了删掉即可）。
-import { events, getState, load, newId, now, readingNo, readingStartedAt, save } from './store.js'
+import { events, getState, load, newId, now, pastReadings, readingNo, readingStartedAt, save } from './store.js'
 import { getBook, listBooks } from './library.js'
 import { T } from './i18n.js'
 import { getSettings } from './settings.js'
@@ -391,7 +391,7 @@ export function updateItem(listId, itemId, patch) {
     }
   }
   if (patch.partDone != null && it.part && it.bookId) {
-    const run = ensureRun(it.part, curKey(it.bookId))
+    const run = ensureRun(it.part, curKey(it.bookId), it.bookId)
     if (patch.partDone) { run.done = { at: now(), by: 'me' }; delete run.undone }
     else { delete run.done; run.undone = true }   // 这一遍里不再自动判读完，免得翻到别处又被标上
   }
@@ -438,12 +438,14 @@ export function partNeedSeconds(bookId, p) {
 // 每一遍的键：第几遍 + 这一遍的开始时间（第 1 遍没有开始时间）。撤回第 n 遍会回到上一遍的键，重新开启是新键
 const readKey = (n, since) => `${n}@${since ?? ''}`
 const curKey = bookId => { const st = getState(bookId); return readKey(readingNo(st), readingStartedAt(st)) }
-function ensureRun(p, key) {
+function ensureRun(p, key, bookId) {
   p.runs ??= {}
   if (!p.runs[key]) {
     p.runs[key] = { section: null, active: 0 }
-    const keys = Object.keys(p.runs)
-    for (const k of keys.slice(0, Math.max(0, keys.length - 6))) delete p.runs[k]   // 只留最近几遍
+    // 清掉被撤回的那几遍（不是当前这一遍、也不在 pastReadings 里）；还算数的每一遍都留着，不按数量淘汰
+    const st = getState(bookId)
+    const live = new Set([key, readKey(readingNo(st), readingStartedAt(st)), ...pastReadings(st).map(r => readKey(r.n, r.startedAt))])
+    for (const k of Object.keys(p.runs)) if (!live.has(k)) delete p.runs[k]
   }
   return p.runs[key]
 }
@@ -473,7 +475,7 @@ export function notePartProgress(bookId, prev, section, secEnd) {
     // 这一遍已经读到这一段最后一节、又从那里翻到了下一节：最后一屏没停够就翻走了，也算读到结尾
     else if (section === p.end + 1 && prev === p.end && r?.section === p.end) { hit = p.end; hf = 1 }
     if (hit == null) return false
-    const run = r ?? ensureRun(p, key)
+    const run = r ?? ensureRun(p, key, bookId)
     let changed = !r
     if (run.section == null || hit > run.section || (hit === run.section && hf != null && run.f != null && hf > run.f)) {
       run.section = hit
@@ -499,7 +501,7 @@ export function notePartActive(bookId, section, seconds, stamp = {}) {
   }
   return eachPart(bookId, (p, key, r) => {
     if (section < p.from || section > p.end) return false
-    const run = r ?? ensureRun(p, key)
+    const run = r ?? ensureRun(p, key, bookId)
     run.active = (run.active ?? 0) + Math.min(seconds, 120)
     return true
   })

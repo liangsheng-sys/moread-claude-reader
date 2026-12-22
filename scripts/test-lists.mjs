@@ -393,6 +393,36 @@ try {
     assert.match(out, /「测试：甲乙丙」第 1\/3 本[^，]*，下一本《论语》里的「为政第二」/)
   })
 
+  console.log('第二轮审查')
+  await check('3 25 秒读完一页短篇分册：回书库有小结，问下一本（分册已有自己的时长门槛，不再要求满一分钟）', async () => {
+    const twin = books.filter(b => b.title === byTitle('呐喊').title)[1]
+    const K = await api('/api/lists', { name: '测试：短篇小结' })
+    const { added: [k] } = await api(`/api/lists/${K.id}/items`, { items: [{ part: { bookId: twin.id, from: 2, to: 2 } }, { part: { bookId: twin.id, from: 3, to: 3 } }] })
+    await progress(twin.id, 2, { secEnd: 1 })
+    const r = await beat(twin.id, 2, 25)
+    assert.equal(r.partsDone?.[0]?.itemId, k.id)
+    const sum = (await api('/api/session-summary')).summary
+    assert.equal(sum?.bookId, twin.id, JSON.stringify(sum))
+    assert.equal(sum.partDone?.title, k.title)
+    assert.equal(sum.next?.title, '一件小事')
+    assert.equal(sum.finishedNow, false)
+  })
+  await check('9 连续七次「开第二遍 → 读 → 撤回」：第一遍的分册读完记录一直在', async () => {
+    const G = await api('/api/lists', { name: '测试：反复撤回' })
+    const { added: [g] } = await api(`/api/lists/${G.id}/items`, { part: { bookId: gitEpub.id, from: 4, to: 4 } })
+    const r = await progress(gitEpub.id, 4, { secEnd: 1, activeSeconds: 120 })
+    assert.equal(r.partsDone?.[0]?.itemId, g.id)
+    for (let i = 0; i < 7; i++) {
+      assert.equal((await api(`/api/books/${gitEpub.id}/reread`, {})).n, 2)
+      const s = await stamp(gitEpub.id)
+      await progress(gitEpub.id, 4, { secEnd: 0.5, ...s })
+      assert.equal((await api(`/api/books/${gitEpub.id}/reread`, null, 'DELETE')).n, 1)
+    }
+    assert.equal((await list(G.id)).items[0].status, 'finished')
+    const runs = (await rawShelf(G.id)).lists.find(l => l.id === G.id).items[0].part.runs
+    assert.ok(Object.keys(runs).length <= 2, '撤回的那几遍会被清掉：' + Object.keys(runs).join(' '))
+  })
+
   console.log('MCP 工具')
   await check('save_reading_list 写替换和分册，list_reading_lists 读得出来', async () => {
     const out = await mcp('save_reading_list', { name: '测试：MCP', items: [

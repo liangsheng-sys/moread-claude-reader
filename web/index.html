@@ -295,7 +295,8 @@ function arrangeLists(lists, books) {
 }
 function renderFilters(books, allLists, L) {
   const lists = arrangeLists(allLists, books)
-  const scope = L ? books.filter(b => L.items.some(i => (i.openId ?? i.bookId) === b.id)) : books
+  // 书单模式按条目数：分册、替换版本的状态是条目自己的（替换版读完了，这一条就算读完），和网格里显示的一致
+  const scope = L ? L.items.filter(i => i.inLibrary).map(i => ({ readStatus: i.status })) : books
   const count = st => st === 'all' ? scope.length : scope.filter(b => b.readStatus === st).length
   const cats = [...new Set(books.map(b => b.category).filter(Boolean))].map(name => ({ name, cat: true, n: books.filter(b => b.category === name).length }))
   const tags = [...new Set(books.flatMap(b => b.tags))].map(name => ({ name, n: books.filter(b => b.tags.includes(name)).length })).sort((a, b) => b.n - a.n)

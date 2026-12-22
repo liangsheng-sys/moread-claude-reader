@@ -4,6 +4,34 @@
 
 ## 1.1.0 · 2026-12-22
 
+Getting back to reading: so finishing one book doesn't turn into a few days off.
+
+**Reading reminders** (Settings → Reading reminders; on by default, can be turned off)
+- One Windows notification a day; click it to open the book. No reminder if you've already read today (at least 1 minute in total).
+- By default the time is picked at random within a window (more fun when you can't predict it); you can also set a fixed time. If the computer was asleep, you get one before the window closes.
+- Several sets of messages for different situations: the book you're reading (where you are, how much is left), the next book on your reading list right after you finish one, a reading streak, a few days without reading… The same line won't come up twice in a row.
+- If you keep ignoring them, reminders back off: every other day after 3 days, weekly after 7, and after about two more weeks a "I'll stop bugging you" note and silence. Reading anything turns them back on. Inspired by Duolingo.
+- "Ask Claude to write when I haven't read for a few days" (off by default, number of days adjustable): on that day, your Claude Code subscription writes one or two lines instead of the usual reminder, also saved in that book's companion chat. Skipped while the companion is online; falls back to a normal reminder if Claude isn't signed in or fails.
+- A "Try one now" button shows a reminder right away.
+- Reminders only work while the reader runs in the background; turn on "Start on boot" below to get them on days you don't open the reader.
+
+**Start on boot** (off by default)
+- Starts the reader quietly in the background after you sign in (no window, no browser). Sub-option: also open the reader.
+- The shortcuts row now explains Windows 10 Start tiles: right-click the shortcut in the Start menu and choose "Pin to Start" (Windows doesn't let programs pin for you).
+
+**Finished one, on to the next**
+- When you finish a book (including "Mark as finished"), if it's on a reading list the toast adds "Next: “X” — open now"; if the next book isn't in your library yet, it takes you to that entry in the list. The library's finished-today card says the same.
+
+**Start the companion from the reader**
+- When Claude is offline, a "Read with Claude" button appears in the reader's top bar and the library header; it starts the companion in a new window. Clicking twice won't open two.
+
+**Other**
+- Each page now shares one server event connection (it used to open three, which could stall progress saving with several books open).
+
+Code review: three rounds of cross-model review by GPT (Codex) fixed notifications breaking on titles with curly apostrophes, duplicate reminders, reminders not resuming after they stopped, and more.
+
+---
+
 回来读书：读完一本之后，别隔好几天才想起来。
 
 **读书提醒**（设置页「读书提醒」，默认开，可关）

@@ -41,7 +41,7 @@ import { sectionInfo } from './eta.js'
 import * as updater from './updater.js'
 import { i18nRouter, replyLangLine, T, uiLang } from './i18n.js'
 import { createShortcuts, shortcutStatus, setStartup, startupStatus } from '../scripts/shortcuts.mjs'
-import { startReminders, reminderEngine, setLinks } from './reminders.js'
+import { startReminders, reminderEngine, setLinks, addAwayMessage } from './reminders.js'
 import { syncScheduler, schedulerState } from './scheduler.js'
 import { notifySupported } from './notify.js'
 import { marked } from 'marked'
@@ -685,10 +685,10 @@ app.post('/api/reminders/tick', async (req, res) => {
 })
 // 计划任务脚本离线时请 Claude 写了久未读消息，写进对话前发现服务起来了：交给服务存（服务的缓存里才是最新的对话）
 app.post('/api/reminders/message', (req, res) => {
-  const { bookId, text, section } = req.body ?? {}
-  if (!getBook(bookId) || typeof text !== 'string' || !text.trim()) return res.status(400).json({ error: 'bad request' })
-  const item = store.addMessage(bookId, 'claude', text.slice(0, 300), { section: Number.isFinite(section) ? section : undefined, reminder: true })
-  res.json({ ok: true, id: item.id })
+  const { id, bookId, text, at, section } = req.body ?? {}
+  if (!getBook(bookId)) return res.status(400).json({ error: 'bad request' })
+  try { res.json({ ok: true, added: addAwayMessage({ id, bookId, text, at, section }) }) }
+  catch (e) { res.status(e.status ?? 500).json({ error: e.message }) }
 })
 app.post('/api/reminders/test', async (req, res) => {
   try { const m = await reminderEngine().test(); res.json({ ok: true, title: m.title, body: m.body }) }

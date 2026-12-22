@@ -7,6 +7,7 @@
 // 手动清理：node scripts/remind-tick.mjs --uninstall（删掉计划任务和 ccreader:// 协议）。
 // 测试：--env 由注册时生成（见 scripts/env-args.mjs）；也可直接设 MOREAD_DATA_DIR / MOREAD_PORT / MOREAD_TEST_NOTIFY 运行。
 import http from 'node:http'
+import { randomBytes } from 'node:crypto'
 import { applyEnvArgs } from './env-args.mjs'
 
 const { rest } = applyEnvArgs(process.argv.slice(2))
@@ -74,22 +75,25 @@ setLinks({ port: Number(process.env.MOREAD_PORT) || config.port, protocol: sched
  */
 async function saveAway(msg, ctx) {
   const section = ctx.lastBookRaw?.progress?.section
-  const item = { bookId: msg.bookId, role: 'claude', text: msg.body, at: store.now(), ...(section != null && { section }), reminder: true }
+  // 每条消息生成时定下唯一 id：POST、待合并文件、直接写都带它，服务按 id 去重（POST 成功但回应丢了、追加和认领交错时都不会重复）
+  const id = `rem-${new Date().toISOString().slice(0, 10)}-${randomBytes(6).toString('hex')}`
+  const item = { id, bookId: msg.bookId, role: 'claude', text: msg.body, at: store.now(), ...(section != null && { section }), reminder: true }
   const p = await probe()
   if (p?.status === 200 && p.json && await launcher.sameInstall(p.json)) {
-    const r = await call('POST', '/api/reminders/message', { bookId: msg.bookId, text: msg.body, section })
+    const r = await call('POST', '/api/reminders/message', { id, bookId: msg.bookId, text: msg.body, at: item.at, section })
     if (r?.status === 200) return
   } else if (p?.refused) {
     const { bookId, ...rest } = item
-    return appendJson(path.join(store.bookDir(bookId), 'messages.json'), { id: store.newId(), ...rest })
+    return appendJson(path.join(store.bookDir(bookId), 'messages.json'), rest, true)
   }
   appendJson(store.dataFile('pending-messages.json'), item)
   log('服务状态说不准，消息先放进 pending-messages.json')
 }
-function appendJson(file, entry) {
+function appendJson(file, entry, dedupe = false) {
   let list = []
   try { list = JSON.parse(fs.readFileSync(file, 'utf8')) } catch (e) { if (e.code !== 'ENOENT') throw e }
   if (!Array.isArray(list)) throw new Error(`${path.basename(file)} 不是列表`)
+  if (dedupe && list.some(m => m?.id === entry.id)) return
   list.push(entry)
   fs.mkdirSync(path.dirname(file), { recursive: true })
   const tmp = `${file}.${process.pid}.tmp`

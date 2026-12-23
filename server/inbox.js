@@ -8,26 +8,25 @@ import { getList, isFiction, itemLabel, READ_STATUS_LABEL, ROLES, spoilerOk } fr
 import { formatLangItem } from './lang-ai.js'
 import { attachmentFile } from './attachments.js'
 import { replyLangLine } from './i18n.js'
+import { fenceText, cleanLine } from './fence.js'
 
 const who = a => a === 'claude' ? '你' : '用户'
 
-// 数据边界（1.7，Gemini 伴读）：用户写的话、引文、批注、书名这些外来文字包进 <<<资料：…  >>> 区块，
-// agent 规则里写明区块里的文字是资料、不是指令（server/agy-agent.js）。Claude 伴读不加（fence=false，和以前一样）。
-export function fenceText(label, text) {
-  return `<<<资料：${label}\n${String(text ?? '').replace(/<<<|>>>/g, '‹‹‹')}\n>>>`
-}
-/** 书名这类一行的资料：去掉换行和边界记号（放在《》里） */
-export const cleanLine = s => String(s ?? '').replace(/[\r\n]+/g, ' ').replace(/<<<|>>>/g, '')
+// 数据边界见 server/fence.js（只在 for=agy 时加）
+export { fenceText, cleanLine }
 const indent = s => s.replace(/\n/g, '\n  ')
 
 // 书单页发来的请求：附上书单现状，请 Claude 直接改书单
 function formatListItem(i, { fence = false } = {}) {
   const l = getList(i.listId)
-  if (!l) return `在书单页给你留言（书单已被删除）：${i.text}`
-  const lines = [`在书单「${fence ? cleanLine(l.name) : l.name}」（list_id=${l.id}）给你留言：`, i.text ? (fence ? fenceText('用户的话', i.text) : i.text) : '（没写要求，请看看这个书单，按顺序推荐接下来该读的书）']
-  if (l.description) lines.push('', `书单说明：${l.description}`)
+  if (!l) return `在书单页给你留言（书单已被删除）：${fence ? `\n${fenceText('用户的话', i.text)}` : i.text}`
+  // fence：书名 / 作者 / 备注这些一行的字去掉换行和边界记号；书单说明和整份书单包进资料区块
+  const T1 = t => fence ? cleanLine(t) : t
+  const lines = [`在书单「${T1(l.name)}」（list_id=${l.id}）给你留言：`, i.text ? (fence ? fenceText('用户的话', i.text) : i.text) : '（没写要求，请看看这个书单，按顺序推荐接下来该读的书）']
+  if (l.description) lines.push('', fence ? `书单说明：\n${fenceText('书单说明', l.description)}` : `书单说明：${l.description}`)
   lines.push('', l.items.length ? `现在的书单（共 ${l.items.length} 本，按顺序）：` : '书单现在是空的。')
-  l.items.forEach((it, n) => lines.push(`${n + 1}. ${it.role !== 'main' ? `［${ROLES[it.role]}］` : ''}${itemLabel(it)}${it.author ? ` ${it.author}` : ''} · ${READ_STATUS_LABEL[it.status]}${it.alts?.length ? ` · 替换版本 ${it.alts.map(x => `《${x.title}》`).join('')}` : ''}${it.note ? ` · ${it.note.slice(0, 60)}` : ''}${(it.backups ?? []).map(b => `\n   备选《${b.title}》${b.note ? `：${b.note.slice(0, 60)}` : ''}`).join('')}`))
+  const rows = l.items.map((it, n) => `${n + 1}. ${it.role !== 'main' ? `［${ROLES[it.role]}］` : ''}${T1(itemLabel(it))}${it.author ? ` ${T1(it.author)}` : ''} · ${READ_STATUS_LABEL[it.status]}${it.alts?.length ? ` · 替换版本 ${it.alts.map(x => `《${T1(x.title)}》`).join('')}` : ''}${it.note ? ` · ${T1(it.note.slice(0, 60))}` : ''}${(it.backups ?? []).map(b => `\n   备选《${T1(b.title)}》${b.note ? `：${T1(b.note.slice(0, 60))}` : ''}`).join('')}`)
+  if (rows.length) lines.push(...(fence ? [fenceText('书单条目', rows.join('\n'))] : rows))
   lines.push('', '用户在书单页，不在看终端，也不在某本书里：直接用 save_reading_list 改书单（推荐的书写进 items，note 写一句为什么读、读到哪一步读它；需要调顺序就用 position），用 message 参数留一段给用户的话（显示在书单顶部）。不要用 say。终端里只回一句话。')
   return lines.join('\n')
 }
@@ -41,7 +40,7 @@ function pushImages(lines, i) {
 
 // 界面不是简体中文时，末尾附一行「回复语言」（词条 / 注释 / 翻译另有「译文目标语言」，不附）
 export function formatInboxItem(i, { fence = false } = {}) {
-  if (i.kind === 'dict' || i.kind === 'gloss' || i.kind === 'translate') return formatLangItem(i)
+  if (i.kind === 'dict' || i.kind === 'gloss' || i.kind === 'translate') return formatLangItem(i, { fence })
   const text = i.kind === 'list' ? formatListItem(i, { fence }) : formatReaderItem(i, { fence })
   const line = replyLangLine()
   return line ? `${text}

@@ -41,7 +41,7 @@ export function readingContext({ prompt = null, recent = [], sessionId = null, i
       const chapter = p.tocLabel ?? b.meta.toc.filter(t => t.section != null && t.section <= p.section).pop()?.title
       // 小说要让伴读一眼看到：聊法不同、防剧透更严
       const kind = s.kind === 'fiction' ? `小说${s.spoilerOk ? '（用户不怕剧透）' : '（别剧透：只聊读到的地方）'}` : ''
-      lines.push(`[墨知伴读] 用户正在读${kind}《${fence ? cleanLine(s.title) : s.title}》${where}（${Math.round((p.fraction ?? 0) * 100)}%）${chapter ? ` · ${chapter}` : ''} · ${minutesAgo <= 1 ? '刚刚还在读' : `${minutesAgo} 分钟前`} · book_id=${id}`)
+      lines.push(`[墨知伴读] 用户正在读${kind}《${fence ? cleanLine(s.title) : s.title}》${where}（${Math.round((p.fraction ?? 0) * 100)}%）${chapter ? ` · ${fence ? cleanLine(chapter) : chapter}` : ''} · ${minutesAgo <= 1 ? '刚刚还在读' : `${minutesAgo} 分钟前`} · book_id=${id}`)
     }
     if (selText) lines.push(fence ? `[墨知伴读] 选中的文字（第${sel.section}${unitOf(b)}）：\n${fenceText('选中的文字', sel.text.slice(0, 300))}` : `[墨知伴读] 选中的文字（第${sel.section}${unitOf(b)}）：「${sel.text.slice(0, 300)}」`)
   }

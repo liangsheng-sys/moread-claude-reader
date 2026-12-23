@@ -52,7 +52,9 @@ if (mode.startFail) { process.stderr.write('Error: boom\\n'); process.exit(1) }
 const agent = fs.readFileSync(path.join(process.cwd(), '.agents/agents/moread-companion.md'), 'utf8')
 const mcpUrl = /url: (\\S+)/.exec(agent)[1]
 const model = args[args.indexOf('--model') + 1]
-setTimeout(() => out({ event: 'init', conversation_id: conv, init: { model, agent: 'moread-companion' } }), 200)
+// initDelayResume：续接旧对话（带 --conversation）的进程过这么久才 init（模拟重启时卡在启动上）
+const initDelay = mode.initDelayResume && args.includes('--conversation') ? mode.initDelayResume : 200
+setTimeout(() => { logf({ type: 'init', conv }); out({ event: 'init', conversation_id: conv, init: { model, agent: 'moread-companion' } }) }, initDelay)
 // dieAfterInit：init 之后马上退出（前几次）
 if (mode.dieAfterInit && Number(fs.existsSync(path.join(dir, 'count-die')) ? fs.readFileSync(path.join(dir, 'count-die'), 'utf8') : 0) < mode.dieAfterInit) {
   fs.writeFileSync(path.join(dir, 'count-die'), String(Number(fs.existsSync(path.join(dir, 'count-die')) ? fs.readFileSync(path.join(dir, 'count-die'), 'utf8') : 0) + 1))
@@ -84,12 +86,12 @@ async function handle(text, ascii) {
   if (text.includes('HANG1') && !text.includes('中断了') && count('hang') === 0) return   // 卡住：什么都不输出
   if (text.includes('CRASHALL') || (text.includes('CRASH1') && count('crash') === 0)) { logf({ type: 'crash' }); process.exit(3) }
   if (text.includes('SLOW')) await new Promise(r => setTimeout(r, 3000))
-  // SAYCRASH：say 成功之后、result 之前退出（每次都这样）
-  if (text.includes('SAYCRASH') && book) { await mcp('say', { book_id: book, message: 'fake reply to SAYCRASH' }); logf({ type: 'crash' }); process.exit(3) }
+  // SAYCRASH：say 成功之后、result 之前退出（重投的那次照常处理）
+  if (text.includes('SAYCRASH') && book && !text.includes('中断了')) { await mcp('say', { book_id: book, message: 'fake reply to SAYCRASH' }); logf({ type: 'crash' }); process.exit(3) }
   const nosay = text.includes('NOSAY') && !text.includes('驱动提示')
   if (book && !nosay) {
     step({ step_index: 1, state: 'ACTIVE', step_type: 'tool', tool_name: 'call_mcp_tool', tool_info: { name: 'call_mcp_tool', parameters: { ServerName: 'moread', ToolName: 'say', Arguments: { book_id: book, message: 'fake reply' } } } })
-    await mcp('say', { book_id: book, message: 'fake reply to ' + (/(Q\\w+)/.exec(text)?.[1] ?? '?') })
+    await mcp('say', { book_id: book, message: 'fake reply to ' + (/([QR]\\d+)/.exec(text)?.[1] ?? '?') })
   }
   const big = text.includes('BIG')
   step({ step_index: 2, state: 'DONE', step_type: 'agent_response', usage: { input_tokens: big ? 250000 : 1000, cache_read_tokens: 500, output_tokens: 50, total_tokens: 1050 } })
@@ -276,19 +278,31 @@ try {
   assert.match(log, /等 \d+ 秒 ?再试（已连续失败 \d 次）/)
   assert.equal(fakeLog().filter(e => e.type === 'recv' && e.text.includes('Q6')).length, 2, '只投两次，不死循环')
   const errs = await api('/api/companion/issues').catch(() => null)
-  const errFile = fs.readFileSync(path.join(dataDir, 'errors.jsonl'), 'utf8')
+  const errFile = await until(() => { try { return fs.readFileSync(path.join(dataDir, 'errors.jsonl'), 'utf8') } catch { return '' } }, 5000, '记下失败')
   assert.match(errFile, /"source":"companion"/)
   // 之后的消息照常
   await api(`/api/books/${A.id}/ask`, { section: 1, text: 'Q7 正常' })
   await until(async () => (await api(`/api/books/${A.id}/messages`)).some(m => m.text === 'fake reply to Q7'), 15000, 'Q7')
   console.log('✓ 连续失败退避、记失败')
 
-  // ---- say 成功后、result 前崩溃：查到已经回复过，不重投 ----
+  // ---- say 成功后、result 前崩溃：查到已经回复过，不重投；agy 不在了要显示离线，重启后再上线 ----
+  setMode({ startFail: true })   // 让重启失败一阵，好看清离线
   await api(`/api/books/${A.id}/ask`, { section: 1, text: 'Q12 SAYCRASH' })
   await until(() => log.includes('中断前已经回到阅读器了'), 15000, '已回复不重投')
-  await sleep(1500)
+  await until(async () => (await api('/api/status')).online === false, 8000, '一轮中途退出、不重投时也显示离线')
+  await until(() => log.includes('Gemini 没能启动：boom'), 8000, '确实在重启')
+  setMode({})
+  await until(async () => (await api('/api/status')).online === true, 20000, '重启后恢复在线')
+  assert.ok(!(await api('/api/status')).busy, '离线期间报的 idle 也清掉了忙')
   assert.equal(fakeLog().filter(e => e.type === 'recv' && e.text.includes('Q12')).length, 1, '没重投')
   assert.equal((await api(`/api/books/${A.id}/messages`)).filter(m => m.text === 'fake reply to SAYCRASH').length, 1, '只说了一次')
+  // 回复批注时 say 到了侧栏再崩：不算回复过（用户在批注下等），带「中断了」重投
+  const ann = await api(`/api/books/${A.id}/annotations`, { section: 1, quote: '一段原文', note: '我的想法' })
+  const handledBefore = log.split('中断前已经回到阅读器了').length
+  await api(`/api/books/${A.id}/annotations/${ann.id}/replies`, { text: 'R1 SAYCRASH' })
+  await until(() => fakeLog().some(e => e.type === 'recv' && e.text.includes('R1') && e.text.includes('中断了')), 20000, '批注回复重投')
+  assert.equal(log.split('中断前已经回到阅读器了').length, handledBefore, '侧栏消息不算回了批注')
+  await until(async () => (await api(`/api/books/${A.id}/messages`)).some(m => m.text === 'fake reply to R1'), 15000, 'R1 重投后处理')
   await api(`/api/books/${A.id}/ask`, { section: 1, text: 'Q13 之后照常' })
   await until(async () => (await api(`/api/books/${A.id}/messages`)).some(m => m.text === 'fake reply to Q13'), 15000, 'Q13')
   console.log('✓ 中断前已回复：不重复')
@@ -306,7 +320,7 @@ try {
   console.log('✓ 空闲退出立即重启、期间离线')
 
   // ---- init 之后立刻退出 + 来消息：驱动不崩，重启后送达 ----
-  setMode({ dieAfterInit: 2 })
+  setMode({ dieAfterInit: 1 })   // 只死一次：重投上限是两次，死两次就可能正好用完
   await api(`/api/books/${A.id}/ask`, { section: 1, text: 'Q16 BIG' })   // 顺便让下一条开新会话，新进程会 init 后马上退出
   await until(async () => (await api(`/api/books/${A.id}/messages`)).some(m => m.text === 'fake reply to Q16'), 15000, 'Q16')
   await api(`/api/books/${A.id}/ask`, { section: 1, text: 'Q17 进程刚退' })
@@ -337,13 +351,30 @@ try {
   await api(`/api/books/${A.id}/ask`, { section: 1, text: 'Q10 在 A 上干活' })
   await until(async () => (await api(`/api/books/${A.id}/messages`)).some(m => m.text === 'fake reply to Q10'), 8000, 'Q10')
   const sidA = JSON.parse(fs.readFileSync(path.join(dataDir, 'companion.json'), 'utf8')).sessionId
+  const convA = JSON.parse(fs.readFileSync(path.join(dataDir, 'companion.json'), 'utf8')).conversationId
+  // 换书正赶上 agy 重启、还在等 init：让它空闲退出，续接旧对话的新进程迟迟不 init
+  setMode({ initDelayResume: 60000 })
+  const failsBefore = log.split('Gemini 没能启动').length
+  await api(`/api/books/${A.id}/ask`, { section: 1, text: 'Q18 EXITIDLE' })
+  await until(() => fakeLog().filter(e => e.type === 'idle-exit').length >= 2, 10000, '空闲退出（第二次）')
+  const nSp = fakeLog().filter(e => e.type === 'spawn').length
+  await until(() => fakeLog().filter(e => e.type === 'spawn').length > nSp, 8000, '重启中')
+  const stuck = fakeLog().filter(e => e.type === 'spawn').at(-1)
+  assert.deepEqual(stuck.args.slice(-2), ['--conversation', convA], '重启的进程续接 A 的对话')
   for (let i = 0; i < 3; i++) await prog(B.id, 1)   // 在 B 上认真读满两分钟
   await until(() => log.includes('换书了'), 40000, '换书')
-  await until(() => { try { return JSON.parse(fs.readFileSync(path.join(dataDir, 'companion.json'), 'utf8')).sessionId !== sidA } catch { return false } }, 8000, '换成新会话 id')
+  await until(() => { try { const c = JSON.parse(fs.readFileSync(path.join(dataDir, 'companion.json'), 'utf8')); return c.sessionId !== sidA && c.conversationId && c } catch { return false } }, 15000, '换成新会话 id')
+  assert.ok(!fakeLog().some(e => e.type === 'init' && e.pid === stuck.pid), '旧进程没等到 init 就被停掉（确实撞上了启动中换书）')
+  const cB = JSON.parse(fs.readFileSync(path.join(dataDir, 'companion.json'), 'utf8'))
+  assert.notEqual(cB.conversationId, convA, '新会话没接上旧对话')
+  assert.equal(log.split('Gemini 没能启动').length, failsBefore, '启动中换书不算启动失败')
+  setMode({})
   await api(`/api/books/${B.id}/ask`, { section: 1, text: 'Q11 在 B 上' })
   const q11 = await until(() => fakeLog().find(e => e.type === 'recv' && e.text.includes('Q11')), 10000, 'Q11')
   assert.match(q11.text, /新的伴读会话（用户换了一本书）/)
-  console.log('✓ 换书开新会话')
+  const sp11 = fakeLog().filter(e => e.type === 'spawn').at(-1)
+  assert.ok(!sp11.args.includes('--conversation') || !sp11.args.includes(convA), '在 B 上用的不是 A 的对话')
+  console.log('✓ 换书开新会话（包括重启等 init 时换书）')
 
   // ---- 退出清理 ----
   await until(async () => (await api(`/api/books/${B.id}/messages`)).some(m => m.text === 'fake reply to Q11'), 8000, 'Q11 回复')

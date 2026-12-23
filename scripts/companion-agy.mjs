@@ -205,10 +205,11 @@ export async function runAgyCompanion({ settings, dryRun = false } = {}) {
     if (p.alive) { killSync(p); await Promise.race([closed, sleep(5000)]) }
   }
 
-  function startProc() {
-    const conv = session.conv
+  /** 起一个 agy 进程，绑定启动时的会话 s：它的 init / result / 用量只写回 s，换书后旧进程改不了新会话。 */
+  function startProc(s) {
+    const conv = s.conv
     const child = spawnAgy(streamArgs(conv), { cwd: workspace, stdio: ['pipe', 'pipe', 'pipe'] })
-    const p = { child, alive: true, initDone: false, conv, tail: '', lastOutput: Date.now(), killed: false }
+    const p = { child, alive: true, initDone: false, conv, session: s, tail: '', lastOutput: Date.now(), killed: false }
     proc = p
     const addTail = s => { p.tail = (p.tail + s).slice(-4000) }
     return new Promise(resolve => {
@@ -247,13 +248,17 @@ export async function runAgyCompanion({ settings, dryRun = false } = {}) {
       child.on('close', code => {
         p.alive = false
         if (proc === p) proc = null
-        if (!p.initDone) return settle({ ok: false, kind: classify(p.tail), detail: lastLine(p.tail) || `exit ${code}` })
+        if (!p.initDone) return settle({ ok: false, stopped: p.killed, kind: classify(p.tail), detail: lastLine(p.tail) || `exit ${code}` })
         onExit(p, code)
       })
     })
   }
 
+  // 只写回进程启动时绑定的会话，而且它还得是当前会话（换书 / 换会话之后，旧进程的事件一律不记）
+  const ownSession = p => p.session === session && !p.killed
+
   function onInit(p, e) {
+    if (!ownSession(p)) return
     if (session.conv !== p.conv) { session.conv = p.conv; saveSession() }
     const m = e.init?.model
     if (m && m !== curModel) { curModel = m; saveSession() }
@@ -270,23 +275,28 @@ export async function runAgyCompanion({ settings, dryRun = false } = {}) {
     const u = s.usage
     if (s.step_type === 'agent_response' && s.state === 'DONE' && u) {
       const n = (u.input_tokens ?? 0) + (u.cache_read_tokens ?? 0) + (u.output_tokens ?? 0)
-      if (n > 0) session.ctxTokens = n
+      if (n > 0 && p.session === session) session.ctxTokens = n
     }
   }
 
   function onResult(p, r) {
-    if (r.conversation_id && r.conversation_id !== session.conv && p === proc) { session.conv = r.conversation_id; saveSession() }
+    if (r.conversation_id && r.conversation_id !== session.conv && p === proc && ownSession(p)) { session.conv = r.conversation_id; saveSession() }
     if (!turn || turn.p !== p) return
     finishTurn(r.status === 'SUCCESS' ? { ok: true, result: r } : { ok: false, why: 'error', detail: lastLine(r.error) || r.status || 'error' })
   }
 
   function onExit(p, code) {
-    if (turn?.p === p) return finishTurn({ ok: false, why: p.killed ? 'killed' : 'crash', detail: lastLine(p.tail) || `exit ${code}` })
-    if (stopping || p.killed) return
-    // 空闲时自己退出：马上按退避重启；重启好之前断开监听，阅读器显示离线（消息留在收件箱里）
-    failures++
-    log(`Gemini 进程退出了（${lastLine(p.tail) || `exit ${code}`}），正在重启`, `Gemini exited (${lastLine(p.tail) || `exit ${code}`}); restarting`)
-    goOffline()
+    const inTurn = turn?.p === p
+    // 不是我们让它停的：先断开监听（阅读器显示离线，主循环随即重启 agy，好了再连上），再收掉这一轮。
+    // 一轮中途退出、又查到已经回复过（不重投）时，也要靠这里触发重启，不然阅读器会一直显示在线。
+    if (!stopping && !p.killed) {
+      if (!inTurn) {
+        failures++
+        log(`Gemini 进程退出了（${lastLine(p.tail) || `exit ${code}`}），正在重启`, `Gemini exited (${lastLine(p.tail) || `exit ${code}`}); restarting`)
+      }
+      goOffline()
+    }
+    if (inTurn) finishTurn({ ok: false, why: p.killed ? 'killed' : 'crash', detail: lastLine(p.tail) || `exit ${code}` })
   }
 
   function finishTurn(outcome) {
@@ -396,15 +406,24 @@ export async function runAgyCompanion({ settings, dryRun = false } = {}) {
       if (proc?.alive && proc.initDone) return true
       if (failures > 0) { goOffline(); await backoff() }   // 重启不顺：先让阅读器显示离线
       if (stopping) return false
+      // 换书进行中：等它换好新会话再起，免得用旧会话的对话 id 启动
+      while (switching && !stopping) await sleep(100)
+      if (stopping) return false
       try { await writeAgent() } catch (e) {
         failures++
         log(`准备 agent 时连不上阅读器服务（${e.message}）`, `Could not reach the reader while preparing the agent (${e.message})`)
         continue
       }
-      const resumed = !!session.conv
-      const r = await startProc()
+      const s = session
+      const resumed = !!s.conv
+      const r = await startProc(s)
+      // 启动途中换了书 / 换了会话：这个进程是旧会话的，停掉按新会话重起，不算失败
+      if (s !== session || r.stopped) {
+        if (r.ok && proc) await stopProc(proc)
+        continue
+      }
       if (r.ok) {
-        session.convFails = 0
+        s.convFails = 0
         log(resumed ? `Gemini 已重新启动，接着原来的对话（${model}）` : `Gemini 已就绪（${curModel ?? model}，${toolCount} 个工具）`,
           resumed ? `Gemini restarted, continuing the conversation (${model})` : `Gemini is ready (${curModel ?? model}, ${toolCount} tools)`)
         return true
@@ -420,7 +439,7 @@ export async function runAgyCompanion({ settings, dryRun = false } = {}) {
       failures++
       log(`Gemini 没能启动：${r.detail}`, `Gemini failed to start: ${r.detail}`)
       // 续接原来的对话连着失败两次：可能是那个对话已经没了，开新对话（会先接上前情）
-      if (resumed && ++session.convFails >= 2) {
+      if (resumed && ++s.convFails >= 2) {
         log('接不上原来的对话，下次开一个新对话（会先接上前情）。', 'Could not resume the conversation; starting a new one next (it will catch up first).')
         newSession('resume')
       }
@@ -488,27 +507,27 @@ export async function runAgyCompanion({ settings, dryRun = false } = {}) {
   }
 
   /**
-   * 一轮在 result 之前中断了：这一轮开始后伴读是不是已经为这条消息写过东西（回复过 / 留过批注）。
-   * true = 已经做了，不重投；false = 查过，没写；null = 这种消息判断不了。
+   * 一轮在 result 之前中断了：这一轮开始后伴读是不是已经为这条消息写过东西。
+   * true = 已经做完了，不重投；false = 查过，没写；null = 判断不了（照旧带「上次中断」前缀重投，宁可重复不丢）。
    */
   async function alreadyHandled(it, since) {
     const m = it.meta, book = m.book_id
     const fresh = at => Date.parse(at) >= since
     try {
+      // 驱动一次只交一轮（见 kick / deliver），这一轮开始后这本书上新出现的伴读消息只可能出自这一轮，
+      // 所以 ask / message 有新的伴读消息就算已经回复过了。
       if ((m.kind === 'ask' || m.kind === 'message') && book) {
         return (await api(`/api/books/${book}/messages`)).some(x => x.role === 'claude' && fresh(x.at))
       }
+      // 回复批注：只认目标批注下的新回复（回到侧栏的 say 不算，用户在批注下等着）
       if (m.kind === 'reply' && book && m.annotation_id) {
         const a = (await api(`/api/books/${book}/annotations`)).find(x => x.id === m.annotation_id)
-        if (a?.replies?.some(r => r.author === 'claude' && fresh(r.at))) return true
-        return (await api(`/api/books/${book}/messages`)).some(x => x.role === 'claude' && fresh(x.at))
+        return a?.replies?.some(r => r.author === 'claude' && fresh(r.at)) ? true : null
       }
+      // 主动任务：只认带这个 task_id 的新批注；只做了一部分也看不出来，一律当判断不了
       if (m.kind === 'event' && book && m.task_id) {
         const anns = await api(`/api/books/${book}/annotations`)
-        if (anns.some(x => x.author === 'claude' && x.taskId === m.task_id && fresh(x.createdAt))) return true
-        if (anns.some(x => x.replies?.some(r => r.author === 'claude' && fresh(r.at)))) return true
-        if ((await api(`/api/books/${book}/messages`)).some(x => x.role === 'claude' && fresh(x.at))) return true
-        return null   // 学习摘要、记忆这类写入看不到：照旧重投，正文提醒它先查
+        return anns.some(x => x.author === 'claude' && x.taskId === m.task_id && fresh(x.createdAt)) ? true : null
       }
     } catch { /* 服务一时连不上：当判断不了 */ }
     return null
@@ -565,6 +584,7 @@ export async function runAgyCompanion({ settings, dryRun = false } = {}) {
     failures++
     // 卡住的这一轮直接杀掉（不等它自己收尾：收完尾再重投会重复回复）
     if (proc) { const p = proc; proc = null; killSync(p) }
+    goOffline()   // agy 已经不在了：先显示离线，主循环重启好再连上
     const why = WHY[o.why] ?? WHY.error
     // 中断前可能已经回复过了（say 成功后才崩）：查一下，做过了就不重投，免得说两遍
     const done = o.why !== 'write' && await alreadyHandled(it, startedAt)
@@ -594,7 +614,7 @@ export async function runAgyCompanion({ settings, dryRun = false } = {}) {
     const o = await t.done
     logEnd(o.ok ? summarize(o) : `${(WHY[o.why] ?? WHY.error)[0]}（${o.detail}）`, o.ok ? summarize(o) : `${(WHY[o.why] ?? WHY.error)[1]} (${o.detail})`)
     if (o.ok) failures = 0
-    else if (proc) await stopProc(proc)
+    else { if (proc) await stopProc(proc); goOffline() }
     await report({ idle: true })
   }
 

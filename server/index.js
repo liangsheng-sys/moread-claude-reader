@@ -628,13 +628,14 @@ app.post('/api/companion/launch', (req, res) => {
 app.get('/api/books/:id/next-in-list', (req, res) => { const next = shelf.nextBookInLists(req.params.id); res.json({ next, ...(!next && { listsDone: shelf.listsDoneWith(req.params.id) }) }) })
 // 伴读会话的 hooks 上报：{ model } 当前模型；{ idle: true } 这一轮结束。只有伴读会话（MOREAD_COMPANION=1）才会调用。
 app.post('/api/companion/status', (req, res) => {
-  if (req.body?.idle) companionContext.noteIdle()
+  // 这一轮结束：离线时也清掉忙（Gemini 驱动在 agy 退出后会先断开监听再报 idle，不清的话重连后一直显示忙、换书也等不到空闲）
+  if (req.body?.idle) { companionContext.noteIdle(); companionStatus.clearBusy() }
+  // Gemini 驱动：一条消息没处理成（超时 / agy 意外退出，重试后仍不行），记进足迹页「陪读问题与报错」。
+  // 这时 agy 多半已经不在、阅读器显示离线，所以放在在线检查之前
+  if (req.body?.failed) recordError('companion', new Error(String(req.body.failed.reason ?? 'failed').slice(0, 300)), { where: 'agy', kind: String(req.body.failed.kind ?? ''), bookId: req.body.failed.bookId ? String(req.body.failed.bookId) : undefined })
   if (!proactive.channelOnline()) return res.json({ ok: true, ignored: true })
   if (req.body?.backend) companionStatus.setBackend(String(req.body.backend))
   if (req.body?.model) companionStatus.setModel(String(req.body.model))
-  if (req.body?.idle) companionStatus.clearBusy()
-  // Gemini 驱动：一条消息没处理成（超时 / agy 意外退出，重试后仍不行），记进足迹页「陪读问题与报错」
-  if (req.body?.failed) recordError('companion', new Error(String(req.body.failed.reason ?? 'failed').slice(0, 300)), { where: 'agy', kind: String(req.body.failed.kind ?? ''), bookId: req.body.failed.bookId ? String(req.body.failed.bookId) : undefined })
   res.json({ ok: true })
 })
 // Gemini 伴读可选的模型（`agy models`，缓存几分钟）。没装 agy：{ installed: false }

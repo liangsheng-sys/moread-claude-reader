@@ -78,7 +78,7 @@ function bookEntries(bookId) {
     out.push(entry({ id: `note:${bookId}:${n.id}`, source: 'note', bookId, section: null, author: normAuthor(n.author), authors: new Set([normAuthor(n.author)]), at: n.updatedAt ?? n.createdAt, text: `${n.title ? `${n.title}\n` : ''}${n.content ?? ''}`, ref: {} }))
   }
   const sum = getBookSummary(bookId)
-  if (sum?.content) out.push(entry({ id: `sum:${bookId}`, source: 'summary', bookId, section: null, author: 'claude', authors: new Set(['claude']), at: sum.updatedAt, text: sum.content, ref: {} }))
+  if (sum?.content) out.push(entry({ id: `sum:${bookId}`, source: 'summary', bookId, section: sum.upto ?? null, author: 'claude', authors: new Set(['claude']), at: sum.updatedAt, text: sum.content, ref: {} }))
   const terms = listTerms(bookId)
   for (const t of terms) {
     out.push(entry({ id: `term:${bookId}:${t.id}`, source: 'term', bookId, section: t.section ?? null, author: 'claude', authors: new Set(['claude']), at: t.updatedAt ?? t.createdAt, text: `${t.term}${t.aliases?.length ? `（${t.aliases.join('、')}）` : ''}：${t.definition ?? ''}${t.quote ? `\n原文：「${t.quote}」` : ''}`, ref: { term: t.id, quote: t.quote ?? '' } }))

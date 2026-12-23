@@ -2,6 +2,22 @@
 
 版本号规则：`主版本.功能版本.修复版本`。加了新功能升中间一位，只修 bug 升最后一位。
 
+## 1.5.1 · 2026-12-23
+
+Small fixes from a review of the whole memory system.
+
+- When the reading companion catches up on a book, recent conversations from places you haven't reached yet (e.g. while re-reading) are no longer included, the same as highlights.
+- In note search, a book's reading summary only shows up once you've read as far as it covers.
+- Loading core memories at the start of a reading session waits at most half a second, so a slow reader never holds up the companion.
+
+---
+
+整体审查记忆系统后的几处小修：
+
+- 伴读接上前情时，最近的对话也只给你读到过的地方的（和批注一样），重读时不会提前看到后面。
+- 搜笔记时，一本书的学习摘要要读到它覆盖的位置才会出现。
+- 伴读开始时载入核心记忆最多等半秒，阅读器反应慢也不会拖住伴读。
+
 ## 1.5.0 · 2026-12-23
 
 Cross-book memory: what you wrote in one book now comes back when you read another.

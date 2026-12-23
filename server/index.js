@@ -16,7 +16,7 @@ import * as proactive from './proactive.js'
 import { computeStats } from './stats.js'
 import { keepsake, sessionSummary, latestSessionSummary } from './keepsake.js'
 import { recordUse } from './memory-usage.js'
-import { allUsage, usageSince } from './memory-usage.js'
+import { allUsage, usageOf, usageSince } from './memory-usage.js'
 import { CORE_MAX, coreMemories, deleteMemory, getBookSummary, listDeletedMemories, listMemories, listSummaryHistory, restoreSummaryVersion, memoryKindLabels, purgeMemory, restoreDeletedMemory, restoreMemoryVersion, updateMemory } from './memory.js'
 import * as knowledge from './knowledge.js'
 import { grep } from './search.js'
@@ -539,7 +539,7 @@ app.get('/api/stats', (req, res) => {
 })
 
 // 记忆（server/memory.js）：列表带历史版本；「最近删除」里的可恢复 / 彻底删除
-const memView = ({ vector, ...m }) => ({ ...m, bookTitle: m.bookId ? getBook(m.bookId)?.meta?.title : null, usage: allUsage()[m.id] ?? null })
+const memView = ({ vector, ...m }) => ({ ...m, bookTitle: m.bookId ? getBook(m.bookId)?.meta?.title : null, usage: usageOf(m.id) })
 const memErr = (res, r) => res.status(400).json({ error: T(r.error) })
 app.get('/api/memories', (req, res) => res.json({ kinds: memoryKindLabels(), coreMax: CORE_MAX, usageSince: usageSince(), memories: listMemories().map(memView), deleted: listDeletedMemories().map(memView) }))
 // 伴读会话启动时的核心记忆（SessionStart hook 用）：当前在读的书的 + 全局的

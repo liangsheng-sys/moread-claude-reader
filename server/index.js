@@ -15,7 +15,9 @@ import { getSettings, initSettings, updateSettings } from './settings.js'
 import * as proactive from './proactive.js'
 import { computeStats } from './stats.js'
 import { keepsake, sessionSummary, latestSessionSummary } from './keepsake.js'
-import { CORE_MAX, coreMemories, deleteMemory, getBookSummary, listDeletedMemories, listMemories, memoryKindLabels, purgeMemory, restoreDeletedMemory, restoreMemoryVersion, updateMemory } from './memory.js'
+import { recordUse } from './memory-usage.js'
+import { allUsage } from './memory-usage.js'
+import { CORE_MAX, coreMemories, deleteMemory, getBookSummary, listDeletedMemories, listMemories, listSummaryHistory, restoreSummaryVersion, memoryKindLabels, purgeMemory, restoreDeletedMemory, restoreMemoryVersion, updateMemory } from './memory.js'
 import * as knowledge from './knowledge.js'
 import { grep } from './search.js'
 import { exportBookMarkdown } from './export.js'
@@ -389,11 +391,25 @@ app.get('/api/books/:id/attachments/:att', (req, res) => {
 
 // ---------- 书的知识：学习摘要 / 大纲 / 术语 / 书签 ----------
 
+// 学习摘要的历史版本：列出（新的在前）/ 恢复某一版（存成新的当前版，当前版进历史，不删任何版本）
+app.get('/api/books/:id/summary/history', (req, res) => {
+  const book = bookOr404(req, res)
+  if (!book) return
+  res.json({ versions: listSummaryHistory(book.id).reverse() })
+})
+app.post('/api/books/:id/summary/restore', (req, res) => {
+  const book = bookOr404(req, res)
+  if (!book) return
+  const r = restoreSummaryVersion(book.id, Number(req.body?.index), 'user')
+  r.error ? res.status(400).json({ error: T(r.error) }) : res.json({ ok: true, summary: r })
+})
+
 app.get('/api/books/:id/knowledge', (req, res) => {
   const book = bookOr404(req, res)
   if (!book) return
   res.json({
     summary: getBookSummary(book.id),
+    summaryHistoryCount: listSummaryHistory(book.id).length,
     outlines: knowledge.listOutlines(book.id),
     terms: knowledge.listTerms(book.id),
     bookmarks: knowledge.listBookmarks(book.id),
@@ -523,11 +539,11 @@ app.get('/api/stats', (req, res) => {
 })
 
 // 记忆（server/memory.js）：列表带历史版本；「最近删除」里的可恢复 / 彻底删除
-const memView = ({ vector, ...m }) => ({ ...m, bookTitle: m.bookId ? getBook(m.bookId)?.meta?.title : null })
+const memView = ({ vector, ...m }) => ({ ...m, bookTitle: m.bookId ? getBook(m.bookId)?.meta?.title : null, usage: allUsage()[m.id] ?? null })
 const memErr = (res, r) => res.status(400).json({ error: T(r.error) })
 app.get('/api/memories', (req, res) => res.json({ kinds: memoryKindLabels(), coreMax: CORE_MAX, memories: listMemories().map(memView), deleted: listDeletedMemories().map(memView) }))
 // 伴读会话启动时的核心记忆（SessionStart hook 用）：当前在读的书的 + 全局的
-app.get('/api/memories/core', (req, res) => res.json({ memories: coreMemories(currentBookId()) }))
+app.get('/api/memories/core', (req, res) => { const memories = coreMemories(currentBookId()); recordUse(memories.map(m => m.id), 'boot'); res.json({ memories }) })
 app.patch('/api/memories/:id', async (req, res) => {
   const { content, kind, triggers, core } = req.body ?? {}
   const r = await updateMemory(req.params.id, { content, kind, triggers, core }, 'user')

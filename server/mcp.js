@@ -7,6 +7,7 @@ import { readEpubImage, normalizeChars } from './extract.js'
 import * as store from './store.js'
 import { getSettings } from './settings.js'
 import { chapterAt, chaptersOf, quotaStatus, readPermit, useAnnotationQuota } from './proactive.js'
+import { recordUse } from './memory-usage.js'
 import { CORE_MAX, coreMemories, deleteMemory, getBookSummary, getMemory, MEMORY_KINDS, recallMemories, saveBookSummary, saveMemory, updateMemory } from './memory.js'
 import { listOutlines, listTerms, saveOutline, saveTerm } from './knowledge.js'
 import { renderPdfPage } from './render.js'
@@ -314,6 +315,7 @@ export function createMcpServer() {
       by: m.role === 'claude' ? '你' : m.role === 'user' ? '用户' : m.role, at: m.at, where: m.section != null ? sectionName(meta, m.section) : undefined, text: clip(m.text, 600),
     }))
     const cores = coreMemories(id)
+    recordUse(cores.map(c => c.id), 'boot')
     return text({
       book_id: id, title: meta.title, book_type: shelf.isFiction(id) ? 'fiction' : 'study',
       current: state.progress ? sectionName(meta, state.progress.section) : null,
@@ -694,6 +696,7 @@ export function createMcpServer() {
   }, async ({ query, book_id, top_k = 8 }) => {
     const list = await recallMemories(query, { bookId: book_id, topK: top_k })
     if (!list.length) return text('没有相关记忆。')
+    recordUse(list.map(m => m.id), 'recall')
     return text(list.map(m => `- [${m.id}${m.core ? ' 核心' : ''}] [${MEMORY_KINDS[m.kind] ?? m.kind}] ${m.content}（${m.createdAt.slice(0, 10)}${m.bookId ? ` · ${getBook(m.bookId)?.meta?.title ?? ''}` : ''}）`).join('\n'))
   })
 

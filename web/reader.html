@@ -198,6 +198,14 @@
   .mem time { font-size: 11px; color: var(--ink-3); }
   .tag { display: inline-block; font-size: 11px; padding: 0 6px; border-radius: 8px; background: var(--accent-soft); color: var(--accent); margin-right: 6px; }
   .card.summary { border-color: var(--accent-soft); }
+  .card.summary .chip { cursor: pointer; font: inherit; font-size: 11px; padding: 0 8px; color: var(--ink-3); }
+  .card.summary .chip.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .sum-hist { margin-top: 8px; border-top: 1px dashed var(--line); font-size: 12px; }
+  .sum-hist .v { padding: 6px 0; border-top: 1px dashed var(--line); }
+  .sum-hist .v:first-child { border-top: 0; }
+  .sum-hist .top { display: flex; gap: 8px; align-items: center; justify-content: space-between; flex-wrap: wrap; color: var(--ink-3); }
+  .sum-hist summary { cursor: pointer; color: var(--ink-2); margin: 4px 0; }
+  .sum-hist .muted { color: var(--ink-3); }
   .tabs button { font-size: 13px; }
   @media (max-width: 420px) { .tabs button { font-size: 12px; } }
   html:lang(en) .tabs button { padding: 10px 4px; font-size: 12px; }   /* 英文页签字长 */

@@ -309,7 +309,8 @@ export function createMcpServer() {
         id: a.id, where: sectionName(meta, a.section), by: a.author === 'claude' ? '你' : '用户', quote: clip(a.quote, 120), note: a.note ? clip(a.note, 300) : undefined,
         replies: a.replies.length ? a.replies.slice(-4).map(x => `${x.author === 'claude' ? '你' : '用户'}：${clip(x.text, 300)}`) : undefined,
       }))
-    const msgs = store.listMessages(id).slice(-messages).map(m => ({
+    // 对话也只给读到过的地方的（和批注一样防剧透）
+    const msgs = store.listMessages(id).filter(m => upto == null || m.section == null || m.section <= upto).slice(-messages).map(m => ({
       by: m.role === 'claude' ? '你' : m.role === 'user' ? '用户' : m.role, at: m.at, where: m.section != null ? sectionName(meta, m.section) : undefined, text: clip(m.text, 600),
     }))
     const cores = coreMemories(id)

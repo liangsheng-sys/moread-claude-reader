@@ -46,7 +46,7 @@ try {
   if (Object.keys(body).length) {
     jobs.push(fetch(`${base}/api/companion/status`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body), signal: AbortSignal.timeout(1000),
+      body: JSON.stringify(body), signal: AbortSignal.timeout(500),
     }).catch(() => {}))
   }
   // 会话开始：载入核心记忆（全局的 + 当前在读这本的）。阅读器没开就什么都不输出
@@ -54,7 +54,7 @@ try {
   if (event === 'SessionStart') {
     jobs.push((async () => {
       try {
-        const r = await fetch(`${base}/api/memories/core`, { signal: AbortSignal.timeout(1000) })
+        const r = await fetch(`${base}/api/memories/core`, { signal: AbortSignal.timeout(500) })
         if (!r.ok) return
         const list = (await r.json()).memories ?? []
         if (list.length) core = `[墨知伴读] 核心记忆：${list.map(m => m.content.replace(/\s+/g, ' ')).join(' ｜ ')}`

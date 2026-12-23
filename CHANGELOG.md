@@ -2,6 +2,14 @@
 
 版本号规则：`主版本.功能版本.修复版本`。加了新功能升中间一位，只修 bug 升最后一位。
 
+## 1.4.1 · 2026-12-23
+
+- The "spine" color mark is now a **call-number label**: a horizontal band across the lower part of the cover, like the labels libraries stick on spines, showing the class name and number ("History & Geography / 900"). On small covers it is a plain color band. Before, it was a vertical strip along the left edge.
+
+---
+
+- 「书脊色带」改成**书标**：像图书馆贴在书脊下部的横条，横贯封面下部，印着类名和类号（「历史与地理 / 900」）；小封面上只留一条色带。之前是封面左边的竖条。
+
 ## 1.4.0 · 2026-12-22
 
 Reading lists that can change as you read, colored tags and class colors, Claude organizing your tags and folders, and your favorite voices at the top.

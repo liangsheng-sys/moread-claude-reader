@@ -59,6 +59,12 @@ export function markColor(mode, i) {
   return `hsl(${HUES[i]} ${gray ? 12 : s}% ${l + (MARK_ADJ[mode]?.[i] ?? 0)}%)`
 }
 
+/** 书标的底色和字色（主题无关）。字对底的对比度 >= 4.5:1（自检里算过）。 */
+export function labelColors(i) {
+  const gray = i === TAG_COLORS - 1
+  return { bg: `hsl(${HUES[i]} ${gray ? 10 : 78}% ${gray ? 80 : 74}%)`, fg: `hsl(${HUES[i]} ${gray ? 15 : 55}% 14%)` }
+}
+
 export function colors(mode, i) {
   const [bl, bs, fl, fs] = TONES[mode] ?? TONES.light
   const gray = i === TAG_COLORS - 1
@@ -75,10 +81,15 @@ export function css() {
     }
   }
   for (const mode of Object.keys(TONES)) for (let i = 0; i < TAG_COLORS; i++) out += `html[data-mode="${mode}"] .mk${i} { background: ${markColor(mode, i)}; }\n`
+  // 书标贴在封面上（不在页面底色上），四套主题用同一套：亮色底 + 深色字，像图书馆的书标  i18n-ignore
+  for (let i = 0; i < TAG_COLORS; i++) out += `.cover .spine.mk${i} { background: ${labelColors(i).bg}; color: ${labelColors(i).fg}; }\n`
   out += `.mdots { display: inline-flex; gap: 3px; margin-right: 5px; vertical-align: middle; position: relative; top: -1px; }
 .mdots i { width: 8px; height: 8px; border-radius: 50%; display: block; }
-.cover .spine { position: absolute; left: 0; top: 0; bottom: 0; width: 7px; z-index: 1; box-shadow: inset -1px 0 0 rgba(0,0,0,.22), inset 1px 0 0 rgba(255,255,255,.18); }
-.continues .continue .cover .spine { width: 5px; }
+.cover .spine { position: absolute; left: 0; right: 0; bottom: 13%; z-index: 1; padding: 3px 6px; text-align: center; font: 700 10.5px/1.25 system-ui, sans-serif; letter-spacing: .02em; box-shadow: 0 1px 2px rgba(0,0,0,.3); }
+.cover .spine b, .cover .spine span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cover .spine b { font-size: 11.5px; }
+.continue .cover .spine { padding: 0; height: 6px; bottom: 26%; }
+.continue .cover .spine b, .continue .cover .spine span { display: none; }
 `
   return out
 }
@@ -113,11 +124,17 @@ export const marksDots = b => {
   const m = markIndexes(b?.tags)
   return m.length ? `<span class="mdots">${m.map(x => `<i class="mk${x.i}" title="${String(x.name).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c])}"></i>`).join('')}</span>` : ''
 }
-/** 封面左侧的书脊色带（marks = spine 时）：第一个类目标签的色，没有就取第一个标签。 */
+/**
+ * 书标（marks = spine 时，存盘的值沿用 'spine'）：像图书馆贴在书脊下部的横条，取第一个类目标签，没有就取第一个标签。
+ * 类目标签写成两行「类名 / 类号」（「历史与地理」「900」），普通标签一行；小封面（继续读）只留色条。
+ */
 export const marksSpine = b => {
   if (prefs.marks !== 'spine' || !b?.tags?.length) return ''
   const first = b.tags.find(t => classOf(t)) ?? b.tags[0]
-  return `<i class="spine mk${colorIndex(first, prefs.map, prefs.cc)}"></i>`
+  const e = x => String(x).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c])
+  const m = classOf(first) ? /^(\S+)\s+(.+)$/.exec(first) : null
+  const text = m ? `<span>${e(m[2])}</span><b>${e(m[1])}</b>` : `<span>${e(first)}</span>`
+  return `<i class="spine mk${colorIndex(first, prefs.map, prefs.cc)}" title="${e(first)}" data-no-i18n>${text}</i>`
 }
 
 /**

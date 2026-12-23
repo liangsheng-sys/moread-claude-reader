@@ -60,7 +60,7 @@ function unwrapped(code, file, startLine = 1) {
   if (/^\s*\/\/ i18n-ignore-file/.test(code)) return []
   const out = []
   let inBlock = false
-  code.split('\n').forEach((raw, i) => {
+  code.split(/\r?\n/).forEach((raw, i) => {
     let line = raw
     if (inBlock) { const e = line.indexOf('*/'); if (e < 0) return; line = line.slice(e + 2); inBlock = false }
     const b = line.indexOf('/*'); if (b >= 0 && line.indexOf('*/', b) < 0) { line = line.slice(0, b); inBlock = true }

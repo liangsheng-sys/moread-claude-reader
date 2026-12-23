@@ -104,6 +104,8 @@ if (btn) {
   caret.addEventListener('click', e => { e.stopPropagation(); openMenu() })
   document.addEventListener('click', e => { if (menu && !menu.contains(e.target)) closeMenu() })
   document.addEventListener('keydown', e => { if (e.key === 'Escape') closeMenu() })
+  // 窗口大小变了（菜单是按按钮位置摆的）就收起；截图测试要保留菜单可设 window.__moreadKeepMenu
+  window.addEventListener('resize', () => { if (!window.__moreadKeepMenu) closeMenu() })
   window.addEventListener('moread:ai', () => { closeMenu(); show() })
   btn.addEventListener('click', () => launch())
   refresh()

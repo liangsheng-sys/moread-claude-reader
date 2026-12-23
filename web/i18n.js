@@ -30,7 +30,7 @@
   const bare = s => s.replace(/〔[^〕]*〕$/, '')
   // 伴读后端换名字（1.7）：指伴读的地方在 Gemini 后端时叫「Gemini」。写 TA('…') 而不是 T('…')：原文和词典不变，译好的文字里的「Claude」运行时换掉。
   // 不换：「Claude Code」（程序本身）、「和Claude一起读」（启动器 / 文件名，各语言的译法也认）。名字存在 localStorage（moread.ai），页面一加载就能同步用；
-  // 当前该用哪个，由 /api/status 的 ai 字段告诉（moreadAi.sync）。写死在 HTML 里的文字给元素加 data-ai。
+  // 当前该用哪个，由 /api/status 的 ai 字段告诉（只取设置里的 companion.backend）（moreadAi.sync）。写死在 HTML 里的文字给元素加 data-ai。
   const aiKey = () => { try { return localStorage.getItem('moread.ai') === 'agy' ? 'agy' : 'claude' } catch { return 'claude' } }
   const escRe = x => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
   let launchRe
@@ -69,7 +69,7 @@
       try { localStorage.setItem('moread.ai', k) } catch { return false }
       return true
     },
-    // 问一次服务端现在该用哪个名字（在线的伴读是哪种，不在线用设置里选的）；变了就重载一次页面让所有文字跟上
+    // 问一次服务端现在该用哪个名字（只看设置里选的后端）；变了就重载一次页面让所有文字跟上
     sync: async () => {
       try {
         const j = await (await fetch('/api/status')).json()

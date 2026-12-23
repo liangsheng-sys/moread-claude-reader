@@ -101,14 +101,14 @@ function render() {
   $('#root').innerHTML = `
   <section>
     <h2>${T('角色卡')} <button class="btn" data-import>${T('导入角色卡')}</button></h2>
-    <div class="desc">${T('导入 SillyTavern 角色卡（PNG 或 JSON，V1 / V2 / V3 都行），选一个当伴读角色：Claude 会用 ta 的口吻陪你读书，阅读器侧栏里显示 ta 的头像和名字。陪读的做法和防剧透照旧。')}<br>
-      ${T('在「和Claude一起读」启动伴读时生效；在终端里开发、或别的目录里用 Claude Code 不受影响。当前阅读风格：{style}（在<a href="/settings.html">设置</a>里改）。', { style: style ? esc(style.label) : T('不使用') })}</div>
+    <div class="desc">${TA('导入 SillyTavern 角色卡（PNG 或 JSON，V1 / V2 / V3 都行），选一个当伴读角色：Claude 会用 ta 的口吻陪你读书，阅读器侧栏里显示 ta 的头像和名字。陪读的做法和防剧透照旧。')}<br>
+      ${TA('在「和Claude一起读」启动伴读时生效；在终端里开发、或别的目录里用 Claude Code 不受影响。当前阅读风格：{style}（在<a href="/settings.html">设置</a>里改）。', { style: style ? esc(style.label) : TA('不使用') })}</div>
     ${sessionNote}
     ${msg ? `<div class="${msg.startsWith('!') ? 'err' : 'note'}">${esc(msg.replace(/^!/, ''))}</div>` : ''}
     <div class="cards">
       <div class="pcard${cur ? '' : ' on'}">
-        <div class="top"><span class="pava">C</span><div><div class="name">Claude</div><div class="meta">${T('不用角色卡')}</div></div></div>
-        <div class="text">${T('就是 Claude 自己，语气由阅读风格决定。')}</div>
+        <div class="top"><span class="pava">C</span><div><div class="name">${moreadAi.name()}</div><div class="meta">${TA('不用角色卡')}</div></div></div>
+        <div class="text">${TA('就是 Claude 自己，语气由阅读风格决定。')}</div>
         <div class="acts">${cur ? `<button class="btn" data-use="">${T('用这个')}</button>` : `<span class="badge">${T('当前')}</span>`}</div>
       </div>
       ${P.personas.map(p => `<div class="pcard${cur === p.id ? ' on' : ''}" data-no-i18n>
@@ -119,12 +119,12 @@ function render() {
           <button class="btn" data-del="${p.id}">${confirmDel === p.id ? T('确定删除？') : T('删除')}</button></div>
       </div>`).join('')}
     </div>
-    ${row(T('伴读开始时打招呼'), T('用角色卡的开场白（first_mes），Claude 会按你正在读的书稍作调整，发到阅读器侧栏'), sw('persona.greeting', settings.persona.greeting !== false))}
+    ${row(TA('伴读开始时打招呼'), TA('用角色卡的开场白（first_mes），Claude 会按你正在读的书稍作调整，发到阅读器侧栏'), sw('persona.greeting', settings.persona.greeting !== false))}
     ${row(T('角色怎么称呼你'), T('替换角色卡里的 {{user}}；不填就是「用户」'), `<input type="text" data-path="persona.userName" value="${esc(settings.persona.userName ?? '')}" maxlength="20" placeholder="${T('用户')}">`)}
   </section>
   <section>
     <h2>${T('世界书')} <button class="btn" data-importbook>${T('导入世界书')}</button></h2>
-    <div class="desc">${T('世界书是一组「关键词 → 设定」条目。你说的话、选中的文字或最近几条对话里出现关键词时，对应条目会附在消息后面（标着「[世界书]」）发给 Claude，适合人物设定、术语、世界观。')}<br>
+    <div class="desc">${TA('世界书是一组「关键词 → 设定」条目。你说的话、选中的文字或最近几条对话里出现关键词时，对应条目会附在消息后面（标着「[世界书]」）发给 Claude，适合人物设定、术语、世界观。')}<br>
       ${T('角色卡自带的世界书只在用这个角色伴读时生效；这里单独导入的（SillyTavern 世界书 JSON）打开开关就一直生效，终端里问也会带上。')}</div>
     ${row(T('启用世界书'), '', sw('worldInfo.enabled', w.enabled))}
     ${row(T('扫描最近几条消息'), T('关键词在多近的对话里出现才算数（1 = 只看这一句）'), `<span><input type="number" data-path="worldInfo.scanDepth" value="${w.scanDepth}" min="1" max="20"> ${T('条')}</span>`, !w.enabled)}

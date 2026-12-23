@@ -599,7 +599,7 @@ const statusNow = () => {
   const snap = companionStatus.snapshot({ showModel: getSettings().companion?.showModel !== false, online: q.online })
   // 换书后正在为伴读整理上下文（压缩 / 开新会话）：顶栏显示成「忙」
   const ctx = q.online && companionContext.busySnapshot()
-  const ai = (snap.backend ?? getSettings().companion?.backend) === 'agy' ? 'agy' : 'claude'   // 界面里「伴读」叫什么：在线的伴读是哪种，不在线用设置里选的
+  const ai = getSettings().companion?.backend === 'agy' ? 'agy' : 'claude'   // 界面里「伴读」叫什么：只跟设置里选的后端走（不看当前在线的是哪种）
   return { ...q, ...snap, ai, ...(ctx && { busy: ctx }), build: BUILD, root, canLaunch: process.platform === 'win32', launching: Date.now() - lastLaunch < LAUNCH_LOCK_MS }
 }
 app.get('/api/status', (req, res) => res.json(statusNow()))

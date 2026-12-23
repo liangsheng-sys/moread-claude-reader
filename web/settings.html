@@ -188,7 +188,6 @@ const agyModelOpts = () => {
 }
 function render() {
   const agyOn = settings.companion?.backend === 'agy'
-  const ccOnly = agyOn ? ` <span style="font-weight:400;color:var(--ink-3);font-size:12px">${T('（仅 Claude Code）')}</span>` : ''
   const p = settings.proactive
   const off = !p.chapterAnnotations
   const byChapter = p.annotationMode !== 'pages'
@@ -244,10 +243,10 @@ function render() {
     ${agyOn ? row(T('Gemini 模型'), T('Gemini 伴读只能在阅读器里聊，不能在终端里打字。第一次用要在 agy 里信任「CC伴读」文件夹（启动时弹出的窗口会教你）；没装 agy 的话先安装，再运行 agy login 登录。'), `<select data-path="companion.agyModel">${agyModelOpts()}</select>`, { sub: true }) : ''}
     ${agyOn && !agy.installed ? `<div class="foot">${T('没找到 agy（Antigravity CLI）：请先安装，再在终端运行 agy login 登录。')}</div>` : ''}
     <div class="desc">${T('只对「和Claude一起读」启动的伴读生效，不影响你在终端里开发、或在别的目录用 Claude Code。阅读风格、角色和对话长度改了之后，下次启动伴读才用上。')}</div>
-    ${row(T('阅读风格') + ccOnly, esc((styles.styles.find(s => s.id === settings.companionStyle)?.description) ?? T('和以前一样：不加阅读风格，语气照 CLAUDE.md 里写的')), `<select data-path="companionStyle">${styles.styles.map(s => `<option value="${s.id}"${s.id === settings.companionStyle ? ' selected' : ''}>${s.custom ? T('我的 · ') : ''}${esc(s.label)}</option>`).join('')}<option value="${styles.none}"${settings.companionStyle === styles.none ? ' selected' : ''}>${T('不使用（和以前一样）')}</option></select> <a class="btn" href="/styles.html">${T('管理语气')}</a>`)}
-    ${row(T('伴读角色') + ccOnly, (() => { const p = personas.personas.find(p => p.id === personas.current); return p ? T('用角色卡「{name}」的口吻陪读', { name: esc(p.nickname || p.name) }) : T('不用角色卡，就是 Claude') })() + T('；可导入 SillyTavern 角色卡和世界书'), `<a class="btn" href="/personas.html">${T('管理角色和世界书')}</a>`)}
-    ${row(T('对话多长时自动压缩') + ccOnly, T('伴读开得越久，Claude 记着的对话越长，越占用量，也容易扯回早先的话题。到这个长度就把前面的对话压缩成摘要接着聊。token 是 Claude 算长度的单位，一个汉字约 1~2 个'), `<select data-path="companion.compactWindow">${[[100000, T('10 万 token（最省）')], [150000, T('15 万 token')], [200000, T('20 万 token（推荐）')], [300000, T('30 万 token')], [0, T('不限（和以前一样，快塞满才压缩）')]].map(([v, l]) => `<option value="${v}"${Number(settings.companion?.compactWindow ?? 200000) === v ? ' selected' : ''}>${l}</option>`).join('')}</select>`)}
-    ${row(T('换到另一本书时') + ccOnly, T('换了一本书并读了两分钟左右才算，点开看一眼不算。「压缩」把之前的对话缩成摘要；「开新会话」从头开始，靠这本书的学习摘要、批注和最近的对话接上前情。等 Claude 手上没事时才整理，伴读会重启半分钟左右，这期间发的消息不会丢'), `<select data-path="companion.onBookSwitch">${[['none', T('不处理（和以前一样）')], ['compact', T('压缩之前的对话')], ['new', T('开一个新会话')]].map(([v, l]) => `<option value="${v}"${(settings.companion?.onBookSwitch ?? 'none') === v ? ' selected' : ''}>${l}</option>`).join('')}</select>`)}
+    ${row(TA('阅读风格'), esc((styles.styles.find(s => s.id === settings.companionStyle)?.description) ?? TA('和以前一样：不加阅读风格，语气照 CLAUDE.md 里写的')), `<select data-path="companionStyle">${styles.styles.map(s => `<option value="${s.id}"${s.id === settings.companionStyle ? ' selected' : ''}>${s.custom ? TA('我的 · ') : ''}${esc(s.label)}</option>`).join('')}<option value="${styles.none}"${settings.companionStyle === styles.none ? ' selected' : ''}>${TA('不使用（和以前一样）')}</option></select> <a class="btn" href="/styles.html">${TA('管理语气')}</a>`)}
+    ${row(TA('伴读角色'), (() => { const p = personas.personas.find(p => p.id === personas.current); return p ? TA('用角色卡「{name}」的口吻陪读', { name: esc(p.nickname || p.name) }) : TA('不用角色卡，就是 Claude') })() + TA('；可导入 SillyTavern 角色卡和世界书'), `<a class="btn" href="/personas.html">${TA('管理角色和世界书')}</a>`)}
+    ${row(TA('对话多长时自动压缩'), TA('伴读开得越久，Claude 记着的对话越长，越占用量，也容易扯回早先的话题。到这个长度就把前面的对话压缩成摘要接着聊。token 是 Claude 算长度的单位，一个汉字约 1~2 个'), `<select data-path="companion.compactWindow">${[[100000, TA('10 万 token（最省）')], [150000, TA('15 万 token')], [200000, TA('20 万 token（推荐）')], [300000, TA('30 万 token')], [0, TA('不限（和以前一样，快塞满才压缩）')]].map(([v, l]) => `<option value="${v}"${Number(settings.companion?.compactWindow ?? 200000) === v ? ' selected' : ''}>${l}</option>`).join('')}</select>`)}
+    ${row(TA('换到另一本书时'), TA('换了一本书并读了两分钟左右才算，点开看一眼不算。「压缩」把之前的对话缩成摘要；「开新会话」从头开始，靠这本书的学习摘要、批注和最近的对话接上前情。等 Claude 手上没事时才整理，伴读会重启半分钟左右，这期间发的消息不会丢'), `<select data-path="companion.onBookSwitch">${[['none', TA('不处理（和以前一样）')], ['compact', TA('压缩之前的对话')], ['new', TA('开一个新会话')]].map(([v, l]) => `<option value="${v}"${(settings.companion?.onBookSwitch ?? 'none') === v ? ' selected' : ''}>${l}</option>`).join('')}</select>`)}
     ${row(TA('显示伴读使用的模型'), TA('阅读器顶栏「Claude 在线」旁边显示这次伴读用的模型，比如「Opus 5.5」'), sw('companion.showModel', settings.companion?.showModel !== false))}
   </section>
   <section>

@@ -1805,7 +1805,6 @@
   "默认显示词下注释": "Show inline glosses by default",
   "🎉 今天读完了这本书。<a href=\"/book.html?id={id}\">看看纪念页</a>": "🎉 You finished this book today. <a href=\"/book.html?id={id}\">See the keepsake page</a>",
   "（不换）": "(no change)",
-  "（仅 Claude Code）": "(Claude Code only)",
   "（其中 {n} 条是随读时主动留的）": {
     "one": "(of which 1 was left proactively while you read)",
     "other": "(of which {n} were left proactively while you read)"

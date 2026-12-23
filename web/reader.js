@@ -152,6 +152,7 @@ const mdp = s => isPdf ? linkPages(md(s)) : md(s)
 
 const settingsRes = await api('/api/settings')
 const S = {
+  sumHistOpen: false, sumHist: null,   // 学习摘要的历史版本（点「历史 N」才取）
   annotations: await api(`${base}/annotations`),
   notes: await api(`${base}/notes`),
   messages: await api(`${base}/messages`),
@@ -791,11 +792,20 @@ function renderFavorites() {
   }).join('') : `<div class="empty">${T('还没有收藏。<br>批注、伴读对话上的 ☆ 点一下，就会收在这里。')}</div>`)
 }
 
+function sumHistHtml() {
+  if (!S.sumHist) return `<div class="sum-hist"><div class="muted">${T('读取中…')}</div></div>`
+  const where = n => n == null ? '' : isPdf ? ` · ${T('覆盖到第 {n} 页', { n })}` : ` · ${T('覆盖到第 {n} 节', { n })}`
+  return `<div class="sum-hist">${S.sumHist.map(v => `<div class="v"><div class="top"><span>${fmtTime(v.updatedAt)}${where(v.upto)} · ${T('{n} 字', { n: [...v.content].length })}${v.by === 'user' ? ` · ${T('你恢复的')}` : ''}</span><button class="btn" data-sumrestore="${v.i}">${T('恢复这版')}</button></div><details><summary>${T('展开内容')}</summary><div class="md" data-no-i18n>${mdp(v.content)}</div></details></div>`).join('')}</div>`
+}
+async function loadSumHist() {
+  S.sumHist = (await api(`${base}/summary/history`).catch(() => ({ versions: [] }))).versions
+}
+
 function renderNotes() {
   const sum = S.k.summary
   const mems = S.k.memories
   panel.innerHTML = `<div style="display:flex;gap:6px;margin-bottom:10px"><button class="btn" id="newNote" style="flex:1">${icon('plus', { size: 14 })} ${T('写笔记')}</button><a class="btn" href="${base}/export.md" download title="${esc(T('导出这本书的摘要、大纲、术语、划线、笔记和对话'))}">${T('导出 Markdown')}</a></div><div id="noteForm"></div>` +
-    (sum ? `<div class="card summary" style="cursor:default"><div class="head">${avatar('claude')}<b style="color:var(--ink)">${T('学习进度摘要')}</b><span style="flex:1"></span><time>${fmtTime(sum.updatedAt)}</time></div><div class="md">${mdp(sum.content)}</div></div>` : '') +
+    (sum ? `<div class="card summary" style="cursor:default"><div class="head">${avatar('claude')}<b style="color:var(--ink)">${T('学习进度摘要')}</b><span style="flex:1"></span>${S.k.summaryHistoryCount ? `<button class="chip${S.sumHistOpen ? ' on' : ''}" data-sumhist style="margin-right:6px">${T('历史 {n}', { n: S.k.summaryHistoryCount })}</button>` : ''}<time>${fmtTime(sum.updatedAt)}</time></div><div class="md">${mdp(sum.content)}</div>${S.sumHistOpen ? sumHistHtml() : ''}</div>` : '') +
     (mems.length ? `<details class="card" style="cursor:default"><summary class="head" style="cursor:pointer">${avatar('claude')}<b style="color:var(--ink)">${T('Claude 记住的 {n} 件事', { n: mems.length })}</b></summary>${[...mems].reverse().map(m => `<div class="mem"><span class="tag">${esc(KIND[m.kind] ?? m.kind)}</span>${esc(m.content)}<time> · ${fmtTime(m.createdAt)}</time></div>`).join('')}</details>` : '') +
     (S.notes.length ? [...S.notes].reverse().map(n => `<div class="card" style="cursor:default"><div class="head">${avatar(n.author)}<b style="color:var(--ink)">${esc(n.title || T('无题'))}</b><span style="flex:1"></span><time>${fmtTime(n.updatedAt)}</time></div><div class="md">${mdp(n.content)}</div></div>`).join('')
       : (sum ? '' : `<div class="empty">${T('还没有笔记。<br>可以请 Claude 帮你做章节总结、知识点梳理或练习题。')}</div>`))
@@ -929,6 +939,21 @@ panel.addEventListener('click', async e => {
   if (fm) { e.stopPropagation(); return setFav('messages', fm.dataset.favmsg, !S.messages.find(m => m.id === fm.dataset.favmsg)?.favoritedAt) }
   const fs = t.closest('[data-favsort]')
   if (fs) { S.favSort = fs.dataset.favsort; return renderPanel() }
+  const sh = t.closest('[data-sumhist]')
+  if (sh) {
+    S.sumHistOpen = !S.sumHistOpen
+    if (S.sumHistOpen) { S.sumHist = null; renderPanel(); await loadSumHist() }
+    return renderPanel()
+  }
+  const sr = t.closest('[data-sumrestore]')
+  if (sr) {
+    if (!confirm(T('把这一版恢复成当前的学习摘要？现在的这一版会留在历史里，不会丢。'))) return
+    try { await api(`${base}/summary/restore`, { method: 'POST', body: { index: Number(sr.dataset.sumrestore) } }) } catch { return toast(T('没有成功')) }
+    S.k = await api(`${base}/knowledge`)
+    await loadSumHist()
+    toast(T('已恢复这一版摘要'))
+    return renderPanel()
+  }
   if (t.closest('a[href]')) return
   const ea = t.closest('[data-expandall]')
   if (ea) {
@@ -1267,6 +1292,7 @@ onServerEvent(async e => {
     await fic.refresh()
   } else if (KNOWLEDGE.has(e.type)) {
     S.k = await api(`${base}/knowledge`)
+    if (e.type === 'summary' && S.sumHistOpen) await loadSumHist()
     renderBookmarkButton()
     if (e.type === 'outline') toast(T('Claude 更新了章节大纲'))
   } else return

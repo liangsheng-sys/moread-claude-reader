@@ -6,6 +6,7 @@ import { BookIndex } from './search.js'
 import { embeddingEnabled, embedPassages } from './embed.js'
 import * as store from './store.js'
 import { T } from './i18n.js'
+import { clearUsage } from './memory-usage.js'
 
 export const MEMORY_KINDS = { insight: '理解', struggle: '困惑', interest: '兴趣', habit: '习惯', milestone: '进展' }   // i18n-ignore 存盘 / 给 Claude 的原名；显示给界面用 memoryKindLabel
 export const memoryKindLabel = k => ({ insight: () => T('理解'), struggle: () => T('困惑'), interest: () => T('兴趣'), habit: () => T('习惯'), milestone: () => T('进展') })[k]?.() ?? k
@@ -150,6 +151,7 @@ export function purgeMemory(id) {
   if (i < 0) return false
   const [m] = list.splice(i, 1)
   persist(list)
+  clearUsage(id)   // 使用记录（memory-usage.json）一起清掉
   store.events.emit('change', { type: 'memory', bookId: m.bookId })
   return true
 }
@@ -183,8 +185,9 @@ export async function recallMemories(query, { bookId, topK = 8 } = {}) {
 
 export const getBookSummary = bookId => store.load(bookId, 'summary', null)
 
-export function saveBookSummary(bookId, content, upto) {
+export function saveBookSummary(bookId, content, upto, by) {
   const item = { content, upto, updatedAt: store.now() }
+  if (by) item.by = by
   const history = store.load(bookId, 'summary-history', [])
   const prev = getBookSummary(bookId)
   if (prev) history.push(prev)
@@ -192,4 +195,16 @@ export function saveBookSummary(bookId, content, upto) {
   store.save(bookId, 'summary', item)
   store.events.emit('change', { type: 'summary', bookId })
   return item
+}
+
+/** 学习摘要的历史版本（旧的在前，新的在后；每条带下标 i，恢复时用）。不含当前版 */
+export function listSummaryHistory(bookId) {
+  return store.load(bookId, 'summary-history', []).map((v, i) => ({ ...v, i }))
+}
+
+/** 恢复历史第 index 版：这一版存成新的当前版（标 by=user），原来的当前版进历史；不删任何版本。返回新的当前版或 { error } */
+export function restoreSummaryVersion(bookId, index, by = 'user') {
+  const v = store.load(bookId, 'summary-history', [])[index]
+  if (!v?.content) return { error: '没有这个版本。' }
+  return saveBookSummary(bookId, v.content, v.upto, by)
 }

@@ -15,6 +15,7 @@ import * as store from './store.js'
 import { getBook, listBooks } from './library.js'
 import { listTerms } from './knowledge.js'
 import { getBookSummary, listMemories, MEMORY_KINDS } from './memory.js'
+import { recordTrigger, recordUse } from './memory-usage.js'
 import { spoilerOk } from './shelf.js'
 import { getSettings } from './settings.js'
 import { T } from './i18n.js'
@@ -293,6 +294,7 @@ export async function searchNotes(query, { bookId, excludeBook, sources, author,
   }
   const ranked = results.map((r, i) => ({ e: r.entry, via: r.via, i, tier: tier(r.entry) }))
     .sort((a, b) => (b.tier - a.tier) || a.i - b.i).slice(0, topK)
+  recordUse(ranked.filter(r => r.e.source === 'memory' && r.e.mem?.id).map(r => r.e.mem.id), 'search')   // 记忆被检索到 = 用到（MCP search_notes、复习页搜索共用这里）
   return {
     results: ranked.map(r => ({ ...r.e, via: r.via })), usedVector: mode === 'hybrid', pendingVectors: embeddingEnabled() ? missingVectors().length : 0, total: indexEntries.length,
     ms: { index: t1 - t0, queryVector: t2 - t1, search: Date.now() - t2 },
@@ -468,6 +470,7 @@ export function crossLinks(texts, { bookId = null, key, now = Date.now() } = {})
     const found = vocab().filter(s => hits(s.w, text, low))
     // 短词被更长的命中词包住（「格式塔」在「格式塔原理」里）就不单算
     const kept = found.filter(s => !found.some(o => o !== s && o.w.key.length > s.w.key.length && o.w.key.includes(s.w.key)))
+    for (const s of kept) if (s.memories.length) recordTrigger(s.memories.map(m => m.id), s.w.word)   // 触发词命中（不管最后有没有附上这一行）
     let used = 0
     const targets = new Set(), usedIds = new Set()
     for (const slot of kept) {
@@ -484,6 +487,7 @@ export function crossLinks(texts, { bookId = null, key, now = Date.now() } = {})
         used += line.length
         targets.add(c.target)
         usedIds.add(c.id)
+        if (c.kind === 'memory') recordUse(c.id.slice(4), 'link')
         cooldown.set(ck, now)
         if (cooldown.size > 2000) for (const [k, t] of cooldown) if (now - t >= COOLDOWN_MS) cooldown.delete(k)
         break

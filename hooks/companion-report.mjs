@@ -41,10 +41,26 @@ try {
     body.idle = true
     if (input.transcript_path) { const m = lastModel(input.transcript_path); if (m) body.model = m }
   }
+  const base = `http://127.0.0.1:${configPort()}`
+  const jobs = []
   if (Object.keys(body).length) {
-    await fetch(`http://127.0.0.1:${configPort()}/api/companion/status`, {
+    jobs.push(fetch(`${base}/api/companion/status`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body), signal: AbortSignal.timeout(1000),
-    })
+    }).catch(() => {}))
   }
+  // 会话开始：载入核心记忆（全局的 + 当前在读这本的）。阅读器没开就什么都不输出
+  let core = ''
+  if (event === 'SessionStart') {
+    jobs.push((async () => {
+      try {
+        const r = await fetch(`${base}/api/memories/core`, { signal: AbortSignal.timeout(1000) })
+        if (!r.ok) return
+        const list = (await r.json()).memories ?? []
+        if (list.length) core = `[墨知伴读] 核心记忆：${list.map(m => m.content.replace(/\s+/g, ' ')).join(' ｜ ')}`
+      } catch { /* 阅读器未运行 */ }
+    })())
+  }
+  await Promise.all(jobs)
+  if (core) process.stdout.write(core + '\n')
 } catch { /* 静默 */ }

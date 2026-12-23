@@ -130,7 +130,7 @@ export async function initLang(ctx) {
     const res = d?.results ?? []
     const ai = d?.ai
     const inVocab = d?.vocab
-    const tabs = [...res.map((r, i) => ({ i, label: r.title })), ...(ai ? [{ i: res.length, label: T('Claude 词条') }] : [])]
+    const tabs = [...res.map((r, i) => ({ i, label: r.title })), ...(ai ? [{ i: res.length, label: TA('Claude 词条') }] : [])]
     const showAi = ai && c.tab === res.length
     const hit = res[c.tab]
     let body
@@ -140,7 +140,7 @@ export async function initLang(ctx) {
     else {
       const why = !d.dictionaries ? T('还没有装词典：把 .mdx（连同 .mdd、.css）放进词典目录就行，设置页能看到路径。') : T('已装的词典里没有这个词。')
       const sug = d.suggestions?.length ? `<div>${T('相近的词：{words}', { words: d.suggestions.map(s => `<a href="#" data-sug="${esc(s)}" data-no-i18n>${esc(s)}</a>`).join(T('、')) })}</div>` : ''
-      const ask = d.aiFallback === false ? '' : c.status === 'pending' ? `<div>${T('已请 Claude 写词条，写好后这里会自动显示…')}</div>` : c.status ? `<div>${esc(c.status)}</div>${c.canForce ? `<button class="btn" data-dc="force">${T('仍然留言给 Claude')}</button>` : ''}` : `<button class="btn primary" data-dc="ai">${T('请 Claude 写一条')}</button>`
+      const ask = d.aiFallback === false ? '' : c.status === 'pending' ? `<div>${TA('已请 Claude 写词条，写好后这里会自动显示…')}</div>` : c.status ? `<div>${esc(c.status)}</div>${c.canForce ? `<button class="btn" data-dc="force">${TA('仍然留言给 Claude')}</button>` : ''}` : `<button class="btn primary" data-dc="ai">${TA('请 Claude 写一条')}</button>`
       body = `<div class="dc-empty">${why}${sug}<div style="margin-top:8px">${ask}</div></div>`
     }
     const lemma = hit?.lemma ? `<span class="dc-note">${T('（按「{word}」查到）', { word: esc(hit.matched) })}</span>` : ''
@@ -149,7 +149,7 @@ export async function initLang(ctx) {
       <div class="dc-body">${body}</div>
       <div class="dc-foot"><input type="text" id="dcGloss" placeholder="${T('释义（可选）')}" value="${esc(inVocab?.gloss ?? ai?.gloss ?? '')}">
         <button class="btn${inVocab ? ' on' : ''}" data-dc="vocab">${inVocab ? (inVocab.mastered ? T('已掌握') : T('已在生词本')) + ' ' + icon('check', { size: 14 }) : icon('star', { size: 14 }) + ' ' + T('加入生词本')}</button>
-        <span class="grow"></span><button class="btn" data-dc="ask">${T('问 Claude')}</button></div>`
+        <span class="grow"></span><button class="btn" data-dc="ask">${TA('问 Claude')}</button></div>`
     if (hit && !showAi) mountEntry(card.querySelector('iframe'), hit)
   }
 
@@ -196,7 +196,7 @@ export async function initLang(ctx) {
       if (r.entry) { c.data.ai = r.entry; c.tab = (c.data.results?.length ?? 0) }
       else if (r.offline) { c.status = r.message; c.canForce = true }
       else if (r.disabled) c.status = r.message
-      else c.status = r.queued ? T('已留言：Claude 不在线，下次在终端说话时会看到。') : 'pending'
+      else c.status = r.queued ? TA('已留言：Claude 不在线，下次在终端说话时会看到。') : 'pending'
       return renderCard()
     }
     if (act === 'vocab') {
@@ -214,7 +214,7 @@ export async function initLang(ctx) {
     }
     if (act === 'ask') {
       await api(`${base}/ask`, { method: 'POST', body: { section: c.sel.section, quote: c.sentence, text: `这句里的「${c.word}」是什么意思？请结合这句话讲讲。` } })   // i18n-ignore 发给 Claude 的提问
-      toast(S.status.online ? T('已发给 Claude') : T('已发给 Claude，回终端说一声就行'))
+      toast(S.status.online ? TA('已发给 Claude') : TA('已发给 Claude，回终端说一声就行'))
       hideCard()
     }
   })
@@ -227,7 +227,7 @@ export async function initLang(ctx) {
     const r = await api(`${base}/translate`, { method: 'POST', body: { section: sel.section, text: sel.text } })
     if (r.translation) { toast(T('译文在侧栏「外语」里')); await refreshTranslations(); return showTranslation(r.translation, sel) }
     if (r.offline) return toast(r.message)
-    toast(r.queued ? T('已留言：Claude 不在线，下次在终端说话时会看到') : T('已请 Claude 翻译，译文会出现在侧栏「外语」里'))
+    toast(r.queued ? TA('已留言：Claude 不在线，下次在终端说话时会看到') : TA('已请 Claude 翻译，译文会出现在侧栏「外语」里'))
     L.translations = await api(`${base}/translations`).catch(() => L.translations)
     L.pendingTr = sel.text.slice(0, 60)
   }
@@ -280,13 +280,13 @@ export async function initLang(ctx) {
       ${active() ? `
       <div class="lang-sec"><h4>${T('词下注释')}</h4>
         ${isPdf ? `<div class="hint">${T('PDF 的版面是固定的，没法在词下面加小字；下面列出本页的注释，点一下查词。')}</div>` : `<div class="lang-row"><label><input type="checkbox" id="lgGloss"${glossOn ? ' checked' : ''}> ${T('在词下方显示注释')}</label></div>`}
-        <div class="lang-row"><button class="btn" id="lgAsk">${isPdf ? T('请 Claude 给这一页挑生词') : T('请 Claude 给这一节挑生词')}</button>${pageGl.length ? `<button class="link-btn" id="lgClear">${T('清除本页注释')}</button>` : ''}</div>
+        <div class="lang-row"><button class="btn" id="lgAsk">${isPdf ? TA('请 Claude 给这一页挑生词') : TA('请 Claude 给这一节挑生词')}</button>${pageGl.length ? `<button class="link-btn" id="lgClear">${TA('清除本页注释')}</button>` : ''}</div>
         <div id="lgStatus" class="hint">${L.waiting.get('gloss') ?? ''}</div>
         ${pageGl.length ? pageGl.map(g => `<div class="lang-gl" data-no-i18n data-glword="${esc(g.word)}"><b>${esc(g.word)}</b><span>${esc(g.gloss)}</span></div>`).join('') : `<div class="hint">${isPdf ? T('第 {n} 页还没有注释。', { n: sec ?? '?' }) : T('第 {n} 节还没有注释。', { n: sec ?? '?' })}</div>`}
       </div>
       <div class="lang-sec"><h4>${T('译文')}</h4>
         <div class="hint">${T('选中一段文字，点工具条上的「翻译」。')}</div>
-        ${L.pendingTr ? `<div class="hint">${T('等待 Claude 翻译：{text}…', { text: '<span data-no-i18n>' + esc(L.pendingTr) + '</span>' })}</div>` : ''}
+        ${L.pendingTr ? `<div class="hint">${TA('等待 Claude 翻译：{text}…', { text: '<span data-no-i18n>' + esc(L.pendingTr) + '</span>' })}</div>` : ''}
         ${trs.length ? [...trs].reverse().map(t => `<div class="lang-tr${t.hidden ? ' hid' : ''}" data-no-i18n><div class="src" data-trloc="${t.id}">${esc(t.text)}</div><div class="out md">${md(t.translation)}</div><div class="acts"><button class="link-btn" data-trhide="${t.id}">${t.hidden ? T('显示') : T('隐藏')}</button><button class="link-btn" data-trdel="${t.id}">${T('删除')}</button></div></div>`).join('') : ''}
       </div>
       <div class="lang-sec"><a class="link-btn" href="/vocab.html">${T('打开生词本')} ${icon('arrow-right', { size: 13 })}</a></div>` : ''}`
@@ -308,7 +308,7 @@ export async function initLang(ctx) {
       const t = e.target
       if (t.id === 'lgAsk') {
         const r = await api(`${base}/glosses/request`, { method: 'POST', body: { section: sectionNow() } })
-        L.waiting.set('gloss', r.offline ? r.message : r.queued ? T('Claude 不在线，已留言，下次在终端说话时会看到。') : T('已请 Claude 挑词，稍等…'))
+        L.waiting.set('gloss', r.offline ? r.message : r.queued ? TA('Claude 不在线，已留言，下次在终端说话时会看到。') : TA('已请 Claude 挑词，稍等…'))
         return renderPanel()
       }
       if (t.id === 'lgClear') { await api(`${base}/glosses/${sectionNow()}`, { method: 'DELETE' }); return }
@@ -330,19 +330,19 @@ export async function initLang(ctx) {
     if (e.what === 'dict' && cur && (e.bookId === id || !e.bookId)) {
       const was = cur
       const d = await api(`/api/lang/lookup?word=${encodeURIComponent(was.word)}&book=${id}`).catch(() => null)
-      if (d && cur === was) { was.data = d; await autoAdd(was); was.status = ''; was.tab = d.results.length && !d.ai ? 0 : d.results.length; renderCard(); place(card, was.sel.rect); toast(T('Claude 写好了词条')) }
+      if (d && cur === was) { was.data = d; await autoAdd(was); was.status = ''; was.tab = d.results.length && !d.ai ? 0 : d.results.length; renderCard(); place(card, was.sel.rect); toast(TA('Claude 写好了词条')) }
     } else if (e.what === 'gloss' && e.bookId === id) {
       L.glosses = await api(`${base}/glosses`).catch(() => L.glosses)
       L.waiting.delete('gloss')
       applyGlosses()
       if (S.tab === 'lang') renderPanel()
-      toast(isPdf ? T('Claude 给这一页加了词下注释') : T('Claude 给这一节加了词下注释'))
+      toast(isPdf ? TA('Claude 给这一页加了词下注释') : TA('Claude 给这一节加了词下注释'))
     } else if (e.what === 'translation' && e.bookId === id) {
       await refreshTranslations()
       L.pendingTr = null
       if (S.tab === 'lang') renderPanel()
       const t = L.translations.at(-1)
-      if (t && !t.hidden && Date.now() - Date.parse(t.at) < 5000) toast(T('Claude 翻译好了，在侧栏「外语」里'))
+      if (t && !t.hidden && Date.now() - Date.parse(t.at) < 5000) toast(TA('Claude 翻译好了，在侧栏「外语」里'))
     } else if (e.what === 'vocab' && cur?.data) {
       // 生词本变化（可能来自 Claude 或另一个窗口）
       const d = await api(`/api/lang/lookup?word=${encodeURIComponent(cur.word)}&book=${id}`).catch(() => null)

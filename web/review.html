@@ -78,9 +78,9 @@
       <option value="notes">笔记</option>
     </select>
     <select id="fWho">
-      <option value="">我和 Claude</option>
+      <option data-ai value="">我和 Claude</option>
       <option value="me">我的</option>
-      <option value="claude">Claude 的</option>
+      <option data-ai value="claude">Claude 的</option>
     </select>
     <input type="text" id="fText" placeholder="搜索原文或批注…">
     <span style="flex:1"></span>
@@ -91,9 +91,9 @@
 </div>
 <div class="bar" id="askBar" hidden>
   <span id="picked"></span>
-  <input type="text" id="askText" placeholder="想让 Claude 做什么？例如：把这几条串起来讲讲 / 出几道题考考我">
+  <input data-ai type="text" id="askText" placeholder="想让 Claude 做什么？例如：把这几条串起来讲讲 / 出几道题考考我">
   <button class="btn" id="clearPick">取消选择</button>
-  <button class="btn primary" id="askBtn">发给 Claude</button>
+  <button data-ai class="btn primary" id="askBtn">发给 Claude</button>
 </div>
 <script type="module">
 import { icon } from '/icons.js'
@@ -153,7 +153,7 @@ function filtered() {
 function discuss(x) {
   const isOpen = open.has(key(x.bookId, x.id))
   return `<button type="button" class="tgl" data-tgl="${key(x.bookId, x.id)}">${icon('message-square', { size: 14 })} ${T('{n} 条讨论', { n: x.replies.length })} ${isOpen ? icon('chevron-down', { size: 14 }) + ' ' + T('收起') : icon('chevron-right', { size: 14 }) + ' ' + T('展开')}</button>` +
-    (isOpen ? `<div class="replies" data-no-i18n>${x.replies.map(r => `<div><div class="who">${r.author === 'claude' ? 'Claude' : T('我')}</div>${r.text ? `<div class="md">${marked.parse(esc(r.text))}</div>` : ''}${thumbsHtml(r.images, `/api/books/${encodeURIComponent(x.bookId)}`)}</div>`).join('')}</div>` : '')
+    (isOpen ? `<div class="replies" data-no-i18n>${x.replies.map(r => `<div><div class="who">${r.author === 'claude' ? moreadAi.name() : TA('我')}</div>${r.text ? `<div class="md">${marked.parse(esc(r.text))}</div>` : ''}${thumbsHtml(r.images, `/api/books/${encodeURIComponent(x.bookId)}`)}</div>`).join('')}</div>` : '')
 }
 
 function render() {
@@ -172,8 +172,8 @@ function render() {
   for (const x of list) { if (!groups.has(x.bookId)) groups.set(x.bookId, []); groups.get(x.bookId).push(x) }
   $('#list').innerHTML = [...groups].map(([bookId, items]) => `<div class="group"><h2><span data-no-i18n>${esc(books[bookId]?.title ?? T('已移除的书'))}</span><small>${T('{n} 条', { n: items.length })}</small></h2>${
     items.sort((a, b) => isAnn ? a.section - b.section : b.updatedAt.localeCompare(a.updatedAt)).map(x => isAnn
-      ? `<label class="item"><input type="checkbox" data-pick="${key(bookId, x.id)}"${picked.has(key(bookId, x.id)) ? ' checked' : ''}><div><div class="quote" data-no-i18n style="border-color:${lineColor(x.color)}">${esc(x.quote)}</div>${x.note ? `<div class="note" data-no-i18n>${x.author === 'claude' ? 'Claude' + T('：') : ''}${esc(x.note)}</div>` : ''}${x.replies?.length ? discuss(x) : ''}<div class="meta"><span>${x.author === 'claude' ? 'Claude' : T('我')}</span><span>${where(bookId, x.section)}</span><span>${date(x.createdAt)}</span><a href="/reader.html?id=${bookId}&section=${x.section}&quote=${encodeURIComponent(x.quote.slice(0, 40))}">${T('在书中查看')} ${icon('arrow-right', { size: 13 })}</a></div></div></label>`
-      : `<div class="item" style="grid-template-columns:1fr"><div><b data-no-i18n>${esc(x.title || T('无题'))}</b><div class="md" data-no-i18n>${marked.parse(esc(x.content))}</div><div class="meta"><span>${x.author === 'claude' ? 'Claude' : T('我')}</span><span>${date(x.updatedAt)}</span><a href="/reader.html?id=${bookId}">${T('打开这本书')} ${icon('arrow-right', { size: 13 })}</a></div></div></div>`
+      ? `<label class="item"><input type="checkbox" data-pick="${key(bookId, x.id)}"${picked.has(key(bookId, x.id)) ? ' checked' : ''}><div><div class="quote" data-no-i18n style="border-color:${lineColor(x.color)}">${esc(x.quote)}</div>${x.note ? `<div class="note" data-no-i18n>${x.author === 'claude' ? 'Claude' + TA('：') : ''}${esc(x.note)}</div>` : ''}${x.replies?.length ? discuss(x) : ''}<div class="meta"><span>${x.author === 'claude' ? 'Claude' : TA('我')}</span><span>${where(bookId, x.section)}</span><span>${date(x.createdAt)}</span><a href="/reader.html?id=${bookId}&section=${x.section}&quote=${encodeURIComponent(x.quote.slice(0, 40))}">${TA('在书中查看')} ${icon('arrow-right', { size: 13 })}</a></div></div></label>`
+      : `<div class="item" style="grid-template-columns:1fr"><div><b data-no-i18n>${esc(x.title || TA('无题'))}</b><div class="md" data-no-i18n>${marked.parse(esc(x.content))}</div><div class="meta"><span>${x.author === 'claude' ? 'Claude' : TA('我')}</span><span>${date(x.updatedAt)}</span><a href="/reader.html?id=${bookId}">${TA('打开这本书')} ${icon('arrow-right', { size: 13 })}</a></div></div></div>`
     ).join('')}</div>`).join('')
   renderBar()
 }
@@ -206,7 +206,7 @@ $('#askBtn').onclick = async () => {
   const items = [...picked].map(k => { const [bookId, id] = k.split('|'); return { bookId, id } })
   const res = await (await fetch('/api/review/ask', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text: $('#askText').value.trim(), items }) })).json()
   const status = await (await fetch('/api/status')).json()
-  toast(status.online ? T('已把 {n} 条发给 Claude，回复会出现在对应书的伴读面板', { n: res.count }) : T('已留言（{n} 条），下次在终端说话时 Claude 会看到', { n: res.count }))
+  toast(status.online ? TA('已把 {n} 条发给 Claude，回复会出现在对应书的伴读面板', { n: res.count }) : TA('已留言（{n} 条），下次在终端说话时 Claude 会看到', { n: res.count }))
   picked.clear(); $('#askText').value = ''; render()
 }
 
@@ -221,9 +221,9 @@ $('#exportBtn').onclick = () => {
     out.push(`## ${books[bookId]?.title ?? T('已移除的书')}`, '')
     for (const x of items) {
       if (isAnn) {
-        out.push(`> ${x.quote}`, '', `— ${where(bookId, x.section)} · ${x.author === 'claude' ? 'Claude' : T('我')}`)
+        out.push(`> ${x.quote}`, '', `— ${where(bookId, x.section)} · ${x.author === 'claude' ? moreadAi.name() : TA('我')}`)
         if (x.note) out.push('', x.note)
-        for (const r of x.replies ?? []) out.push('', `- **${r.author === 'claude' ? 'Claude' : T('我')}**${T('：')}${r.text}${r.images?.length ? T('（附 {n} 张图）', { n: r.images.length }) : ''}`)
+        for (const r of x.replies ?? []) out.push('', `- **${r.author === 'claude' ? moreadAi.name() : TA('我')}**${TA('：')}${r.text}${r.images?.length ? TA('（附 {n} 张图）', { n: r.images.length }) : ''}`)
       } else out.push(`### ${x.title || T('无题')}`, '', x.content)
       out.push('')
     }
@@ -253,7 +253,7 @@ function xUrl(r) {
   if (r.section != null) return `${b}&section=${r.section}${r.ref.quote ? `&quote=${encodeURIComponent(r.ref.quote.slice(0, 80))}` : ''}`
   return b
 }
-const xWho = r => r.author === 'both' ? T('我和 Claude') : r.author === 'claude' ? 'Claude' : T('我')
+const xWho = r => r.author === 'both' ? TA('我和 Claude') : r.author === 'claude' ? moreadAi.name() : TA('我')
 let xSeq = 0
 async function xSearch() {
   const q = $('#xText').value.trim()

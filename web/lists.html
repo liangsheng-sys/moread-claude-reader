@@ -189,11 +189,11 @@ const countOf = l => l.count ?? l.items.length
 
 function render() {
   $('#libraryTitles').innerHTML = books.map(b => `<option value="${esc(b.title)}">`).join('')
-  $('#side').innerHTML = lists.map(l => `<button class="l${l.id === current ? ' on' : ''}" data-pick="${l.id}"><span data-no-i18n>${esc(l.name)}</span><small>${T('读完 {done}/{n}', { done: l.done, n: countOf(l) })}${l.createdBy === 'claude' ? ' · ' + T('Claude 建的') : ''}</small></button>`).join('')
+  $('#side').innerHTML = lists.map(l => `<button class="l${l.id === current ? ' on' : ''}" data-pick="${l.id}"><span data-no-i18n>${esc(l.name)}</span><small>${TA('读完 {done}/{n}', { done: l.done, n: countOf(l) })}${l.createdBy === 'claude' ? ' · ' + TA('Claude 建的') : ''}</small></button>`).join('')
     + `<button class="btn new" id="newList">${icon('plus', { size: 14 })} ${T('新建书单')}</button>`
   const l = lists.find(x => x.id === current)
   if (!l) {
-    $('#main').innerHTML = `<div class="empty">${T('还没有书单。<br><br>可以自己建一个，也可以在伴读时对 Claude 说「给我排一个 UI/UX 入门书单」，它会直接建好放在这里。')}</div>`
+    $('#main').innerHTML = `<div class="empty">${TA('还没有书单。<br><br>可以自己建一个，也可以在伴读时对 Claude 说「给我排一个 UI/UX 入门书单」，它会直接建好放在这里。')}</div>`
     $('#addBox').innerHTML = ''; addedFor = null
     return
   }
@@ -207,9 +207,9 @@ function render() {
   let no = 0
   const nos = l.items.map(it => isMain(it) ? ++no : null)
   $('#main').innerHTML = head
-    + (l.reply ? `<div class="reply"><div class="who">Claude · ${moreadLang.dateTime(l.reply.at)}</div><div data-no-i18n>${esc(l.reply.text)}</div></div>` : '')
-    + `<form class="ask" id="ask"><input type="text" name="text" placeholder="${T('请 Claude 调整这个书单，例如：再推荐 3 本交互设计入门书，排在合适的位置')}"><button class="btn">${T('发给 Claude')}</button></form>
-       <div class="ask-hint">${online ? T('Claude 在线，会直接改这个书单，回复显示在上面。') : T('Claude 现在不在线：用「和Claude一起读」启动伴读后，它会收到这条消息。')}</div>`
+    + (l.reply ? `<div class="reply"><div class="who">${moreadAi.name()} · ${moreadLang.dateTime(l.reply.at)}</div><div data-no-i18n>${esc(l.reply.text)}</div></div>` : '')
+    + `<form class="ask" id="ask"><input type="text" name="text" placeholder="${TA('请 Claude 调整这个书单，例如：再推荐 3 本交互设计入门书，排在合适的位置')}"><button class="btn">${TA('发给 Claude')}</button></form>
+       <div class="ask-hint">${online ? TA('Claude 在线，会直接改这个书单，回复显示在上面。') : TA('Claude 现在不在线：用「和Claude一起读」启动伴读后，它会收到这条消息。')}</div>`
     + (l.items.length ? `<ol class="items">${l.items.map((it, i) => item(l, it, i, nos[i])).join('')}</ol>` : `<div class="empty" style="padding:30px">${T('书单是空的，在下面加第一本。')}</div>`)
   if (addedFor !== l.id) renderAdd(l)
   const ed = l.items.find(x => x.id === editing)
@@ -241,7 +241,7 @@ function item(l, it, i, n) {
   return `<li class="item${it.status === 'finished' ? ' done' : ''}${isNext ? ' next' : ''}${isMain(it) ? '' : ' minor'}">
     <div class="no">${it.status === 'finished' ? icon('check', { size: 14 }) : n ?? '–'}</div>
     <div><div class="t" data-no-i18n>${it.inLibrary ? `<a href="${openUrl(it)}" title="${T('打开阅读')}">${esc(it.title)}</a>` : esc(it.title)}</div>
-      <div class="sub">${role}${partOf}${it.author ? `<span data-no-i18n>${esc(it.author)}</span>` : ''}<span class="badge ${it.status}">${pctText(it)}</span>${isNext ? `<span class="badge next">${T('下一本')}</span>` : ''}${reading}${it.addedBy === 'claude' ? `<span>${T('Claude 推荐')}</span>` : ''}${swapped}</div>
+      <div class="sub">${role}${partOf}${it.author ? `<span data-no-i18n>${esc(it.author)}</span>` : ''}<span class="badge ${it.status}">${pctText(it)}</span>${isNext ? `<span class="badge next">${TA('下一本')}</span>` : ''}${reading}${it.addedBy === 'claude' ? `<span>${TA('Claude 推荐')}</span>` : ''}${swapped}</div>
       ${alts}
       ${it.note ? `<div class="note" data-no-i18n>${esc(it.note)}</div>` : ''}
       ${backups(it)}</div>
@@ -482,7 +482,7 @@ document.addEventListener('submit', async e => {
     const text = f.get('text').trim()
     if (!text) return
     await send(`/api/lists/${current}/ask`, { text })
-    toast(online ? T('已发给 Claude') : T('已留言，Claude 上线后会看到'))
+    toast(online ? TA('已发给 Claude') : TA('已留言，Claude 上线后会看到'))
     load()
   }
 })

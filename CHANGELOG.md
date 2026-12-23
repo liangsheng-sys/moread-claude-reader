@@ -2,24 +2,28 @@
 
 版本号规则：`主版本.功能版本.修复版本`。加了新功能升中间一位，只修 bug 升最后一位。
 
-## Unreleased（1.7.0）
+## 1.7.0 · unreleased
 
 Read with Gemini: the reading companion can now run on Google's Antigravity CLI (`agy`) instead of Claude Code.
 
-- **Gemini companion.** Set the companion backend to Gemini in Settings (default stays Claude; nothing changes for Claude users). `和Claude一起读.bat` and the reader's start button open a small log window instead of a chat terminal: one plain line per event ("Message on p. 28 → replied (8s)"). Closing the window stops the companion. You talk to Gemini only in the reader.
+- **Gemini companion.** Set the companion backend to Gemini in Settings (default stays Claude; nothing changes for Claude users). `和Claude一起读.bat` and the reader's start button open a small log window instead of a chat terminal: one plain line per event ("Message on p. 28 → replied (36s)"). Closing the window stops the companion. You talk to Gemini only in the reader.
 - **First run.** Gemini only loads CC Reader's companion in a folder you trust. If it isn't trusted yet, the log window explains what to do, opens `agy` in the folder for you to trust it, and starts again. If you aren't signed in, it runs `agy login`.
 - **Steady.** One message at a time. A message is marked read only after it reaches Gemini. A stuck or crashed turn is restarted on the same conversation and sent once more; repeated failures back off and get logged under Footprints → problems. Long conversations (over the "auto-compact" size) and book switches start a fresh conversation that first catches up on the book.
-- **Which model wrote it.** Notes, note replies, side-panel messages and reading notes written by the companion now record the model id (`model`), for both Claude and Gemini.
+- **Which model wrote it.** Notes, note replies, side-panel messages and reading notes written by the companion now record the model id (`model`), for both Claude and Gemini. Annotation cards, replies, and companion chat messages show the model in small grey text (for example "Claude Opus 5.5", "Gemini Hydrogen (Medium)"), following the existing "show the model" switch. Older items without a recorded model look exactly as before.
+- **Names follow the backend.** With the Gemini backend, everywhere the interface means the companion ("Ask Claude", "Claude online", the annotation filter, reply boxes, toasts, the Settings text about the companion) says "Gemini" instead. With Claude Code it is unchanged, word for word. Not renamed: Claude Code itself, the "Read with Claude" launcher, reading styles, and the one-off Claude Code features (library tidy-up, scanned-page reading order, the "haven't read in a while" line). All five languages are covered.
+- **Settings → Companion.** New "Companion backend" (Claude Code / Gemini (Antigravity)) and, for Gemini, a model menu (falls back to a built-in list if `agy` can't list models). Notes: Gemini can only be chatted with inside the reader, trust the CC Reader folder in `agy` on first use, install `agy` and run `agy login` if missing. Reading style, companion role, auto-compact and switch-book handling work with both backends.
 - Server: `companion.backend`, `companion.agyModel` (default `gemini-4-hydrogen-medium`), `GET /api/agy/models`, and `backend` in `/api/status`.
 
 ---
 
 和 Gemini 一起读：伴读除了 Claude Code，也可以用 Google 的 Antigravity CLI（`agy`）。
 
-- **Gemini 伴读**：在设置里把伴读换成 Gemini（默认还是 Claude，Claude 用户什么都不变）。`和Claude一起读.bat` 和阅读器里的启动按钮会开一个显示日志的小窗口，不是聊天终端：每件事一行人话，比如「收到留言《书名》第 28 页 → 已回复（8 秒）」。关掉窗口就停止伴读。和 Gemini 只在阅读器里聊。
+- **Gemini 伴读**：在设置里把伴读换成 Gemini（默认还是 Claude，Claude 用户什么都不变）。`和Claude一起读.bat` 和阅读器里的启动按钮会开一个显示日志的小窗口，不是聊天终端：每件事一行人话，比如「收到留言《书名》第 28 页 → 已回复（36 秒）」。关掉窗口就停止伴读。和 Gemini 只在阅读器里聊。
 - **第一次用**：Gemini 只在你信任过的文件夹里加载 CC伴读 的伴读设置。还没信任时，日志窗口会说明怎么做、替你在这个文件夹里打开 agy 让你点信任，然后自动重新开始；没登录时帮你运行 `agy login`。
 - **稳**：一次只交一条消息，交到 Gemini 手里才标记已读；一轮卡住或意外退出就重启、接着同一个对话再交一次，反复失败会逐步放慢重试，并记进足迹页的「陪读问题」。对话太长（超过「自动压缩」的大小）或换书时开一个新对话，先接上这本书的前情。
-- **记下是哪个模型写的**：伴读写的批注、批注回复、侧栏消息和笔记都会记下模型 id（`model` 字段），Claude 和 Gemini 都记。
+- **记下是哪个模型写的**：伴读写的批注、批注回复、侧栏消息和笔记都会记下模型 id（`model` 字段），Claude 和 Gemini 都记。：批注卡片、批注回复、伴读对话消息上用小号灰字显示模型（如「Claude Opus 5.5」「Gemini Hydrogen (Medium)」），跟随原有的「显示伴读使用的模型」开关。没有记录模型的旧内容和以前一样。
+- **称呼跟着后端换**：用 Gemini 后端时，界面里指伴读的地方（「问 Claude」「Claude 在线」、批注筛选、回复框、提示、设置页里关于伴读的说明）都改称「Gemini」；用 Claude Code 时和以前一字不差。不换的：Claude Code 程序本身、「和Claude一起读」启动器、阅读风格，以及仍由 Claude Code 一次性完成的功能（整理书库、扫描页阅读顺序、久未读时的一句话）。五种界面语言都已覆盖。
+- **设置 → 伴读**：新增「伴读后端」（Claude Code / Gemini（Antigravity）），选 Gemini 时多一个模型下拉（`agy` 列不出模型时用内置列表）。说明：Gemini 伴读只能在阅读器里聊，第一次用要在 agy 里信任「CC伴读」文件夹，没装 `agy` 要先安装并运行 `agy login`。阅读风格、伴读角色、自动压缩、换书处理两种后端都支持。
 - 服务端：设置 `companion.backend`、`companion.agyModel`（默认 `gemini-4-hydrogen-medium`），接口 `GET /api/agy/models`，`/api/status` 多了 `backend`。
 
 ## 1.6.0 · 2026-12-23

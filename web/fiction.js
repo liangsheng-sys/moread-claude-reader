@@ -57,16 +57,16 @@ export function createFiction(ctx) {
   }
 
   function renderPeople(list) {
-    if (!list.length) return `<div class="empty">${T('还没有人物档案。<br>读完一章时 Claude 会整理出场的人物。')}</div><button class="link-btn" data-fxreq="people">${T('请 Claude 整理目前读过部分的人物')}</button>`
+    if (!list.length) return `<div class="empty">${TA('还没有人物档案。<br>读完一章时 Claude 会整理出场的人物。')}</div><button class="link-btn" data-fxreq="people">${TA('请 Claude 整理目前读过部分的人物')}</button>`
     return list.map(c => `<div class="card fx-person${S.open === c.id ? ' open' : ''}" data-no-i18n data-person="${c.id}">
       <div class="head"><b style="color:var(--ink);font-size:14px">${esc(c.name)}</b>${c.role ? `<span class="tag">${ROLE[c.role] ?? esc(c.role)}</span>` : ''}${c.aliases.length ? `<span>${esc(c.aliases.join(' / '))}</span>` : ''}<span style="flex:1"></span><span>${esc(where(c.firstSection))}</span></div>
       ${c.tagline || (c.identity && S.open !== c.id) ? `<div>${esc((c.tagline ?? c.identity).text)}</div>` : ''}
       ${S.open === c.id ? dossier(c) : ''}
-    </div>`).join('') + `<button class="link-btn" data-fxreq="people">${T('请 Claude 补充人物档案')}</button>`
+    </div>`).join('') + `<button class="link-btn" data-fxreq="people">${TA('请 Claude 补充人物档案')}</button>`
   }
 
   function renderForeshadows(list) {
-    if (!list.length) return `<div class="empty">${T('还没有记下伏笔。<br>读到让人好奇的细节、没解开的谜，Claude 会记在这里，<br>回收的时候标出来。')}</div>`
+    if (!list.length) return `<div class="empty">${TA('还没有记下伏笔。<br>读到让人好奇的细节、没解开的谜，Claude 会记在这里，<br>回收的时候标出来。')}</div>`
     const open = list.filter(f => f.status === 'open'), done = list.filter(f => f.status === 'resolved')
     const item = f => `<div class="card" style="cursor:default" data-no-i18n><div class="head"><span class="tag${f.status === 'resolved' ? ' fx-done' : ''}">${f.status === 'resolved' ? T('已回收') : T('未回收')}</span><span style="flex:1"></span>${at(f.section)}<button class="icon-btn" data-delfs="${f.id}" title="${T('删除')}" style="padding:0 4px">×</button></div>
       <div>${esc(f.text)}</div>${f.quote ? `<div class="quote" data-locate="${f.section}" data-quote="${esc(f.quote)}" style="cursor:pointer">${esc(f.quote)}</div>` : ''}
@@ -75,17 +75,17 @@ export function createFiction(ctx) {
   }
 
   function renderSummary(s) {
-    if (!s) return `<div class="empty">${T('还没有剧情摘要。<br>Claude 每读完一章会在上一版基础上续写。')}</div><button class="link-btn" data-fxreq="summary">${T('请 Claude 写到目前为止的剧情摘要')}</button>`
-    return `<div class="card summary" style="cursor:default"><div class="head"><b style="color:var(--ink)">${T('剧情摘要')}</b><span style="flex:1"></span><span>${T('到{where}为止', { where: esc(where(s.upto)) })}</span></div><div class="md" data-no-i18n>${md(s.content)}</div></div><button class="link-btn" data-fxreq="summary">${T('请 Claude 更新剧情摘要')}</button>`
+    if (!s) return `<div class="empty">${TA('还没有剧情摘要。<br>Claude 每读完一章会在上一版基础上续写。')}</div><button class="link-btn" data-fxreq="summary">${TA('请 Claude 写到目前为止的剧情摘要')}</button>`
+    return `<div class="card summary" style="cursor:default"><div class="head"><b style="color:var(--ink)">${TA('剧情摘要')}</b><span style="flex:1"></span><span>${TA('到{where}为止', { where: esc(where(s.upto)) })}</span></div><div class="md" data-no-i18n>${md(s.content)}</div></div><button class="link-btn" data-fxreq="summary">${TA('请 Claude 更新剧情摘要')}</button>`
   }
 
   function render(panel) {
     const d = S.data
     if (!d) { panel.innerHTML = `<div class="empty">${T('加载中…')}</div>`; refresh().then(ctx.rerender); return }
     const views = [['people', d.characters.length ? T('人物 {n}', { n: d.characters.length }) : T('人物')], ['foreshadows', d.foreshadows.length ? T('伏笔 {n}', { n: d.foreshadows.length }) : T('伏笔')], ['summary', T('剧情')]]
-    const scope = d.spoilerOk ? T('「我不怕剧透」已打开：显示 Claude 记下的全部内容。') : d.upto == null ? '' : T('只显示到你读到的地方（{where}），后面的不会提前出现。', { where: esc(where(d.upto)) })
+    const scope = d.spoilerOk ? TA('「我不怕剧透」已打开：显示 Claude 记下的全部内容。') : d.upto == null ? '' : TA('只显示到你读到的地方（{where}），后面的不会提前出现。', { where: esc(where(d.upto)) })
     panel.innerHTML = `<div class="chips">${views.map(([k, l]) => `<button class="chip${S.view === k ? ' on' : ''}" data-fxview="${k}">${l}</button>`).join('')}</div>`
-      + `<div class="fx-scope">${scope}<label title="${T('打开后：Claude 读后面的内容不用先问你，这里也显示全部资料')}"><input type="checkbox" data-spoiler${d.spoilerOk ? ' checked' : ''}> ${T('我不怕剧透')}</label></div>`
+      + `<div class="fx-scope">${scope}<label title="${TA('打开后：Claude 读后面的内容不用先问你，这里也显示全部资料')}"><input type="checkbox" data-spoiler${d.spoilerOk ? ' checked' : ''}> ${TA('我不怕剧透')}</label></div>`
       + (S.view === 'foreshadows' ? renderForeshadows(d.foreshadows) : S.view === 'summary' ? renderSummary(d.summary) : renderPeople(d.characters))
   }
 
@@ -125,7 +125,7 @@ export function createFiction(ctx) {
   }
 
   // 打开前确认一次（阅读器里没有原生 confirm 样式，用一个轻提示代替会被误点，这里用浏览器自带的）
-  const confirmSpoiler = () => window.confirm(T('打开「我不怕剧透」后：\n· Claude 读这本书后面的内容不用先问你；\n· 人物、伏笔、剧情面板显示 Claude 记下的全部内容。\n\n确定吗？'))
+  const confirmSpoiler = () => window.confirm(TA('打开「我不怕剧透」后：\n· Claude 读这本书后面的内容不用先问你；\n· 人物、伏笔、剧情面板显示 Claude 记下的全部内容。\n\n确定吗？'))
 
   return { refresh, render, onClick, get view() { return S.view } }
 }
@@ -144,5 +144,5 @@ export function suggestKind({ book, api, base, toastAction }) {
   if (book.kind === 'fiction' || book.kindHint !== 'fiction') return
   const key = `moread.kindAsked.${book.id}`
   try { if (localStorage.getItem(key)) return; localStorage.setItem(key, '1') } catch {}
-  setTimeout(() => toastAction(T('这本书看起来是小说。设为小说后，Claude 会整理人物、伏笔和剧情，防剧透也更严。'), T('设为小说'), () => setKind(api, base, 'fiction')), 1500)
+  setTimeout(() => toastAction(TA('这本书看起来是小说。设为小说后，Claude 会整理人物、伏笔和剧情，防剧透也更严。'), TA('设为小说'), () => setKind(api, base, 'fiction')), 1500)
 }

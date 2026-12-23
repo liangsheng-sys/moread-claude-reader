@@ -51,13 +51,16 @@ const embedOne = async content => {
 }
 
 /** 成功返回条目；失败返回 { error } */
+// 写记忆都是「先算好向量，再一口气读 → 检查 → 写盘」，中间不 await：
+// 否则等向量的那一会儿里别的写入（另一条 save、用户删除 / 恢复）会被这里手上的旧列表覆盖，核心上限也会被并发挤破
 export async function saveMemory({ bookId, kind, content, section, triggers, core }) {
+  if (core && coreFull()) return { error: CORE_FULL_MSG }   // 先挡一下，省得白算向量
+  const v = await embedOne(content)
   if (core && coreFull()) return { error: CORE_FULL_MSG }
   const item = { id: store.newId(), bookId: bookId ?? null, kind, content, section: section ?? null, createdAt: store.now() }
   const tr = normTriggers(triggers)
   if (tr.length) item.triggers = tr
   if (core) item.core = true
-  const v = await embedOne(content)
   if (v) item.vector = v
   const list = allMemories()
   list.push(item)
@@ -68,7 +71,10 @@ export async function saveMemory({ bookId, kind, content, section, triggers, cor
 
 /** 改一条：patch 里可有 content / kind / triggers / core。没有实际变化就不留版本。返回条目或 { error } */
 export async function updateMemory(id, patch, by = 'claude') {
-  const list = allMemories()
+  const c0 = patch.content != null ? String(patch.content).trim() : ''
+  const cur = allMemories().find(x => x.id === id)
+  const vec = c0 && cur && !cur.deletedAt && c0 !== cur.content ? await embedOne(c0) : undefined
+  const list = allMemories()   // 等向量期间可能有别的写入，重新读
   const m = list.find(x => x.id === id)
   if (!m) return { error: '没有这条记忆。' }
   if (m.deletedAt) return { error: '这条记忆已经被删除了（可以请用户在设置里恢复）。' }
@@ -93,7 +99,7 @@ export async function updateMemory(id, patch, by = 'claude') {
   m.history = hist.slice(-HISTORY_MAX)
   if ('content' in next) {
     m.content = next.content
-    const v = await embedOne(m.content)
+    const v = next.content === c0 ? vec : undefined
     if (v) m.vector = v; else delete m.vector   // 旧向量对不上新内容，宁可没有
   }
   if ('kind' in next) m.kind = next.kind

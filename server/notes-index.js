@@ -485,6 +485,7 @@ export function crossLinks(texts, { bookId = null, key, now = Date.now() } = {})
         targets.add(c.target)
         usedIds.add(c.id)
         cooldown.set(ck, now)
+        if (cooldown.size > 2000) for (const [k, t] of cooldown) if (now - t >= COOLDOWN_MS) cooldown.delete(k)
         break
       }
     }

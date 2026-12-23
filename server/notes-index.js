@@ -353,7 +353,7 @@ export function formatResults(results, query, { budget = 3000 } = {}) {
 
 /** 给阅读器（复习页）的一条。 */
 // 索引正文里给 Claude 看的「用户批注：」「Claude：」这类标签，显示给用户时换成界面语言（中文界面不变）
-const displayLabels = t => T('我') === '我' ? t : t.replace(/(用户|Claude)(批注)?：/g, (_, who, ann) => `${who === '用户' ? T('我') : 'Claude'}${ann ? ` · ${T('批注')}` : ''}${T('：')}`)
+const displayLabels = t => T('我') === '我' ? t : t.replace(/(^|\n|…)(用户|Claude)(批注)?：/g, (_, pre, who, ann) => `${pre}${who === '用户' ? T('我') : 'Claude'}${ann ? ` · ${T('批注')}` : ''}${T('：')}`)
 
 export function toClient(e, query) {
   return {

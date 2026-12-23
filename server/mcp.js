@@ -15,13 +15,6 @@ import fs from 'node:fs'
 import { attachmentFile } from './attachments.js'
 import * as shelf from './shelf.js'
 
-// 学习摘要也防剧透：覆盖到的位置（upto）超过用户读到过的最远处就先不给（旧摘要没有 upto 照给）
-function visibleSummary(id) {
-  const sum = getBookSummary(id)
-  if (!sum || sum.upto == null || shelf.spoilerOk(id)) return sum
-  const upto = store.knownFurthest(store.getState(id))
-  return upto == null || sum.upto <= upto ? sum : null
-}
 import { READ_STATUS } from './library.js'
 import { startImport, getJob } from './web-import.js'
 import { recordError } from './errors.js'
@@ -29,6 +22,17 @@ import { fictionProgress, registerFictionTools, unreadGate } from './mcp-fiction
 import { registerLangTools } from './lang-mcp.js'
 import { personaTag } from './persona-api.js'
 import { formatResults as formatNoteResults, getNote, headLine as noteHeadLine, searchNotes, SOURCES as NOTE_SOURCES } from './notes-index.js'
+
+// 防剧透上限：全局关掉防剧透或这本书「我不怕剧透」时不限（null），否则是用户读到过的最远处
+const guardUpto = id => getSettings().spoilerGuard === false || shelf.spoilerOk(id) ? null : store.knownFurthest(store.getState(id))
+
+// 学习摘要也防剧透：覆盖到的位置（upto）超过用户读到过的最远处就先不给（旧摘要没有 upto 照给）
+function visibleSummary(id) {
+  const sum = getBookSummary(id)
+  const upto = guardUpto(id)
+  if (!sum || sum.upto == null) return sum
+  return upto == null || sum.upto <= upto ? sum : null
+}
 
 const MAX_READ_CHARS = 8000
 
@@ -308,7 +312,7 @@ export function createMcpServer() {
     if (r.error) return fail(r.error)
     const { id, meta } = r
     const state = store.getState(id)
-    const upto = store.knownFurthest(state)
+    const upto = guardUpto(id)
     const clip = (t, n) => { t = String(t ?? ''); return t.length > n ? t.slice(0, n) + '…' : t }
     // 只给读到过的地方的批注（「进入章节时」可能提前留在后面），防剧透
     const anns = store.listAnnotations(id).filter(a => upto == null || a.section <= upto)

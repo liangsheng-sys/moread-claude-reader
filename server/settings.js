@@ -66,7 +66,9 @@ export const DEFAULTS = {
   library: { listOrder: 'recent', hideFinishedLists: false, showContinue: true },
   // 标签（1.4）：colors 给标签配颜色（默认关，浅灰）；colorMap 用户自选的颜色 { 标签名: 0~9 }，没选的按名字自动分；
   // autoSuggest 新加的书解析完后请 Claude 在后台建议标签（只建议，用户确认才生效，server/tag-suggest.js）
-  tags: { colors: false, colorMap: {}, autoSuggest: true },
+  // classColors 用户改过的类目配色 { ddc: { '0'~'9': 色 }, clc: { 'A'~'Z': 色 } }（没改的用 web/tag-color.js 里的默认配色）；
+  // marks 书上的色标：'none' | 'dots'（标签彩色圆点，最多 3 个）| 'spine'（封面左侧书脊色带），不依赖 colors 开关
+  tags: { colors: false, colorMap: {}, classColors: { ddc: {}, clc: {} }, marks: 'none', autoSuggest: true },
   // 一键更新：autoCheck 每天最多一次在后台 git fetch，有新版本时顶栏「设置」旁出现小圆点（只提示，不自动更新）
   update: { autoCheck: true },
   // 读书提醒（server/reminders.js）：服务在跑时每天弹一条 Windows 通知。mode 'random' 在 from~to 之间每天随机一个时刻 | 'fixed' 每天 at；
@@ -148,6 +150,12 @@ export function updateSettings(patch) {
     const m = {}
     for (const [k, v] of Object.entries(next.tags.colorMap ?? {})) if (Number.isInteger(v) && v >= 0 && v < 10) m[String(k).slice(0, 20)] = v
     next.tags.colorMap = m
+  }
+  if (next.tags && 'marks' in next.tags && !['none', 'dots', 'spine'].includes(next.tags.marks)) next.tags.marks = 'none'
+  if (next.tags && 'classColors' in next.tags) {
+    const cc = next.tags.classColors && typeof next.tags.classColors === 'object' ? next.tags.classColors : {}
+    const ok = (src, keyRe) => { const m = {}; for (const [k, v] of Object.entries(src && typeof src === 'object' ? src : {})) if (keyRe.test(k) && Number.isInteger(v) && v >= 0 && v < 10) m[k] = v; return m }
+    next.tags.classColors = { ddc: ok(cc.ddc, /^[0-9]$/), clc: ok(cc.clc, /^[ABCDEFGHIJKNOPQRSTUVXZ]$/) }
   }
   if ('highlightColors' in next) next.highlightColors = cleanColors(next.highlightColors)
   save(null, 'settings', next)

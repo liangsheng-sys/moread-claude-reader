@@ -150,7 +150,7 @@ async function load() {
     return `/reader.html?${q}`
   }
   const favs = k.favorites.length
-    ? k.favorites.map(f => `<a class="fav" href="${jump(f)}">${f.quote ? `<div class="q" data-no-i18n>${esc(f.quote.slice(0, 120))}</div>` : ''}${thumbsHtml(f.images, `/api/books/${encodeURIComponent(id)}`)}${f.text ? `<div class="body" data-no-i18n>${esc(f.text.replace(/\*\*|^#+ /gm, ''))}</div>` : ''}<div class="meta">${f.type === 'message' ? TA('伴读消息') : TA('批注')} · ${f.by === 'claude' ? 'Claude' : TA('你')}${f.section != null ? ' · ' + (b.format === 'pdf' ? TA('第 {n} 页', { n: f.section }) : TA('第 {n} 节', { n: f.section })) : ''} · ${TA('收藏于 {date}', { date: md(new Date(f.favoritedAt).toLocaleDateString('sv')) })}</div></a>`).join('')
+    ? k.favorites.map(f => `<a class="fav" href="${jump(f)}">${f.quote ? `<div class="q" data-no-i18n>${esc(f.quote.slice(0, 120))}</div>` : ''}${thumbsHtml(f.images, `/api/books/${encodeURIComponent(id)}`)}${f.text ? `<div class="body" data-no-i18n>${esc(f.text.replace(/\*\*|^#+ /gm, ''))}</div>` : ''}<div class="meta">${f.type === 'message' ? TA('伴读消息') : TA('批注')} · ${f.by === 'claude' ? moreadAi.name() : TA('你')}${f.section != null ? ' · ' + (b.format === 'pdf' ? TA('第 {n} 页', { n: f.section }) : TA('第 {n} 节', { n: f.section })) : ''} · ${TA('收藏于 {date}', { date: md(new Date(f.favoritedAt).toLocaleDateString('sv')) })}</div></a>`).join('')
     : `<div class="empty">${T('还没有收藏。在批注或伴读消息上点 ☆ 收藏，喜欢的话会留在这里。')}</div>`
 
   $('#root').innerHTML = `

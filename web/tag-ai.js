@@ -89,7 +89,7 @@ function draw() {
     <div class="tglist">${pend.map(p => `<div class="tgitem" data-tg-id="${p.id}" data-tg-v="${esc(p.v)}"><div class="tgbook" data-no-i18n><span class="tgt">${esc(p.title)}</span>${p.author ? ` <span class="muted">${esc(p.author)}</span>` : ''}${p.existing.length ? ` <span class="muted">${p.existing.map(t => '#' + esc(t)).join(' ')}</span>` : ''}</div>
       ${folderRow(p)}<div class="tgtags">${p.tags.map(t => `<label class="chip sug${off.has(p.id + '|' + t.name) ? ' offc' : ''}${tagCls(t.name)}"><input type="checkbox" data-tg-tag="${esc(t.name)}"${off.has(p.id + '|' + t.name) ? '' : ' checked'}> <span data-no-i18n>${esc(t.name)}</span>${t.isNew ? ` <i class="tgnew" title="${T('书库里还没有这个标签')}">${T('新')}</i>` : ''}</label>`).join('')}<button class="btn tgi" data-tg="apply1">${T('采纳这本')}</button><button class="btn tgi" data-tg="dismiss1">${T('忽略')}</button></div></div>`).join('')}</div>` : ''
   const ae = document.activeElement, focusNote = ae?.id === 'tgNote' && ctx.panel.contains(ae), caret = focusNote ? [ae.selectionStart, ae.selectionEnd] : null
-  ctx.panel.innerHTML = `<div class="tgtop"><b>${T('请 Claude 整理标签')}</b><span style="flex:1"></span><button class="x" data-tg="close" title="${T('关闭')}" aria-label="${T('关闭')}">${icon('x', { size: 15 })}</button></div>
+  ctx.panel.innerHTML = `<div class="tgtop"><b>${T('请 Claude 整理书库')}</b><span style="flex:1"></span><button class="x" data-tg="close" title="${T('关闭')}" aria-label="${T('关闭')}">${icon('x', { size: 15 })}</button></div>
     ${claudeBad ? `<div class="tgerr">${esc(view.claude.reason)}</div>` : ''}${lastErr ? `<div class="tgerr">${esc(lastErr)}</div>` : ''}
     ${ctl}${prog}${list}`
   const ta = ctx.panel.querySelector('#tgNote')

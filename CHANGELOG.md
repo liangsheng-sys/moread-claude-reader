@@ -2,6 +2,22 @@
 
 版本号规则：`主版本.功能版本.修复版本`。加了新功能升中间一位，只修 bug 升最后一位。
 
+## 1.6.0 · 2026-12-23
+
+See which memories are actually used, and go back to an earlier reading summary.
+
+- **Memory usage.** Settings → What Claude remembers now shows when each memory was last used (Claude recalling it, a note search, or a cross-book link). Memories unused for over 60 days and trigger words that never matched are marked, with a one-click filter to see just those. Nothing is deleted automatically. Core memories, which are loaded every session, aren't marked as unused. Usage is only recorded from this version on, so older memories get 60 days before they can be marked.
+- **Reading summary history.** The "Learning progress" card in the reader's Notes tab has a "History" button: see earlier versions (time, how far each covered, length) and restore one. Restoring saves it as a new version, so nothing is lost.
+- Idea borrowed from nocturne_memory's memory audit, in a lighter form.
+
+---
+
+看得到哪些记忆真的用上了，也能回到以前的学习摘要。
+
+- **记忆用上了没有**：设置 →「Claude 记住的事」里，每条记忆显示最近一次被用到的时间（Claude 回想、搜笔记、跨书联想）。超过 60 天没用到的记忆、从没命中过的触发词会标出来，一键只看这些。不会自动删除任何东西。核心记忆每次伴读都会载入，不标「很久没用」。使用记录从这一版才开始记，之前的记忆从现在起满 60 天才可能被标出。
+- **学习摘要的历史版本**：阅读器「笔记」页签里的学习进度摘要卡片多了「历史」：看以前的各版（时间、覆盖到哪、字数），可以恢复某一版。恢复会存成新的一版，什么都不会丢。
+- 思路参考 nocturne_memory 的记忆审计，做了轻量版。
+
 ## 1.5.1 · 2026-12-23
 
 Small fixes from a review of the whole memory system.

@@ -14,6 +14,14 @@ import { formatInboxItem } from './inbox.js'
 import fs from 'node:fs'
 import { attachmentFile } from './attachments.js'
 import * as shelf from './shelf.js'
+
+// 学习摘要也防剧透：覆盖到的位置（upto）超过用户读到过的最远处就先不给（旧摘要没有 upto 照给）
+function visibleSummary(id) {
+  const sum = getBookSummary(id)
+  if (!sum || sum.upto == null || shelf.spoilerOk(id)) return sum
+  const upto = store.knownFurthest(store.getState(id))
+  return upto == null || sum.upto <= upto ? sum : null
+}
 import { READ_STATUS } from './library.js'
 import { startImport, getJob } from './web-import.js'
 import { recordError } from './errors.js'
@@ -274,7 +282,7 @@ export function createMcpServer() {
       total: `${meta.sectionCount}${meta.sectionUnit}`,
       current: p ? { section: p.section, where: sectionName(meta, p.section), label: p.label, chapter: p.tocLabel ?? tocItemFor(meta, p.section), percent: Math.round((p.fraction ?? 0) * 100), updated_at: p.updatedAt } : null,
       chapter_range: p && chapterAt(meta, p.section) ? (({ title, start, end }) => ({ title, start, end }))(chapterAt(meta, p.section)) : undefined,
-      learning_summary: getBookSummary(id) ?? undefined,
+      learning_summary: visibleSummary(id) ?? undefined,
       reading_lists: (l => l.length ? l.map(x => `「${x.name}」${shelf.placeLabel(x)}${x.item?.part ? `（书单里是其中的「${x.item.title}」）` : ''}${x.next ? `，下一本${shelf.itemLabel(x.next)}` : x.allDone ? '，书单的主读都读完了' : ''}`) : undefined)(shelf.listsWithBook(id)),
       reading_list_backup: (b => b.length ? b.map(x => `这本书是书单「${x.listName}」里《${x.itemTitle}》的备选（还没改用）${x.note ? `，备注：${x.note}` : ''}。用户明确说要换成它时，用 save_reading_list 的 edit_items.use_backup（item_id=${x.itemId}，backup_id=${x.backupId}）。`) : undefined)(shelf.backupsWithBook(id)),
       furthest_read: state.furthest != null ? sectionName(meta, state.furthest) : null,
@@ -317,7 +325,7 @@ export function createMcpServer() {
     return text({
       book_id: id, title: meta.title, book_type: shelf.isFiction(id) ? 'fiction' : 'study',
       current: state.progress ? sectionName(meta, state.progress.section) : null,
-      learning_summary: getBookSummary(id) ?? '（还没有）',
+      learning_summary: visibleSummary(id) ?? '（还没有）',
       recent_annotations: anns.length ? anns : '（还没有）',
       recent_messages: msgs.length ? msgs : '（还没有）',
       core_memories: cores.length ? cores : '（还没有）',

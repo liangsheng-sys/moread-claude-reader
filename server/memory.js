@@ -142,8 +142,9 @@ export function purgeMemory(id) {
   const list = allMemories()
   const i = list.findIndex(m => m.id === id && m.deletedAt)
   if (i < 0) return false
-  list.splice(i, 1)
+  const [m] = list.splice(i, 1)
   persist(list)
+  store.events.emit('change', { type: 'memory', bookId: m.bookId })
   return true
 }
 

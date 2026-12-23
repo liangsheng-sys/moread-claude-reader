@@ -17,6 +17,7 @@ import { listTerms } from './knowledge.js'
 import { getBookSummary, listMemories, MEMORY_KINDS } from './memory.js'
 import { spoilerOk } from './shelf.js'
 import { getSettings } from './settings.js'
+import { T } from './i18n.js'
 
 export const SOURCES = { annotation: '批注', chat: '对话', note: '笔记', summary: '学习摘要', term: '术语', memory: '记忆' }
 
@@ -185,13 +186,16 @@ export function saveVectors() {
   clearTimeout(saveTimer)
   saveTimer = null
   if (!vectors) return
-  // 已不在索引里的条目（删掉的批注、改过的内容的旧版）顺手清掉；没扫到的书（书库暂时找不到）的留着
+  // 已不在索引里的条目（删掉的批注、改过的内容的旧版）顺手清掉；没扫到的书（书库暂时找不到）的留着，
+  // 除非这本书的数据目录也没了（书和记录都删了，留着只会让缓存越来越大）
   const live = new Set(indexEntries.map(e => e.id))
   const known = new Set(books.keys())
+  const gone = new Map()
+  const isGone = bookId => { if (!gone.has(bookId)) gone.set(bookId, !fs.existsSync(store.bookDir(bookId))); return gone.get(bookId) }
   const items = {}
   for (const [id, { h, v }] of vectors) {
     const bookId = id.startsWith('mem:') ? null : id.split(':')[1]
-    if (!live.has(id) && (bookId == null || known.has(bookId))) continue
+    if (!live.has(id) && (bookId == null || known.has(bookId) || isGone(bookId))) continue
     items[id] = [h, Buffer.from(v.buffer, v.byteOffset, v.byteLength).toString('base64')]
   }
   const file = store.dataFile(VEC_FILE)
@@ -348,10 +352,13 @@ export function formatResults(results, query, { budget = 3000 } = {}) {
 }
 
 /** 给阅读器（复习页）的一条。 */
+// 索引正文里给 Claude 看的「用户批注：」「Claude：」这类标签，显示给用户时换成界面语言（中文界面不变）
+const displayLabels = t => T('我') === '我' ? t : t.replace(/(用户|Claude)(批注)?：/g, (_, who, ann) => `${who === '用户' ? T('我') : 'Claude'}${ann ? ` · ${T('批注')}` : ''}${T('：')}`)
+
 export function toClient(e, query) {
   return {
     id: e.id, source: e.source, bookId: e.bookId, bookTitle: e.bookId ? bookTitle(e.bookId) : null, format: e.bookId ? getBook(e.bookId)?.meta?.format ?? null : null,
-    section: e.section, author: e.source === 'chat' ? 'both' : e.author, at: e.at, snippet: snippet(e.text, query, 150), ref: e.ref, kind: e.mem?.kind ?? undefined,
+    section: e.section, author: e.source === 'chat' ? 'both' : e.author, at: e.at, snippet: displayLabels(snippet(e.text, query, 150)), ref: e.ref, kind: e.mem?.kind ?? undefined,
   }
 }
 
@@ -450,6 +457,8 @@ function linkLine(w, c) {
  */
 export function crossLinks(texts, { bookId = null, key, now = Date.now() } = {}) {
   if (getSettings().memory?.crossLinks === false) return ''
+  // 同一条消息重复取时给同样的结果；当前书或记忆变了就重算
+  if (key) { ensure(); key = `${key}|${bookId ?? ''}|${mem.fp}` }
   if (key && memo.has(key)) return memo.get(key)
   const text = (Array.isArray(texts) ? texts : [texts]).filter(Boolean).map(String).join('\n')
   let lines = []

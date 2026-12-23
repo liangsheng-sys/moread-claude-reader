@@ -15,8 +15,8 @@ if (btn) {
     const launching = Date.now() < waiting || st?.launching
     btn.hidden = !st || !st.canLaunch || st.online
     btn.disabled = !!launching
-    btn.textContent = launching ? T('正在启动…') : T('和Claude一起读')
-    btn.title = launching ? T('已经在新窗口里启动了，等它连上就好') : T('伴读还没启动：点一下会打开一个终端窗口，Claude 在里面陪你读')
+    btn.textContent = launching ? TA('正在启动…') : TA('和Claude一起读')
+    btn.title = launching ? TA('已经在新窗口里启动了，等它连上就好') : TA('伴读还没启动：点一下会打开一个终端窗口，Claude 在里面陪你读')
   }
   const refresh = async () => {
     try { st = await (await fetch('/api/status')).json() } catch { return }

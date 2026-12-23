@@ -21,7 +21,7 @@ import { CORE_MAX, coreMemories, deleteMemory, getBookSummary, listDeletedMemori
 import * as knowledge from './knowledge.js'
 import { grep } from './search.js'
 import { exportBookMarkdown } from './export.js'
-import { formatInboxItem } from './inbox.js'
+import { fenceText, formatInboxItem } from './inbox.js'
 import { attachmentFile, cleanImages, saveAttachment, MAX_ATTACH_BYTES } from './attachments.js'
 import * as companionStatus from './companion-status.js'
 import * as companionContext from './companion-context.js'
@@ -42,6 +42,8 @@ import { crossLinks, searchNotes, toClient as noteToClient } from './notes-index
 import { initPersonas } from './persona.js'
 import { mountPersonaRoutes, worldInfoFor, isCompanionSession } from './persona-api.js'
 import { sectionInfo } from './eta.js'
+import { readingContext } from './reading-context.js'
+import { listAgyModels } from './agy.js'
 import * as updater from './updater.js'
 import { i18nRouter, replyLangLine, T, uiLang } from './i18n.js'
 import { createShortcuts, shortcutStatus, setStartup, startupStatus } from '../scripts/shortcuts.mjs'
@@ -599,7 +601,8 @@ const statusNow = () => {
   const snap = companionStatus.snapshot({ showModel: getSettings().companion?.showModel !== false, online: q.online })
   // 换书后正在为伴读整理上下文（压缩 / 开新会话）：顶栏显示成「忙」
   const ctx = q.online && companionContext.busySnapshot()
-  return { ...q, ...snap, ...(ctx && { busy: ctx }), build: BUILD, root, canLaunch: process.platform === 'win32', launching: Date.now() - lastLaunch < LAUNCH_LOCK_MS }
+  const ai = getSettings().companion?.backend === 'agy' ? 'agy' : 'claude'   // 界面里「伴读」叫什么：只跟设置里选的后端走（不看当前在线的是哪种）
+  return { ...q, ...snap, ai, ...(ctx && { busy: ctx }), build: BUILD, root, canLaunch: process.platform === 'win32', launching: Date.now() - lastLaunch < LAUNCH_LOCK_MS }
 }
 app.get('/api/status', (req, res) => res.json(statusNow()))
 // 从阅读器启动「和Claude一起读」：在新的可见终端窗口里运行 .bat（它自己按 config.terminal 决定用不用 Windows Terminal）。
@@ -625,16 +628,22 @@ app.post('/api/companion/launch', (req, res) => {
 app.get('/api/books/:id/next-in-list', (req, res) => { const next = shelf.nextBookInLists(req.params.id); res.json({ next, ...(!next && { listsDone: shelf.listsDoneWith(req.params.id) }) }) })
 // 伴读会话的 hooks 上报：{ model } 当前模型；{ idle: true } 这一轮结束。只有伴读会话（MOREAD_COMPANION=1）才会调用。
 app.post('/api/companion/status', (req, res) => {
-  if (req.body?.idle) companionContext.noteIdle()
+  // 这一轮结束：离线时也清掉忙（Gemini 驱动在 agy 退出后会先断开监听再报 idle，不清的话重连后一直显示忙、换书也等不到空闲）
+  if (req.body?.idle) { companionContext.noteIdle(); companionStatus.clearBusy() }
+  // Gemini 驱动：一条消息没处理成（超时 / agy 意外退出，重试后仍不行），记进足迹页「陪读问题与报错」。
+  // 这时 agy 多半已经不在、阅读器显示离线，所以放在在线检查之前
+  if (req.body?.failed) recordError('companion', new Error(String(req.body.failed.reason ?? 'failed').slice(0, 300)), { where: 'agy', kind: String(req.body.failed.kind ?? ''), bookId: req.body.failed.bookId ? String(req.body.failed.bookId) : undefined })
   if (!proactive.channelOnline()) return res.json({ ok: true, ignored: true })
+  if (req.body?.backend) companionStatus.setBackend(String(req.body.backend))
   if (req.body?.model) companionStatus.setModel(String(req.body.model))
-  if (req.body?.idle) companionStatus.clearBusy()
   res.json({ ok: true })
 })
+// Gemini 伴读可选的模型（`agy models`，缓存几分钟）。没装 agy：{ installed: false }
+app.get('/api/agy/models', async (req, res) => res.json(await listAgyModels({ fresh: req.query.fresh === '1' })))
 // 换书时整理伴读上下文（server/companion-context.js）：scripts/companion.mjs 的守护循环轮询、动手前 begin、做完 end
 app.get('/api/companion/context', (req, res) => res.json(companionContext.status(String(req.query.session ?? ''))))
 app.post('/api/companion/context/begin', (req, res) => res.json(companionContext.begin(String(req.body?.sessionId ?? ''))))
-app.post('/api/companion/context/end', (req, res) => res.json(companionContext.end({ sessionId: req.body?.sessionId ? String(req.body.sessionId) : null, book: req.body?.book ? String(req.body.book) : null, ok: req.body?.ok !== false })))
+app.post('/api/companion/context/end', (req, res) => res.json(companionContext.end({ sessionId: req.body?.sessionId ? String(req.body.sessionId) : null, book: req.body?.book ? String(req.body.book) : null, ok: req.body?.ok !== false, connected: req.body?.connected === true })))
 
 // ---------- 陪读问题与报错（足迹页） ----------
 
@@ -750,39 +759,17 @@ app.post('/api/shutdown', (req, res) => {
 // UserPromptSubmit：返回当前阅读状态，同时把这句终端发言记入陪伴足迹（仅当用户最近在读书）
 let lastTerminalPrompt = 0
 app.all('/api/context', (req, res) => {
-  const id = currentBookId()
-  const lines = []
-  let reading = false
-  if (id) {
-    const b = getBook(id)
-    const s = summary(b)
-    const p = s.progress
-    const state = store.getState(id)
-    reading = Date.now() - Date.parse(state.lastActiveAt ?? p?.updatedAt ?? 0) < 30 * 60000
-    if (b.meta && p) {
-      const where = `第${p.section}${unitOf(b)}/共${s.sectionCount}${unitOf(b)}`
-      const minutesAgo = Math.round((Date.now() - Date.parse(p.updatedAt)) / 60000)
-      const chapter = p.tocLabel ?? b.meta.toc.filter(t => t.section != null && t.section <= p.section).pop()?.title
-      // 小说要让终端里的 Claude 一眼看到：聊法不同、防剧透更严
-      const kind = s.kind === 'fiction' ? `小说${s.spoilerOk ? '（用户不怕剧透）' : '（别剧透：只聊读到的地方）'}` : ''
-      lines.push(`[墨知伴读] 用户正在读${kind}《${s.title}》${where}（${Math.round((p.fraction ?? 0) * 100)}%）${chapter ? ` · ${chapter}` : ''} · ${minutesAgo <= 1 ? '刚刚还在读' : `${minutesAgo} 分钟前`} · book_id=${id}`)
-    }
-    const sel = store.load(null, 'global', {}).selection
-    if (sel?.bookId === id && Date.now() - Date.parse(sel.at) < 30 * 60000) lines.push(`[墨知伴读] 选中的文字（第${sel.section}${unitOf(b)}）：「${sel.text.slice(0, 300)}」`)
-  }
-  const pending = store.pendingInbox({ questionsOnly: true })
-  if (pending.length) lines.push(`[墨知伴读] 阅读器里有 ${pending.length} 条发给你的消息，调用 get_questions 查看。`)
-  // 世界书：扫描这句话 + 选中的文字 + 最近几条对话（hook 从会话记录里取）
-  if (req.method === 'POST' && req.body?.prompt) {
-    const sel = store.load(null, 'global', {}).selection
-    const recent = Array.isArray(req.body.recent) ? req.body.recent.map(String) : []
-    const wi = worldInfoFor([String(req.body.prompt), sel?.bookId === id && Date.now() - Date.parse(sel.at) < 30 * 60000 ? sel.text : '', ...recent], { companion: isCompanionSession(req.body.session_id) })
-    if (wi) lines.push(wi)
-    // 跨书联想：这句话（和选中的文字）里提到的概念，用户在别的书里批注过 / 记过（server/notes-index.js）
-    const cl = crossLinks([String(req.body.prompt), sel?.bookId === id && Date.now() - Date.parse(sel.at) < 30 * 60000 ? sel.text : ''], { bookId: id })
-    if (cl) lines.push(cl)
-  }
-  if (lines.length && replyLangLine()) lines.push(replyLangLine())
+  // 上下文那几行由 server/reading-context.js 生成（Gemini 驱动也用它：?for=agy 返回 JSON，不带「调用 get_questions」，回复语言单列）
+  const forAgy = req.query.for === 'agy'
+  const post = req.method === 'POST'
+  const { lines, reading, bookId: id } = readingContext({
+    prompt: post && req.body?.prompt ? String(req.body.prompt) : null,
+    recent: post && Array.isArray(req.body?.recent) ? req.body.recent.map(String) : [],
+    sessionId: post ? req.body?.session_id : null,
+    inboxHint: !forAgy, langLine: !forAgy, fence: forAgy,
+  })
+  // Gemini 驱动：只要这几行和回复语言（写进 agent 正文），不记足迹
+  if (forAgy) return res.json({ lines, replyLangLine: replyLangLine() })
   const promptChars = Number(req.body?.promptChars ?? 0)
   // 伴读会话的终端里说了话：这一轮结束（Stop）之前不去重启它，也说明会话里已经有这本书的内容了
   if (req.method === 'POST' && promptChars > 0 && isCompanionSession(req.body?.session_id)) companionContext.noteWork({ terminal: true })
@@ -808,6 +795,8 @@ app.post('/api/footprint/reply', (req, res) => {
 app.get('/api/inbox/pending', (req, res) => {
   // 换书后正在重启伴读：先不投递，留在收件箱里等新会话的监听连上来取
   if (companionContext.holding()) return res.json([])
+  // ?for=agy（Gemini 驱动）：用户的话、引文、世界书包进资料区块（server/inbox.js 的 fenceText）
+  const fence = req.query.for === 'agy'
   res.json(store.pendingInbox().map(i => {
     const meta = { kind: i.kind, book_id: i.bookId ?? '' }
     if (i.section != null) meta.section = String(i.section)
@@ -824,8 +813,8 @@ app.get('/api/inbox/pending', (req, res) => {
     const wi = ['list', 'dict', 'gloss', 'translate'].includes(i.kind) ? '' : worldInfoFor([i.text, i.quote, ...recent], { companion: true })
     // 跨书联想：同一条消息会被轮询好几次，按消息 id 记住结果（冷却只算一次）
     const cl = ['list', 'dict', 'gloss', 'translate'].includes(i.kind) ? '' : crossLinks([i.text, i.quote], { bookId: i.bookId ?? null, key: i.id })
-    const extra = [wi, cl].filter(Boolean).join('\n')
-    return { id: i.id, content: formatInboxItem(i) + (extra ? '\n\n' + extra : ''), meta }
+    const extra = fence ? [wi && fenceText('世界书', wi), cl && fenceText('跨书联想', cl)].filter(Boolean).join('\n') : [wi, cl].filter(Boolean).join('\n')
+    return { id: i.id, content: formatInboxItem(i, { fence }) + (extra ? '\n\n' + extra : ''), meta }
   }))
 })
 app.post('/api/inbox/ack', (req, res) => {
@@ -847,7 +836,11 @@ app.get('/api/events', (req, res) => {
   const send = e => res.write(`data: ${JSON.stringify(e)}\n\n`)
   const ping = setInterval(() => res.write(': ping\n\n'), 25000)
   events.on('change', send)
-  if (isChannel) proactive.setChannelClient(1)
+  if (isChannel) {
+    // 哪个后端在伴读：Gemini 驱动连上时带 backend=agy，Claude 的 watch.mjs 不带
+    companionStatus.setBackend(req.query.backend === 'agy' ? 'agy' : 'claude')
+    proactive.setChannelClient(1)
+  }
   req.on('close', () => {
     clearInterval(ping)
     events.off('change', send)

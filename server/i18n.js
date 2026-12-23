@@ -41,6 +41,22 @@ export function T(s, vars, lang = uiLang()) {
   return vars ? v.replace(/\{(\w+)\}/g, (m, k) => (k in vars ? vars[k] : m)) : v
 }
 
+/**
+ * 指伴读的文字：伴读后端是 agy 时把译好的文字里的「Claude」换成「Gemini」（前端 TA() 的服务端版）。
+ * 不换「Claude Code」和「和Claude一起读」。这里只看设置里选的后端（不在线的提示都是这种情况）。
+ */
+export function TA(s, vars, lang = uiLang()) {
+  const base = '和Claude一起读'
+  const hold = [base, T(base, null, lang)].filter(Boolean)
+  let out = T(s, vars, lang)
+  if (getSettings().companion?.backend !== 'agy' || !out.includes('Claude')) return out
+  const keep = []
+  const stash = m => { keep.push(m); return `\u0001${keep.length - 1}\u0002` }
+  for (const h of hold) out = out.split(h).map((x, i) => (i ? stash(h) : '') + x).join('')
+  out = out.replace(/Claude Code/g, stash).replace(/Claude/g, 'Gemini')
+  return out.replace(/\u0001(\d+)\u0002/g, (m, i) => keep[i])
+}
+
 /** Claude 对用户说话用的语言：companion.replyLang 为 'ui'（默认）时跟界面语言 */
 export function replyLang() {
   const r = getSettings().companion?.replyLang

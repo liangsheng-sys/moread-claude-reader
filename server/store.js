@@ -237,11 +237,11 @@ export function updateAnnotation(id, annId, patch, { quiet = false } = {}) {
   return item
 }
 
-export function replyAnnotation(id, annId, author, text, { images } = {}) {
+export function replyAnnotation(id, annId, author, text, { images, model } = {}) {
   const list = listAnnotations(id)
   const item = list.find(a => a.id === annId)
   if (!item) return null
-  item.replies.push({ author, text, at: now(), ...(images?.length && { images }) })
+  item.replies.push({ author, text, at: now(), ...(images?.length && { images }), ...(model && { model }) })
   save(id, 'annotations', list)
   events.emit('change', { type: 'annotation', bookId: id, item })
   return item
@@ -280,12 +280,13 @@ export function restoreAnnotation(id, annId) {
 
 export const listNotes = id => load(id, 'notes', [])
 
-export function writeNote(id, { noteId, title, content, author }) {
+// model（1.7）：伴读写的笔记记下最后一次是哪个模型写的
+export function writeNote(id, { noteId, title, content, author, model }) {
   const list = listNotes(id)
   let item = noteId ? list.find(n => n.id === noteId) : null
-  if (item) Object.assign(item, { title: title ?? item.title, content, updatedAt: now() })
+  if (item) Object.assign(item, { title: title ?? item.title, content, updatedAt: now() }, model && { model })
   else {
-    item = { id: newId(), title: title ?? '', content, author, createdAt: now(), updatedAt: now() }
+    item = { id: newId(), title: title ?? '', content, author, createdAt: now(), updatedAt: now(), ...(model && { model }) }
     list.push(item)
   }
   save(id, 'notes', list)

@@ -28,12 +28,69 @@
   /** 翻译。s 是简体中文原文；vars 填 {占位符}；词典里的值为对象时按 vars.n 选单复数 */
   // 同一个词在不同地方要译成不同的话时，键后面加〔语境〕：T('笔记〔划线并写批注〕')。中文界面和没有译文时去掉〔…〕显示
   const bare = s => s.replace(/〔[^〕]*〕$/, '')
-  window.T = (s, vars) => {
+  // 伴读后端换名字（1.7）：指伴读的地方在 Gemini 后端时叫「Gemini」。写 TA('…') 而不是 T('…')：原文和词典不变，译好的文字里的「Claude」运行时换掉。
+  // 不换：「Claude Code」（程序本身）、「和Claude一起读」（启动器 / 文件名，各语言的译法也认）。名字存在 localStorage（moread.ai），页面一加载就能同步用；
+  // 当前该用哪个，由 /api/status 的 ai 字段告诉（只取设置里的 companion.backend）（moreadAi.sync）。写死在 HTML 里的文字给元素加 data-ai。
+  const aiKey = () => { try { return localStorage.getItem('moread.ai') === 'agy' ? 'agy' : 'claude' } catch { return 'claude' } }
+  const escRe = x => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  let launchRe
+  const launchName = () => {
+    if (launchRe) return launchRe
+    const base = '和Claude一起读'
+    const tl = lang === 'zh-CN' ? base : dict()[base]
+    const parts = (typeof tl === 'string' && tl ? tl : base).split('Claude')
+    const loose = parts.map(p => escRe(p.trim())).join('\\s*Claude\\s*')
+    launchRe = new RegExp(loose + '|' + escRe(base), 'g')
+    return launchRe
+  }
+  const swapAi = (v, key = aiKey()) => {
+    if (key !== 'agy' || !v.includes('Claude')) return v
+    const keep = []
+    const hold = m => { keep.push(m); return '\u0001' + (keep.length - 1) + '\u0002' }
+    return v.replace(launchName(), hold).replace(/Claude Code/g, hold).replace(/Claude/g, 'Gemini').replace(/\u0001(\d+)\u0002/g, (m, i) => keep[i])
+  }
+  const tr = (s, vars, ai) => {
     let v = lang === 'zh-CN' ? bare(s) : dict()[s]
     if (v && typeof v === 'object') v = v[plural.select(Number(vars?.n ?? 0))] ?? v.other
     if (typeof v !== 'string' || !v) v = bare(s)
+    if (ai) v = swapAi(v)
     return vars ? v.replace(/\{(\w+)\}/g, (m, k) => (k in vars ? vars[k] : m)) : v
   }
+  window.T = (s, vars) => tr(s, vars, false)
+  window.TA = (s, vars) => tr(s, vars, true)
+  window.moreadAi = {
+    key: aiKey,                                          // 'claude' | 'agy'
+    name: () => (aiKey() === 'agy' ? 'Gemini' : 'Claude'),
+    swap: swapAi,
+    // backend：'claude' | 'agy'；返回名字有没有变
+    set: backend => {
+      const k = backend === 'agy' ? 'agy' : 'claude'
+      if (k === aiKey()) return false
+      try { localStorage.setItem('moread.ai', k) } catch { return false }
+      return true
+    },
+    // 问一次服务端现在该用哪个名字（只看设置里选的后端）；变了就重载一次页面让所有文字跟上
+    sync: async () => {
+      try {
+        const j = await (await fetch('/api/status')).json()
+        if (j?.ai && window.moreadAi.set(j.ai)) {
+          const last = Number(sessionStorage.getItem('moread.aiReload') || 0)
+          if (Date.now() - last > 5000) { sessionStorage.setItem('moread.aiReload', String(Date.now())); location.reload() }
+        }
+      } catch {}
+    },
+  }
+  // 写死在 HTML 里、带 data-ai 的元素：文字节点和 title / placeholder 里的 Claude 换名字（要在译文换完之后做）
+  window.moreadAi.static = () => {
+    if (aiKey() !== 'agy') return
+    for (const el of document.querySelectorAll('[data-ai]')) {
+      const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT)
+      for (let n = w.currentNode; n; n = w.nextNode()) if (n.nodeType === 3) n.nodeValue = swapAi(n.nodeValue)
+      for (const a of ['title', 'placeholder', 'aria-label']) if (el.hasAttribute(a)) el.setAttribute(a, swapAi(el.getAttribute(a)))
+    }
+  }
+  document.addEventListener('DOMContentLoaded', () => { if (lang === 'zh-CN') window.moreadAi.static() })
+  window.addEventListener('load', () => window.moreadAi.sync())
 
   window.moreadLang = {
     supported: SUPPORTED,
@@ -82,6 +139,6 @@
     }
   }
   const titleParts = () => { document.title = document.title.split(' · ').map(p => T(p)).join(' · ') }
-  document.addEventListener('DOMContentLoaded', () => { titleParts(); translateStatic(document.body) })
+  document.addEventListener('DOMContentLoaded', () => { titleParts(); translateStatic(document.body); window.moreadAi.static() })
   window.moreadLang.translateStatic = translateStatic
 })()

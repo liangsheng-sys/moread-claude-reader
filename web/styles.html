@@ -70,14 +70,14 @@ function render() {
   ${notice ? `<div class="note">${esc(notice)}</div>` : ''}
   ${edit ? `<section class="form">
     <h2>${edit.id ? T('编辑语气') : T('新建语气')}</h2>
-    <div class="desc">${T('语气就是一段给 Claude 的提示词：告诉 ta 陪你读书时怎么说话。陪读的做法和防剧透不会受影响。')}</div>
+    <div class="desc">${TA('语气就是一段给 Claude 的提示词：告诉 ta 陪你读书时怎么说话。陪读的做法和防剧透不会受影响。')}</div>
     <label>${T('名称（最多 {n} 个字）', { n: L.label })}</label><input type="text" id="fLabel" maxlength="${L.label}" value="${esc(edit.label)}">
     <label>${T('一句说明（可不填，最多 {n} 个字）', { n: L.description })}</label><input type="text" id="fDesc" maxlength="${L.description}" value="${esc(edit.description)}">
     <label>${T('提示词正文（最多 {n} 个字）', { n: L.body })}</label>
     <textarea id="fBody" maxlength="${L.body}">${esc(edit.body)}</textarea>
     ${edit.id ? '' : `<div class="bar"><span style="font-size:12px;color:var(--ink-3)">${T('用现成的风格当起步：')}</span><select id="fTpl"><option value="">${T('（不换）')}</option>${styles.styles.map(s => `<option value="${s.id}">${s.custom ? T('我的 · ') : ''}${esc(s.label)}</option>`).join('')}</select></div>`}
     ${err ? `<div class="err">${esc(err)}</div>` : ''}
-    <div class="note">${T('改了语气，要重新启动伴读（在「和Claude一起读」里重开）才会生效：正在进行的伴读会话不受影响。')}</div>
+    <div class="note">${TA('改了语气，要重新启动伴读（在「和Claude一起读」里重开）才会生效：正在进行的伴读会话不受影响。')}</div>
     <div class="bar"><button class="btn" data-save>${T('保存')}</button><button class="btn" data-cancel>${T('取消')}</button></div>
   </section>` : ''}
   ${view ? `<section><h2><span data-no-i18n>${esc(view.label)}</span>${view.custom ? '' : `<span class="badge">${T('自带')}</span>`}<button class="btn" data-closeview>${T('关闭')}</button></h2>

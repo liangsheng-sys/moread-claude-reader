@@ -9,8 +9,22 @@ const THROTTLE_MS = 30000
 const FILE = 'memory-usage'
 
 let cur = null
+const isObj = v => !!v && typeof v === 'object' && !Array.isArray(v)
+// 取一条记忆的记录，字段类型不对的就地重置
+const entryFor = (s, id) => {
+  if (!isObj(s.memories[id])) s.memories[id] = {}
+  const e = s.memories[id]
+  if (!isObj(e.by)) e.by = {}
+  if (!isObj(e.trig)) delete e.trig
+  return e
+}
 const state = () => {
-  if (!cur) { cur = store.load(null, FILE, null); if (!cur || typeof cur !== 'object' || !cur.memories) { cur = { memories: {} } } }
+  if (!cur) {
+    cur = store.load(null, FILE, null)
+    // 结构不对（被手改坏、合法 JSON 但字段类型错）就当没有记录，下次写盘覆盖；since 若还像样就留着
+    if (!isObj(cur)) cur = { memories: {} }
+    else if (!isObj(cur.memories)) cur = { ...(typeof cur.since === 'string' ? { since: cur.since } : {}), memories: {} }
+  }
   return cur
 }
 
@@ -42,9 +56,8 @@ export function recordUse(ids, via) {
   if (!list.length) return
   const at = store.now(), s = state()
   for (const id of new Set(list)) {
-    const e = s.memories[id] ??= {}
-    e.by ??= {}
-    bump(e.by[via] ??= {}, at)
+    const e = entryFor(s, id)
+    bump(isObj(e.by[via]) ? e.by[via] : (e.by[via] = {}), at)
     if (via !== 'boot') bump(e, at)
   }
   schedule()
@@ -57,9 +70,9 @@ export function recordTrigger(ids, word) {
   if (!list.length) return
   const at = store.now(), s = state()
   for (const id of new Set(list)) {
-    const e = s.memories[id] ??= {}
+    const e = entryFor(s, id)
     e.trig ??= {}
-    bump(e.trig[k] ??= {}, at)
+    bump(isObj(e.trig[k]) ? e.trig[k] : (e.trig[k] = {}), at)
   }
   schedule()
 }

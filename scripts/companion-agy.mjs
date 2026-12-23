@@ -157,6 +157,7 @@ export async function runAgyCompanion({ settings, dryRun = false } = {}) {
   // ---------- 状态 ----------
   let stopping = false
   let interactive = false   // 交互式 agy（信任 / 登录）占着窗口
+  let interactiveChild = null
   let proc = null           // { child, alive, initDone, conv, tail, lastOutput }
   let turn = null           // 正在进行的一轮
   let failures = 0          // 连续失败次数（成功一轮清零）
@@ -281,7 +282,11 @@ export async function runAgyCompanion({ settings, dryRun = false } = {}) {
 
   function onExit(p, code) {
     if (turn?.p === p) return finishTurn({ ok: false, why: p.killed ? 'killed' : 'crash', detail: lastLine(p.tail) || `exit ${code}` })
-    if (!stopping && !p.killed) log(`Gemini 进程退出了（${lastLine(p.tail) || `exit ${code}`}），下一条消息时会重新启动`, `Gemini exited (${lastLine(p.tail) || `exit ${code}`}); it will restart with the next message`)
+    if (stopping || p.killed) return
+    // 空闲时自己退出：马上按退避重启；重启好之前断开监听，阅读器显示离线（消息留在收件箱里）
+    failures++
+    log(`Gemini 进程退出了（${lastLine(p.tail) || `exit ${code}`}），正在重启`, `Gemini exited (${lastLine(p.tail) || `exit ${code}`}); restarting`)
+    goOffline()
   }
 
   function finishTurn(outcome) {
@@ -299,6 +304,8 @@ export async function runAgyCompanion({ settings, dryRun = false } = {}) {
   /** 交给 agy 一轮。返回 { written: Promise<boolean>, done: Promise<结果> }。 */
   function runTurn(text, { limitMs }) {
     const p = proc
+    // agy 可能刚好在 ensureProc() 之后退出了：不写，按「没交出去」走统一重试
+    if (!p?.alive || !p.initDone) return { written: Promise.resolve(false), done: Promise.resolve({ ok: false, why: 'write', detail: L('Gemini 刚退出', 'Gemini just exited'), tools: [], secs: 0 }) }
     let resolve
     const done = new Promise(r => { resolve = r })
     turn = { p, tools: [], started: Date.now(), resolve }
@@ -333,11 +340,13 @@ export async function runAgyCompanion({ settings, dryRun = false } = {}) {
       held = []
       let c
       try { c = spawnAgy(args, { cwd: workspace, stdio: 'inherit', windowsHide: false }) } catch { return done() }
+      interactiveChild = c
       c.on('error', done)
       c.on('exit', done)
       function done() {
         if (!interactive) return
         interactive = false
+        interactiveChild = null
         process.stdout.write('\x1b[?1049l\x1b[?25h\x1b[0m\n')   // agy 的界面可能把窗口留在备用屏幕 / 隐藏光标
         const h = held; held = null
         for (const s of h) process.stdout.write(s)
@@ -370,8 +379,13 @@ export async function runAgyCompanion({ settings, dryRun = false } = {}) {
     while (!stopping && Date.now() < until) await sleep(Math.min(500, until - Date.now()))
   }
 
-  /** 确保有一个可用的 agy 进程（需要时先开新会话）。返回 false = 正在退出。 */
-  async function ensureProc() {
+  /** 确保有一个可用的 agy 进程（需要时先开新会话）。返回 false = 正在退出。同一时间只跑一个（投递循环和监听循环都会调）。 */
+  let ensuring = null
+  function ensureProc() {
+    ensuring ??= ensureProcOnce().finally(() => { ensuring = null })
+    return ensuring
+  }
+  async function ensureProcOnce() {
     for (;;) {
       if (stopping) return false
       if (rotateReason) {
@@ -380,7 +394,7 @@ export async function runAgyCompanion({ settings, dryRun = false } = {}) {
         rotateReason = null
       }
       if (proc?.alive && proc.initDone) return true
-      if (failures > 0) await backoff()
+      if (failures > 0) { goOffline(); await backoff() }   // 重启不顺：先让阅读器显示离线
       if (stopping) return false
       try { await writeAgent() } catch (e) {
         failures++
@@ -435,6 +449,7 @@ export async function runAgyCompanion({ settings, dryRun = false } = {}) {
   }
   async function compose(body, { retry = false } = {}) {
     const head = []
+    if (retry) head.push('[墨知] 上一次处理到一半中断了：先检查你是否已经回复 / 写过（get_recent_context、list_annotations 看看这条消息之后有没有你写的），做过的不要重复，没做完的接着做完。')
     if (session.fresh) {
       head.push(`[墨知] 这是一个新的伴读会话${REASON[session.reason] ?? ''}。先调用 get_recent_context（不传 book_id，就是用户在读的这本）接上前情：这本书的学习摘要、最近的批注和最近几条伴读对话。心里有数就好，不要向用户复述，然后处理下面的消息。`)
       try {
@@ -442,7 +457,6 @@ export async function runAgyCompanion({ settings, dryRun = false } = {}) {
         if (list.length) head.push(`[墨知伴读] 核心记忆：${list.map(m => m.content.replace(/\s+/g, ' ')).join(' ｜ ')}`)
       } catch {}
     }
-    if (retry) head.push('[墨知] 上一次处理这条消息时中断了（超时或程序意外退出）。如果你已经用工具回复过用户，就不要重复，用一句话说明即可；没回复就接着做完。')
     try { head.push(...(await api('/api/context?for=agy')).lines) } catch {}
     return [...head, ...(head.length ? [''] : []), body].join('\n')
   }
@@ -473,6 +487,33 @@ export async function runAgyCompanion({ settings, dryRun = false } = {}) {
     }
   }
 
+  /**
+   * 一轮在 result 之前中断了：这一轮开始后伴读是不是已经为这条消息写过东西（回复过 / 留过批注）。
+   * true = 已经做了，不重投；false = 查过，没写；null = 这种消息判断不了。
+   */
+  async function alreadyHandled(it, since) {
+    const m = it.meta, book = m.book_id
+    const fresh = at => Date.parse(at) >= since
+    try {
+      if ((m.kind === 'ask' || m.kind === 'message') && book) {
+        return (await api(`/api/books/${book}/messages`)).some(x => x.role === 'claude' && fresh(x.at))
+      }
+      if (m.kind === 'reply' && book && m.annotation_id) {
+        const a = (await api(`/api/books/${book}/annotations`)).find(x => x.id === m.annotation_id)
+        if (a?.replies?.some(r => r.author === 'claude' && fresh(r.at))) return true
+        return (await api(`/api/books/${book}/messages`)).some(x => x.role === 'claude' && fresh(x.at))
+      }
+      if (m.kind === 'event' && book && m.task_id) {
+        const anns = await api(`/api/books/${book}/annotations`)
+        if (anns.some(x => x.author === 'claude' && x.taskId === m.task_id && fresh(x.createdAt))) return true
+        if (anns.some(x => x.replies?.some(r => r.author === 'claude' && fresh(r.at)))) return true
+        if ((await api(`/api/books/${book}/messages`)).some(x => x.role === 'claude' && fresh(x.at))) return true
+        return null   // 学习摘要、记忆这类写入看不到：照旧重投，正文提醒它先查
+      }
+    } catch { /* 服务一时连不上：当判断不了 */ }
+    return null
+  }
+
   async function ack(id) {
     try { await api('/api/inbox/ack', { ids: [id] }); unacked.delete(id) } catch { unacked.add(id) }
   }
@@ -484,12 +525,14 @@ export async function runAgyCompanion({ settings, dryRun = false } = {}) {
     const text = await compose(`[墨知 ${attrsOf(it.meta)}]\n${it.content}`, { retry: attempt > 0 })
     logStart(await describe(it))
     const limitMs = it.meta.kind === 'event' ? EVENT_TURN_MS : TURN_MS
+    const startedAt = Date.now()
     const t = runTurn(text, { limitMs })
     const written = await t.written
     if (!written) {
-      // 没写进去就不 ack：消息还在收件箱里，退避后再来
+      // 没写进去就不 ack：消息还在收件箱里（重投的那条放回重投队列），退避后再来
       failures++
       logEnd('没交给 Gemini，稍后再试', 'not handed to Gemini; will retry')
+      if (attempt > 0) retryQueue.unshift(it)
       if (proc) await stopProc(proc)
       return
     }
@@ -523,7 +566,12 @@ export async function runAgyCompanion({ settings, dryRun = false } = {}) {
     // 卡住的这一轮直接杀掉（不等它自己收尾：收完尾再重投会重复回复）
     if (proc) { const p = proc; proc = null; killSync(p) }
     const why = WHY[o.why] ?? WHY.error
-    if (attempt + 1 < MAX_TRIES) {
+    // 中断前可能已经回复过了（say 成功后才崩）：查一下，做过了就不重投，免得说两遍
+    const done = o.why !== 'write' && await alreadyHandled(it, startedAt)
+    if (done) {
+      tries.delete(it.id)
+      logEnd(`${why[0]}（${o.detail}），不过中断前已经回到阅读器了，不再重投`, `${why[1]} (${o.detail}), but it had already replied in the reader; not resending`)
+    } else if (attempt + 1 < MAX_TRIES) {
       tries.set(it.id, attempt + 1)
       retryQueue.unshift(it)
       logEnd(`${why[0]}（${o.detail}），重启 Gemini 后再试一次`, `${why[1]} (${o.detail}); restarting Gemini and trying once more`)
@@ -550,6 +598,10 @@ export async function runAgyCompanion({ settings, dryRun = false } = {}) {
     await report({ idle: true })
   }
 
+  // 断开监听（阅读器显示离线），主循环等 agy 重新起来再连
+  let sse = null
+  function goOffline() { if (sse && !sse.signal.aborted) sse.abort() }
+
   // ---------- 投递循环：一次一条 ----------
   let pumping = false, again = false
   async function kick() {
@@ -563,11 +615,22 @@ export async function runAgyCompanion({ settings, dryRun = false } = {}) {
           let it = retryQueue.shift()
           if (!it) {
             let items
-            try { items = await api('/api/inbox/pending') } catch { break }
+            try { items = await api('/api/inbox/pending?for=agy') } catch { break }
             it = items.find(i => !handled.has(i.id))
           }
           if (!it) break
-          await deliver(it)
+          try { await deliver(it) } catch (e) {
+            // 一条消息出了意外不能拖垮驱动：记下来，退避后再来（turn 没结束就收掉）
+            if (turn) finishTurn({ ok: false, why: 'error', detail: e.message })
+            failures++
+            log(`处理消息时出错：${e.message}，稍后再试`, `Error while handling a message: ${e.message}; will retry`)
+            if ((tries.get(it.id) ?? 0) > 0 || handled.has(it.id)) {
+              const n = (tries.get(it.id) ?? 0) + 1
+              if (n < MAX_TRIES) { tries.set(it.id, n); retryQueue.unshift(it) } else tries.delete(it.id)
+            }
+            setTimeout(kick, BACKOFF_MS)
+            break
+          }
         }
       } while (again && !stopping && !switching)
     } finally { pumping = false }
@@ -615,17 +678,18 @@ export async function runAgyCompanion({ settings, dryRun = false } = {}) {
     cleaned = true
     stopping = true
     if (proc) killSync(proc)
+    if (interactiveChild) killSync({ alive: true, child: interactiveChild })
     if (session) clearCompanionSession(session.id)
     fs.rmSync(settingsFile, { force: true })
   }
   const quit = () => {
-    if (interactive) return   // Ctrl+C 交给交互式 agy
     log('正在停止伴读…', 'Stopping the companion…')
     cleanup()
     process.exit(0)
   }
-  // SIGHUP：Windows 上关掉窗口时收到（之后只有几秒），同步杀掉 agy
-  for (const sig of ['SIGINT', 'SIGTERM', 'SIGBREAK', 'SIGHUP']) process.on(sig, quit)
+  // 只有 Ctrl+C（SIGINT）在信任 / 登录流程里交给交互式 agy；关窗口（SIGHUP，之后只有几秒）、SIGTERM、SIGBREAK 一律清理退出
+  process.on('SIGINT', () => { if (!interactive) quit() })
+  for (const sig of ['SIGTERM', 'SIGBREAK', 'SIGHUP']) process.on(sig, quit)
   process.on('exit', cleanup)
   // 仅测试用（MOREAD_TEST_QUIT=1）：Windows 上没法给子进程发 Ctrl+C，测试往 stdin 写 __quit__ 模拟
   if (process.env.MOREAD_TEST_QUIT) process.stdin.on('data', d => { if (String(d).includes('__quit__')) quit() })
@@ -644,9 +708,13 @@ export async function runAgyCompanion({ settings, dryRun = false } = {}) {
   let greeted = false
   for (;;) {
     if (stopping) return
+    // agy 没起来就不连：阅读器显示离线，消息留在收件箱里
+    if (!await ensureProc()) return
+    const ctl = new AbortController()
+    sse = ctl
     try {
       await ensureServer()
-      const res = await fetch(`${base}/api/events?client=channel&backend=agy`)
+      const res = await fetch(`${base}/api/events?client=channel&backend=agy`, { signal: ctl.signal })
       log(announced ? '重新连上了阅读器' : '已连接阅读器，开始伴读。在阅读器里问就好。', announced ? 'Reconnected to the reader' : 'Connected to the reader. Ask in the reader.')
       announced = true
       report({ model: curModel ?? model })
@@ -666,6 +734,7 @@ export async function runAgyCompanion({ settings, dryRun = false } = {}) {
       }
       if (!stopping) log('和阅读器的连接断了，3 秒后重连', 'Lost the connection to the reader; reconnecting in 3s')
     } catch (e) {
+      if (ctl.signal.aborted) { if (!stopping) log('Gemini 重启好之前阅读器里显示离线', 'The reader shows offline until Gemini is back'); continue }
       if (!stopping) log(`和阅读器的连接断了（${e.message}），3 秒后重连`, `Lost the connection to the reader (${e.message}); reconnecting in 3s`)
     }
     await sleep(3000)

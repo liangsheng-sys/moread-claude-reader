@@ -6,7 +6,8 @@ import { grep } from './search.js'
 import { readEpubImage, normalizeChars } from './extract.js'
 import * as store from './store.js'
 import { getSettings } from './settings.js'
-import { chapterAt, chaptersOf, quotaStatus, readPermit, useAnnotationQuota } from './proactive.js'
+import { chapterAt, chaptersOf, channelOnline, quotaStatus, readPermit, useAnnotationQuota } from './proactive.js'
+import { currentModel } from './companion-status.js'
 import { recordUse } from './memory-usage.js'
 import { CORE_MAX, coreMemories, deleteMemory, getBookSummary, getMemory, MEMORY_KINDS, recallMemories, saveBookSummary, saveMemory, updateMemory } from './memory.js'
 import { listOutlines, listTerms, saveOutline, saveTerm } from './knowledge.js'
@@ -22,6 +23,9 @@ import { recordError } from './errors.js'
 import { fictionProgress, registerFictionTools, unreadGate } from './mcp-fiction.js'
 import { registerLangTools } from './lang-mcp.js'
 import { personaTag } from './persona-api.js'
+
+// 1.7：伴读写下的东西记一个 model（原始模型 id，伴读当前上报的那个；没在线 / 没上报就不写）。只加字段，不动旧数据
+const modelTag = () => { const m = channelOnline() ? currentModel() : null; return m ? { model: m } : {} }
 import { formatResults as formatNoteResults, getNote, headLine as noteHeadLine, searchNotes, SOURCES as NOTE_SOURCES } from './notes-index.js'
 
 // 防剧透上限：全局关掉防剧透或这本书「我不怕剧透」时不限（null），否则是用户读到过的最远处
@@ -571,7 +575,7 @@ export function createMcpServer() {
       if (!q.ok) return fail(q.reason)
       batch = { taskId: task_id, taskAt: q.taskAt, ...(q.taskType && { taskType: q.taskType }) }
     }
-    const item = store.addAnnotation(r.id, { section, quote, note, style, color, author: 'claude', proactive: !!task_id, ...batch })
+    const item = store.addAnnotation(r.id, { section, quote, note, style, color, author: 'claude', proactive: !!task_id, ...batch, ...modelTag() })
     store.logExchange({ role: 'claude', kind: 'annotation', bookId: r.id, section, chars: chars(note), proactive: !!task_id })
     return text(`已在${sectionName(r.meta, section)}留下批注（id: ${item.id}）。`)
   })
@@ -582,7 +586,7 @@ export function createMcpServer() {
   }, async ({ book_id, annotation_id, text: body }) => {
     const r = resolve(book_id)
     if (r.error) return fail(r.error)
-    if (!store.replyAnnotation(r.id, annotation_id, 'claude', body)) return fail('找不到这条批注。')
+    if (!store.replyAnnotation(r.id, annotation_id, 'claude', body, modelTag())) return fail('找不到这条批注。')
     store.logExchange({ role: 'claude', kind: 'chat', source: 'reader', bookId: r.id, chars: chars(body) })
     return text('已回复。')
   })
@@ -603,7 +607,7 @@ export function createMcpServer() {
   }, async ({ book_id, title, content, note_id }) => {
     const r = resolve(book_id)
     if (r.error) return fail(r.error)
-    const item = store.writeNote(r.id, { noteId: note_id, title, content, author: 'claude' })
+    const item = store.writeNote(r.id, { noteId: note_id, title, content, author: 'claude', ...modelTag() })
     if (!note_id) store.logExchange({ role: 'claude', kind: 'note', bookId: r.id, chars: chars(content) })
     return text(`笔记已保存（id: ${item.id}）。`)
   })
@@ -615,7 +619,7 @@ export function createMcpServer() {
     const r = resolve(book_id)
     if (r.error) return fail(r.error)
     const p = store.getState(r.id).progress
-    store.addMessage(r.id, 'claude', message, { section: p?.section, ...personaTag() })
+    store.addMessage(r.id, 'claude', message, { section: p?.section, ...personaTag(), ...modelTag() })
     store.logExchange({ role: 'claude', kind: 'chat', source: 'reader', bookId: r.id, chars: chars(message) })
     return text('已发送到阅读器。')
   })

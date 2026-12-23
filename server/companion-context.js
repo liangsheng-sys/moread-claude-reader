@@ -104,14 +104,15 @@ export function begin(sessionId) {
 }
 
 /** 做完了（或放弃了）：恢复投递。sessionId 是之后的会话（开新会话时是新的 id）。 */
-export function end({ sessionId, book, ok = true } = {}) {
+// connected（1.7）：Gemini 驱动换会话时监听一直连着，不需要「等新监听连上」的宽限，不然它退出后还会显示在线几分钟
+export function end({ sessionId, book, ok = true, connected = false } = {}) {
   const was = restart
   restart = null
   if (ok && sessionId) {
     ctx = { sessionId, book: book ?? was?.to ?? ctx.book, touched: false, candidate: null, pending: null }
     companionStatus.clearBusy()
     turnAt = 0
-    graceUntil = Date.now() + GRACE_AFTER_END
+    graceUntil = connected ? 0 : Date.now() + GRACE_AFTER_END
   } else graceUntil = 0   // 放弃了：旧会话还连着，不需要宽限
   lastActivity = Date.now()
   push()

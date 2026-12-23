@@ -2,6 +2,26 @@
 
 版本号规则：`主版本.功能版本.修复版本`。加了新功能升中间一位，只修 bug 升最后一位。
 
+## Unreleased（1.7.0）
+
+Read with Gemini: the reading companion can now run on Google's Antigravity CLI (`agy`) instead of Claude Code.
+
+- **Gemini companion.** Set the companion backend to Gemini in Settings (default stays Claude; nothing changes for Claude users). `和Claude一起读.bat` and the reader's start button open a small log window instead of a chat terminal: one plain line per event ("Message on p. 28 → replied (8s)"). Closing the window stops the companion. You talk to Gemini only in the reader.
+- **First run.** Gemini only loads CC Reader's companion in a folder you trust. If it isn't trusted yet, the log window explains what to do, opens `agy` in the folder for you to trust it, and starts again. If you aren't signed in, it runs `agy login`.
+- **Steady.** One message at a time. A message is marked read only after it reaches Gemini. A stuck or crashed turn is restarted on the same conversation and sent once more; repeated failures back off and get logged under Footprints → problems. Long conversations (over the "auto-compact" size) and book switches start a fresh conversation that first catches up on the book.
+- **Which model wrote it.** Notes, note replies, side-panel messages and reading notes written by the companion now record the model id (`model`), for both Claude and Gemini.
+- Server: `companion.backend`, `companion.agyModel` (default `gemini-4-hydrogen-medium`), `GET /api/agy/models`, and `backend` in `/api/status`.
+
+---
+
+和 Gemini 一起读：伴读除了 Claude Code，也可以用 Google 的 Antigravity CLI（`agy`）。
+
+- **Gemini 伴读**：在设置里把伴读换成 Gemini（默认还是 Claude，Claude 用户什么都不变）。`和Claude一起读.bat` 和阅读器里的启动按钮会开一个显示日志的小窗口，不是聊天终端：每件事一行人话，比如「收到留言《书名》第 28 页 → 已回复（8 秒）」。关掉窗口就停止伴读。和 Gemini 只在阅读器里聊。
+- **第一次用**：Gemini 只在你信任过的文件夹里加载 CC伴读 的伴读设置。还没信任时，日志窗口会说明怎么做、替你在这个文件夹里打开 agy 让你点信任，然后自动重新开始；没登录时帮你运行 `agy login`。
+- **稳**：一次只交一条消息，交到 Gemini 手里才标记已读；一轮卡住或意外退出就重启、接着同一个对话再交一次，反复失败会逐步放慢重试，并记进足迹页的「陪读问题」。对话太长（超过「自动压缩」的大小）或换书时开一个新对话，先接上这本书的前情。
+- **记下是哪个模型写的**：伴读写的批注、批注回复、侧栏消息和笔记都会记下模型 id（`model` 字段），Claude 和 Gemini 都记。
+- 服务端：设置 `companion.backend`、`companion.agyModel`（默认 `gemini-4-hydrogen-medium`），接口 `GET /api/agy/models`，`/api/status` 多了 `backend`。
+
 ## 1.6.0 · 2026-12-23
 
 See which memories are actually used, and go back to an earlier reading summary.

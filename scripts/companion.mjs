@@ -8,6 +8,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { spawn, execFileSync } from 'node:child_process'
+import { findWt, relaunchInWt, wantWt as wantWtFor } from './companion-term.mjs'
 import { randomUUID } from 'node:crypto'
 import { loadConfig, root } from '../server/config.js'
 import { DEFAULTS } from '../server/settings.js'
@@ -30,16 +31,26 @@ const merge = (base, over) => {
 
 // 服务开着就问服务（拿到还没写盘的最新设置），没开就直接读 data/settings.json
 async function loadSettings() {
-  try {
-    const r = await fetch(`http://127.0.0.1:${port}/api/settings`, { signal: AbortSignal.timeout(1500) })
-    if (r.ok) return (await r.json()).settings
-  } catch { /* 服务没开 */ }
+  // 服务正忙（刚启动在建索引）时 1.5 秒可能不够，回退去读文件又可能读到还没写盘的旧设置（1.7：选了 Gemini 却起了 Claude），所以多等一会儿
+  for (const ms of [1500, 5000]) {
+    try {
+      const r = await fetch(`http://127.0.0.1:${port}/api/settings`, { signal: AbortSignal.timeout(ms) })
+      if (r.ok) return (await r.json()).settings
+    } catch (e) { if (e.cause?.code === 'ECONNREFUSED') break /* 服务没开 */ }
+  }
   let saved = {}
   try { saved = JSON.parse(fs.readFileSync(path.join(dataDir, 'settings.json'), 'utf8')) } catch {}
   return merge(DEFAULTS, saved)
 }
 
 const settings = await loadSettings()
+
+// 1.7：设置里选了 Gemini（Antigravity CLI）伴读，交给 scripts/companion-agy.mjs（它自己管窗口、守护和退出，不会返回）
+if (settings.companion?.backend === 'agy') {
+  const { runAgyCompanion } = await import('./companion-agy.mjs')
+  await runAgyCompanion({ settings, dryRun })
+  process.exit(0)   // 正常不会走到这里（它自己退出）；万一返回了也不能接着启动 claude
+}
 let launch
 try { launch = prepareLaunch({ root, settings }) } catch (e) {
   console.error(`[墨知] 准备阅读风格 / 角色时出错，按原来的方式启动：${e.message}`)
@@ -49,27 +60,8 @@ for (const n of launch.notes) console.log(`[墨知] ${n}`)
 const label = [launch.style ? `阅读风格：${launch.style.label}` : '不用阅读风格', launch.persona ? `伴读角色：${launch.persona.card.name}` : ''].filter(Boolean).join(' · ')
 console.log(`[墨知] ${label}`)
 
-// 终端：Win10 不能把 Windows Terminal 设为默认终端，双击 .bat 会落在旧的 conhost 里。
-// config.json 的 terminal："auto"（默认）= 不在 WT 里且找得到 wt.exe 时用 wt 新窗口重跑本脚本；"console" = 总在当前窗口。
-function findWt() {
-  if (process.platform !== 'win32') return null
-  try { return execFileSync('where', ['wt'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 3000 }).split('\n').map(x => x.trim()).find(Boolean) || null } catch { return null }
-}
-const wantWt = process.platform === 'win32' && config.terminal !== 'console' && !process.env.WT_SESSION && !process.env.MOREAD_IN_WT
-// 返回 true = 已交给 wt（本进程应退出）；false = 就在当前窗口运行
-async function relaunchInWt() {
-  const wt = findWt()
-  if (!wt) return false
-  const rest = process.argv.slice(2)
-  const wtArgs = ['-d', root, process.execPath, path.join(root, 'scripts', 'companion.mjs'), ...rest]
-  return await new Promise(resolve => {
-    let child
-    try { child = spawn(wt, wtArgs, { stdio: 'ignore', env: { ...process.env, MOREAD_IN_WT: '1' } }) } catch { return resolve(false) }
-    const timer = setTimeout(() => resolve(true), 8000)   // wt 一般几百毫秒内交接完；超时也当成功，免得重复开
-    child.on('error', () => { clearTimeout(timer); resolve(false) })
-    child.on('exit', code => { clearTimeout(timer); resolve(code === 0) })
-  })
-}
+// 终端：config.terminal（auto / console），找 wt、用 wt 新窗口重跑本脚本的做法见 scripts/companion-term.mjs
+const wantWt = wantWtFor(config)
 if (wantWt && !dryRun) {
   if (await relaunchInWt()) { console.log('[墨知] 已在 Windows Terminal 中打开'); process.exit(0) }
   console.error('[墨知] 没能用 Windows Terminal 打开，改在当前窗口运行')

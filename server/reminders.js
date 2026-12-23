@@ -9,7 +9,7 @@
 //   - 被忽略时退让：提醒发出后当天没读算一次忽略。连续忽略 3 次后改为隔天，7 次后每周一次，再忽略两次（约两周）
 //     发一条「我先不吵你了」然后停发；用户一读书计数清零、自动恢复。
 //   - 久未读消息（设置，默认关）：超过 N 天没读时，这次提醒改为无头调用用户的 Claude Code（一次性 `claude -p --safe-mode`，
-//     和 ocr-order.js 一样不连伴读会话），根据最后在读的书、学习摘要、记忆写一两句；同时存进那本书的伴读对话。失败退回固定文案。
+//     设置里伴读选了 Gemini 时是 agy；server/oneshot.js，和 ocr-order.js 一样不连伴读会话），根据最后在读的书、学习摘要、记忆写一两句；同时存进那本书的伴读对话。失败退回固定文案。
 // 状态存 data/reminders.json。核心逻辑在 createEngine 里，时钟、设置、阅读情况、发送都可以注入（自检 scripts/test-reminders.mjs）。
 import fs from 'node:fs'
 import os from 'node:os'
@@ -20,7 +20,7 @@ import { getBookSummary, listMemories } from './memory.js'
 import { getSettings } from './settings.js'
 import { loadConfig } from './config.js'
 import { recordError } from './errors.js'
-import { runShell } from './ocr-order.js'
+import { runOneShot, agyDetail } from './oneshot.js'
 import { showToast, notifySupported } from './notify.js'
 import { T, replyLangLine } from './i18n.js'
 import { openUrl } from './scheduler.js'
@@ -410,12 +410,23 @@ export function awayPrompt(ctx) {
   ].join('\n')
 }
 
+/** Gemini（agy）的回复 → 一句话；失败抛错（记进足迹页的报错，退回固定文案）。 */
+function agyText(r, timeoutSec) {
+  if (r.timedOut) throw new Error(`agy 超过 ${timeoutSec} 秒没回`)
+  if (r.hint) throw new Error(r.hint)
+  if (!r.res) throw new Error(`agy 没有正常返回（退出码 ${r.code}）：${agyDetail(r)}`)
+  if (r.res.is_error) throw new Error(`agy 出错：${String(r.res.result ?? '').slice(0, 200)}`)
+  const text = String(r.res.result ?? '').trim().replace(/^["「“]|["」”]$/g, '').trim()
+  if (!text) throw new Error('agy 回了空消息')
+  return text.slice(0, 300)
+}
+
 export async function generateAway(ctx) {
-  const { command, model, timeoutSec } = claudeConf()
+  const { command, model, agyModel, timeoutSec } = claudeConf()
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'moread-remind-'))
   try {
-    const args = ['-p', '--safe-mode', '--strict-mcp-config', '--no-session-persistence', '--tools', '""', '--permission-mode', 'dontAsk', '--output-format', 'json', ...(model ? ['--model', model] : [])]
-    const r = await runShell(command, args, { input: awayPrompt(ctx), timeoutMs: timeoutSec * 1000, cwd: dir }).done
+    const r = await runOneShot({ prompt: awayPrompt(ctx), timeoutMs: timeoutSec * 1000, cwd: dir, claude: { command, model }, agy: { model: agyModel } }).done
+    if (r.backend === 'agy') return agyText(r, timeoutSec)
     if (r.timedOut) throw new Error(`claude 超过 ${timeoutSec} 秒没回`)
     // 退出码不是 0：输出里哪怕有 JSON 也是报错（没登录、额度用完），不能当消息发出去
     if (r.code !== 0) throw new Error(`claude 退出码 ${r.code}：${(r.err || r.out).trim().split('\n').pop()?.slice(0, 200) ?? ''}`)

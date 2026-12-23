@@ -1,5 +1,6 @@
 // 标签颜色、请 Claude 整理标签 / 文件夹的自检（server/tag-suggest.js、web/tag-color.js）。起一个测试服务，用假 claude，不真的调用；不碰 data/。
-//   node scripts/test-tag-suggest.mjs [演示目录]      演示目录由 scripts/make-demo.mjs 生成；省略则临时生成一份
+//   node scripts/test-tag-suggest.mjs [演示目录] [--agy]      演示目录由 scripts/make-demo.mjs 生成；省略则临时生成一份
+//   --agy（1.7）：设置里的默认后端换成 Gemini，同一套用例走假 agy（MOREAD_TEST_AGY，包一层同一个假 claude 的回复逻辑），另核对 agy 的参数、agent 文件、用完删对话。
 // 端口默认 18864（MOREAD_TEST_PORT 可改），绝不用 8848。
 import assert from 'node:assert/strict'
 import { execFileSync, spawn } from 'node:child_process'
@@ -12,7 +13,8 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const port = Number(process.env.MOREAD_TEST_PORT || 18864)
 if (port === 8848) throw new Error('别用 8848')
 const work = fs.mkdtempSync(path.join(os.tmpdir(), 'moread-tags-'))
-let demo = process.argv[2]
+const agyMode = process.argv.includes('--agy')
+let demo = process.argv.slice(2).find(a => !a.startsWith('--'))
 if (!demo) { demo = path.join(work, 'demo'); execFileSync(process.execPath, [path.join(root, 'scripts/make-demo.mjs'), demo, '--lang', 'zh'], { stdio: 'ignore' }) }
 const dataDir = path.join(work, 'data'), libDir = path.join(work, 'library')
 fs.cpSync(path.join(demo, 'data'), dataDir, { recursive: true })
@@ -30,6 +32,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 const dir = path.dirname(new URL(import.meta.url).pathname.replace(/^\\/([A-Za-z]:)/, '$1'))
 if (process.argv.includes('--version')) { console.log('2.0.0 (fake)'); process.exit(0) }
+if (process.argv.includes('--safe-mode')) fs.writeFileSync(path.join(dir, 'claude-called'), '1')
 fs.writeFileSync(path.join(dir, 'pids', String(process.pid)), '')
 let input = ''
 process.stdin.setEncoding('utf8')
@@ -62,6 +65,59 @@ process.stdin.on('end', async () => {
 })
 `)
 fs.writeFileSync(path.join(fake, 'fake.cmd'), '@node "%~dp0fake.mjs" %*\r\n')
+// ---- 假 agy（--agy）：照真 agy 的 stream-json 输出；回复内容交给上面的假 claude 生成（同一套模式）。参数、cwd、agent 文件、删对话记在 agy/ 下 ----
+const ws = path.join(work, 'ws')
+fs.mkdirSync(path.join(fake, 'agy'), { recursive: true })
+fs.writeFileSync(path.join(fake, 'fake-agy.mjs'), `
+import fs from 'node:fs'
+import path from 'node:path'
+import { spawn } from 'node:child_process'
+const dir = path.join(path.dirname(new URL(import.meta.url).pathname.replace(/^\\/([A-Za-z]:)/, '$1')))
+const args = process.argv.slice(2)
+const logf = o => fs.appendFileSync(path.join(dir, 'agy', 'log.jsonl'), JSON.stringify({ pid: process.pid, ...o }) + '\\n')
+if (args.includes('--version')) { console.log('1.6.3'); process.exit(0) }
+if (args[0] === 'conversations') { logf({ type: 'clean', args }); process.exit(0) }
+const agent = args[args.indexOf('--agent') + 1]
+if (fs.existsSync(path.join(dir, 'agy', 'untrusted'))) { process.stderr.write('Error: unknown agent "' + agent + '" (no custom agents are available)\\n'); process.stdout.write(JSON.stringify({ event: 'result', result: { conversation_id: '', status: 'ERROR', error: 'unknown agent "' + agent + '" (no custom agents are available)' } }) + '\\n'); setInterval(() => {}, 1000) }
+else if (fs.existsSync(path.join(dir, 'agy', 'auth'))) { process.stderr.write('Error: not logged in. Run agy login\\n'); process.exit(1) }
+else {
+const agentFile = path.join(process.cwd(), '.agents', 'agents', agent + '.md')
+logf({ type: 'spawn', args, cwd: process.cwd(), agentFile: fs.existsSync(agentFile) ? fs.readFileSync(agentFile, 'utf8') : null })
+const out = o => process.stdout.write(JSON.stringify(o) + '\\n')
+const conv = 'conv-' + process.pid
+out({ event: 'init', conversation_id: conv, init: { model: args[args.indexOf('--model') + 1], agent } })
+let buf = ''
+process.stdin.setEncoding('utf8')
+process.stdin.on('data', d => {
+  buf += d
+  const i = buf.indexOf('\\n')
+  if (i < 0) return
+  const text = JSON.parse(buf.slice(0, i)).message.content
+  buf = ''
+  const inner = spawn(process.execPath, [path.join(dir, 'fake.mjs')], { stdio: ['pipe', 'pipe', 'pipe'] })
+  let o = '', e = ''
+  inner.stdout.on('data', x => { o += x }); inner.stderr.on('data', x => { e += x })
+  inner.on('close', code => {
+    const last = o.trim().split('\\n').pop()
+    let r = null; try { r = JSON.parse(last) } catch {}
+    if (code !== 0 || !r) out({ event: 'result', result: { conversation_id: conv, status: 'ERROR', response: '', error: e.trim() || 'exit ' + code } })
+    else {
+      out({ event: 'step_update', step_update: { conversation_id: conv, step_index: 1, state: 'DONE', step_type: 'agent_response', text_delta: r.result } })
+      out({ event: 'result', result: { conversation_id: conv, status: 'SUCCESS', response: r.result } })
+    }
+  })
+  inner.stdin.end(text)
+})
+}
+`)
+const agyLog = () => { try { return fs.readFileSync(path.join(fake, 'agy', 'log.jsonl'), 'utf8').trim().split('\n').filter(Boolean).map(l => JSON.parse(l)) } catch { return [] } }
+if (agyMode) {
+  // 默认后端设成 Gemini（服务启动前写进设置文件）
+  const sf = path.join(dataDir, 'settings.json')
+  let st = {}; try { st = JSON.parse(fs.readFileSync(sf, 'utf8')) } catch {}
+  st.companion = { ...(st.companion ?? {}), backend: 'agy', agyModel: 'fake-gemini' }
+  fs.writeFileSync(sf, JSON.stringify(st))
+}
 const setMode = m => fs.writeFileSync(path.join(fake, 'mode.txt'), m)
 const prompts = () => fs.readdirSync(path.join(fake, 'prompts')).sort().map(f => fs.readFileSync(path.join(fake, 'prompts', f), 'utf8'))
 
@@ -70,7 +126,8 @@ let log = ''
 const startServer = () => {
   const s = spawn(process.execPath, [path.join(root, 'server/index.js')], {
     cwd: root, stdio: ['ignore', 'pipe', 'pipe'],
-    env: { ...process.env, MOREAD_DATA_DIR: dataDir, MOREAD_LIBRARY_DIR: libDir, MOREAD_PORT: String(port), MOREAD_TEST_CLAUDE: path.join(fake, 'fake.cmd'), MOREAD_TEST_CLAUDE_TIMEOUT: '3', MOREAD_TEST_TAG_DELAY: '600', MOREAD_TEST_TAG_BACKOFF: '1500' },
+    env: { ...process.env, MOREAD_DATA_DIR: dataDir, MOREAD_LIBRARY_DIR: libDir, MOREAD_PORT: String(port), MOREAD_TEST_CLAUDE: path.join(fake, 'fake.cmd'), MOREAD_TEST_CLAUDE_TIMEOUT: '3', MOREAD_TEST_TAG_DELAY: '600', MOREAD_TEST_TAG_BACKOFF: '1500',
+      ...(agyMode ? { MOREAD_TEST_AGY: path.join(fake, 'fake-agy.mjs'), MOREAD_AGY_WORKSPACE: ws } : { MOREAD_TEST_AGY: path.join(fake, 'no-agy-in-claude-mode.exe') }) },
   })
   s.stdout.on('data', d => { log += d })
   s.stderr.on('data', d => { log += d })
@@ -550,7 +607,9 @@ try {
     const n0 = prompts().length
     assert.ok(ST().inflight?.pid, '崩溃前，正在处理的批次要已经存盘')
     server.kill(); await sleep(800)
-    assert.ok(pids().some(alive), '强杀服务后，旧进程还活着（这正是要清的）')
+    // agy 是服务直接起的（不经 cmd），Windows 上 Node 把直接子进程放进随服务退出而关闭的作业对象，服务被强杀时它跟着没了；
+    // 经 cmd 起的 claude 不在其中（孙进程静默脱离），才会成孤儿。所以这一条只对 claude 成立，agy 下照样核对重启后的清理和提示
+    if (!agyMode) assert.ok(pids().some(alive), '强杀服务后，旧进程还活着（这正是要清的）')
     setMode('ok')
     server = startServer()
     await until(async () => { try { return (await api('/api/books')).books?.length } catch { return 0 } }, '服务重启')
@@ -777,6 +836,37 @@ try {
     } finally { await browser.close() }
     await api('/api/tag-suggest/prefs', { note: '' })
   })
+
+  if (agyMode) {
+    console.log('Gemini（agy）后端')
+    await check('走的是 agy：参数、工作目录、agent 文件（没有工具、没有 MCP），用完删对话；没有调用 claude', async () => {
+      const sp = agyLog().filter(e => e.type === 'spawn')
+      assert.ok(sp.length > 0, '没起过 agy')
+      const a = sp.at(-1)
+      assert.deepEqual(a.args.slice(0, 4), ['--model', 'fake-gemini', '--agent', 'moread-oneshot'])
+      assert.ok(a.args.includes('stream-json'))
+      assert.equal(a.cwd.toLowerCase(), ws.toLowerCase())
+      assert.ok(a.agentFile, 'agent 文件要在工作目录的 .agents/agents/ 里')
+      assert.match(a.agentFile, /excludeDefaultComponents: true/); assert.match(a.agentFile, /tools: \[\]/); assert.doesNotMatch(a.agentFile, /mcpServers/)
+      await until(() => agyLog().some(e => e.type === 'clean' && e.args.includes(`conv-${a.pid}`)), '删掉用过的对话', 5000)
+      assert.ok(!fs.existsSync(path.join(fake, 'claude-called')), '选了 Gemini 却调用了 claude')
+      const v = await view()
+      assert.equal(v.claude.ok, true); assert.equal(v.claude.backend, 'agy')
+    })
+    await check('agy 未信任 / 没登录：人话提示，不写标签', async () => {
+      setMode('ok')
+      fs.writeFileSync(path.join(fake, 'agy', 'untrusted'), '1')
+      await api('/api/tag-suggest/run', { scope: 'selected', ids: [all0[0].id] }); await settled()
+      let v = await view()
+      assert.equal(v.job.stage, 'error'); assert.match(v.job.error, /信任/)
+      fs.rmSync(path.join(fake, 'agy', 'untrusted'))
+      fs.writeFileSync(path.join(fake, 'agy', 'auth'), '1')
+      await api('/api/tag-suggest/run', { scope: 'selected', ids: [all0[0].id] }); await settled()
+      v = await view()
+      assert.equal(v.job.stage, 'error'); assert.match(v.job.error, /agy login/)
+      fs.rmSync(path.join(fake, 'agy', 'auth'))
+    })
+  }
 
   console.log(`\n${ok} 项通过`)
 } catch (e) {

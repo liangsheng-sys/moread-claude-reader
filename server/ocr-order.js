@@ -1,14 +1,14 @@
 // 扫描页的阅读顺序手动调整（阅读器「调整这一页的文字顺序」）。
 // 本机识别出的文字块按位置自动排序，图上的装饰字、图注、分栏有时会插进正文。用户可以：
 //   - 自己排：给块重新排顺序、把装饰字之类标成「不是正文」（不进正文，但仍留在页面文字层的末尾，能选中复制）；
-//   - 请 Claude 整理：服务端开一个独立的一次性 `claude -p` 会话（不连伴读、不读项目配置），看页面图片和块列表，
+//   - 请 Claude 整理：服务端开一个独立的一次性会话（server/oneshot.js；按设置 companion.backend 是 `claude -p` 或 Gemini 的
+//     `agy --agent moread-oneshot-read`，只能读文件；不连伴读、不读项目配置），看页面图片和块列表，
 //     只回 JSON；结果作为「建议」放进编辑界面，用户点保存才生效。
 // 保存后这一页的正文（read_book_section、检索分块）和文字层都按新顺序；这一页上的划线能对上的换成新引文，
 // 对不上的原样保留并标出来，改之前备份 annotations。数据在 data/books/<id>/ocr-order.json（格式见 ocr.js）。
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { spawn } from 'node:child_process'
 import express from 'express'
 import { getBook, refreshOcrText } from './library.js'
 import { loadOcr, loadOrders, manualFor, ocrStatus, pageSig, saveOrders } from './ocr.js'
@@ -17,9 +17,11 @@ import { renderPdfPage } from './render.js'
 import { loadConfig } from './config.js'
 import { recordError } from './errors.js'
 import * as store from './store.js'
-import { T } from './i18n.js'
+import { T, TA } from './i18n.js'
+import { runShell, killTree, oneShotAvailable, oneShotBackend, runOneShot, agyDetail } from './oneshot.js'
 
 const settings = () => ({ command: 'claude', model: 'sonnet', timeoutSec: 240, ...(loadConfig().ocrOrder ?? {}) })
+export { runShell }   // 1.7 以前别的模块从这里引用；实现搬到了 server/oneshot.js
 
 function pageOf(id, page) {
   const ocr = loadOcr(id)
@@ -137,46 +139,12 @@ export function saveOrder(id, page, { blocks, aside, by = 'me' } = {}) {
 //   - --tools Read：只能读图，--permission-mode dontAsk：其它一律拒绝，不会卡在权限确认上；
 //   - --no-session-persistence：不存会话，不会出现在伴读的 /resume 列表里，也不 --resume 任何会话。
 // Windows 上 claude 常是 .cmd 包装脚本（设代理之类），和 companion.mjs 一样经 shell 调用；参数里没有空格和引号，
-// 提示词走 stdin。
+// 提示词走 stdin。agy 那条路见 server/oneshot.js。
 
-let avail = null // { at, value: { ok, reason?, version? } }
-export function runShell(cmd, args, { input, timeoutMs, cwd } = {}) {
-  const env = { ...process.env }
-  for (const k of ['CLAUDECODE', 'CLAUDE_CODE_ENTRYPOINT', 'CLAUDE_CODE_SESSION_ID', 'MCP_CONNECTION_NONBLOCKING']) delete env[k]
-  const quoted = /\s/.test(cmd) && !/^".*"$/.test(cmd) ? `"${cmd}"` : cmd
-  const child = process.platform === 'win32'
-    ? spawn([quoted, ...args].join(' '), { cwd, env, shell: true, windowsHide: true })
-    : spawn(cmd, args, { cwd, env })
-  let out = '', err = '', timedOut = false
-  child.stdout.on('data', d => { out += d })
-  child.stderr.on('data', d => { err = (err + d).slice(-4000) })
-  const timer = setTimeout(() => { timedOut = true; killTree(child) }, timeoutMs ?? 30000)
-  const done = new Promise(resolve => {
-    child.on('error', e => { clearTimeout(timer); resolve({ code: -1, out, err: e.message, timedOut }) })
-    child.on('close', code => { clearTimeout(timer); resolve({ code, out, err, timedOut }) })
-  })
-  if (input != null) child.stdin.end(input, 'utf8')
-  else child.stdin.end()
-  return { child, done }
-}
-function killTree(child) {
-  if (!child?.pid) return
-  if (process.platform === 'win32') spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true }).on('error', () => {})
-  else child.kill()
-}
-
-/** Claude Code 能不能用：{ ok, reason? }。结果缓存一会儿（能用 5 分钟，不能用 30 秒）。 */
-export async function claudeAvailable() {
-  if (avail && Date.now() - avail.at < (avail.value.ok ? 300000 : 30000)) return avail.value
+/** 能不能用：{ ok, backend, reason?, version? }。结果缓存一会儿（能用 5 分钟，不能用 30 秒）。 */
+export function claudeAvailable() {
   const { command } = settings()
-  const { done } = runShell(command, ['--version'], { timeoutMs: 20000, cwd: os.tmpdir() })
-  const r = await done
-  const version = r.out.trim().split('\n').pop()
-  const value = r.code === 0 && /\d+\.\d+/.test(version)
-    ? { ok: true, version }
-    : { ok: false, reason: r.timedOut ? 'Claude Code 没有响应（claude --version 超时）' : `没找到 Claude Code（${command} 命令）。装好并登录 Claude Code 后再试。` }
-  avail = { at: Date.now(), value }
-  return value
+  return oneShotAvailable({ command })
 }
 
 const jobs = new Map() // `${id}:${page}` -> { stage, startedAt, endedAt?, suggestion?, error?, child? }
@@ -189,9 +157,9 @@ function jobView(id, page) {
 }
 const notify = (id, page) => store.events.emit('change', { type: 'ocr-order', bookId: id, page, job: jobView(id, page) })
 
-const PROMPT = (img, blocks) => `你在帮一个本地阅读器整理扫描版 PDF 一页的「阅读顺序」。这一页的文字是本机 OCR 识别的，被分成了若干文字块；按位置自动排出的顺序有时会乱：图片里的装饰字、图注、分栏会插进正文。
+const PROMPT = (img, blocks, tool = 'Read') => `你在帮一个本地阅读器整理扫描版 PDF 一页的「阅读顺序」。这一页的文字是本机 OCR 识别的，被分成了若干文字块；按位置自动排出的顺序有时会乱：图片里的装饰字、图注、分栏会插进正文。
 
-1. 先用 Read 工具看这一页的图片：${img}
+1. 先用 ${tool} 工具看这一页的图片：${img}
 2. 下面是文字块，按目前的自动顺序列出。坐标是 [左, 上, 右, 下]，单位是页面宽 / 高的千分之一（左上角为 0）。
 
 ${blocks}
@@ -215,7 +183,7 @@ function parseResult(text) {
 
 /** Claude 回的 { order, exclude, note } → 编辑界面用的 { blocks, aside, note }；不合格抛错。 */
 export function suggestionFrom(auto, parsed) {
-  if (!parsed || !Array.isArray(parsed.order)) throw new Error(T('Claude 的回复不是约定的格式'))
+  if (!parsed || !Array.isArray(parsed.order)) throw new Error(TA('Claude 的回复不是约定的格式'))
   const idx = v => {
     const m = /^b?(\d+)$/i.exec(String(v).trim())
     const k = m ? Number(m[1]) - 1 : -1
@@ -225,7 +193,7 @@ export function suggestionFrom(auto, parsed) {
   const take = list => (Array.isArray(list) ? list : []).map(idx).filter(k => k >= 0 && !used.has(k) && used.add(k))
   const order = take(parsed.order)
   const exclude = take(parsed.exclude)
-  if (!order.length) throw new Error(T('Claude 没给出正文顺序'))
+  if (!order.length) throw new Error(TA('Claude 没给出正文顺序'))
   const missing = auto.map((_, k) => k).filter(k => !used.has(k))
   order.push(...missing)
   const note = String(parsed.note ?? '').trim().replace(/[。.！!]+$/, '').slice(0, 120)
@@ -233,7 +201,7 @@ export function suggestionFrom(auto, parsed) {
     blocks: order.map(k => auto[k]),
     aside: exclude.flatMap(k => auto[k]),
     exclude: exclude.map(k => k + 1),
-    note: missing.length ? `${note}${note ? T('；') : ''}${T('有 {n} 块 Claude 没提到，放在了最后', { n: missing.length })}` : note,
+    note: missing.length ? `${note}${note ? T('；') : ''}${TA('有 {n} 块 Claude 没提到，放在了最后', { n: missing.length })}` : note,
   }
 }
 
@@ -244,7 +212,7 @@ export async function startClaude(id, page) {
   const key = keyOf(id, page)
   if (jobs.get(key)?.stage === 'running') return jobView(id, page)
   const other = [...jobs.entries()].find(([, j]) => j.stage === 'running')
-  if (other) throw Object.assign(new Error(T('Claude 正在整理另一页，等它好了再试')), { status: 409 })
+  if (other) throw Object.assign(new Error(TA('Claude 正在整理另一页，等它好了再试')), { status: 409 })
   const can = await claudeAvailable()
   if (!can.ok) throw Object.assign(new Error(can.reason), { status: 503 })
 
@@ -263,7 +231,8 @@ export async function startClaude(id, page) {
 }
 
 async function run(id, page, raw, book, job) {
-  const { command, model, timeoutSec } = settings()
+  const { command, model, agyModel, timeoutSec } = settings()
+  const backend = oneShotBackend()
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'moread-ocr-order-'))
   try {
     const img = await renderPdfPage(book.file, page, { maxSide: 1600 })
@@ -278,25 +247,27 @@ async function run(id, page, raw, book, job) {
       return `b${k + 1} [${box.join(', ')}] ${ls.length} 行：${text.length > 160 ? text.slice(0, 160) + '…' : text}`
     }).join('\n')
     if (job.stage !== 'running') return
-    const args = ['-p', '--safe-mode', '--strict-mcp-config', '--no-session-persistence', '--tools', 'Read', '--allowedTools', 'Read',
-      '--permission-mode', 'dontAsk', '--output-format', 'json', ...(model ? ['--model', model] : [])]
-    const proc = runShell(command, args, { input: PROMPT(file, list), timeoutMs: timeoutSec * 1000, cwd: dir })
-    job.child = proc.child
+    // claude：--tools Read 只能读图；agy：moread-oneshot-read 只开 read_file。包装脚本（.cmd）前后多打的行由 oneshot.js 跳过（取最后一行能解析的 JSON）
+    const proc = runOneShot({
+      backend, prompt: PROMPT(file, list, backend === 'agy' ? 'read_file' : 'Read'), timeoutMs: timeoutSec * 1000, cwd: dir,
+      claude: { command, model, tools: 'read' }, agy: { model: agyModel, read: true },
+      stopped: () => job.stage !== 'running',
+      onChild: c => { job.child = c; if (job.stage !== 'running') killTree(c) },
+    })
     const r = await proc.done
     if (job.stage !== 'running') return
-    // 包装脚本（.cmd）可能在前后多打几行（代理检查之类）：取最后一行能解析的 JSON
-    let res = null
-    for (const line of r.out.split(/\r?\n/).reverse()) {
-      if (!line.trim().startsWith('{')) continue
-      try { res = JSON.parse(line); break } catch {}
+    const res = r.res
+    if (r.timedOut) throw new Error(TA('Claude 超过 {n} 秒还没回，已停止', { n: timeoutSec }))
+    if (r.hint) throw new Error(r.hint)
+    if (!res) {
+      if (backend === 'agy') { const d = agyDetail(r); throw new Error(d ? T('Gemini（agy）没有正常返回：{detail}', { detail: d }) : T('Gemini（agy）没有正常返回（退出码 {code}）', { code: r.code })) }
+      throw new Error((r.err || r.out).trim() ? T('Claude Code 没有正常返回：{detail}', { detail: (r.err || r.out).trim().split('\n').pop().slice(0, 200) }) : T('Claude Code 没有正常返回（退出码 {code}）', { code: r.code }))
     }
-    if (r.timedOut) throw new Error(T('Claude 超过 {n} 秒还没回，已停止', { n: timeoutSec }))
-    if (!res) throw new Error((r.err || r.out).trim() ? T('Claude Code 没有正常返回：{detail}', { detail: (r.err || r.out).trim().split('\n').pop().slice(0, 200) }) : T('Claude Code 没有正常返回（退出码 {code}）', { code: r.code }))
-    if (res.is_error) throw new Error(T('Claude 出错了：{detail}', { detail: String(res.result ?? res.subtype ?? '').slice(0, 200) }))
+    if (res.is_error) throw new Error(TA('Claude 出错了：{detail}', { detail: String(res.result ?? res.subtype ?? '').slice(0, 200) }))
     const suggestion = suggestionFrom(auto, parseResult(res.result))
     Object.assign(job, { stage: 'done', endedAt: Date.now(), suggestion: { ...suggestion, sig: pageSig(raw), cost: res.total_cost_usd } })
     delete job.child
-    console.log(`[识别] Claude 整理了《${book.meta.title}》第 ${page} 页的顺序（${Math.round((job.endedAt - job.startedAt) / 1000)}s）`)
+    console.log(`[识别] ${backend === 'agy' ? 'Gemini' : 'Claude'} 整理了《${book.meta.title}》第 ${page} 页的顺序（${Math.round((job.endedAt - job.startedAt) / 1000)}s）`)
     notify(id, page)
   } finally {
     fs.rmSync(dir, { recursive: true, force: true })

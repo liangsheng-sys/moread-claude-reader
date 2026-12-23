@@ -195,6 +195,7 @@ function render() {
   </section>
   <section>
     <h2>${T('Claude 记住的事')}</h2>
+    ${row(T('跨书联想'), T('你说的话、新读到的一章里出现了你在别的书里批注过、讨论过的概念时，在发给 Claude 的消息后面附一两行出处，让 Claude 能把几本书联系起来。只用本机检索，不额外花 Claude 用量'), sw('memory.crossLinks', settings.memory?.crossLinks !== false))}
     
     ${memories.memories.length ? [...memories.memories].reverse().map(m => `<div class="mem"><span class="tag">${esc(memories.kinds[m.kind] ?? m.kind)}</span><div class="c" data-no-i18n>${esc(m.content)}<small>${m.bookTitle ? `${T('《{title}》', { title: esc(m.bookTitle) })} · ` : ''}${moreadLang.date(m.createdAt)}</small></div><button class="icon-btn" data-delmem="${m.id}" title="${T('删除')}">${icon('x', { size: 14 })}</button></div>`).join('') : `<div class="row"><div class="label muted">${T('还没有。')}</div></div>`}
   </section>`

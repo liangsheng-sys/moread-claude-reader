@@ -41,6 +41,18 @@
   .bar input { flex: 1; min-width: 200px; }
   .empty { color: var(--ink-3); text-align: center; padding: 60px 0; }
   .md { font-size: 13px; }
+  .xsearch { display: flex; gap: 8px; align-items: center; margin-bottom: 10px; }
+  .xsearch input { flex: 1; max-width: 520px; font: inherit; color: inherit; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; }
+  .xsearch .muted { font-size: 12px; }
+  #xResults { margin-bottom: 18px; }
+  #xResults:empty { display: none; }
+  .xhit { display: block; padding: 9px 12px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); margin-bottom: 6px; color: inherit; text-decoration: none; }
+  .xhit:hover { border-color: var(--ink-3); }
+  .xhit .src { font-size: 12px; color: var(--ink-3); display: flex; gap: 8px; flex-wrap: wrap; }
+  .xhit .src b { color: var(--ink-2); font-weight: 600; }
+  .xhit .snip { font-size: 13px; line-height: 1.7; margin-top: 3px; }
+  .xhit mark { background: rgba(255, 200, 0, .35); color: inherit; border-radius: 2px; }
+  .xhead { display: flex; gap: 8px; align-items: baseline; font-size: 13px; color: var(--ink-3); margin: 4px 0 8px; }
 </style>
 </head>
 <body>
@@ -51,6 +63,11 @@
     <span style="flex:1"></span>
     <nav class="topnav" id="topnav"></nav>
   </div>
+  <form class="xsearch" id="xForm">
+    <input type="search" id="xText" placeholder="搜我所有的笔记：批注、对话、笔记、术语、记忆……" autocomplete="off">
+    <button class="btn primary" type="submit">搜索</button>
+  </form>
+  <div id="xResults"></div>
   <div class="filters">
     <div class="bookpick" id="bookPick">
       <input type="text" id="fBookText" placeholder="全部书（输入书名 / 作者筛选）" autocomplete="off" title="选一本书；输入书名或作者（支持拼音首字母）筛选">
@@ -219,6 +236,37 @@ $('#exportBtn').onclick = () => {
   setTimeout(() => URL.revokeObjectURL(a.href), 1000)
 }
 render()
+
+// ---------- 搜我所有的笔记（跨书检索，/api/notes/search；和 Claude 的 search_notes 同一个索引，只搜读到过的地方） ----------
+const SRC = { annotation: () => T('批注'), chat: () => T('对话'), note: () => T('笔记'), summary: () => T('学习摘要'), term: () => T('术语'), memory: () => T('记忆') }
+const escRe = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+const markQ = (text, q) => {
+  const words = q.split(/\s+/).filter(Boolean).sort((a, b) => b.length - a.length)
+  return words.length ? esc(text).replace(new RegExp(`(${words.map(w => escRe(esc(w))).join('|')})`, 'gi'), '<mark>$1</mark>') : esc(text)
+}
+const xWhere = r => r.section == null ? '' : r.format === 'pdf' ? T('第 {n} 页', { n: r.section }) : T('第 {n} 节', { n: r.section })
+function xUrl(r) {
+  if (!r.bookId) return '/settings.html'
+  const b = `/reader.html?id=${encodeURIComponent(r.bookId)}`
+  if (r.source === 'annotation') return `${b}&ann=${encodeURIComponent(r.ref.ann)}`
+  if (r.source === 'chat') return `${b}${r.section != null ? `&section=${r.section}${r.ref.quote ? `&quote=${encodeURIComponent(r.ref.quote.slice(0, 80))}` : ''}` : ''}&tab=chat`
+  if (r.section != null) return `${b}&section=${r.section}${r.ref.quote ? `&quote=${encodeURIComponent(r.ref.quote.slice(0, 80))}` : ''}`
+  return b
+}
+const xWho = r => r.author === 'both' ? T('我和 Claude') : r.author === 'claude' ? 'Claude' : T('我')
+let xSeq = 0
+async function xSearch() {
+  const q = $('#xText').value.trim()
+  const seq = ++xSeq
+  if (!q) { $('#xResults').innerHTML = ''; return }
+  $('#xResults').innerHTML = `<div class="xhead">${T('搜索中…')}</div>`
+  const res = await (await fetch(`/api/notes/search?q=${encodeURIComponent(q)}&limit=20`)).json()
+  if (seq !== xSeq) return
+  const head = `<div class="xhead"><span>${T('在所有书里找到 {n} 条', { n: res.results.length })}</span>${res.pendingVectors ? `<span>${T('（按意思找的索引还在后台建，先按关键词）')}</span>` : ''}<span style="flex:1"></span><button type="button" class="tgl" id="xClear">${T('收起')}</button></div>`
+  $('#xResults').innerHTML = head + (res.results.length ? res.results.map(r => `<a class="xhit" href="${xUrl(r)}"><div class="src"><b data-no-i18n>${r.bookTitle ? esc(r.bookTitle) : T('全局')}</b>${r.section != null ? `<span>${xWhere(r)}</span>` : ''}<span>${SRC[r.source]?.() ?? r.source}</span><span>${xWho(r)}</span><span>${r.at ? date(r.at) : ''}</span></div><div class="snip" data-no-i18n>${markQ(r.snippet, q)}</div></a>`).join('') : `<div class="empty" style="padding:20px 0">${T('没有找到。换个说法试试？')}</div>`)
+}
+$('#xForm').onsubmit = e => { e.preventDefault(); xSearch() }
+$('#xResults').addEventListener('click', e => { if (e.target.closest('#xClear')) { $('#xText').value = ''; $('#xResults').innerHTML = '' } })
 </script>
 </body>
 </html>

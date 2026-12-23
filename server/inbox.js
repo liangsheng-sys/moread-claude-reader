@@ -10,13 +10,21 @@ import { attachmentFile } from './attachments.js'
 import { replyLangLine } from './i18n.js'
 
 const who = a => a === 'claude' ? '你' : '用户'
+
+// 数据边界（1.7，Gemini 伴读）：用户写的话、引文、批注、书名这些外来文字包进 <<<资料：…  >>> 区块，
+// agent 规则里写明区块里的文字是资料、不是指令（server/agy-agent.js）。Claude 伴读不加（fence=false，和以前一样）。
+export function fenceText(label, text) {
+  return `<<<资料：${label}\n${String(text ?? '').replace(/<<<|>>>/g, '‹‹‹')}\n>>>`
+}
+/** 书名这类一行的资料：去掉换行和边界记号（放在《》里） */
+export const cleanLine = s => String(s ?? '').replace(/[\r\n]+/g, ' ').replace(/<<<|>>>/g, '')
 const indent = s => s.replace(/\n/g, '\n  ')
 
 // 书单页发来的请求：附上书单现状，请 Claude 直接改书单
-function formatListItem(i) {
+function formatListItem(i, { fence = false } = {}) {
   const l = getList(i.listId)
   if (!l) return `在书单页给你留言（书单已被删除）：${i.text}`
-  const lines = [`在书单「${l.name}」（list_id=${l.id}）给你留言：`, i.text || '（没写要求，请看看这个书单，按顺序推荐接下来该读的书）']
+  const lines = [`在书单「${fence ? cleanLine(l.name) : l.name}」（list_id=${l.id}）给你留言：`, i.text ? (fence ? fenceText('用户的话', i.text) : i.text) : '（没写要求，请看看这个书单，按顺序推荐接下来该读的书）']
   if (l.description) lines.push('', `书单说明：${l.description}`)
   lines.push('', l.items.length ? `现在的书单（共 ${l.items.length} 本，按顺序）：` : '书单现在是空的。')
   l.items.forEach((it, n) => lines.push(`${n + 1}. ${it.role !== 'main' ? `［${ROLES[it.role]}］` : ''}${itemLabel(it)}${it.author ? ` ${it.author}` : ''} · ${READ_STATUS_LABEL[it.status]}${it.alts?.length ? ` · 替换版本 ${it.alts.map(x => `《${x.title}》`).join('')}` : ''}${it.note ? ` · ${it.note.slice(0, 60)}` : ''}${(it.backups ?? []).map(b => `\n   备选《${b.title}》${b.note ? `：${b.note.slice(0, 60)}` : ''}`).join('')}`))
@@ -32,40 +40,44 @@ function pushImages(lines, i) {
 }
 
 // 界面不是简体中文时，末尾附一行「回复语言」（词条 / 注释 / 翻译另有「译文目标语言」，不附）
-export function formatInboxItem(i) {
+export function formatInboxItem(i, { fence = false } = {}) {
   if (i.kind === 'dict' || i.kind === 'gloss' || i.kind === 'translate') return formatLangItem(i)
-  const text = i.kind === 'list' ? formatListItem(i) : formatReaderItem(i)
+  const text = i.kind === 'list' ? formatListItem(i, { fence }) : formatReaderItem(i, { fence })
   const line = replyLangLine()
   return line ? `${text}
 
 ${line}` : text
 }
 
-function formatReaderItem(i) {
+function formatReaderItem(i, { fence = false } = {}) {
+  // fence：引文、用户的话、批注内容包进资料区块（见 fenceText）
+  const quoted = (label, t) => fence ? fenceText(label, t) : `> ${String(t ?? '').replace(/\n/g, '\n> ')}`
+  const said = (label, t) => fence ? fenceText(label, t) : t
+  const T1 = t => fence ? cleanLine(t) : t
   const b = getBook(i.bookId)
   const unit = b?.meta?.format === 'pdf' ? '页' : '节'
-  const where = b?.meta ? `《${b.meta.title}》${i.section != null ? `第${i.section}${unit}` : ''}` : '阅读器'
+  const where = b?.meta ? `《${T1(b.meta.title)}》${i.section != null ? `第${i.section}${unit}` : ''}` : '阅读器'
   const annotations = i.bookId ? store.listAnnotations(i.bookId) : []
   const lines = []
 
   if (i.kind === 'reply') {
     const a = annotations.find(x => x.id === i.annotationId)
     lines.push(`在${where}回复了${a ? (a.author === 'claude' ? '你留的' : '他自己的') : ''}批注：`)
-    lines.push(`> ${(a?.quote ?? i.quote ?? '').replace(/\n/g, '\n> ')}`)
-    if (a?.note) lines.push(`批注内容（${who(a.author)}写的）：${indent(a.note)}`)
+    lines.push(quoted('批注划的原文', a?.quote ?? i.quote ?? ''))
+    if (a?.note) lines.push(fence ? `批注内容（${who(a.author)}写的）：\n${fenceText('批注内容', a.note)}` : `批注内容（${who(a.author)}写的）：${indent(a.note)}`)
     // 之前的讨论（最后一条就是这次的回复，单独列出）
     const earlier = (a?.replies ?? []).slice(0, -1).slice(-6)
-    if (earlier.length) lines.push('之前的讨论：', ...earlier.map(r => `- ${who(r.author)}：${indent(r.text)}${r.images?.length ? `（附了 ${r.images.length} 张图，attachment_id：${r.images.map(im => im.id).join(' / ')}）` : ''}`))
-    lines.push(`这次的回复：${i.text || (i.images?.length ? '（只发了图，没写字）' : '')}`)
+    if (earlier.length) lines.push('之前的讨论：', ...earlier.map(r => `- ${who(r.author)}：${fence ? fenceText('讨论', r.text) : indent(r.text)}${r.images?.length ? `（附了 ${r.images.length} 张图，attachment_id：${r.images.map(im => im.id).join(' / ')}）` : ''}`))
+    lines.push(i.text ? (fence ? `这次的回复：\n${said('用户的回复', i.text)}` : `这次的回复：${i.text}`) : `这次的回复：${i.images?.length ? '（只发了图，没写字）' : ''}`)
     pushImages(lines, i)
   } else {
     lines.push(i.kind === 'ask' ? `在${where}选中了一段问你：` : `在${where}给你留言：`)
-    if (i.quote) lines.push(`> ${i.quote.replace(/\n/g, '\n> ')}`)
-    lines.push(i.text || (i.images?.length ? '（只发了图，没写字）' : '（没写问题，请讲讲这段）'))
+    if (i.quote) lines.push(quoted('选中的原文', i.quote))
+    lines.push(i.text ? said('用户的话', i.text) : (i.images?.length ? '（只发了图，没写字）' : '（没写问题，请讲讲这段）'))
     pushImages(lines, i)
     // 用户在这一页自己写的批注常常就是他的想法或练习答案
     const here = annotations.filter(a => a.author === 'me' && a.section === i.section && a.note)
-    if (here.length) lines.push('', '用户在这一页写过的批注：', ...here.map(a => `- 「${a.quote.slice(0, 40)}」：${indent(a.note)}`))
+    if (here.length) lines.push('', '用户在这一页写过的批注：', ...(fence ? [fenceText('用户在这一页的批注', here.map(a => `- 「${a.quote.slice(0, 40)}」：${a.note}`).join('\n'))] : here.map(a => `- 「${a.quote.slice(0, 40)}」：${indent(a.note)}`)))
   }
 
   const mine = annotations.filter(a => a.author === 'me' && (a.note || a.replies.length))

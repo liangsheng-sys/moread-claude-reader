@@ -21,7 +21,7 @@ import { CORE_MAX, coreMemories, deleteMemory, getBookSummary, listDeletedMemori
 import * as knowledge from './knowledge.js'
 import { grep } from './search.js'
 import { exportBookMarkdown } from './export.js'
-import { formatInboxItem } from './inbox.js'
+import { fenceText, formatInboxItem } from './inbox.js'
 import { attachmentFile, cleanImages, saveAttachment, MAX_ATTACH_BYTES } from './attachments.js'
 import * as companionStatus from './companion-status.js'
 import * as companionContext from './companion-context.js'
@@ -765,7 +765,7 @@ app.all('/api/context', (req, res) => {
     prompt: post && req.body?.prompt ? String(req.body.prompt) : null,
     recent: post && Array.isArray(req.body?.recent) ? req.body.recent.map(String) : [],
     sessionId: post ? req.body?.session_id : null,
-    inboxHint: !forAgy, langLine: !forAgy,
+    inboxHint: !forAgy, langLine: !forAgy, fence: forAgy,
   })
   // Gemini 驱动：只要这几行和回复语言（写进 agent 正文），不记足迹
   if (forAgy) return res.json({ lines, replyLangLine: replyLangLine() })
@@ -794,6 +794,8 @@ app.post('/api/footprint/reply', (req, res) => {
 app.get('/api/inbox/pending', (req, res) => {
   // 换书后正在重启伴读：先不投递，留在收件箱里等新会话的监听连上来取
   if (companionContext.holding()) return res.json([])
+  // ?for=agy（Gemini 驱动）：用户的话、引文、世界书包进资料区块（server/inbox.js 的 fenceText）
+  const fence = req.query.for === 'agy'
   res.json(store.pendingInbox().map(i => {
     const meta = { kind: i.kind, book_id: i.bookId ?? '' }
     if (i.section != null) meta.section = String(i.section)
@@ -810,8 +812,8 @@ app.get('/api/inbox/pending', (req, res) => {
     const wi = ['list', 'dict', 'gloss', 'translate'].includes(i.kind) ? '' : worldInfoFor([i.text, i.quote, ...recent], { companion: true })
     // 跨书联想：同一条消息会被轮询好几次，按消息 id 记住结果（冷却只算一次）
     const cl = ['list', 'dict', 'gloss', 'translate'].includes(i.kind) ? '' : crossLinks([i.text, i.quote], { bookId: i.bookId ?? null, key: i.id })
-    const extra = [wi, cl].filter(Boolean).join('\n')
-    return { id: i.id, content: formatInboxItem(i) + (extra ? '\n\n' + extra : ''), meta }
+    const extra = fence ? [wi && fenceText('世界书', wi), cl && fenceText('跨书联想', cl)].filter(Boolean).join('\n') : [wi, cl].filter(Boolean).join('\n')
+    return { id: i.id, content: formatInboxItem(i, { fence }) + (extra ? '\n\n' + extra : ''), meta }
   }))
 })
 app.post('/api/inbox/ack', (req, res) => {

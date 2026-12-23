@@ -90,5 +90,5 @@ export function usageSince() {
   if (!s.since) { s.since = store.now(); schedule() }
   return s.since
 }
-export const usageOf = id => state().memories[id] ?? null
+export const usageOf = id => isObj(state().memories[id]) ? state().memories[id] : null
 export const allUsage = () => state().memories

@@ -14,7 +14,8 @@ export const DEFAULTS = {
   //   按模型的整个窗口，100 万窗口要快塞满才压缩）。只影响伴读会话
   // onBookSwitch：伴读换到另一本书时 'none' 不处理（0.15 及以前）| 'compact' 压缩上下文 | 'new' 开新会话（server/companion-context.js）
   // replyLang：Claude 对用户说话用的语言，'ui' = 跟界面语言（server/i18n.js）
-  companion: { showModel: true, compactWindow: 200000, onBookSwitch: 'none', replyLang: 'ui' },
+  // backend：伴读用哪个 CLI，'claude'（Claude Code）| 'agy'（Gemini，Antigravity CLI）；agyModel：agy 后端用的模型 id（1.7）
+  companion: { showModel: true, compactWindow: 200000, onBookSwitch: 'none', replyLang: 'ui', backend: 'claude', agyModel: 'gemini-4-hydrogen-medium' },
   // 界面语言：由前端（web/i18n.js）解析后报上来，服务端的提示文字和 Claude 的回复语言用它
   ui: { lang: 'zh-CN' },
   // 世界书：按关键词把设定条目附在消息后面（终端走 hook，伴读走收件箱）
@@ -136,6 +137,8 @@ export function updateSettings(patch) {
     if ('compactWindow' in c) c.compactWindow = Number(c.compactWindow)
     if ('onBookSwitch' in c && !['none', 'compact', 'new'].includes(c.onBookSwitch)) c.onBookSwitch = DEFAULTS.companion.onBookSwitch
     if ('replyLang' in c && !['ui', 'zh-CN', 'zh-TW', 'en', 'ja', 'ko'].includes(c.replyLang)) c.replyLang = 'ui'
+    if ('backend' in c && !['claude', 'agy'].includes(c.backend)) c.backend = DEFAULTS.companion.backend
+    if ('agyModel' in c) c.agyModel = /^[\w.-]{1,80}$/.test(String(c.agyModel ?? '')) ? String(c.agyModel) : DEFAULTS.companion.agyModel
   }
   if (next.reminders) {
     const r = next.reminders, d = DEFAULTS.reminders

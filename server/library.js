@@ -287,6 +287,10 @@ export function moveBookFile(id, dirAbs) {
   if (!book) return { error: T('书籍不存在') }
   const chk = bookFileCheck(book)
   if (chk.error) return chk
+  // 后台还在用原路径读这个文件（解析排队 / 解析中、OCR 排队 / 识别中）：不挪，免得任务找不到文件或结果不完整
+  if (book.status?.stage === 'queued' || book.status?.stage === 'extracting') return { error: T('这本书还在解析，等解析完再挪') }
+  const ocr = ocrStatus(id)?.stage
+  if (ocr === 'queued' || ocr === 'running') return { error: T('这本书正在识别文字（OCR），等识别完或暂停后再挪') }
   const dest = path.join(dirAbs, path.basename(book.file))
   if (path.resolve(dest) === path.resolve(book.file)) return { ok: true, same: true }
   if (fs.existsSync(dest)) return { error: T('目标分类里已有同名文件') }

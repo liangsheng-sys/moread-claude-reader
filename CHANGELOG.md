@@ -4,7 +4,7 @@
 
 ## 1.4.0 · 2026-12-22
 
-Reading lists that can change as you read, colored tags, Claude-suggested tags, and your favorite voices at the top.
+Reading lists that can change as you read, colored tags and class colors, Claude organizing your tags and folders, and your favorite voices at the top.
 
 **Reading lists**
 - **Optional and reference-only books.** Mark a book in a list as "optional" (read it if you need it) or "reference only". They don't count toward the list's progress and are skipped when suggesting the next book; finishing one still marks that book as read.
@@ -16,8 +16,13 @@ Reading lists that can change as you read, colored tags, Claude-suggested tags, 
 
 **Tags**
 - **Tag colors** (Settings, off by default): each tag gets a stable color; pick your own per tag from ten colors, readable in all four themes.
-- **Ask Claude to tag books**: from the library, for all books, untagged books or the ones you selected. Choose your own tag style or the Chinese Library Classification (e.g. "K24 宋史"). Claude sees the title, author, book type, folder, the first table-of-contents entries and your existing tags, never the text. Suggestions are shown first; nothing is written until you accept, and existing tags are never removed.
+- **Ask Claude to organize the library**: from the library, for all books, untagged books or the ones you selected. Choose your own tag style or the Chinese Library Classification (e.g. "K24 宋史"). Claude sees the title, author, book type, folder, the first table-of-contents entries and your existing tags, never the text. Suggestions are shown first; nothing is written until you accept, and existing tags are never removed.
 - New books get suggestions automatically after they're added (can be turned off in Settings). This runs a separate one-off Claude call; the reading companion doesn't need to be running.
+- **Folders too.** The same panel (now "Ask Claude to organize the library") can also suggest which folder each book belongs in: one of your folders, or a new one (at most two levels). Moves are suggestions you tick, like tags; the book keeps its reading progress and notes. If a book can't be moved (e.g. a file with the same name is already there), you're told which one and why, and the suggestion stays so you can retry.
+- **Notes for Claude.** Write how you want things sorted ("history by dynasty", "for novels, genre only"). The note is remembered and also used for new books.
+- **Dewey Decimal** as a third style, e.g. "900 History & Geography", "940 European history".
+- **Class colors.** Category tags (Dewey "900 …", CLC "K24 …") are colored by their top-level class: Dewey follows the Seymour Library's ten-color scheme, the 22 CLC classes share the ten colors by subject. Change any class's color in Settings; a color you picked for a single tag still wins.
+- **Color marks on books** (Settings, off by default): colored dots before the title (up to three, one per tag) or a colored spine on the cover (from the book's class tag, or its first tag).
 
 **Read aloud**
 - The voice menu now starts with "Frequently used": the voices you use most for this language.
@@ -26,7 +31,7 @@ Code review: GPT (Codex) and Claude reviewed this version; fixes include clicks 
 
 ---
 
-能边读边调整的书单、彩色标签、请 Claude 打标签，以及常用的语音排在最前面。
+能边读边调整的书单、彩色标签和类目配色、请 Claude 整理标签和文件夹，以及常用的语音排在最前面。
 
 **书单**
 - **可选、只查阅。** 书单里的书可以设成「可选」（需要时再补读）或「只查阅」。它们不计入书单进度，推荐下一本时跳过；读完了照样算读完这本书。
@@ -38,8 +43,13 @@ Code review: GPT (Codex) and Claude reviewed this version; fixes include clicks 
 
 **标签**
 - **标签颜色**（设置里打开，默认关）：每个标签有固定的颜色，也可以从 10 种颜色里自己选；四种主题下都看得清。
-- **请 Claude 整理标签**：在书库页，可以整理全部书、还没打标签的书，或选中的书。可选「我的标签」或「按中图法」（如「K24 宋史」）。Claude 只看书名、作者、书的类型、所在文件夹、目录前几条和你已有的标签，不读正文。先给建议，你确认了才写入，已有的标签不会被删。
+- **请 Claude 整理书库**：在书库页，可以整理全部书、还没打标签的书，或选中的书。可选「我的标签」或「按中图法」（如「K24 宋史」）。Claude 只看书名、作者、书的类型、所在文件夹、目录前几条和你已有的标签，不读正文。先给建议，你确认了才写入，已有的标签不会被删。
 - 新加的书会自动请 Claude 给建议（设置里可以关）。这是单独调用一次 Claude，不需要开着伴读。
+- **也能整理文件夹。** 同一个面板（现在叫「请 Claude 整理书库」）还可以建议每本书放到哪个文件夹：你已有的，或者一个新的（最多两层）。移动和标签一样是勾选确认的建议，书的阅读进度、批注都不变。有书挪不成（比如目标里已有同名文件）会逐本告诉你原因，建议留着可以再试。
+- **给 Claude 写备注。** 写下你想怎么分（「历史书按朝代分」「小说只标体裁」），会记住，新书的自动建议也照着来。
+- **按杜威十大类**：第三种方式，如「900 历史与地理」「940 欧洲史」。
+- **按类目上色。** 类目标签（杜威「900 …」、中图法「K24 …」）按大类上色：杜威照 Seymour 图书馆的十色方案，中图法 22 大类按学科分组用这十种颜色。每一类的颜色都能在设置里改；单个标签自己选的颜色仍然优先。
+- **书上的色标**（设置里打开，默认关）：书名前的彩色圆点（每个标签一个，最多三个），或封面左边的书脊色带（取类目标签，没有就取第一个标签）。
 
 **朗读**
 - 语音菜单最上面是「常用」：这种语言里你用得最多的几个语音。

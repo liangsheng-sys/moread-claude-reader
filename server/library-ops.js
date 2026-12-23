@@ -20,7 +20,7 @@ const RESERVED = /^(con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³])(\..*)?$/i
 const SNEAKY = /[\u00ad\u200b-\u200f\u2028-\u202e\u2060-\u2064\ufeff\uff0f\uff3c\u2215\u2216\u29f8\u29f9\u2044]/
 
 /** 一段文件 / 文件夹名是否安全（不含路径分隔、.. 、Windows 保留字符）。 */
-function safeSegment(s) {
+export function safeSegment(s) {
   return !!s && s !== '.' && s !== '..' && !/[\\/]/.test(s) && !BAD_CHARS.test(s) && !SNEAKY.test(s) && !/[. ]$/.test(s) && !RESERVED.test(s)
 }
 
@@ -92,6 +92,23 @@ export function createCategory(name) {
     }
   } catch (e) { undo(); return { error: T('建不了这个文件夹：{reason}', { reason: e.message }) } }
   return { category: actual.join('/') }
+}
+
+/**
+ * 把一批书挪进分类文件夹 dir（categoryDir 校验过的绝对目录），沿用原 id（moveBookFile：先写日志再动文件）。
+ * 书库页的批量移动和「请 Claude 整理」采纳移动都走这里。逐本处理，一本失败不影响别的。挪完重新扫描一次。
+ * books 是 getBook 的结果；返回 { done, failed: [{ id, title, error }] }。
+ */
+export function moveBooks(books, dir) {
+  const failed = []
+  let done = 0
+  for (const b of books) {
+    const m = moveBookFile(b.id, dir)
+    if (m.error) failed.push({ id: b.id, title: b.meta?.title ?? b.rel, error: m.error })
+    else done++
+  }
+  scan()
+  return { done, failed }
 }
 
 function freeName(dir, name) {
@@ -202,12 +219,9 @@ export function libraryOpsRouter() {
     } else if (action === 'move') {
       const dir = categoryDir(req.body.category)
       if (!dir) return res.status(400).json({ error: T('分类不存在') })
-      for (const b of books) {
-        const m = moveBookFile(b.id, dir)
-        if (m.error) failed.push({ id: b.id, title: b.meta?.title ?? b.rel, error: m.error })
-        else done++
-      }
-      scan()
+      const m = moveBooks(books, dir)
+      done += m.done
+      failed.push(...m.failed)
     } else if (action === 'trash') {
       // 动手前复核：文件还在书库里（真实路径没跑到库外）、还是扫描时见到的那个文件
       const okBooks = []

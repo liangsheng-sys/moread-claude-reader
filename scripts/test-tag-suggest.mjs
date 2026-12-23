@@ -1,4 +1,4 @@
-// 标签颜色、请 Claude 整理标签的自检（server/tag-suggest.js、web/tag-color.js）。起一个测试服务，用假 claude，不真的调用；不碰 data/。
+// 标签颜色、请 Claude 整理标签 / 文件夹的自检（server/tag-suggest.js、web/tag-color.js）。起一个测试服务，用假 claude，不真的调用；不碰 data/。
 //   node scripts/test-tag-suggest.mjs [演示目录]      演示目录由 scripts/make-demo.mjs 生成；省略则临时生成一份
 // 端口默认 18864（MOREAD_TEST_PORT 可改），绝不用 8848。
 import assert from 'node:assert/strict'
@@ -42,10 +42,18 @@ process.stdin.on('end', async () => {
   if (mode === 'delay') await new Promise(r => setTimeout(r, 2500))
   if (mode === 'error') { console.error('boom'); process.exit(1) }
   if (mode === 'bad') return reply('我觉得这些书都不错！')
-  const ids = [...(input.split('书（JSON）：')[1] ?? '').split('\\n')[0].matchAll(/"id":"b(\\d+)"/g)].map(m => m[1])
-  const clc = /中图法/.test(input.split('书（JSON）：')[0])
-  let books = ids.map(n => ({ id: 'b' + n, tags: clc ? ['K24 宋史', 'I2 中国文学'] : ['历史', 'NEW' + n, '历史'], new: ['NEW' + n] }))
-  if (/"name":"旧"/.test(input) && books[0]) books[0].tags.push('旧')
+  const line = (input.split('书（JSON）：')[1] ?? '').split('\\n')[0]
+  const ids = [...line.matchAll(/"id":"b(\\d+)"/g)].map(m => m[1])
+  let titles = []; try { titles = JSON.parse(line).map(b => b.title) } catch {}
+  const head = input.split('书（JSON）：')[0]
+  const clc = /中图法/.test(head), ddc = /杜威/.test(head)
+  // 输出格式那一行说要什么：tags / move_to
+  const ex = input.trim().split('\\n').pop()
+  const wantTags = ex.includes('"tags"'), wantFolder = ex.includes('"move_to"')
+  let plan = {}; try { plan = JSON.parse(fs.readFileSync(path.join(dir, 'folders.json'), 'utf8')) } catch {}
+  const tagsFor = n => ddc ? (n === '1' ? ['940 欧洲史'] : ['940 欧洲历史', '800 文学']) : clc ? ['K24 宋史', 'I2 中国文学'] : ['历史', 'NEW' + n, '历史']
+  let books = ids.map((n, i) => ({ id: 'b' + n, ...(wantTags && { tags: tagsFor(n), new: ['NEW' + n] }), ...(wantFolder && { move_to: titles[i] in plan ? plan[titles[i]] : (plan['*'] ?? null) }) }))
+  if (wantTags && /"name":"旧"/.test(input) && books[0]) books[0].tags.push('旧')
   if (mode === 'miss') books = [books[0], books[1] && { ...books[1] }, books[1] && { ...books[1], tags: ['重复'] }].filter(Boolean)   // 只回前两本，第二本的编号写了两遍
   if (mode === 'none') books = books.map(b => ({ id: b.id, tags: [] }))
   books.push({ id: 'b999', tags: ['不存在的书'] })
@@ -112,6 +120,67 @@ try {
     const ratio = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x + .05) / (y + .05) }
     for (const mode of Object.keys(C.TONES)) for (let i = 0; i < 10; i++) { const { bg, fg } = C.colors(mode, i); assert.ok(ratio(bg, fg) >= 4.5, `${mode} #${i} 对比度 ${ratio(bg, fg).toFixed(2)}`) }
   })
+  await check('classOf：杜威 / 中图法类目标签识别，普通标签不算', () => {
+    assert.deepEqual(C.classOf('900 历史与地理'), { scheme: 'ddc', key: '9' })
+    assert.deepEqual(C.classOf('940 欧洲史'), { scheme: 'ddc', key: '9' })
+    assert.deepEqual(C.classOf('005.1 软件工程'), { scheme: 'ddc', key: '0' })
+    assert.deepEqual(C.classOf('K24 宋史'), { scheme: 'clc', key: 'K' })
+    assert.deepEqual(C.classOf('TP31 计算机软件'), { scheme: 'clc', key: 'T' })
+    assert.deepEqual(C.classOf('I247.5 当代小说'), { scheme: 'clc', key: 'I' })
+    for (const n of ['历史', '科幻', '900', '900历史', 'K24', 'Python', 'science fiction', '2024 年计划', '']) assert.equal(C.classOf(n), null, n)
+  })
+  await check('类目默认配色：杜威 10 类各占一色、中图法 22 类都有色', () => {
+    assert.equal(new Set(C.DDC_DEFAULT).size, 10)
+    assert.equal(C.CLC_KEYS.length, 22)
+    for (const k of C.CLC_KEYS) assert.ok(C.CLC_DEFAULT[k] >= 0 && C.CLC_DEFAULT[k] < 10, k)
+    assert.equal(C.colorIndex('900 历史与地理'), 0)
+    assert.equal(C.colorIndex('940 欧洲史'), 0)
+    assert.equal(C.colorIndex('K24 宋史'), C.CLC_DEFAULT.K)
+    assert.equal(C.colorIndex('TP31 计算机软件'), C.colorIndex('U 交通'))   // 同在「工程技术」一组
+  })
+  await check('配色优先级：标签自己选的 > 类目（用户改的 > 默认）> 哈希；普通标签不受类目配色影响', () => {
+    const cc = { ddc: { 9: 5 }, clc: { K: 2 } }
+    assert.equal(C.colorIndex('940 欧洲史', {}, cc), 5, '用户改的类目色')
+    assert.equal(C.colorIndex('940 欧洲史', { '940 欧洲史': 8 }, cc), 8, '标签自己的色最优先')
+    assert.equal(C.colorIndex('K24 宋史', {}, cc), 2)
+    assert.equal(C.colorIndex('800 文学', {}, cc), C.DDC_DEFAULT[8], '没改的大类用默认')
+    assert.equal(C.colorIndex('K24 宋史', {}, { clc: { K: 99 } }), C.CLC_DEFAULT.K, '非法值退回默认')
+    assert.equal(C.colorIndex('历史', {}, cc), C.autoIndex('历史'))
+  })
+  await check('色标：圆点最多 3 个、类目标签优先；书脊取第一个类目标签，没有取第一个标签，没标签不显示', () => {
+    global.document = { getElementById: () => ({}), createElement: () => ({}), head: { append() {} } }
+    C.setTagPrefs({ colors: false, colorMap: {}, classColors: {}, marks: 'dots' })
+    const m = C.markIndexes(['小说', '科幻', '历史', '900 历史与地理', '诗'])
+    assert.deepEqual(m.map(x => x.name), ['900 历史与地理', '小说', '科幻'])
+    assert.equal(m[0].i, 0)
+    assert.equal((C.marksDots({ tags: ['a', 'b', 'c', 'd'] }).match(/<i /g) || []).length, 3)
+    assert.equal(C.marksDots({ tags: [] }), '')
+    assert.equal(C.marksSpine({ tags: ['x'] }), '', 'dots 模式下没有书脊')
+    C.setTagPrefs({ colors: false, colorMap: {}, classColors: {}, marks: 'spine' })
+    assert.ok(C.marksSpine({ tags: ['小说', 'K24 宋史'] }).includes(`mk${C.CLC_DEFAULT.K}`))
+    assert.ok(C.marksSpine({ tags: ['小说'] }).includes(`mk${C.autoIndex('小说')}`))
+    assert.equal(C.marksSpine({ tags: [] }), '')
+    assert.equal(C.marksDots({ tags: ['x'] }), '')
+    C.setTagPrefs({ colors: false, marks: 'none' })
+    assert.equal(C.marksSpine({ tags: ['x'] }) + C.marksDots({ tags: ['x'] }), '')
+    assert.equal(C.tagCls('历史'), '', '颜色关着时标签 chip 不变')
+    delete global.document
+  })
+  await check('色标颜色对四套主题的页面底色 / 卡片底色对比度 ≥ 3', async () => {
+    const rgb = hsl => { const [h, s, l] = hsl.match(/[\d.]+/g).map(Number); const a = s / 100 * Math.min(l / 100, 1 - l / 100); const f = n => { const k = (n + h / 30) % 12; return l / 100 - a * Math.max(-1, Math.min(k - 3, 9 - k, 1)) }; return [f(0), f(8), f(4)] }
+    const hex = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16) / 255)
+    const lum = c => { const [r, g, b] = c.map(v => v <= .03928 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4); return .2126 * r + .7152 * g + .0722 * b }
+    const ratio = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x + .05) / (y + .05) }
+    // 页面底色（--paper / --surface），取自 web/style.css
+    const css = fs.readFileSync(path.join(root, 'web/style.css'), 'utf8')
+    const block = sel => css.slice(css.indexOf(sel))
+    const grab = (sel, v) => block(sel).match(new RegExp(`--${v}:\\s*(#[0-9a-fA-F]{6})`))[1]
+    const bgs = { light: ':root {', sepia: ':root[data-mode="sepia"]', green: ':root[data-mode="green"]', dark: ':root[data-mode="dark"]' }
+    for (const [mode, sel] of Object.entries(bgs)) for (const v of ['paper', 'surface']) {
+      const bg = grab(sel, v)
+      for (let i = 0; i < 10; i++) { const r = ratio(rgb(C.markColor(mode, i)), hex(bg)); assert.ok(r >= 3, `${mode} 色标 #${i} 对 ${v} ${bg} 对比度 ${r.toFixed(2)}`) }
+    }
+  })
   await check('设置：默认关，自选色只收 0~9 的整数，null 清除', async () => {
     let s = (await api('/api/settings')).settings
     assert.equal(s.tags.colors, false)
@@ -120,6 +189,19 @@ try {
     assert.deepEqual(s.tags.colorMap, { 历史: 3 })
     s = (await api('/api/settings', { tags: { colorMap: { 历史: null } } })).settings
     assert.deepEqual(s.tags.colorMap, {})
+  })
+  await check('设置：类目配色只收合法大类和 0~9，marks 只认三个值', async () => {
+    let s = (await api('/api/settings')).settings
+    assert.equal(s.tags.marks, 'none')
+    assert.deepEqual(s.tags.classColors, { ddc: {}, clc: {} })
+    s = (await api('/api/settings', { tags: { classColors: { ddc: { 9: 3, 10: 1, x: 2, 4: 12, 5: 'a' }, clc: { K: 2, I: 0, Y: 1, KK: 3, a: 1 } } } })).settings
+    assert.deepEqual(s.tags.classColors, { ddc: { 9: 3 }, clc: { K: 2, I: 0 } })
+    s = (await api('/api/settings', { tags: { classColors: { ddc: { 9: null }, clc: { K: 4 } } } })).settings
+    assert.deepEqual(s.tags.classColors, { ddc: {}, clc: { K: 4, I: 0 } })
+    assert.equal((await api('/api/settings', { tags: { marks: 'dots' } })).settings.tags.marks, 'dots')
+    assert.equal((await api('/api/settings', { tags: { marks: 'bad' } })).settings.tags.marks, 'none')
+    s = (await api('/api/settings', { tags: { classColors: { clc: { K: null, I: null } }, marks: 'none' } })).settings
+    assert.deepEqual(s.tags.classColors, { ddc: {}, clc: {} })
   })
 
   console.log('整理现有的书')
@@ -509,6 +591,188 @@ try {
     assert.ok((await view()).pending.some(p => p.id === A))
     const ok2 = await api('/api/tag-suggest/apply', { items: [{ id: A, v: v2.v, tags: v2.tags.map(t => t.name) }] })
     assert.ok(ok2.applied >= 1)
+  })
+
+  console.log('整理文件夹、备注、杜威（1.4 试用后）')
+  await api('/api/settings', { tags: { autoSuggest: false } })
+  await api('/api/tag-suggest/dismiss', { all: true })
+  setMode('ok')
+  const setPlan = p => fs.writeFileSync(path.join(fake, 'folders.json'), JSON.stringify(p))
+  const byTitle = async t => (await books()).find(b => b.title.includes(t) && !/新书/.test(b.path))
+  const exists = rel => fs.existsSync(path.join(libDir, ...rel.split('/')))
+  const run = (ids, extra = {}) => api('/api/tag-suggest/run', { scope: 'selected', ids, ...extra })
+  const pend = async id => (await view()).pending.find(p => p.id === id)
+  const lunyu = await byTitle('论语'), daode = await byTitle('道德经'), guwen = await byTitle('古文观止'), nahan = await byTitle('呐喊')
+  const gits = (await books()).filter(b => /Git/.test(b.title) && !/新书/.test(b.path))
+  assert.ok(lunyu && daode && guwen && nahan && gits.length, '演示库的书名变了')
+
+  await check('只标签（默认）：提示词里没有文件夹的要求', async () => {
+    assert.deepEqual((await view()).targets, { tags: true, folders: false })
+    await run([lunyu.id]); await settled()
+    const p = prompts().at(-1)
+    assert.ok(!/move_to|现有文件夹/.test(p))
+    assert.ok(!(await pend(lunyu.id)).folder)
+    await api('/api/tag-suggest/dismiss', { all: true })
+  })
+  await check('至少勾一样：两样都不勾被拒（整理和存设置都是）', async () => {
+    assert.equal((await run([lunyu.id], { targets: { tags: false, folders: false } })).__status, 400)
+    assert.equal((await api('/api/tag-suggest/prefs', { targets: { tags: false, folders: false } })).__status, 400)
+    assert.deepEqual((await view()).targets, { tags: true, folders: false })
+  })
+  await check('只文件夹：提示词给现有文件夹和每本书的位置；现有 / 新文件夹分清；不合法的、不用动的不收；还没动任何文件', async () => {
+    setPlan({ [lunyu.title]: '文学', [nahan.title]: '小说 / 现代', [gits[0].title]: '../evil', [daode.title]: '甲/乙/丙', [guwen.title]: '文学' })
+    const r = await run([lunyu.id, nahan.id, gits[0].id, daode.id, guwen.id], { targets: { tags: false, folders: true } })
+    assert.equal(r.job.stage, 'running'); await settled()
+    assert.equal((await view()).job.stage, 'done', JSON.stringify((await view()).job))
+    const p = prompts().at(-1)
+    const fl = JSON.parse(p.split('现有文件夹（JSON）：')[1].split('\n')[0])
+    for (const c of ['哲学', '文学', '示例']) assert.ok(fl.includes(c), '现有文件夹要给全')
+    assert.match(p, /"folder":"哲学"/)
+    assert.ok(!/已有标签（JSON/.test(p) && !/"tags"/.test(p.trim().split('\n').pop()), '只整理文件夹时不要标签')
+    const a = await pend(lunyu.id), b = await pend(nahan.id)
+    assert.deepEqual(a.folder, { to: '文学', isNew: false, from: '哲学' }); assert.deepEqual(a.tags, [])
+    assert.deepEqual(b.folder, { to: '小说/现代', isNew: true, from: '文学' })
+    for (const x of [gits[0], daode, guwen]) assert.ok(!(await pend(x.id)), `${x.title} 不该有建议（不合法或不用动）`)
+    assert.ok(!exists('小说') && !fs.existsSync(path.join(work, 'evil')) && !exists('甲'), '建议阶段不建文件夹')
+    assert.equal((await byTitle('论语')).category, '哲学', '建议阶段不挪文件')
+    await sleep(800)
+    assert.deepEqual(ST().targets, { tags: false, folders: true }, '选择存盘')
+  })
+  await check('采纳移动：现有文件夹、新的两层文件夹都挪过去；书的 id、阅读进度、批注都不变', async () => {
+    const sec = (lunyu.sectionBase ?? 0) + 1
+    await api(`/api/books/${lunyu.id}/progress`, { section: sec, fraction: 0.5, label: 'x' })
+    await api(`/api/books/${lunyu.id}/annotations`, { section: sec, quote: '学而时习之', note: '移动前写的批注' })
+    const before = await byTitle('论语')
+    const annBefore = JSON.stringify(await api(`/api/books/${lunyu.id}/annotations`))
+    assert.ok(annBefore.includes('移动前写的批注'))
+    const a = await pend(lunyu.id), b = await pend(nahan.id)
+    const r = await api('/api/tag-suggest/apply', { items: [{ id: a.id, v: a.v, tags: [], move: true }, { id: b.id, v: b.v, tags: [], move: true }] })
+    assert.equal(r.moved, 2, JSON.stringify(r)); assert.deepEqual(r.failed, [])
+    assert.ok(exists('文学/' + path.basename(before.path)) && !exists('哲学/' + path.basename(before.path)))
+    assert.ok(exists('小说/现代/' + path.basename(nahan.path)), '新文件夹按层建好')
+    const after = (await books()).find(b => b.id === lunyu.id)
+    assert.ok(after, '移动后 id 不变')
+    assert.equal(after.category, '文学')
+    assert.deepEqual(after.progress, before.progress)
+    assert.equal(after.progress.section, sec)
+    assert.equal(JSON.stringify(await api(`/api/books/${lunyu.id}/annotations`)), annBefore, '批注不变')
+    assert.equal((await books()).find(b => b.id === nahan.id).category, '小说 / 现代')
+    assert.equal((await books()).filter(b => b.title === before.title && !/新书/.test(b.path)).length, 1, '不能多出一本')
+    assert.ok(!(await pend(lunyu.id)) && !(await pend(nahan.id)))
+  })
+  await check('标签和文件夹都整理：部分移动失败逐本报出，不影响别的书和已加的标签，文件夹建议留着可再试', async () => {
+    // 目标文件夹里先占一个同名的（文件夹），挪道德经就会失败
+    fs.mkdirSync(path.join(libDir, '文学', path.basename(daode.path)))
+    setPlan({ [daode.title]: '文学', [guwen.title]: '哲学' })
+    await run([daode.id, guwen.id], { targets: { tags: true, folders: true }, scheme: 'mine' }); await settled()
+    assert.match(prompts().at(-1).trim().split('\n').pop(), /"tags".*"move_to"/)
+    const d = await pend(daode.id), g = await pend(guwen.id)
+    assert.ok(d.tags.length && d.folder?.to === '文学' && g.folder?.to === '哲学')
+    const r = await api('/api/tag-suggest/apply', { items: [d, g].map(p => ({ id: p.id, v: p.v, tags: p.tags.map(t => t.name), move: true })) })
+    assert.equal(r.moved, 1); assert.equal(r.failed.length, 1)
+    assert.equal(r.failed[0].id, daode.id); assert.match(r.failed[0].error, /同名/)
+    assert.ok(r.applied >= 2, '两本的标签都加上了')
+    assert.ok((await tagsOf(daode.id)).includes('历史'))
+    assert.equal((await books()).find(b => b.id === guwen.id).category, '哲学')
+    assert.equal((await books()).find(b => b.id === daode.id).category, '哲学', '没挪成的书还在原处')
+    const left = await pend(daode.id)
+    assert.ok(left && left.folder.to === '文学' && /同名/.test(left.folder.error) && !left.tags.length, '没挪成的文件夹建议留着，带上原因')
+    assert.notEqual(left.v, d.v)
+    // 挪开障碍后再采纳就成了
+    fs.rmdirSync(path.join(libDir, '文学', path.basename(daode.path)))
+    const r2 = await api('/api/tag-suggest/apply', { items: [{ id: left.id, v: left.v, tags: [], move: true }] })
+    assert.equal(r2.moved, 1)
+    assert.equal((await books()).find(b => b.id === daode.id).category, '文学')
+  })
+  await check('不勾移动：只加标签、不挪；版本过期的移动不生效', async () => {
+    setPlan({ '*': '示例' })
+    await run([lunyu.id], { targets: { tags: true, folders: true } }); await settled()
+    const v1 = await pend(lunyu.id)
+    assert.equal(v1.folder.to, '示例')
+    await run([lunyu.id]); await settled()
+    const v2 = await pend(lunyu.id)
+    assert.notEqual(v2.v, v1.v)
+    const st = await api('/api/tag-suggest/apply', { items: [{ id: lunyu.id, v: v1.v, tags: [], move: true }] })
+    assert.equal(st.stale, 1); assert.equal(st.moved, 0)
+    assert.equal((await books()).find(b => b.id === lunyu.id).category, '文学')
+    const r = await api('/api/tag-suggest/apply', { items: [{ id: lunyu.id, v: v2.v, tags: [v2.tags[0].name], move: false }] })
+    assert.equal(r.moved, 0); assert.ok(r.applied >= 1)
+    assert.equal((await books()).find(b => b.id === lunyu.id).category, '文学')
+  })
+  await check('备注：存盘、限 500 字，手动和自动建议的提示词里都带上', async () => {
+    let v = await api('/api/tag-suggest/prefs', { note: '历史书按朝代分' + 'x'.repeat(800) })
+    assert.equal(v.note.length, 500)
+    v = await api('/api/tag-suggest/prefs', { note: '历史书按朝代分；小说只标体裁' })
+    await run([guwen.id], { targets: { tags: true, folders: false } }); await settled()
+    assert.match(prompts().at(-1), /用户的备注[^\n]*"历史书按朝代分；小说只标体裁"/)
+    assert.match(prompts().at(-1), /仍必须遵守/)
+    await api('/api/tag-suggest/dismiss', { all: true })
+    // 自动建议：照存下的「整理什么」和备注
+    await api('/api/tag-suggest/prefs', { targets: { tags: false, folders: true } })
+    setPlan({ '*': '示例' })
+    const n0 = prompts().length
+    await api('/api/settings', { tags: { autoSuggest: true } })
+    await addBook('新书文件夹.epub')
+    const id = await until(async () => (await books()).find(b => /新书文件夹/.test(b.path))?.id, '新书出现')
+    const p = await until(async () => { const p = await pend(id); return p && p }, '自动的文件夹建议', 15000)
+    assert.ok(p.auto && p.folder?.to === '示例' && !p.tags.length)
+    const ps = prompts().slice(n0)
+    assert.ok(ps.some(x => /"历史书按朝代分；小说只标体裁"/.test(x) && /move_to/.test(x)))
+    await api('/api/settings', { tags: { autoSuggest: false } })
+    await api('/api/tag-suggest/dismiss', { all: true })
+    await api('/api/tag-suggest/prefs', { note: '', targets: { tags: true, folders: false } })
+  })
+  await check('按杜威十大类：提示词换规则，类名用界面语言；同一类号沿用已有写法', async () => {
+    await api(`/api/books/${nahan.id}/tags`, { tags: ['800 文学类'] }, 'PUT')
+    await run([guwen.id, daode.id], { scheme: 'ddc' }); await settled()
+    const p = prompts().at(-1)
+    assert.match(p, /杜威十进分类法/); assert.match(p, /类名用简体中文写/)
+    assert.match(p.trim().split('\n').pop(), /"\d{3} /)
+    assert.equal((await view()).scheme, 'ddc')
+    const a = await pend(guwen.id), b = await pend(daode.id)
+    assert.deepEqual(a.tags.map(t => t.name), ['940 欧洲史'])
+    assert.deepEqual(b.tags.map(t => t.name), ['940 欧洲史', '800 文学类'], '「940 欧洲历史」照这一批先出现的写法，「800 文学」照已有标签的写法')
+    assert.equal(b.tags[1].isNew, false)
+    for (const t of [...a.tags, ...b.tags]) assert.match(t.name, /^\d{3}(\.\d+)?\s+\S/)
+    await api('/api/tag-suggest/dismiss', { all: true })
+    await api('/api/tag-suggest/prefs', { scheme: 'mine' })
+  })
+  await check('真实浏览器：文件夹建议一行可以取消勾选；不勾就只加标签；两样都不勾不让', async () => {
+    const puppeteer = (await import('puppeteer-core')).default
+    setPlan({ '*': '示例' })
+    await run([guwen.id], { targets: { tags: true, folders: true }, scheme: 'mine' }); await settled()
+    const browser = await puppeteer.launch({ executablePath: process.env.CHROME_PATH || 'C:/Program Files/Google/Chrome/Application/chrome.exe', headless: true, defaultViewport: { width: 1300, height: 900 } })
+    try {
+      const page = await browser.newPage()
+      const errs = []
+      page.on('pageerror', e => errs.push(e.message))
+      await page.goto(base + '/', { waitUntil: 'networkidle2' })
+      await page.click('#tagAiBtn')
+      await page.waitForSelector('.tgitem .tgfolder input[data-tg-move]')
+      assert.ok(await page.$('#tgNote'))
+      assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('input[data-tg-target]')].map(e => e.checked)), [true, true])
+      // 两样都不勾：第二个取消时被拦下
+      await page.click('input[data-tg-target=tags]'); await sleep(300)
+      assert.equal(await page.$('input[name=tgscheme]'), null, '不整理标签时不显示方式')
+      await page.click('input[data-tg-target=folders]'); await sleep(300)
+      assert.equal(await page.$eval('input[data-tg-target=folders]', e => e.checked), true)
+      await page.click('input[data-tg-target=tags]'); await sleep(300)
+      // 备注：输入时服务端推来变化也不丢焦点和字
+      await page.click('#tgNote'); await page.keyboard.type('按朝代')
+      await api('/api/tag-suggest/prefs', { scheme: 'mine' }); await sleep(600)
+      await page.keyboard.type('分')
+      assert.equal(await page.$eval('#tgNote', e => e.value), '按朝代分')
+      await page.click('.tgtop b'); await sleep(500)   // 失焦就存
+      assert.equal((await view()).note, '按朝代分')
+      await page.click('.tgitem .tgfolder input[data-tg-move]')
+      assert.ok(await page.$eval('.tgitem .tgfolder .chip', el => el.classList.contains('offc')))
+      await page.click('.tgitem [data-tg=apply1]')
+      await until(async () => !(await pend(guwen.id)), '采纳后没了')
+      assert.equal((await books()).find(b => b.id === guwen.id).category, '哲学', '没勾移动就不挪')
+      assert.ok(!/reader\.html/.test(page.url()))
+      assert.deepEqual(errs, [])
+    } finally { await browser.close() }
+    await api('/api/tag-suggest/prefs', { note: '' })
   })
 
   console.log(`\n${ok} 项通过`)

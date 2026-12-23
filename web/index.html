@@ -188,7 +188,7 @@
   <div class="imp" id="imp" hidden></div>
   <div id="recap"></div>
   <div id="continue"></div>
-  <div class="searchbar" id="searchbar"><input type="search" id="q" placeholder="搜索书名、作者，或拼音首字母（如 sjgdjk）" aria-label="搜索书库" autocomplete="off"><button class="btn" id="selBtn">选择</button><button class="btn" id="tagAiBtn">请 Claude 整理标签</button><span style="flex:1"></span><button class="btn" id="rescan">重新扫描</button></div>
+  <div class="searchbar" id="searchbar"><input type="search" id="q" placeholder="搜索书名、作者，或拼音首字母（如 sjgdjk）" aria-label="搜索书库" autocomplete="off"><button class="btn" id="selBtn">选择</button><button class="btn" id="tagAiBtn">请 Claude 整理书库</button><span style="flex:1"></span><button class="btn" id="rescan">重新扫描</button></div>
   <div id="tagNotice"></div>
   <div id="tagai" hidden></div>
   <div class="filters" id="filters"></div>
@@ -203,7 +203,7 @@ import { fmtMinutes } from '/eta.js'
 import { onServerEvent } from '/events.js'
 import { pinyinInitials } from '/pinyin.js'
 import { icon } from '/icons.js'
-import { setTagPrefs, tagCls, tagColorsOn, tagPrefs, colorEditor, editorCss } from '/tag-color.js'
+import { setTagPrefs, tagCls, tagColorsOn, tagPrefs, colorEditor, editorCss, marksDots, marksSpine } from '/tag-color.js'
 import { initTagAi, openTagAi, selectionChanged, tagAiCss } from '/tag-ai.js'
 const $ = s => document.querySelector(s)
 $('#tagCss').textContent = tagAiCss + editorCss
@@ -211,7 +211,7 @@ const palette = ['#6b4f3a', '#3d5a6c', '#5b4a7a', '#4a6b52', '#7a4a4a', '#5a5a3d
 const hue = s => palette[[...s].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7) % palette.length]
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c])
 
-const cover = (b, badge = '') => `<div class="cover" style="background:linear-gradient(160deg, ${hue(b.title)}, #222 160%)"><span class="t">${esc(b.title.replace(/\.(pdf|epub|txt|md|markdown|mobi|azw3?|fb2|fbz|cbz)$/i, '').slice(0, 24))}</span><span class="fmt">${b.format}</span>${b.id ? `<img src="/api/books/${b.id}/cover?v=${b.coverV ?? ''}" loading="lazy" alt="" onerror="this.remove()">` : ''}${badge}</div>`
+const cover = (b, badge = '') => `<div class="cover" style="background:linear-gradient(160deg, ${hue(b.title)}, #222 160%)"><span class="t">${esc(b.title.replace(/\.(pdf|epub|txt|md|markdown|mobi|azw3?|fb2|fbz|cbz)$/i, '').slice(0, 24))}</span><span class="fmt">${b.format}</span>${b.id ? `<img src="/api/books/${b.id}/cover?v=${b.coverV ?? ''}" loading="lazy" alt="" onerror="this.remove()">` : ''}${marksSpine(b)}${badge}</div>`
 const pct = b => Math.round((b.progress?.fraction ?? 0) * 100)
 // 读完之后重翻：进度条保持满格，文字写「已读完 · 重读到 x%」
 const rereading = b => b.finished && b.progress && Date.parse(b.progress.updatedAt) > Date.parse(b.finished.at) + 60000 && pct(b) < 100
@@ -445,11 +445,11 @@ async function reread(step, id) {
 addEventListener('keydown', e => e.key === 'Escape' && menuFor && closeMenu())
 addEventListener('scroll', () => menuFor && closeMenu(), { passive: true })
 
-const card = (b, n, extra = '') => `<div class="book${extra}" data-id="${b.id}"><span class="pick">${icon('check', { size: 14 })}</span><button class="more" data-menu="${b.id}" title="${T('类型、标签、搁置、加入书单')}" aria-label="${T('整理这本书')}">${icon('ellipsis', { size: 18 })}</button>${n ? `<span class="no">${n}</span>` : ''}${cover(b, coverBadge(b))}<div class="meta"><div class="name" title="${esc(b.title)}" data-no-i18n>${esc(b.title)}</div>${b.author ? `<div class="muted au" title="${esc(b.author)}" data-no-i18n>${esc(b.author)}</div>` : ''}${tagLine(b)}${bar(b)}<div class="status" title="${esc(statusText(b))}">${doneMark(b)}${esc(statusText(b))}</div>${ocrButton(b)}</div></div>`
+const card = (b, n, extra = '') => `<div class="book${extra}" data-id="${b.id}"><span class="pick">${icon('check', { size: 14 })}</span><button class="more" data-menu="${b.id}" title="${T('类型、标签、搁置、加入书单')}" aria-label="${T('整理这本书')}">${icon('ellipsis', { size: 18 })}</button>${n ? `<span class="no">${n}</span>` : ''}${cover(b, coverBadge(b))}<div class="meta"><div class="name" title="${esc(b.title)}" data-no-i18n>${marksDots(b)}${esc(b.title)}</div>${b.author ? `<div class="muted au" title="${esc(b.author)}" data-no-i18n>${esc(b.author)}</div>` : ''}${tagLine(b)}${bar(b)}<div class="status" title="${esc(statusText(b))}">${doneMark(b)}${esc(statusText(b))}</div>${ocrButton(b)}</div></div>`
 // 书单里的分册（合集里的一篇 / 一册）：标题、进度、状态都是这一部分自己的，点开跳到这一部分。
 // data-id 仍是整本书：选择模式下点它选中的是整本书（批量操作都按整本书来），同一本书的几张卡片一起标成选中。
 const partStatus = it => it.status === 'finished' ? T('这一部分读完了') : it.status === 'reading' ? T('这一部分读到 {n}%', { n: Math.round(it.fraction * 100) }) : T('还没开始读这一部分')
-const partCard = (b, it, n, extra = '') => `<div class="book part${extra}" data-id="${b.id}"${it.openSection != null ? ` data-section="${it.openSection}"` : ''}><span class="pick">${icon('check', { size: 14 })}</span><button class="more" data-menu="${b.id}" title="${T('类型、标签、搁置、加入书单')}" aria-label="${T('整理这本书')}">${icon('ellipsis', { size: 18 })}</button>${n ? `<span class="no">${n}</span>` : ''}${cover(b, coverBadge(b))}<div class="meta"><div class="name" title="${esc(it.title)}" data-no-i18n>${esc(it.title)}</div><div class="muted au" title="${esc(b.title)}">${T('出自《{title}》', { title: esc(b.title) })}</div>${bar({ finished: it.status === 'finished', progress: { fraction: it.fraction } })}<div class="status">${it.status === 'finished' ? icon('check', { size: 13 }) + ' ' : ''}${partStatus(it)}</div></div></div>`
+const partCard = (b, it, n, extra = '') => `<div class="book part${extra}" data-id="${b.id}"${it.openSection != null ? ` data-section="${it.openSection}"` : ''}><span class="pick">${icon('check', { size: 14 })}</span><button class="more" data-menu="${b.id}" title="${T('类型、标签、搁置、加入书单')}" aria-label="${T('整理这本书')}">${icon('ellipsis', { size: 18 })}</button>${n ? `<span class="no">${n}</span>` : ''}${cover(b, coverBadge(b))}<div class="meta"><div class="name" title="${esc(it.title)}" data-no-i18n>${marksDots(b)}${esc(it.title)}</div><div class="muted au" title="${esc(b.title)}">${T('出自《{title}》', { title: esc(b.title) })}</div>${bar({ finished: it.status === 'finished', progress: { fraction: it.fraction } })}<div class="status">${it.status === 'finished' ? icon('check', { size: 13 }) + ' ' : ''}${partStatus(it)}</div></div></div>`
 const ghost = (it, n, L, next) => `<div class="book missing${next ? ' next' : ''}${isMainItem(it) ? '' : ' minor'}" data-list-page="${L.id}" title="${T('还不在书库里，放进书库文件夹会自动对上')}"><span class="no">${n}</span><div class="cover"><span class="t">${esc(it.title.slice(0, 24))}</span></div><div class="meta" data-no-i18n><div class="name">${esc(it.title)}</div>${it.author ? `<div class="muted" style="font-size:12px">${esc(it.author)}</div>` : ''}<div class="status">${T('不在书库')}</div></div></div>`
 
 // 书单选中时，顶上的大卡片是这个书单的「下一本」
@@ -470,13 +470,13 @@ function nextCard(L, books) {
   const note = it.note ? `<div style="margin-top:4px;color:var(--ink-2)">${esc(it.note)}</div>` : ''
   if (!b) return `<div class="continue missing" data-list-page="${L.id}">${cover({ title: it.title, format: '' })}<div style="flex:1">${tip}<h2 data-no-i18n>${esc(it.title)}</h2><div class="muted">${esc(it.author)}</div>${note}<div class="status">${T('还不在书库里，放进书库文件夹会自动对上')}</div></div></div>`
   // 合集里的一部分：标题写这一部分，进度只算这一段，打开时跳到这一段
-  if (it.part) return `<div class="continue" data-id="${b.id}"${it.openSection != null ? ` data-section="${it.openSection}"` : ''}>${cover(b)}<div style="flex:1">${tip}<h2 data-no-i18n>${esc(it.title)}</h2><div class="muted">${T('《{title}》里的一部分', { title: esc(b.title) })}</div>${note}${bar({ finished: it.status === 'finished', progress: { fraction: it.fraction } }, ' style="max-width:320px"')}<div class="status">${it.status === 'reading' ? T('这一部分读到 {n}%', { n: Math.round(it.fraction * 100) }) : T('还没开始读这一部分')}</div><button class="btn primary go">${it.status === 'reading' ? T('继续读') : T('开始读')}</button></div></div>`
-  return `<div class="continue" data-id="${b.id}">${cover(b)}<div style="flex:1">${tip}<h2>${esc(b.title)}</h2><div class="muted">${esc(b.author)}</div>${note}${b.progress ? bar(b, ' style="max-width:320px"') : ''}<div class="status">${esc(readText(b))}</div>${etaLine(b)}<button class="btn primary go">${b.progress ? T('继续读') : T('开始读')}</button></div></div>`
+  if (it.part) return `<div class="continue" data-id="${b.id}"${it.openSection != null ? ` data-section="${it.openSection}"` : ''}>${cover(b)}<div style="flex:1">${tip}<h2 data-no-i18n>${marksDots(b)}${esc(it.title)}</h2><div class="muted">${T('《{title}》里的一部分', { title: esc(b.title) })}</div>${note}${bar({ finished: it.status === 'finished', progress: { fraction: it.fraction } }, ' style="max-width:320px"')}<div class="status">${it.status === 'reading' ? T('这一部分读到 {n}%', { n: Math.round(it.fraction * 100) }) : T('还没开始读这一部分')}</div><button class="btn primary go">${it.status === 'reading' ? T('继续读') : T('开始读')}</button></div></div>`
+  return `<div class="continue" data-id="${b.id}">${cover(b)}<div style="flex:1">${tip}<h2>${marksDots(b)}${esc(b.title)}</h2><div class="muted">${esc(b.author)}</div>${note}${b.progress ? bar(b, ' style="max-width:320px"') : ''}<div class="status">${esc(readText(b))}</div>${etaLine(b)}<button class="btn primary go">${b.progress ? T('继续读') : T('开始读')}</button></div></div>`
 }
 
 // 继续阅读：最近读过、还在读的几本（读完、搁置、没开始的不放）；books 已按最近打开排序
 const continueCards = books => books.filter(b => b.readStatus === 'reading' && b.progress).slice(0, 3)
-const continueCard = (b, one) => `<div class="continue" data-id="${b.id}">${cover(b)}<div style="flex:1;min-width:0"><div class="muted" style="font-size:12px">${T('继续阅读')}</div><h2>${esc(b.title)}</h2><div class="muted">${esc([b.progress.tocLabel, b.progress.label].filter(Boolean).join(' · '))}</div>${bar(b, one ? ' style="max-width:320px"' : '')}<div class="status">${esc(readText(b))}</div>${etaLine(b)}</div></div>`
+const continueCard = (b, one) => `<div class="continue" data-id="${b.id}">${cover(b)}<div style="flex:1;min-width:0"><div class="muted" style="font-size:12px">${T('继续阅读')}</div><h2>${marksDots(b)}${esc(b.title)}</h2><div class="muted">${esc([b.progress.tocLabel, b.progress.label].filter(Boolean).join(' · '))}</div>${bar(b, one ? ' style="max-width:320px"' : '')}<div class="status">${esc(readText(b))}</div>${etaLine(b)}</div></div>`
 
 // ---------- 合上书时的本地小结：最近一段阅读（server/keepsake.js），关过就不再出现 ----------
 const SEEN_KEY = 'moread.recapSeen'

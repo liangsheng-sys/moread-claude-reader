@@ -44,6 +44,7 @@ try {
   const base = `http://127.0.0.1:${configPort()}`
   const jobs = []
   if (Object.keys(body).length) {
+    body.backend = 'claude'   // 1.7：在线的伴读是 Claude（Gemini 伴读由 scripts/companion-agy.mjs 上报 agy）
     jobs.push(fetch(`${base}/api/companion/status`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body), signal: AbortSignal.timeout(500),

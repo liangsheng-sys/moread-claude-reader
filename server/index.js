@@ -42,6 +42,8 @@ import { crossLinks, searchNotes, toClient as noteToClient } from './notes-index
 import { initPersonas } from './persona.js'
 import { mountPersonaRoutes, worldInfoFor, isCompanionSession } from './persona-api.js'
 import { sectionInfo } from './eta.js'
+import { readingContext } from './reading-context.js'
+import { listAgyModels } from './agy.js'
 import * as updater from './updater.js'
 import { i18nRouter, replyLangLine, T, uiLang } from './i18n.js'
 import { createShortcuts, shortcutStatus, setStartup, startupStatus } from '../scripts/shortcuts.mjs'
@@ -627,14 +629,19 @@ app.get('/api/books/:id/next-in-list', (req, res) => { const next = shelf.nextBo
 app.post('/api/companion/status', (req, res) => {
   if (req.body?.idle) companionContext.noteIdle()
   if (!proactive.channelOnline()) return res.json({ ok: true, ignored: true })
+  if (req.body?.backend) companionStatus.setBackend(String(req.body.backend))
   if (req.body?.model) companionStatus.setModel(String(req.body.model))
   if (req.body?.idle) companionStatus.clearBusy()
+  // Gemini 驱动：一条消息没处理成（超时 / agy 意外退出，重试后仍不行），记进足迹页「陪读问题与报错」
+  if (req.body?.failed) recordError('companion', new Error(String(req.body.failed.reason ?? 'failed').slice(0, 300)), { where: 'agy', kind: String(req.body.failed.kind ?? ''), bookId: req.body.failed.bookId ? String(req.body.failed.bookId) : undefined })
   res.json({ ok: true })
 })
+// Gemini 伴读可选的模型（`agy models`，缓存几分钟）。没装 agy：{ installed: false }
+app.get('/api/agy/models', async (req, res) => res.json(await listAgyModels({ fresh: req.query.fresh === '1' })))
 // 换书时整理伴读上下文（server/companion-context.js）：scripts/companion.mjs 的守护循环轮询、动手前 begin、做完 end
 app.get('/api/companion/context', (req, res) => res.json(companionContext.status(String(req.query.session ?? ''))))
 app.post('/api/companion/context/begin', (req, res) => res.json(companionContext.begin(String(req.body?.sessionId ?? ''))))
-app.post('/api/companion/context/end', (req, res) => res.json(companionContext.end({ sessionId: req.body?.sessionId ? String(req.body.sessionId) : null, book: req.body?.book ? String(req.body.book) : null, ok: req.body?.ok !== false })))
+app.post('/api/companion/context/end', (req, res) => res.json(companionContext.end({ sessionId: req.body?.sessionId ? String(req.body.sessionId) : null, book: req.body?.book ? String(req.body.book) : null, ok: req.body?.ok !== false, connected: req.body?.connected === true })))
 
 // ---------- 陪读问题与报错（足迹页） ----------
 
@@ -750,39 +757,17 @@ app.post('/api/shutdown', (req, res) => {
 // UserPromptSubmit：返回当前阅读状态，同时把这句终端发言记入陪伴足迹（仅当用户最近在读书）
 let lastTerminalPrompt = 0
 app.all('/api/context', (req, res) => {
-  const id = currentBookId()
-  const lines = []
-  let reading = false
-  if (id) {
-    const b = getBook(id)
-    const s = summary(b)
-    const p = s.progress
-    const state = store.getState(id)
-    reading = Date.now() - Date.parse(state.lastActiveAt ?? p?.updatedAt ?? 0) < 30 * 60000
-    if (b.meta && p) {
-      const where = `第${p.section}${unitOf(b)}/共${s.sectionCount}${unitOf(b)}`
-      const minutesAgo = Math.round((Date.now() - Date.parse(p.updatedAt)) / 60000)
-      const chapter = p.tocLabel ?? b.meta.toc.filter(t => t.section != null && t.section <= p.section).pop()?.title
-      // 小说要让终端里的 Claude 一眼看到：聊法不同、防剧透更严
-      const kind = s.kind === 'fiction' ? `小说${s.spoilerOk ? '（用户不怕剧透）' : '（别剧透：只聊读到的地方）'}` : ''
-      lines.push(`[墨知伴读] 用户正在读${kind}《${s.title}》${where}（${Math.round((p.fraction ?? 0) * 100)}%）${chapter ? ` · ${chapter}` : ''} · ${minutesAgo <= 1 ? '刚刚还在读' : `${minutesAgo} 分钟前`} · book_id=${id}`)
-    }
-    const sel = store.load(null, 'global', {}).selection
-    if (sel?.bookId === id && Date.now() - Date.parse(sel.at) < 30 * 60000) lines.push(`[墨知伴读] 选中的文字（第${sel.section}${unitOf(b)}）：「${sel.text.slice(0, 300)}」`)
-  }
-  const pending = store.pendingInbox({ questionsOnly: true })
-  if (pending.length) lines.push(`[墨知伴读] 阅读器里有 ${pending.length} 条发给你的消息，调用 get_questions 查看。`)
-  // 世界书：扫描这句话 + 选中的文字 + 最近几条对话（hook 从会话记录里取）
-  if (req.method === 'POST' && req.body?.prompt) {
-    const sel = store.load(null, 'global', {}).selection
-    const recent = Array.isArray(req.body.recent) ? req.body.recent.map(String) : []
-    const wi = worldInfoFor([String(req.body.prompt), sel?.bookId === id && Date.now() - Date.parse(sel.at) < 30 * 60000 ? sel.text : '', ...recent], { companion: isCompanionSession(req.body.session_id) })
-    if (wi) lines.push(wi)
-    // 跨书联想：这句话（和选中的文字）里提到的概念，用户在别的书里批注过 / 记过（server/notes-index.js）
-    const cl = crossLinks([String(req.body.prompt), sel?.bookId === id && Date.now() - Date.parse(sel.at) < 30 * 60000 ? sel.text : ''], { bookId: id })
-    if (cl) lines.push(cl)
-  }
-  if (lines.length && replyLangLine()) lines.push(replyLangLine())
+  // 上下文那几行由 server/reading-context.js 生成（Gemini 驱动也用它：?for=agy 返回 JSON，不带「调用 get_questions」，回复语言单列）
+  const forAgy = req.query.for === 'agy'
+  const post = req.method === 'POST'
+  const { lines, reading, bookId: id } = readingContext({
+    prompt: post && req.body?.prompt ? String(req.body.prompt) : null,
+    recent: post && Array.isArray(req.body?.recent) ? req.body.recent.map(String) : [],
+    sessionId: post ? req.body?.session_id : null,
+    inboxHint: !forAgy, langLine: !forAgy,
+  })
+  // Gemini 驱动：只要这几行和回复语言（写进 agent 正文），不记足迹
+  if (forAgy) return res.json({ lines, replyLangLine: replyLangLine() })
   const promptChars = Number(req.body?.promptChars ?? 0)
   // 伴读会话的终端里说了话：这一轮结束（Stop）之前不去重启它，也说明会话里已经有这本书的内容了
   if (req.method === 'POST' && promptChars > 0 && isCompanionSession(req.body?.session_id)) companionContext.noteWork({ terminal: true })
@@ -847,7 +832,11 @@ app.get('/api/events', (req, res) => {
   const send = e => res.write(`data: ${JSON.stringify(e)}\n\n`)
   const ping = setInterval(() => res.write(': ping\n\n'), 25000)
   events.on('change', send)
-  if (isChannel) proactive.setChannelClient(1)
+  if (isChannel) {
+    // 哪个后端在伴读：Gemini 驱动连上时带 backend=agy，Claude 的 watch.mjs 不带
+    companionStatus.setBackend(req.query.backend === 'agy' ? 'agy' : 'claude')
+    proactive.setChannelClient(1)
+  }
   req.on('close', () => {
     clearInterval(ping)
     events.off('change', send)

@@ -47,7 +47,7 @@
   .back-bar.fade { opacity: 0; pointer-events: none; }
   /* 书内查找：阅读区右下角「‹ 3/17 ›」 */
   .find-bar { position: absolute; right: 48px; bottom: 16px; z-index: 3; display: flex; align-items: center; gap: 2px; border: 1px solid var(--line); background: var(--surface); color: var(--ink-2); border-radius: 16px; padding: 3px 6px 3px 12px; font-size: 13px; box-shadow: var(--shadow); max-width: calc(100% - 96px); }
-  .find-bar .q { max-width: 12em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink); margin-right: 6px; }
+  .find-bar .q { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink); margin-right: 6px; }
   .find-bar .n { min-width: 4.5em; text-align: center; font-variant-numeric: tabular-nums; }
   .find-bar button { border: 0; background: none; color: var(--ink-2); font-size: 16px; line-height: 1; padding: 3px 7px; border-radius: 10px; }
   .find-bar button:hover { background: var(--line); color: var(--ink); }
@@ -127,7 +127,7 @@
   .who { display: inline-flex; align-items: center; gap: 4px; font-weight: 600; color: var(--ink-2); }
   .avatar { width: 20px; height: 20px; border-radius: 50%; display: inline-grid; place-items: center; font-size: 11px; color: #fff; flex: none; }
   .avatar.claude { background: var(--accent); }
-  .model-tag { font-size: 10.5px; color: var(--ink-3); font-weight: 400; white-space: nowrap; max-width: 12em; overflow: hidden; text-overflow: ellipsis; display: inline-block; vertical-align: bottom; }
+  .model-tag { font-size: 10.5px; color: var(--ink-3); font-weight: 400; white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis; display: inline-block; vertical-align: bottom; }
   .model-line { margin-bottom: 1px; line-height: 1.2; }
   .msg .model-tag { margin-left: 6px; }
   .avatar.me { background: var(--me); }

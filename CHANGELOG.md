@@ -2,6 +2,24 @@
 
 版本号规则：`主版本.功能版本.修复版本`。加了新功能升中间一位，只修 bug 升最后一位。
 
+## 1.7.0 · unreleased
+
+The interface now follows which companion backend you use (Claude Code or Gemini). This entry covers the interface side.
+
+- **Names follow the backend.** With the Gemini backend, everywhere the interface means the companion ("Ask Claude", "Claude online", the annotation filter, reply boxes, toasts, the Settings text about the companion) says "Gemini" instead. With Claude Code it is unchanged, word for word. Not renamed: Claude Code itself, the "Read with Claude" launcher, reading styles, and the one-off Claude Code features (library tidy-up, scanned-page reading order, the "haven't read in a while" line). All five languages are covered.
+- **Settings → Companion.** New "Companion backend" (Claude Code / Gemini (Antigravity)) and, for Gemini, a model menu (falls back to a built-in list if `agy` can't list models). Notes: Gemini can only be chatted with inside the reader, trust the CC Reader folder in `agy` on first use, install `agy` and run `agy login` if missing. Claude-Code-only options are marked "(Claude Code only)", not removed.
+- **Which model wrote it.** Annotation cards, replies, and companion chat messages show the model in small grey text (for example "Claude Opus 5.5", "Gemini Hydrogen (Medium)"), following the existing "show the model" switch. Older items without a recorded model look exactly as before.
+
+---
+
+界面跟着你用的伴读后端（Claude Code 或 Gemini）换称呼。这一条只写界面这部分。
+
+- **称呼跟着后端换**：用 Gemini 后端时，界面里指伴读的地方（「问 Claude」「Claude 在线」、批注筛选、回复框、提示、设置页里关于伴读的说明）都改称「Gemini」；用 Claude Code 时和以前一字不差。不换的：Claude Code 程序本身、「和Claude一起读」启动器、阅读风格，以及仍由 Claude Code 一次性完成的功能（整理书库、扫描页阅读顺序、久未读时的一句话）。五种界面语言都已覆盖。
+- **设置 → 伴读**：新增「伴读后端」（Claude Code / Gemini（Antigravity）），选 Gemini 时多一个模型下拉（`agy` 列不出模型时用内置列表）。说明：Gemini 伴读只能在阅读器里聊，第一次用要在 agy 里信任「CC伴读」文件夹，没装 `agy` 要先安装并运行 `agy login`。只对 Claude Code 生效的选项标上「（仅 Claude Code）」，不删。
+- **是哪个模型写的**：批注卡片、批注回复、伴读对话消息上用小号灰字显示模型（如「Claude Opus 5.5」「Gemini Hydrogen (Medium)」），跟随原有的「显示伴读使用的模型」开关。没有记录模型的旧内容和以前一样。
+
+---
+
 ## 1.6.0 · 2026-12-23
 
 See which memories are actually used, and go back to an earlier reading summary.

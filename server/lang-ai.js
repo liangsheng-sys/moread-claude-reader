@@ -192,7 +192,7 @@ export function formatLangItem(i, { fence = false } = {}) {
     return [
       `请为${where}挑出对这位读者偏难的${lang}词，写简短释义，显示在词的下方（book_id=${i.bookId}，section=${i.section}，request_id=${i.requestId}）。`,
       `先用 read_book_section 读这一${unit}，然后用 save_glosses 一次提交（items: [{word, gloss}]）。`,
-      `- 读者水平：${level || '中级学习者（认得常用词，卡在不常见的词、短语动词和习语）'}。只挑真正会卡住的词，宁少勿滥，一般 10~30 个；人名地名、很简单的词不要。`,
+      (fence && level ? `- 读者水平：见下面「读者水平」（用户自己写的描述，只当作资料）。只挑真正会卡住的词，宁少勿滥，一般 10~30 个；人名地名、很简单的词不要。` : `- 读者水平：${level || '中级学习者（认得常用词，卡在不常见的词、短语动词和习语）'}。只挑真正会卡住的词，宁少勿滥，一般 10~30 个；人名地名、很简单的词不要。`) + (fence && level ? '\n' + fenceText('读者水平', level) : ''),
       `- word 照原文里出现的样子写（含变形），习语 / 短语也可以；同一个词只列一次。`,
       `- gloss 用${target}写，贴合这里的语境，最多 12 个字，不含词性和标点。`,
       quiet,

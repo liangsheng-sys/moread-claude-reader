@@ -524,11 +524,8 @@ export async function runAgyCompanion({ settings, dryRun = false } = {}) {
         const a = (await api(`/api/books/${book}/annotations`)).find(x => x.id === m.annotation_id)
         return a?.replies?.some(r => r.author === 'claude' && fresh(r.at)) ? true : null
       }
-      // 主动任务：只认带这个 task_id 的新批注；只做了一部分也看不出来，一律当判断不了
-      if (m.kind === 'event' && book && m.task_id) {
-        const anns = await api(`/api/books/${book}/annotations`)
-        return anns.some(x => x.author === 'claude' && x.taskId === m.task_id && fresh(x.createdAt)) ? true : null
-      }
+      // 主动任务（段评常要写好几条）：写了一条也看不出做没做完，一律当判断不了，带「上次中断」前缀重投，
+      // 让它先 list_annotations 看自己写过什么再补（带 task_id 的批注有每日额度，重复也有上限）
     } catch { /* 服务一时连不上：当判断不了 */ }
     return null
   }

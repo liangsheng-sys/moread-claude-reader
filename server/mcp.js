@@ -7,7 +7,7 @@ import { readEpubImage, normalizeChars } from './extract.js'
 import * as store from './store.js'
 import { getSettings } from './settings.js'
 import { chapterAt, chaptersOf, quotaStatus, readPermit, useAnnotationQuota } from './proactive.js'
-import { getBookSummary, MEMORY_KINDS, recallMemories, saveBookSummary, saveMemory } from './memory.js'
+import { CORE_MAX, coreMemories, deleteMemory, getBookSummary, getMemory, MEMORY_KINDS, recallMemories, saveBookSummary, saveMemory, updateMemory } from './memory.js'
 import { listOutlines, listTerms, saveOutline, saveTerm } from './knowledge.js'
 import { renderPdfPage } from './render.js'
 import { formatInboxItem } from './inbox.js'
@@ -292,7 +292,7 @@ export function createMcpServer() {
   // 接上前情：伴读刚开始（尤其是换书后自动开的新会话）时一次拿到这本书的学习摘要、最近的批注和最近几条伴读对话，
   // 不用把整本书的批注全列出来
   server.registerTool('get_recent_context', {
-    description: '接上前情：这本书的学习摘要、最近的划线和批注（用户的和你的，含讨论）、伴读面板里最近几条对话。伴读开始时、换书后重新开始时先调用它，心里有数就好，不必向用户复述。',
+    description: '接上前情：核心记忆（对用户长期有用的事）、这本书的学习摘要、最近的划线和批注（用户的和你的，含讨论）、伴读面板里最近几条对话。伴读开始时、换书后重新开始时先调用它，心里有数就好，不必向用户复述。',
     inputSchema: { ...bookArg, annotations: z.number().int().min(0).max(30).optional().describe('最近几条批注，默认 8'), messages: z.number().int().min(0).max(30).optional().describe('最近几条对话，默认 10') },
   }, async ({ book_id, annotations = 8, messages = 10 }) => {
     const r = resolve(book_id)
@@ -311,12 +311,14 @@ export function createMcpServer() {
     const msgs = store.listMessages(id).slice(-messages).map(m => ({
       by: m.role === 'claude' ? '你' : m.role === 'user' ? '用户' : m.role, at: m.at, where: m.section != null ? sectionName(meta, m.section) : undefined, text: clip(m.text, 600),
     }))
+    const cores = coreMemories(id)
     return text({
       book_id: id, title: meta.title, book_type: shelf.isFiction(id) ? 'fiction' : 'study',
       current: state.progress ? sectionName(meta, state.progress.section) : null,
       learning_summary: getBookSummary(id) ?? '（还没有）',
       recent_annotations: anns.length ? anns : '（还没有）',
       recent_messages: msgs.length ? msgs : '（还没有）',
+      core_memories: cores.length ? cores : '（还没有）',
     })
   })
 
@@ -635,14 +637,16 @@ export function createMcpServer() {
   })
 
   server.registerTool('save_memory', {
-    description: `记下一条值得长期记住的事，跨书、跨会话可用 recall_memory 想起来。适合：用户对某概念的困惑或理解程度、兴趣点、学习习惯、阶段性进展。不要记书的内容本身（那用笔记）。kind：${Object.entries(MEMORY_KINDS).map(([k, v]) => `${k}=${v}`).join('，')}。`,
+    description: `记下一条值得长期记住的事，跨书、跨会话可用 recall_memory 想起来。适合：用户对某概念的困惑或理解程度、兴趣点、学习习惯、阶段性进展。不要记书的内容本身（那用笔记）。同一件事有新进展就先 recall_memory 找到它、用 update_memory 改，不要再 save 一条重复的。triggers：可选，几个触发词（概念名、人名、术语），以后用户或书里再提到它们时能联想到这条。core：可选，设为核心记忆会在每次伴读开始时自动载入——只给真正长期有用、每次都该知道的事（如用户的学习习惯、稳定的偏好），全部加起来最多 ${CORE_MAX} 条。kind：${Object.entries(MEMORY_KINDS).map(([k, v]) => `${k}=${v}`).join('，')}。`,
     inputSchema: {
       ...bookArg,
       kind: z.enum(Object.keys(MEMORY_KINDS)),
       content: z.string().describe('一两句话，写清楚主语和具体内容，脱离上下文也能看懂'),
       global: z.boolean().optional().describe('与具体某本书无关（如学习习惯）时设为 true'),
+      triggers: z.array(z.string()).max(12).optional().describe('触发词：以后出现这些词时联想到这条'),
+      core: z.boolean().optional().describe('设为核心记忆（伴读开始时自动载入，总数有上限）'),
     },
-  }, async ({ book_id, kind, content, global }) => {
+  }, async ({ book_id, kind, content, global, triggers, core }) => {
     let bookId = null, section = null
     if (!global) {
       const r = resolve(book_id)
@@ -650,18 +654,45 @@ export function createMcpServer() {
       bookId = r.id
       section = store.getState(r.id).progress?.section ?? null
     }
-    await saveMemory({ bookId, kind, content, section })
+    const item = await saveMemory({ bookId, kind, content, section, triggers, core })
+    if (item.error) return fail(item.error)
     store.logExchange({ role: 'claude', kind: 'memory', bookId, chars: chars(content) })
-    return text('已记住。')
+    return text(`已记住（id: ${item.id}）。`)
+  })
+
+  server.registerTool('update_memory', {
+    description: '修改一条已有的记忆（id 来自 recall_memory / get_recent_context）。同一件事有新进展、理解变了、之前记得不准，就用它改，不要再 save_memory 一条。只传要改的字段；改动前的旧版会自动留存，用户可以在设置里看到并恢复。',
+    inputSchema: {
+      id: z.string(),
+      content: z.string().optional().describe('新的完整内容（不是追加的片段）'),
+      kind: z.enum(Object.keys(MEMORY_KINDS)).optional(),
+      triggers: z.array(z.string()).max(12).optional().describe('新的触发词（整体替换）'),
+      core: z.boolean().optional().describe('设为 / 取消核心记忆'),
+    },
+  }, async ({ id, content, kind, triggers, core }) => {
+    const m = await updateMemory(id, { content, kind, triggers, core }, 'claude')
+    if (m.error) return fail(m.error)
+    store.logExchange({ role: 'claude', kind: 'memory', bookId: m.bookId, chars: chars(content ?? '') })
+    return text(`已更新（id: ${m.id}，现有 ${m.history?.length ?? 0} 个旧版本）。`)
+  })
+
+  server.registerTool('forget_memory', {
+    description: '忘掉一条记忆（比如记错了、过时了、用户要求忘掉）。只是移到设置里的「最近删除」，用户可以恢复；要写明原因。',
+    inputSchema: { id: z.string(), reason: z.string().describe('为什么要忘掉，一句话') },
+  }, async ({ id, reason }) => {
+    const m = getMemory(id)
+    if (!m || m.deletedAt) return fail('没有这条记忆（或已经删除了）。')
+    deleteMemory(id, reason, 'claude')
+    return text('已忘掉（用户可在设置的「最近删除」里恢复）。')
   })
 
   server.registerTool('recall_memory', {
-    description: '按意思检索以前记下的长期记忆（用户的困惑、兴趣、进展等）。',
+    description: '按意思检索以前记下的长期记忆（用户的困惑、兴趣、进展等）。结果带 id（供 update_memory / forget_memory 用），核心记忆会标出。',
     inputSchema: { query: z.string(), book_id: z.string().optional().describe('只查这本书的记忆；省略则查全部'), top_k: z.number().int().min(1).max(20).optional() },
   }, async ({ query, book_id, top_k = 8 }) => {
     const list = await recallMemories(query, { bookId: book_id, topK: top_k })
     if (!list.length) return text('没有相关记忆。')
-    return text(list.map(m => `- [${MEMORY_KINDS[m.kind] ?? m.kind}] ${m.content}（${m.createdAt.slice(0, 10)}${m.bookId ? ` · ${getBook(m.bookId)?.meta?.title ?? ''}` : ''}）`).join('\n'))
+    return text(list.map(m => `- [${m.id}${m.core ? ' 核心' : ''}] [${MEMORY_KINDS[m.kind] ?? m.kind}] ${m.content}（${m.createdAt.slice(0, 10)}${m.bookId ? ` · ${getBook(m.bookId)?.meta?.title ?? ''}` : ''}）`).join('\n'))
   })
 
   // ---------- 章节大纲与术语表 ----------

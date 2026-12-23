@@ -601,29 +601,47 @@ const statusNow = () => {
   const snap = companionStatus.snapshot({ showModel: getSettings().companion?.showModel !== false, online: q.online })
   // 换书后正在为伴读整理上下文（压缩 / 开新会话）：顶栏显示成「忙」
   const ctx = q.online && companionContext.busySnapshot()
-  const ai = getSettings().companion?.backend === 'agy' ? 'agy' : 'claude'   // 界面里「伴读」叫什么：只跟设置里选的后端走（不看当前在线的是哪种）
-  return { ...q, ...snap, ai, ...(ctx && { busy: ctx }), build: BUILD, root, canLaunch: process.platform === 'win32', launching: Date.now() - lastLaunch < LAUNCH_LOCK_MS }
+  // 界面里「伴读」叫什么：在线时跟在线的那个后端走（用户可能临时换了一个启动），离线时跟设置里的默认后端走
+  const defaultBackend = getSettings().companion?.backend === 'agy' ? 'agy' : 'claude'
+  const ai = q.online && snap.backend ? snap.backend : defaultBackend
+  return { ...q, ...snap, ai, defaultBackend, ...(ctx && { busy: ctx }), build: BUILD, root, canLaunch: process.platform === 'win32', launching: Date.now() - lastLaunch < LAUNCH_LOCK_MS, launchingBackend: Date.now() - lastLaunch < LAUNCH_LOCK_MS ? lastLaunchBackend : null }
 }
 app.get('/api/status', (req, res) => res.json(statusNow()))
 // 从阅读器启动「和Claude一起读」：在新的可见终端窗口里运行 .bat（它自己按 config.terminal 决定用不用 Windows Terminal）。
 // 不传 windowsHide：0.12.1 修过，隐藏标志会让新窗口整个不可见。已在线或刚点过（LAUNCH_LOCK_MS 内）就不再开。
+// 1.7：body 可带 { backend: 'claude' | 'agy' } 只这一次用指定的后端（快捷切换，不改设置），经 .bat 传给 companion.mjs 的 --backend；
+// 不带就按设置里的默认后端（.bat 不带参数，companion.mjs 自己读设置）。已经有伴读在线时：同一个后端 = already；另一个后端 = 拒绝（不起第二个）。
 // MOREAD_TEST_COMPANION_BAT 仅测试用：换成无害的 .bat。
-const LAUNCH_LOCK_MS = 20000
+const LAUNCH_LOCK_MS = Number(process.env.MOREAD_TEST_LAUNCH_LOCK_MS) || 20000   // 测试可缩短
 let lastLaunch = 0
+let lastLaunchBackend = null
 app.post('/api/companion/launch', (req, res) => {
   if (process.platform !== 'win32') return res.status(400).json({ ok: false, error: T('只有 Windows 上能从这里启动') })
-  if (proactive.quotaStatus().online) return res.json({ ok: true, already: true })
-  if (Date.now() - lastLaunch < LAUNCH_LOCK_MS) return res.json({ ok: true, launching: true })
+  const asked = req.body?.backend
+  if (asked != null && asked !== 'claude' && asked !== 'agy') return res.status(400).json({ ok: false, error: 'bad backend' })
+  const want = asked ?? (getSettings().companion?.backend === 'agy' ? 'agy' : 'claude')
+  if (proactive.quotaStatus().online) {
+    const cur = companionStatus.currentBackend() ?? 'claude'
+    if (asked && asked !== cur) return res.json({ ok: false, reason: 'online', backend: cur })
+    return res.json({ ok: true, already: true, backend: cur })
+  }
+  if (Date.now() - lastLaunch < LAUNCH_LOCK_MS) {
+    if (asked && lastLaunchBackend && asked !== lastLaunchBackend) return res.json({ ok: false, reason: 'launching', backend: lastLaunchBackend })
+    return res.json({ ok: true, launching: true, backend: lastLaunchBackend ?? want })
+  }
   const bat = process.env.MOREAD_TEST_COMPANION_BAT || path.join(root, '和Claude一起读.bat')
   if (!fs.existsSync(bat)) return res.status(404).json({ ok: false, error: T('找不到「和Claude一起读.bat」') })
   try {
-    const child = spawn(process.env.ComSpec || 'cmd.exe', ['/d', '/c', `start "CC伴读 · 和Claude一起读" /d "${root}" "${bat}"`], { cwd: root, detached: true, stdio: 'ignore', windowsVerbatimArguments: true })
+    const title = want === 'agy' ? 'CC伴读 · 和Gemini一起读' : 'CC伴读 · 和Claude一起读'
+    const extra = asked ? ` --backend ${asked}` : ''
+    const child = spawn(process.env.ComSpec || 'cmd.exe', ['/d', '/c', `start "${title}" /d "${root}" "${bat}"${extra}`], { cwd: root, detached: true, stdio: 'ignore', windowsVerbatimArguments: true })
     child.on('error', () => { lastLaunch = 0 })
     child.unref()
   } catch (e) { return res.status(500).json({ ok: false, error: e.message }) }
   lastLaunch = Date.now()
+  lastLaunchBackend = want
   events.emit('change', { type: 'status' })
-  res.json({ ok: true, launching: true })
+  res.json({ ok: true, launching: true, backend: want })
 })
 app.get('/api/books/:id/next-in-list', (req, res) => { const next = shelf.nextBookInLists(req.params.id); res.json({ next, ...(!next && { listsDone: shelf.listsDoneWith(req.params.id) }) }) })
 // 伴读会话的 hooks 上报：{ model } 当前模型；{ idle: true } 这一轮结束。只有伴读会话（MOREAD_COMPANION=1）才会调用。

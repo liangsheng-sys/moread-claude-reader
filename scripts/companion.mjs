@@ -2,7 +2,8 @@
 // - 阅读风格 / 角色只通过 `claude --settings <临时文件>` 指定 outputStyle，只影响这一次伴读会话；
 //   不写 .claude/settings.json / settings.local.json，开发会话和其它项目不受影响。
 // - 用 --session-id 指定会话 id 并记进 data/companion.json：服务端据此认出伴读会话（世界书带上角色卡内嵌条目、say 署角色名）。
-// 用法：node scripts/companion.mjs [--dry-run]   （--dry-run 只生成文件、打印命令，不启动 claude）
+// 用法：node scripts/companion.mjs [--backend claude|agy] [--dry-run]   （--dry-run 只生成文件、打印命令，不启动 claude）
+// --backend（1.7）：只这一次用指定的后端（阅读器按钮上的快捷切换经 POST /api/companion/launch 传来），不改设置；不给就按设置 companion.backend。
 // 守护：claude 退出时本脚本跟着退出；伴读换书时按设置（换书时：压缩 / 开新会话）结束并重启 claude，见下面「A. 换书时整理上下文」。
 // 调试：MOREAD_DATA_DIR / MOREAD_PORT 同服务端。
 import fs from 'node:fs'
@@ -16,6 +17,7 @@ import { initPersonas, writeCompanionSession, clearCompanionSession } from '../s
 import { prepareLaunch } from '../server/companion-style.js'
 
 const dryRun = process.argv.includes('--dry-run')
+const argBackend = (() => { const i = process.argv.indexOf('--backend'); const v = i >= 0 ? process.argv[i + 1] : null; return v === 'claude' || v === 'agy' ? v : null })()
 // 标记这是伴读会话：hooks/companion-report.mjs 只在有它时上报模型和忙闲（开发会话不带）。放进 process.env，下面所有 spawn（含经 Windows 终端启动）都会继承
 process.env.MOREAD_COMPANION = '1'
 const config = loadConfig()
@@ -44,9 +46,10 @@ async function loadSettings() {
 }
 
 const settings = await loadSettings()
+const backend = argBackend ?? (settings.companion?.backend === 'agy' ? 'agy' : 'claude')
 
-// 1.7：设置里选了 Gemini（Antigravity CLI）伴读，交给 scripts/companion-agy.mjs（它自己管窗口、守护和退出，不会返回）
-if (settings.companion?.backend === 'agy') {
+// 1.7：这次用 Gemini（Antigravity CLI）伴读（参数指定，或设置里的默认），交给 scripts/companion-agy.mjs（它自己管窗口、守护和退出，不会返回）
+if (backend === 'agy') {
   const { runAgyCompanion } = await import('./companion-agy.mjs')
   await runAgyCompanion({ settings, dryRun })
   process.exit(0)   // 正常不会走到这里（它自己退出）；万一返回了也不能接着启动 claude

@@ -1702,5 +1702,32 @@
   "；": "; ",
   "；{notes}（改之前备份了批注）": "; {notes} (notes were backed up before the change)",
   "；可导入 SillyTavern 角色卡和世界书": "; you can import SillyTavern character cards and world info",
-  "；退回也失败了：{msg}": "; rolling back failed too: {msg}"
+  "；退回也失败了：{msg}": "; rolling back failed too: {msg}",
+  "Claude 给 {n} 本书提了整理建议，请确认": {
+    "one": "Claude suggested how to organize 1 book. Please review",
+    "other": "Claude suggested how to organize {n} books. Please review"
+  },
+  "有 {n} 本书的整理建议待确认": {
+    "one": "1 book has organizing suggestions to review",
+    "other": "{n} books have organizing suggestions to review"
+  },
+  "标签写成「940 欧洲史」这样的三位类号 + 类名，到十大类或百位一级": "Tags look like “940 History of Europe”: a three-digit class number plus its name, down to the main class or hundreds level",
+  "整理": "Organize",
+  "文件夹〔整理什么〕": "Folders",
+  "Claude 会优先用现有的文件夹，确实没合适的才提新文件夹；挪不挪由你确认，挪过去的书阅读进度和批注都不变": "Claude prefers your existing folders and only proposes a new one when none fits. Nothing moves until you confirm; moved books keep their reading progress and notes",
+  "按杜威十大类": "Dewey Decimal",
+  "备注〔给 Claude 的〕": "Note",
+  "给 Claude 的备注，例如：历史书按朝代分；小说只标体裁": "A note for Claude, e.g. sort history books by dynasty; only tag novels by genre",
+  "书库里还没有这个文件夹，采纳时新建": "This folder doesn’t exist yet; it will be created when you accept",
+  "上次没挪成：{reason}": "Last move failed: {reason}",
+  "至少勾一样：标签或文件夹": "Pick at least one: tags or folders",
+  "挪了 {n} 本书": {
+    "one": "moved 1 book",
+    "other": "moved {n} books"
+  },
+  "{n} 本书没挪成，原因写在建议里": {
+    "one": "1 book couldn’t be moved; the reason is shown with its suggestion",
+    "other": "{n} books couldn’t be moved; the reasons are shown with their suggestions"
+  },
+  "Claude 没给出可用的建议": "Claude gave no usable suggestions"
 }

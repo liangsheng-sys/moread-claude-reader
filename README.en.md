@@ -195,7 +195,8 @@ Only in companion mode. Defaults:
 | `save_term` / `list_terms` | Glossary |
 | `save_book_summary` | Per-book learning summary |
 | `save_toc` | Rebuild the contents from the printed contents pages |
-| `save_memory` / `recall_memory` | Long-term memory across books |
+| `save_memory` / `recall_memory` / `update_memory` / `forget_memory` | Long-term memory across books (core memories, trigger words, version history) |
+| `search_notes` | Search the notes, discussions, summaries, terms and memories of all your books by meaning |
 | `set_book_type` | Study / fiction |
 | `list_characters` / `save_character` / `merge_characters` | Fiction character files (every fact sourced) |
 | `list_foreshadows` / `save_foreshadow` / `save_plot_summary` | Open threads and rolling plot summary |

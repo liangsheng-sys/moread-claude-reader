@@ -15,7 +15,7 @@ import { getSettings, initSettings, updateSettings } from './settings.js'
 import * as proactive from './proactive.js'
 import { computeStats } from './stats.js'
 import { keepsake, sessionSummary, latestSessionSummary } from './keepsake.js'
-import { deleteMemory, getBookSummary, listMemories, memoryKindLabels } from './memory.js'
+import { CORE_MAX, coreMemories, deleteMemory, getBookSummary, listDeletedMemories, listMemories, memoryKindLabels, purgeMemory, restoreDeletedMemory, restoreMemoryVersion, updateMemory } from './memory.js'
 import * as knowledge from './knowledge.js'
 import { grep } from './search.js'
 import { exportBookMarkdown } from './export.js'
@@ -36,6 +36,7 @@ import { fictionRouter } from './fiction-routes.js'
 import { ocrOrderRouter } from './ocr-order.js'
 import { ocrSetupRouter } from './ocr-setup.js'
 import { favoritesRouter } from './favorites.js'
+import { crossLinks, searchNotes, toClient as noteToClient } from './notes-index.js'
 import { initPersonas } from './persona.js'
 import { mountPersonaRoutes, worldInfoFor, isCompanionSession } from './persona-api.js'
 import { sectionInfo } from './eta.js'
@@ -478,6 +479,14 @@ app.get('/api/review', (req, res) => {
   }
   res.json({ books: books.map(b => ({ id: b.id, title: b.title, author: b.author, format: b.format })), annotations, notes })
 })
+// 复习页「搜我所有的笔记」：跨书检索（server/notes-index.js），和 MCP 的 search_notes 同一套，同样防剧透
+app.get('/api/notes/search', async (req, res) => {
+  const q = String(req.query.q ?? '').trim()
+  if (!q) return res.json({ results: [] })
+  const sources = String(req.query.sources ?? '').split(',').filter(Boolean)
+  const { results, usedVector, pendingVectors, total, ms } = await searchNotes(q, { bookId: req.query.book || undefined, sources, topK: Math.min(50, Number(req.query.limit) || 20) })
+  res.json({ results: results.map(e => noteToClient(e, q)), usedVector, pendingVectors, total, ms })
+})
 // 回顾页：把选中的划线交给 Claude（点评、串联、写总结）
 app.post('/api/review/ask', (req, res) => {
   const { text, items = [] } = req.body
@@ -513,8 +522,24 @@ app.get('/api/stats', (req, res) => {
   res.json(computeStats(p))
 })
 
-app.get('/api/memories', (req, res) => res.json({ kinds: memoryKindLabels(), memories: listMemories().map(({ vector, ...m }) => ({ ...m, bookTitle: m.bookId ? getBook(m.bookId)?.meta?.title : null })) }))
-app.delete('/api/memories/:id', (req, res) => res.json({ ok: deleteMemory(req.params.id) }))
+// 记忆（server/memory.js）：列表带历史版本；「最近删除」里的可恢复 / 彻底删除
+const memView = ({ vector, ...m }) => ({ ...m, bookTitle: m.bookId ? getBook(m.bookId)?.meta?.title : null })
+const memErr = (res, r) => res.status(400).json({ error: T(r.error) })
+app.get('/api/memories', (req, res) => res.json({ kinds: memoryKindLabels(), coreMax: CORE_MAX, memories: listMemories().map(memView), deleted: listDeletedMemories().map(memView) }))
+// 伴读会话启动时的核心记忆（SessionStart hook 用）：当前在读的书的 + 全局的
+app.get('/api/memories/core', (req, res) => res.json({ memories: coreMemories(currentBookId()) }))
+app.patch('/api/memories/:id', async (req, res) => {
+  const { content, kind, triggers, core } = req.body ?? {}
+  const r = await updateMemory(req.params.id, { content, kind, triggers, core }, 'user')
+  r.error ? memErr(res, r) : res.json({ ok: true, memory: memView(r) })
+})
+app.post('/api/memories/:id/restore-version', async (req, res) => {
+  const r = await restoreMemoryVersion(req.params.id, Number(req.body?.index), 'user')
+  r.error ? memErr(res, r) : res.json({ ok: true, memory: memView(r) })
+})
+app.delete('/api/memories/:id', (req, res) => res.json({ ok: deleteMemory(req.params.id, '', 'user') }))
+app.post('/api/memories/:id/restore', (req, res) => res.json({ ok: restoreDeletedMemory(req.params.id) }))
+app.delete('/api/memories/:id/purge', (req, res) => res.json({ ok: purgeMemory(req.params.id) }))
 
 // ---------- 网页导入 ----------
 
@@ -737,6 +762,9 @@ app.all('/api/context', (req, res) => {
     const recent = Array.isArray(req.body.recent) ? req.body.recent.map(String) : []
     const wi = worldInfoFor([String(req.body.prompt), sel?.bookId === id && Date.now() - Date.parse(sel.at) < 30 * 60000 ? sel.text : '', ...recent], { companion: isCompanionSession(req.body.session_id) })
     if (wi) lines.push(wi)
+    // 跨书联想：这句话（和选中的文字）里提到的概念，用户在别的书里批注过 / 记过（server/notes-index.js）
+    const cl = crossLinks([String(req.body.prompt), sel?.bookId === id && Date.now() - Date.parse(sel.at) < 30 * 60000 ? sel.text : ''], { bookId: id })
+    if (cl) lines.push(cl)
   }
   if (lines.length && replyLangLine()) lines.push(replyLangLine())
   const promptChars = Number(req.body?.promptChars ?? 0)
@@ -778,7 +806,10 @@ app.get('/api/inbox/pending', (req, res) => {
     // 世界书：扫描这条消息、选中的原文和这本书最近几条对话
     const recent = i.bookId ? store.listMessages(i.bookId).slice(-7).filter(m => m.text !== i.text).slice(-6).reverse().map(m => m.text) : []
     const wi = ['list', 'dict', 'gloss', 'translate'].includes(i.kind) ? '' : worldInfoFor([i.text, i.quote, ...recent], { companion: true })
-    return { id: i.id, content: formatInboxItem(i) + (wi ? '\n\n' + wi : ''), meta }
+    // 跨书联想：同一条消息会被轮询好几次，按消息 id 记住结果（冷却只算一次）
+    const cl = ['list', 'dict', 'gloss', 'translate'].includes(i.kind) ? '' : crossLinks([i.text, i.quote], { bookId: i.bookId ?? null, key: i.id })
+    const extra = [wi, cl].filter(Boolean).join('\n')
+    return { id: i.id, content: formatInboxItem(i) + (extra ? '\n\n' + extra : ''), meta }
   }))
 })
 app.post('/api/inbox/ack', (req, res) => {

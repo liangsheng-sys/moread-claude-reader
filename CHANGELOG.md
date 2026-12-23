@@ -2,6 +2,26 @@
 
 版本号规则：`主版本.功能版本.修复版本`。加了新功能升中间一位，只修 bug 升最后一位。
 
+## 1.5.0 · 2026-12-23
+
+Cross-book memory: what you wrote in one book now comes back when you read another.
+
+- **Search all your notes.** Claude can search the highlights, notes, discussions, chapter notes, reading summaries, terms and memories of every book by meaning (new tool `search_notes`), e.g. when you say "I wrote about this in another book". The review page has a "Search all my notes" box too; click a result to open that place in the book. Spoiler-safe: each book only shows what you've already read.
+- **Cross-book links.** When a page, your message or a chapter you've just started mentions a concept from another book's term list (or a word Claude tied to a memory), a line like "「Contrast」— *The Non-Designer's Design Book* p. 95, you annotated: …" is attached for Claude. No extra Claude calls; at most two lines per message, and the same link isn't repeated for three hours. On by default; turn it off in Settings → What Claude remembers.
+- **Core memories.** Mark up to 8 memories as "core" in Settings; they're loaded every time the reading companion starts.
+- **Memory history.** Claude can now update or forget a memory instead of piling up duplicates. Every change keeps the old version (last 20). In Settings you can edit memories, restore an older version, and restore or permanently delete forgotten ones. A backup `memories.pre-1.5.json` is made the first time memories are saved in the new format.
+- Design ideas borrowed from [nocturne_memory](https://github.com/Dataojitori/nocturne_memory) (MIT): keyword-triggered cross-links, core memories loaded at boot, versioned memories. No code was copied, and no extra service is needed.
+
+---
+
+跨书记忆：在一本书里写下的东西，读另一本时会被想起来。
+
+- **搜你所有的笔记**：Claude 能按意思搜所有书里的划线、批注、讨论、章节笔记、学习摘要、术语和记忆（新工具 `search_notes`），比如你说「我在别的书里写过」时。复习页也有「搜我所有的笔记」，点结果打开书里那一处。防剧透：每本书只给你读过的部分。
+- **跨书联想**：这一页、你说的话或刚开始读的一章，提到了别的书术语表里的概念（或 Claude 给某条记忆设的触发词）时，会给 Claude 附一行「「对比」——《写给大家看的设计书》第 95 页，你批注过：……」。不多调用 Claude；每条消息最多两行，同一条联想 3 小时内不重复。默认开，可在设置 →「Claude 记住的事」里关掉。
+- **核心记忆**：在设置里把最多 8 条记忆标为「核心」，每次伴读开始时自动载入。
+- **记忆有版本**：Claude 现在能修改、忘掉一条记忆，而不是越记越多重复的。每次改动都留下旧版（最近 20 版）。设置里可以编辑记忆、恢复旧版本、恢复或彻底删除忘掉的记忆。第一次按新格式保存时会留一份备份 `memories.pre-1.5.json`。
+- 设计上参考了 [nocturne_memory](https://github.com/Dataojitori/nocturne_memory)（MIT）：关键词触发联想、启动时载入核心记忆、记忆留版本。没有搬代码，也不需要另装服务。
+
 ## 1.4.1 · 2026-12-23
 
 - The "spine" color mark is now a **call-number label**: a horizontal band across the lower part of the cover, like the labels libraries stick on spines, showing the class name and number ("History & Geography / 900"). On small covers it is a plain color band. Before, it was a vertical strip along the left edge.

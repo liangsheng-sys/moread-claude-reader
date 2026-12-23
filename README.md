@@ -186,7 +186,8 @@ cd moread-claude-reader
 | `save_term` / `list_terms` | 术语表 |
 | `save_book_summary` | 每本书的学习进度摘要 |
 | `save_toc` | 根据书里印的目录页重建目录 |
-| `save_memory` / `recall_memory` | 跨书的长期记忆 |
+| `save_memory` / `recall_memory` / `update_memory` / `forget_memory` | 跨书的长期记忆（核心记忆、触发词、版本可回退） |
+| `search_notes` | 按意思搜所有书里的批注、讨论、笔记、摘要、术语和记忆 |
 | `set_book_type` | 设为学习类 / 小说 |
 | `list_characters` / `save_character` / `merge_characters` | 小说人物档案（每条记出处） |
 | `list_foreshadows` / `save_foreshadow` / `save_plot_summary` | 伏笔与滚动剧情摘要 |

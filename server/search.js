@@ -84,13 +84,14 @@ export class BookIndex {
     return [...scores].sort((a, b) => b[1] - a[1]).slice(0, limit)
   }
 
-  async semantic(query, allow, limit) {
+  async semantic(query, allow, limit, queryVector = null) {
     if (!this.vectors) return []
-    const q = await embedQuery(query)
+    const q = queryVector ?? await embedQuery(query)
     const scored = []
     for (let i = 0; i < this.vectors.length; i++) {
       if (!allow(this.chunks[i])) continue
       const v = this.vectors[i]
+      if (!v) continue // 还没算出向量的条目（跨书检索在后台补）只走词法
       let dot = 0
       for (let d = 0; d < v.length; d++) dot += v[d] * q[d]
       scored.push([i, dot])
@@ -98,13 +99,14 @@ export class BookIndex {
     return scored.sort((a, b) => b[1] - a[1]).slice(0, limit)
   }
 
-  async search(query, { allow = () => true, topK = 6, mode = 'hybrid' } = {}) {
+  // queryVector：调用方已经算好的查询向量（跨书检索要给算向量限时，算不出来就只走词法）
+  async search(query, { allow = () => true, topK = 6, mode = 'hybrid', queryVector = null } = {}) {
     const pool = 50
     const lex = mode === 'vector' ? [] : this.lexical(query, allow, pool)
     let sem = []
     let semanticError = null
     if (mode !== 'lexical' && this.vectors) {
-      try { sem = await this.semantic(query, allow, pool) } catch (e) { semanticError = e.message }
+      try { sem = await this.semantic(query, allow, pool, queryVector) } catch (e) { semanticError = e.message }
     }
     // Reciprocal Rank Fusion
     const fused = new Map()

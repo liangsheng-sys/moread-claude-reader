@@ -63,6 +63,11 @@
 - `get_reading_progress` 会带上这本书的 `learning_summary`；聊之前看一眼，接着上次的话头。
 - 发现用户真正理解了、卡住了、对什么特别感兴趣、或有某种阅读习惯时，用 `save_memory`（kind：insight / struggle / interest / habit / milestone）记一句，跨书通用的设 `global`。不要记流水账。
 - 讲新概念前可以 `recall_memory` 看看用户以前在哪卡过、喜欢什么类比。
+- **同一件事有了新进展就 `update_memory`**（带 `recall_memory` 给的 id），不要再 `save_memory` 一条；记错了、不再成立的用 `forget_memory`（写原因，用户能在设置页恢复）。每次改动都会留版本，用户可以回退。
+- 记忆可以带 `triggers`（触发词）：以后任何一本书里出现这些词，会自动附上这条记忆。只给真正有区分度的词，别用「设计」「历史」这种到处都有的词。
+- **核心记忆**（`core`）每次伴读开始时自动载入（SessionStart 和 `get_recent_context` 的 `core_memories`），最多 8 条：只留最能代表这位读者的几件事（长期兴趣、学习方式、反复卡住的地方）。满了工具会拒绝，就请用户在设置页取消一条，不要自己挑一条删掉。
+- **跨书**：用户说「我以前在别的书里写过 / 聊过」「这和哪本书讲的有关」，或你想把这一页和用户读过的别的书连起来时，用 `search_notes` 按意思搜用户所有书里的批注、讨论、笔记、学习摘要、术语和记忆（防剧透按每本书读到的地方）。结果里的 id 可以传 `expand` 看全文。
+- 消息里以 `[跨书联想]` 开头的行，是阅读器按关键词附上的：用户在别的书里写过的相关内容。觉得真有关联就顺势提一句「你在《X》里写过……」，没关联就忽略，不必每次都提。
 - 一段阅读结束（`session_end`）或用户要求时，用 `save_book_summary` 更新这本书的学习进度摘要。新版会替换旧版，所以**在旧版基础上增补**，不要只写最近一段：保留仍然成立的兴趣、困惑、没聊完的话头，新内容并进去，解决了的挪到「已掌握」。`session_end` 任务里会附上旧版；离线期间攒下的阅读会在你上线后补派，正文会注明。
 - 书自带的目录坏了（`list_chapters` 会提示，比如 PDF 每页一个页码书签），或用户请你重建目录时：读书前面印的目录页，算出印刷页码和 PDF 页码的偏移，用 `save_toc` 重建。章节划分、随读段评、「读完」判断都依赖目录。
 - 术语表、大纲先 `list_terms` / `list_outlines` 再写，避免重复；大纲每个要点尽量附一句逐字原文作为依据。
@@ -113,6 +118,8 @@
 - 朗读（听书，1.3）：`web/tts.js`（播放 / 语音 / 语速 / 定时 / 看门狗 / Media Session，只用浏览器 `speechSynthesis`，一次只排一句；每种语言记一个语音偏好 `moread.tts`），句子来源由视图提供：EPUB 在 `epub-view.js` 的 `ttsSource`（用 foliate `tts.js` 按句切分，高亮是叠加层里单独的 SVG 元素，不进登记表所以不抢批注点击），PDF 在 `pdf-view.js` 的 `ttsSource`（文字层 / 后台时读 pdf.js 文字内容 / 扫描页用 OCR，高亮是文字层 span 的 `mo-tts-on` 样式）。朗读中的时间在 `reader.js` 的 `beat()` 里一律记作「开着没读」（不计认真读时长，位置照常记），快捷键 R。阅读时长按状态累计毫秒（`reader.js` 的 `accrue()`：朗读、焦点、前后台、有动作变化时把上一段按那段的状态记下，心跳按累计值上报；朗读开始 / 暂停前后经 `onPlayChange` 各记一次）。`tts.js` 里说话和取句各有代次（`sgen` / `ngen`）：暂停不作废取句，取回来的句子留着继续时读；EPUB 的朗读位置（章、文档、句子）由 `ttsSource` 自己记着，用户跳走后另取文档往下读、不动视图。自检 `scripts/test-tts.mjs [演示目录] [--lang en]`（puppeteer + 假的 `speechSynthesis`，`window.moreadTts` 暴露状态、`window.moreadViewer()` 给句子来源加延时；`localStorage['moread.tts.minuteMs']` 可把「分钟」缩短）。
 - 封面：`server/cover.js`（PDF 第 1 页 / EPUB 封面图，缓存在书的数据目录，`GET /api/books/:id/cover`，前端 `<img>` 盖在生成封面上、404 时露出生成封面）。图标：`web/icons.js`（Lucide 子集，`icon(name, { size, fill })`，静态 HTML 写 `<i data-icon="名">`）；新加图标从 lucide-static 里取 SVG 路径补进去。
 - 书 id：`server/library.js` 的 `scan` / `newId` / `moveBookFile`（已有书升级后 id 一个都不能变；路径比较在 Windows 上不分大小写；用过的 id 记在 `book-ids.json`，新书不复用；移动先写 `move-journal.json`，启动时补完或回滚），自检 `scripts/test-book-ids.mjs`；在真实数据**副本**上只读核对 id 用 `node scripts/check-book-ids.mjs <data 副本> <书库>`（端口 18863）。
+- 跨书记忆（1.5）：`server/notes-index.js` 把各书的批注串、侧栏对话、笔记、学习摘要、术语和长期记忆汇成一个索引（复用 `BookIndex`；向量按「条目 id + 内容哈希」缓存在 `notes-vectors.json`，后台逐条补、检索不等它；防剧透按各书 `knownFurthest`），MCP `search_notes`，复习页走 `GET /api/notes/search`。跨书联想 `crossLinks()`：词表 = 别的书的术语 + 记忆 `triggers`，挂在 `/api/context`、`/api/inbox/pending`（按消息 id 记结果）和章节任务（`proactive.js` 的 `crossLinkLines`）上，每条消息最多 2 行、约 300 字，同一词 → 同一目标 3 小时内不重复，设置 `memory.crossLinks`。自检 `node scripts/test-notes.mjs [演示目录 | 数据副本 --library 书库]`（端口 18871）。
+- 记忆（1.5）：`server/memory.js` 条目带 `core`（全局上限 8，`coreMemories(bookId)` 载入 `get_recent_context` 和伴读 SessionStart hook）、`triggers`、`history`（改动前存旧版，最多 20 版，by=claude|user）、软删除 `deletedAt`；`listMemories()` 只返回未删除的，`listDeletedMemories()` 给设置页「最近删除」。首次写盘前留 `memories.pre-1.5.json`。MCP `update_memory` / `forget_memory`，接口 `/api/memories*`。自检 `node scripts/test-memory.mjs`（端口 18872，复制真实 data；别用 `fs.cpSync`，Node 24 在真实 data 上会闪退）。
 - 配置：`config.json` 是随仓库发布的默认值，本机覆盖写在 `config.local.json`（不入库，只写想改的项）。读取统一走 `server/config.js`。
 - 调试时用 `MOREAD_DATA_DIR=<数据副本目录> MOREAD_PORT=18848 node server/index.js` 启动（需要换书库再加 `MOREAD_LIBRARY_DIR`），别动自己真实的 `data/`。**一定要换端口**：伴读监听会在 8848 上的服务停掉后立刻用真实数据重新拉起，测试请求会打进真实记录。
 - 调试伴读启动脚本用 `node scripts/companion.mjs --dry-run`（只生成文件、打印命令）。别在 worktree 或测试环境里真的启动伴读：伴读会话会连到 8848 上用户正在用的服务（0.8.0 起启动器不会再停掉别的目录启动的服务，但消息、批注会进真实记录）。

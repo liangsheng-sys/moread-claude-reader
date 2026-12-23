@@ -7,6 +7,7 @@ import path from 'node:path'
 export const defaultModelDir = () => path.join(os.homedir(), '.cache', 'moread-desk', 'models')
 
 let extractorPromise = null
+let extractorReady = false
 let settings = null
 
 export function initEmbedding(cfg) {
@@ -15,6 +16,14 @@ export function initEmbedding(cfg) {
 }
 
 export const embeddingEnabled = () => !!settings?.enabled
+/** 模型已经加载好（这时算查询向量只要几十毫秒；没加载好时第一次要等几秒，赶时间的检索先不用向量）。 */
+export const embeddingReady = () => extractorReady
+export const embeddingModel = () => settings?.model ?? null
+/** 在后台加载模型，不等它。 */
+export function warmEmbedding() {
+  if (!embeddingEnabled() || extractorReady) return
+  getExtractor().catch(() => { /* 加载失败时检索照样走词法 */ })
+}
 
 async function getExtractor() {
   if (!extractorPromise) {
@@ -22,7 +31,9 @@ async function getExtractor() {
       const { pipeline, env } = await import('@huggingface/transformers')
       env.cacheDir = settings.cacheDir
       if (settings.remoteHost) env.remoteHost = settings.remoteHost
-      return pipeline('feature-extraction', settings.model, { dtype: settings.dtype ?? 'q8' })
+      const p = await pipeline('feature-extraction', settings.model, { dtype: settings.dtype ?? 'q8' })
+      extractorReady = true
+      return p
     })()
     extractorPromise.catch(() => { extractorPromise = null })
   }

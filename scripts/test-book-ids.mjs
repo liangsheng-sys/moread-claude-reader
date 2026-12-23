@@ -29,6 +29,8 @@ if (process.argv[2] === '--life') {
     else if (op.do === 'rename') fs.renameSync(abs(op.from), abs(op.to))
     else if (op.do === 'move') {
       const id = ids()[op.rel]
+      // 1.4 起解析排队 / 解析中的书不让挪：等这本解析完（txt 很快）
+      for (let t = 0; t < 200 && ['queued', 'extracting'].includes(lib.listBooks().find(b => b.id === id)?.status?.stage); t++) await new Promise(r => setTimeout(r, 50))
       fs.mkdirSync(abs(op.dir), { recursive: true })
       out.push(lib.moveBookFile(id, abs(op.dir)))
     } else if (op.do === 'ids') out.push(ids())

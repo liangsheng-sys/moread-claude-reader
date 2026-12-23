@@ -1768,5 +1768,7 @@
   "环境科学、安全科学": "Environmental & safety science",
   "综合性图书": "General works",
   "杜威十进分类法": "Dewey Decimal Classification",
-  "中国图书馆分类法（中图法）": "Chinese Library Classification (CLC)"
+  "中国图书馆分类法（中图法）": "Chinese Library Classification (CLC)",
+  "这本书还在解析，等解析完再挪": "This book is still being processed; move it when that is done",
+  "这本书正在识别文字（OCR），等识别完或暂停后再挪": "Text recognition (OCR) is running on this book; move it when it finishes or is paused"
 }

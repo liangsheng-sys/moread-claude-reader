@@ -20,7 +20,7 @@ import * as shelf from './shelf.js'
 import { loadConfig } from './config.js'
 import { getSettings } from './settings.js'
 import { recordError } from './errors.js'
-import { killStale as killStaleProc, killTree, killTreeSync, oneShotAvailable, oneShotBackend, runOneShot, agyDetail, fakeBackend } from './oneshot.js'
+import { killStale as killStaleProc, killTree, killTreeSync, oneShotAvailable, oneShotBackend, runOneShot, agyDetail, fakeBackend, agyTimeoutSec } from './oneshot.js'
 import { LANG_NAMES, T, TA, uiLang } from './i18n.js'
 
 const conf = () => ({ command: 'claude', model: 'sonnet', timeoutSec: 180, batchSize: 8, ...(loadConfig().tagSuggest ?? {}), ...(process.env.MOREAD_TEST_CLAUDE && { command: process.env.MOREAD_TEST_CLAUDE, timeoutSec: Number(process.env.MOREAD_TEST_CLAUDE_TIMEOUT) || 180 }) })
@@ -256,7 +256,7 @@ async function askClaude(prompt, mine, onSpawn) {
     })
     const r = await proc.done
     if (mine.stage !== 'running') return null
-    if (r.timedOut) throw new Error(TA('Claude 超过 {n} 秒还没回，已停止', { n: timeoutSec }))
+    if (r.timedOut) throw new Error(TA('Claude 超过 {n} 秒还没回，已停止', { n: r.backend === 'agy' ? agyTimeoutSec(timeoutSec) : timeoutSec }))
     if (r.hint) throw new Error(r.hint)
     const res = r.res
     const tail = r.backend === 'agy' ? agyDetail(r) : (r.err || r.out).trim().split('\n').pop()?.slice(0, 200) ?? ''

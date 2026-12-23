@@ -18,7 +18,7 @@ import { loadConfig } from './config.js'
 import { recordError } from './errors.js'
 import * as store from './store.js'
 import { T, TA } from './i18n.js'
-import { runShell, killTree, oneShotAvailable, oneShotBackend, runOneShot, agyDetail } from './oneshot.js'
+import { runShell, killTree, oneShotAvailable, oneShotBackend, runOneShot, agyDetail, agyTimeoutSec } from './oneshot.js'
 
 const settings = () => ({ command: 'claude', model: 'sonnet', timeoutSec: 240, ...(loadConfig().ocrOrder ?? {}) })
 export { runShell }   // 1.7 以前别的模块从这里引用；实现搬到了 server/oneshot.js
@@ -257,7 +257,7 @@ async function run(id, page, raw, book, job) {
     const r = await proc.done
     if (job.stage !== 'running') return
     const res = r.res
-    if (r.timedOut) throw new Error(TA('Claude 超过 {n} 秒还没回，已停止', { n: timeoutSec }))
+    if (r.timedOut) throw new Error(TA('Claude 超过 {n} 秒还没回，已停止', { n: r.backend === 'agy' ? agyTimeoutSec(timeoutSec) : timeoutSec }))
     if (r.hint) throw new Error(r.hint)
     if (!res) {
       if (backend === 'agy') { const d = agyDetail(r); throw new Error(d ? T('Gemini（agy）没有正常返回：{detail}', { detail: d }) : T('Gemini（agy）没有正常返回（退出码 {code}）', { code: r.code })) }

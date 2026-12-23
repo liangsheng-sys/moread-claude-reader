@@ -20,7 +20,7 @@ import { getBookSummary, listMemories } from './memory.js'
 import { getSettings } from './settings.js'
 import { loadConfig } from './config.js'
 import { recordError } from './errors.js'
-import { runOneShot, agyDetail } from './oneshot.js'
+import { runOneShot, agyDetail, agyTimeoutSec } from './oneshot.js'
 import { showToast, notifySupported } from './notify.js'
 import { T, replyLangLine } from './i18n.js'
 import { openUrl } from './scheduler.js'
@@ -426,7 +426,7 @@ export async function generateAway(ctx) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'moread-remind-'))
   try {
     const r = await runOneShot({ prompt: awayPrompt(ctx), timeoutMs: timeoutSec * 1000, cwd: dir, claude: { command, model }, agy: { model: agyModel } }).done
-    if (r.backend === 'agy') return agyText(r, timeoutSec)
+    if (r.backend === 'agy') return agyText(r, agyTimeoutSec(timeoutSec))
     if (r.timedOut) throw new Error(`claude 超过 ${timeoutSec} 秒没回`)
     // 退出码不是 0：输出里哪怕有 JSON 也是报错（没登录、额度用完），不能当消息发出去
     if (r.code !== 0) throw new Error(`claude 退出码 ${r.code}：${(r.err || r.out).trim().split('\n').pop()?.slice(0, 200) ?? ''}`)
@@ -503,7 +503,7 @@ export async function withLock(file, fn, { staleMs = 10 * 60000, pidCheck = pidA
 
 /** 接上真实数据的引擎，服务和计划任务脚本共用。tick 带跨进程锁。 */
 export function createRealEngine({ companionOnline = () => false, onClaude, earlyWindow = 0 }) {
-  const ttl = (claudeConf().timeoutSec + 120) * 1000   // 等 Claude 的最长时间 + 余量
+  const ttl = (agyTimeoutSec(claudeConf().timeoutSec) + 120) * 1000   // 等 Claude 的最长时间 + 余量
   const e = createEngine({
     settings: remSettings,
     ...stateFile(store.dataFile('reminders.json')),

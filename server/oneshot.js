@@ -177,6 +177,10 @@ const TRANSIENT = /is not recognized as a known model|timed out waiting for avai
  * stopped()：调用方已经取消了（不再重试）。
  * claude: { command, model, tools: 'none' | 'read' }；agy: { model, read }（read = 要用 read_file 看文件）。
  */
+const AGY_MIN_MS = Number(process.env.MOREAD_AGY_ONESHOT_MIN_MS ?? (process.env.MOREAD_TEST_AGY ? 0 : 300000))
+/** agy 后端实际用的超时秒数（功能报「超过 N 秒」时用） */
+export const agyTimeoutSec = sec => Math.max(sec, AGY_MIN_MS / 1000)
+
 export function runOneShot({ backend = oneShotBackend(), prompt, timeoutMs, cwd, claude = {}, agy = {}, onChild, stopped = () => false }) {
   if (backend !== 'agy') {
     const { command = 'claude', model, tools = 'none' } = claude
@@ -197,7 +201,9 @@ export function runOneShot({ backend = oneShotBackend(), prompt, timeoutMs, cwd,
   const model = agy.model || getSettings().companion?.agyModel || DEFAULTS.companion.agyModel
   const agent = agy.read ? ONESHOT_READ_AGENT : ONESHOT_AGENT
   const ws = agyWorkspace()
-  const deadline = Date.now() + (timeoutMs ?? 30000)
+  // Gemini 偶尔要两分钟左右才报「模型不认识」之类（Google 那边超时），再重试一次，功能自己的 180 秒常常不够：
+  // agy 一律至少给 AGY_MIN_MS（默认 5 分钟；测试用 MOREAD_AGY_ONESHOT_MIN_MS 缩短）
+  const deadline = Date.now() + Math.max(timeoutMs ?? 30000, AGY_MIN_MS)
   const done = (async () => {
     try { ensureOneShotAgents(ws) } catch (e) { return { backend: 'agy', code: -1, out: '', err: e.message, timedOut: false, res: null } }
     let r

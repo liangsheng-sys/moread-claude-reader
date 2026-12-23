@@ -8,7 +8,7 @@ rem 命令放在一个括号块里：cmd 先把整块读完再执行，一键更
 (
   where node >nul 2>nul || (call scripts\no-node.bat & exit /b)
   node scripts\ensure-deps.mjs || (pause & exit /b)
-  node scripts\companion.mjs
+  node scripts\companion.mjs %*
   if errorlevel 1 pause
   exit /b
 )

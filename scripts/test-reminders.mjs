@@ -514,6 +514,56 @@ await test('#12 claude 退出码非 0：哪怕输出像正常 JSON 也不当消�
   } finally { delete process.env.MOREAD_TEST_CLAUDE; delete process.env.FAKE_CODE; fs.rmSync(dir, { recursive: true, force: true }) }
 })
 
+await test('1.7 设置里选了 Gemini：久未读那一句交给 agy（stream-json），用完删对话；报错 / 没登录 / 空回复都抛错', async () => {
+  const { updateSettings } = await import('../server/settings.js')
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'moread-fakeagy-'))
+  const ws = path.join(dir, 'ws'); fs.mkdirSync(ws)
+  const log = path.join(dir, 'log.jsonl')
+  fs.writeFileSync(path.join(dir, 'agy.mjs'), `
+import fs from 'node:fs'
+const args = process.argv.slice(2)
+const logf = o => fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify(o) + '\\n')
+if (args[0] === 'conversations') { logf({ clean: args.at(-1) }); process.exit(0) }
+const mode = process.env.FAKE_AGY || 'ok'
+if (mode === 'auth') { process.stderr.write('Error: not logged in. Run agy login\\n'); process.exit(1) }
+const out = o => process.stdout.write(JSON.stringify(o) + '\\n')
+out({ event: 'init', conversation_id: 'c-' + process.pid, init: {} })
+process.stdin.setEncoding('utf8')
+let buf = ''
+process.stdin.on('data', d => {
+  buf += d; if (!buf.includes('\\n')) return
+  const text = JSON.parse(buf.split('\\n')[0]).message.content
+  logf({ args, cwd: process.cwd(), text })
+  if (mode === 'error') out({ event: 'result', result: { conversation_id: 'c-' + process.pid, status: 'ERROR', error: 'quota exhausted' } })
+  else out({ event: 'result', result: { conversation_id: 'c-' + process.pid, status: 'SUCCESS', response: mode === 'empty' ? '  ' : '「那本书还在第三章等你」' } })
+})
+process.stdin.on('end', () => process.exit(0))
+`)
+  process.env.MOREAD_TEST_AGY = path.join(dir, 'agy.mjs')
+  process.env.MOREAD_AGY_WORKSPACE = ws
+  const ctx = { daysSinceRead: 4, lastBookRaw: { id: 'nobook', title: '书', progress: null } }
+  const entries = () => fs.readFileSync(log, 'utf8').trim().split('\n').map(l => JSON.parse(l))
+  try {
+    updateSettings({ companion: { backend: 'agy', agyModel: 'fake-gemini' } })
+    assert.equal(await R.generateAway(ctx), '那本书还在第三章等你')
+    const call = entries().find(e => e.args)
+    assert.deepEqual(call.args.slice(0, 4), ['--model', 'fake-gemini', '--agent', 'moread-oneshot'])
+    assert.equal(call.cwd.toLowerCase(), ws.toLowerCase())
+    assert.match(call.text, /4 天没有读书/)
+    assert.match(fs.readFileSync(path.join(ws, '.agents/agents/moread-oneshot.md'), 'utf8'), /tools: \[\]/)
+    for (let i = 0; i < 40 && !entries().some(e => e.clean); i++) await new Promise(r => setTimeout(r, 100))
+    assert.ok(entries().some(e => /^c-\d+$/.test(e.clean ?? '')), '用完删掉对话')
+    for (const [mode, re] of [['error', /quota exhausted/], ['auth', /agy login/], ['empty', /空消息/]]) {
+      process.env.FAKE_AGY = mode
+      await assert.rejects(R.generateAway(ctx), re)
+    }
+  } finally {
+    updateSettings({ companion: { backend: 'claude' } })
+    delete process.env.MOREAD_TEST_AGY; delete process.env.MOREAD_AGY_WORKSPACE; delete process.env.FAKE_AGY
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+})
+
 
 // ================= 复核后的 3 条 =================
 await test('#6b 昨天读了 10 分钟、今天直接手动标记读完：书库小结照样出现', async () => {

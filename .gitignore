@@ -14,3 +14,6 @@ CLAUDE.local.md
 .claude/companion-launch.local.json
 # Gemini 伴读启动时生成的 agent（scripts/companion-agy.mjs）
 /.agents/agents/moread-companion.md
+# 整理书库、OCR 顺序、久未读消息交给 Gemini 时的一次性 agent（server/oneshot.js）
+/.agents/agents/moread-oneshot.md
+/.agents/agents/moread-oneshot-read.md

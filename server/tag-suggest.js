@@ -1,6 +1,8 @@
 // 请 Claude 整理标签（1.4）：读书名、作者、分类文件夹、目录前几条，给每本书建议 1~4 个标签；也可以建议把书挪到哪个文件夹（分类）。
-//   - 不依赖伴读在线：走独立的一次性 `claude -p --safe-mode`（和 ocr-order.js 同一套做法，不给工具权限，只要它回 JSON），
-//     命令 / 模型 / 超时在 config.local.json 的 `tagSuggest` 里改；测试用 MOREAD_TEST_CLAUDE 换掉 claude。
+//   - 不依赖伴读在线：走独立的一次性调用（server/oneshot.js，和 ocr-order.js 同一套做法，不给工具权限，只要它回 JSON）。
+//     按设置 companion.backend：claude = `claude -p --safe-mode`，agy = Gemini（1.7，--agent moread-oneshot）。
+//     命令 / 模型 / 超时在 config.local.json 的 `tagSuggest` 里改（agy 的模型 `agyModel`，不写就用设置里伴读的模型）；
+//     测试用 MOREAD_TEST_CLAUDE 换掉 claude、MOREAD_TEST_AGY 换掉 agy。
 //   - 一律先建议、用户确认才生效：建议存在 data/tag-suggest.json（重启不丢）；采纳时只增加标签，不删用户已有的；忽略过的不再提示。
 //   - 三种方式：'mine' 我的标签（优先沿用已有标签）/ 'clc' 按中图法（「K24 宋史」这种类号 + 类名，到二级类目）/ 'ddc' 按杜威十大类（「940 欧洲史」，到百位）。
 //   - 整理什么（targets）：标签、文件夹，至少一个；默认只有标签。文件夹建议优先现有的，新文件夹最多两层；采纳时走和书库页批量移动同一套代码（library-ops.js 的 moveBooks），书的 id 不变。
@@ -10,7 +12,6 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { spawn, spawnSync } from 'node:child_process'
 import express from 'express'
 import { events, flushAll, load, newId, save } from './store.js'
 import { getBook, listBooks } from './library.js'
@@ -19,8 +20,8 @@ import * as shelf from './shelf.js'
 import { loadConfig } from './config.js'
 import { getSettings } from './settings.js'
 import { recordError } from './errors.js'
-import { runShell } from './ocr-order.js'
-import { LANG_NAMES, T, uiLang } from './i18n.js'
+import { killStale as killStaleProc, killTree, killTreeSync, oneShotAvailable, oneShotBackend, runOneShot, agyDetail, fakeBackend, agyTimeoutSec } from './oneshot.js'
+import { LANG_NAMES, T, TA, uiLang } from './i18n.js'
 
 const conf = () => ({ command: 'claude', model: 'sonnet', timeoutSec: 180, batchSize: 8, ...(loadConfig().tagSuggest ?? {}), ...(process.env.MOREAD_TEST_CLAUDE && { command: process.env.MOREAD_TEST_CLAUDE, timeoutSec: Number(process.env.MOREAD_TEST_CLAUDE_TIMEOUT) || 180 }) })
 export const SCHEMES = ['mine', 'clc', 'ddc']
@@ -71,55 +72,17 @@ export function initTagSuggest() {
   schedule(20000)
 }
 
-// ---------- claude ----------
-let avail = null
-async function claudeAvailable() {
-  if (avail && Date.now() - avail.at < (avail.value.ok ? 300000 : 30000)) return avail.value
+// ---------- claude / agy ----------
+function claudeAvailable() {
   const { command } = conf()
-  const r = await runShell(command, ['--version'], { timeoutMs: 20000, cwd: os.tmpdir() }).done
-  const version = r.out.trim().split('\n').pop()
-  const value = r.code === 0 && /\d+\.\d+/.test(version)
-    ? { ok: true }
-    : { ok: false, reason: r.timedOut ? T('Claude Code 没有响应（claude --version 超时）') : T('没找到 Claude Code（{command} 命令）。装好并登录 Claude Code 后再试。', { command }) }
-  avail = { at: Date.now(), value }
-  return value
+  return oneShotAvailable({ command, messages: { timeout: T('Claude Code 没有响应（claude --version 超时）'), missing: T('没找到 Claude Code（{command} 命令）。装好并登录 Claude Code 后再试。', { command }) } })
+    .then(({ version, ...v }) => v)
 }
 
-function killTree(child) {
-  if (!child?.pid) return
-  if (process.platform === 'win32') spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true }).on('error', () => {})
-  else child.kill()
-}
-
-/** 同步杀（退出时用）。 */
-function killTreeSync(pid) {
-  if (!pid) return
-  try {
-    if (process.platform === 'win32') spawnSync('taskkill', ['/pid', String(pid), '/T', '/F'], { windowsHide: true, timeout: 5000 })
-    else process.kill(pid, 'SIGKILL')
-  } catch {}
-}
-/**
- * 旧的、可能还活着的 claude（服务崩溃 / 被强杀时留下的）。Windows 上服务被强杀后外壳（cmd）常常也没了，真正的 claude 成了孤儿，
- * 所以除了外壳本身，还要找「父进程号是它、而且是那一刻前后起的」孩子，按进程树杀掉。只在记录是一小时内的才动手，免得进程号被别人复用后误杀。
- */
+/** 旧的、可能还活着的 claude / agy（服务崩溃 / 被强杀时留下的），做法见 oneshot.js 的 killStale。 */
 function killStale(inf) {
-  if (!inf?.pid || !(Date.now() - Date.parse(inf.at) < 3600000)) return
-  // 只在 Windows 上做（别的系统上被强杀的情况少，没有可靠的核对办法就不动手）
-  if (process.platform !== 'win32') return
-  try {
-    const t0 = Date.parse(inf.at)
-    // 进程号可能已被别的程序复用（伴读会话、阅读器服务本身都是 node / claude）。三道核对都过了才杀：
-    // ① 是记下的那个进程本身或它的孩子 ② 在那一刻前后创建 ③ 命令行里带着这条命令独有的参数（伴读会话、启动器、服务都没有）。
-    // 也绝不碰自己和父进程。
-    const inWin = `$ms = ([DateTimeOffset]$_.CreationDate).ToUnixTimeMilliseconds(); $ms -ge ${t0 - 30000} -and $ms -le ${t0 + 60000}`
-    const ours = `$_.CommandLine -like '*--no-session-persistence*' -and $_.CommandLine -like '*--strict-mcp-config*' -and $_.CommandLine -like '*--safe-mode*'`
-    const ps = `Get-CimInstance Win32_Process | Where-Object { ($_.ProcessId -eq ${Number(inf.pid)} -or $_.ParentProcessId -eq ${Number(inf.pid)}) -and $_.ProcessId -ne ${process.pid} -and $_.ProcessId -ne ${process.ppid} } | Where-Object { ${inWin} } | Where-Object { ${ours} } | ForEach-Object { $_.ProcessId }`
-    const r = spawnSync('powershell', ['-NoProfile', '-NonInteractive', '-Command', ps], { windowsHide: true, encoding: 'utf8', timeout: 15000 })
-    const pids = (r.stdout ?? '').split(/\r?\n/).map(l => l.trim()).filter(l => /^\d+$/.test(l)).map(Number)
-    for (const pid of pids) killTreeSync(pid)
-    if (pids.length) console.log(`[标签] 清掉上次没退出的 claude 进程（${pids.join(', ')}）`)
-  } catch {}
+  const pids = killStaleProc(inf)
+  if (pids.length) console.log(`[标签] 清掉上次没退出的 ${inf.backend === 'agy' ? 'agy' : 'claude'} 进程（${pids.join(', ')}）`)
 }
 
 /** 服务退出时：杀掉正在跑的标签任务进程树，清掉「正在处理」的记录。手动任务会记成「被中断」。 */
@@ -235,7 +198,7 @@ export function normFolder(raw, cur, known) {
  * 格式不对、或一本能用的都没有，抛错。
  */
 export function readSuggestions(parsed, items, realTags, opts = {}) {
-  if (!parsed || !Array.isArray(parsed.books)) throw new Error(T('Claude 的回复不是约定的格式'))
+  if (!parsed || !Array.isArray(parsed.books)) throw new Error(TA('Claude 的回复不是约定的格式'))
   const targets = normTargets(opts.targets) ?? { tags: true, folders: false }
   const known = opts.folders ?? []
   const byLower = new Map([...realTags].map(t => [t.toLowerCase(), t]))
@@ -270,35 +233,40 @@ export function readSuggestions(parsed, items, realTags, opts = {}) {
     if (tags.length || folder) out.set(it.book.id, { tags, folder })
     else if (!hasTags || r.tags.length === 0 || hasFolder) none.add(it.book.id)
   }
-  if (!out.size && !none.size) throw new Error(targets.folders ? T('Claude 没给出可用的建议') : T('Claude 没给出可用的标签'))
+  if (!out.size && !none.size) throw new Error(targets.folders ? TA('Claude 没给出可用的建议') : TA('Claude 没给出可用的标签'))
   const missing = items.map(i => i.book.id).filter(id => !out.has(id) && !none.has(id))
   return { out, none, missing }
 }
 
 async function askClaude(prompt, mine, onSpawn) {
-  const { command, model, timeoutSec } = conf()
+  const { command, model, agyModel, timeoutSec } = conf()
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'moread-tags-'))
-  let proc = null
+  let child = null
+  const backend = oneShotBackend()
   try {
-    const args = ['-p', '--safe-mode', '--strict-mcp-config', '--no-session-persistence', '--tools', '""', '--permission-mode', 'dontAsk', '--output-format', 'json', ...(model ? ['--model', model] : [])]
-    proc = runShell(command, args, { input: prompt, timeoutMs: timeoutSec * 1000, cwd: dir })
-    mine.child = proc.child                      // 只动自己这个任务的 child
-    onSpawn?.(proc.child.pid)
-    if (mine.stage !== 'running') killTree(proc.child)   // 启动的瞬间被取消了
+    const proc = runOneShot({
+      backend, prompt, timeoutMs: timeoutSec * 1000, cwd: dir, claude: { command, model }, agy: { model: agyModel },
+      stopped: () => mine.stage !== 'running',
+      onChild: c => {
+        child = c
+        mine.child = c                               // 只动自己这个任务的 child
+        onSpawn?.(c.pid, backend)
+        if (mine.stage !== 'running') killTree(c)    // 启动的瞬间被取消了
+      },
+    })
     const r = await proc.done
     if (mine.stage !== 'running') return null
-    if (r.timedOut) throw new Error(T('Claude 超过 {n} 秒还没回，已停止', { n: timeoutSec }))
-    let res = null
-    for (const line of r.out.split(/\r?\n/).reverse()) {
-      if (!line.trim().startsWith('{')) continue
-      try { res = JSON.parse(line); break } catch {}
-    }
-    const tail = (r.err || r.out).trim().split('\n').pop()?.slice(0, 200) ?? ''
-    if (!res) throw new Error(tail ? T('Claude Code 没有正常返回：{detail}', { detail: tail }) : T('Claude Code 没有正常返回（退出码 {code}）', { code: r.code }))
-    if (r.code !== 0 || res.is_error) throw new Error(T('Claude 出错了：{detail}', { detail: String(res.result ?? res.subtype ?? tail).slice(0, 200) }))
+    if (r.timedOut) throw new Error(TA('Claude 超过 {n} 秒还没回，已停止', { n: r.backend === 'agy' ? agyTimeoutSec(timeoutSec) : timeoutSec }))
+    if (r.hint) throw new Error(r.hint)
+    const res = r.res
+    const tail = r.backend === 'agy' ? agyDetail(r) : (r.err || r.out).trim().split('\n').pop()?.slice(0, 200) ?? ''
+    if (!res) throw new Error(r.backend === 'agy'
+      ? (tail ? T('Gemini（agy）没有正常返回：{detail}', { detail: tail }) : T('Gemini（agy）没有正常返回（退出码 {code}）', { code: r.code }))
+      : (tail ? T('Claude Code 没有正常返回：{detail}', { detail: tail }) : T('Claude Code 没有正常返回（退出码 {code}）', { code: r.code })))
+    if (r.code !== 0 || res.is_error) throw new Error(TA('Claude 出错了：{detail}', { detail: String(res.result ?? res.subtype ?? tail).slice(0, 200) }))
     return String(res.result ?? '')
   } finally {
-    if (proc && mine.child === proc.child) delete mine.child   // 核对是同一个进程再清，不碰别的任务的
+    if (child && mine.child === child) delete mine.child   // 核对是同一个进程再清，不碰别的任务的
     fs.rmSync(dir, { recursive: true, force: true })
   }
 }
@@ -346,7 +314,7 @@ function itemOf(id) {
 const usable = ids => ids.map(itemOf).filter(Boolean)
 
 export function startJob({ ids, source = 'manual', scheme, targets, note }) {
-  if (job?.stage === 'running') throw Object.assign(new Error(T('Claude 正在整理标签，等它好了再试')), { status: 409 })
+  if (job?.stage === 'running') throw Object.assign(new Error(TA('Claude 正在整理标签，等它好了再试')), { status: 409 })
   const items = usable([...new Set(ids)])
   if (!items.length) throw Object.assign(new Error(T('没有可以整理的书（还在解析中，或者没有选中的书）')), { status: 400 })
   const s = state()
@@ -399,10 +367,10 @@ async function run(items, mine) {
       const vocab = vocabulary(s0)
       folders = folderList(s0)
       vocabNames = vocab.map(v => v.name)
-      text = await askClaude(buildPrompt(mine.scheme, vocab, batch, { targets: mine.targets, note: mine.note, folders: folders.all }), mine, pid => {
+      text = await askClaude(buildPrompt(mine.scheme, vocab, batch, { targets: mine.targets, note: mine.note, folders: folders.all }), mine, (pid, backend) => {
         myPid = pid
         const st = state()
-        st.inflight = { source: mine.source, ids, pid, at: new Date().toISOString() }
+        st.inflight = { source: mine.source, ids, pid, backend, at: new Date().toISOString() }
         save(null, FILE, st); flushAll()
       })
     } finally {
@@ -437,7 +405,7 @@ async function run(items, mine) {
   }
   mine.stage = 'done'
   mine.endedAt = Date.now()
-  console.log(`[标签] Claude 给 ${mine.got}/${mine.total} 本书提了标签建议（${mine.source}，${Math.round((mine.endedAt - mine.startedAt) / 1000)}s）`)
+  console.log(`[标签] ${oneShotBackend() === 'agy' ? 'Gemini' : 'Claude'} 给 ${mine.got}/${mine.total} 本书提了标签建议（${mine.source}，${Math.round((mine.endedAt - mine.startedAt) / 1000)}s）`)
   notify()
   if (mine.missing && mine.source === 'auto') schedule(5 * 60000)
 }
@@ -480,8 +448,8 @@ export function newBookIds() {
 export async function sweep() {
   if (getSettings().tags?.autoSuggest === false) return
   // 测试环境（换了数据目录或端口）默认不自动调用真的 claude：各种自检起服务时会解析新书，不该悄悄花用户的额度。
-  // 要测自动建议就同时设 MOREAD_TEST_CLAUDE（假 claude），或设 MOREAD_TAG_AUTO=1 明确允许。
-  if ((process.env.MOREAD_DATA_DIR || process.env.MOREAD_PORT) && !process.env.MOREAD_TEST_CLAUDE && process.env.MOREAD_TAG_AUTO !== '1') return
+  // 要测自动建议就给当前后端设假的（claude：MOREAD_TEST_CLAUDE；Gemini：MOREAD_TEST_AGY），或设 MOREAD_TAG_AUTO=1 明确允许。
+  if ((process.env.MOREAD_DATA_DIR || process.env.MOREAD_PORT) && !fakeBackend() && process.env.MOREAD_TAG_AUTO !== '1') return
   if (Date.now() < autoBackoff) return schedule(Math.min(autoBackoff - Date.now() + 1000, 600000))
   const ids = newBookIds()
   if (!ids.length) return

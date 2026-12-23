@@ -74,7 +74,7 @@ export function createOcrOrderEditor({ api, base, esc, toast, getViewer, afterSa
     }
     st.items = data.manual ? itemsFrom(data.manual.blocks, data.manual.aside) : autoItems()
     if (data.stale) st.banner = { text: T('这一页后来重新识别过，之前手动排的顺序对不上了，现在按自动顺序显示。重新排好后保存即可。') }
-    else if (data.manual) st.banner = { text: data.manual.by === 'claude' ? T('这一页的顺序是按 Claude 的建议调整过的。') : T('这一页的顺序是手动调整过的。') }
+    else if (data.manual) st.banner = { text: data.manual.by === 'claude' ? TD('这一页的顺序是按 Claude 的建议调整过的。') : T('这一页的顺序是手动调整过的。') }
     if (viewer.currentPage?.() !== page) viewer.goTo(page)
     st.unhook = viewer.onPageRendered?.(n => { if (st && n === st.page) drawBoxes() })
     st.panel = document.createElement('div')
@@ -168,25 +168,25 @@ export function createOcrOrderEditor({ api, base, esc, toast, getViewer, afterSa
     const running = job?.stage === 'running'
     const can = d.claude?.ok
     const banner = st.banner ? `<div class="oo-banner${st.banner.kind === 'err' ? ' err' : ''}">${esc(st.banner.text)}</div>` : ''
-    const pending = st.pending ? `<div class="oo-banner">${st.pending.note ? T('Claude 之前整理过这一页：{note}。', { note: esc(st.pending.note) }) : T('Claude 之前整理过这一页。')}<button class="link-btn" data-act="use">${T('套用它的建议')}</button></div>` : ''
+    const pending = st.pending ? `<div class="oo-banner">${st.pending.note ? TD('Claude 之前整理过这一页：{note}。', { note: esc(st.pending.note) }) : TD('Claude 之前整理过这一页。')}<button class="link-btn" data-act="use">${T('套用它的建议')}</button></div>` : ''
     let n = 0
-    const list = st.items.map((it, idx) => `<li data-key="${it.key}" class="${it.aside ? 'aside' : ''}"><span class="k">${it.aside ? icon('x', { size: 11 }) : ++n}</span><span class="t" title="${esc(textOf(it))}">${esc(textOf(it))}</span>${idx > 0 ? `<button data-act="up" title="${T('往前挪')}">${icon('arrow-up', { size: 13 })}</button>` : ''}${idx < st.items.length - 1 ? `<button data-act="down" title="${T('往后挪')}">${icon('arrow-down', { size: 13 })}</button>` : ''}${it.lines.length > 1 ? `<button data-act="split" title="${T('这一块里混进了别的字？拆成一行一块')}">${T('拆开')}</button>` : ''}<button data-act="toggle" title="${it.aside ? T('放回正文') : T('标为不是正文：装饰字、页码、图上的标签之类，不进正文，Claude 读这一页时也看不到')}">${it.aside ? T('放回') : T('不是正文')}</button></li>`).join('')
+    const list = st.items.map((it, idx) => `<li data-key="${it.key}" class="${it.aside ? 'aside' : ''}"><span class="k">${it.aside ? icon('x', { size: 11 }) : ++n}</span><span class="t" title="${esc(textOf(it))}">${esc(textOf(it))}</span>${idx > 0 ? `<button data-act="up" title="${T('往前挪')}">${icon('arrow-up', { size: 13 })}</button>` : ''}${idx < st.items.length - 1 ? `<button data-act="down" title="${T('往后挪')}">${icon('arrow-down', { size: 13 })}</button>` : ''}${it.lines.length > 1 ? `<button data-act="split" title="${T('这一块里混进了别的字？拆成一行一块')}">${T('拆开')}</button>` : ''}<button data-act="toggle" title="${it.aside ? T('放回正文') : TD('标为不是正文：装饰字、页码、图上的标签之类，不进正文，Claude 读这一页时也看不到')}">${it.aside ? T('放回') : T('不是正文')}</button></li>`).join('')
     const seqBar = st.mode === 'seq'
       ? `<div class="oo-seq">${st.picked ? T('已按顺序点了 {n} 块，接着点下一块', { n: st.picked }) : T('按想读的顺序，在页面上一块一块点')}${st.picked ? ` · <button class="link-btn" data-act="restart">${T('重新点')}</button> · <button class="link-btn" data-act="rest-aside">${T('没点到的都不是正文')}</button>` : ''}</div>`
       : `<div class="oo-seq">${T('点页面上的框：划掉 / 放回')}</div>`
     const claudeBtn = running
-      ? `<span class="oo-hint" style="margin:0">${T('Claude 正在看这一页… {n} 秒', { n: job.elapsed ?? 0 })}</span><button class="link-btn" data-act="stop">${T('停止')}</button>`
-      : `<button class="btn" data-act="claude" ${can ? '' : 'disabled'} title="${esc(can ? T('开一个单独的 Claude Code 会话（和伴读分开）看这一页的图片，给出顺序建议；用一点 Claude 额度，大约半分钟到两分钟') : (d.claude?.reason ?? T('Claude Code 不可用')))}">${T('让 Claude 整理')}</button>`
+      ? `<span class="oo-hint" style="margin:0">${TD('Claude 正在看这一页… {n} 秒', { n: job.elapsed ?? 0 })}</span><button class="link-btn" data-act="stop">${T('停止')}</button>`
+      : `<button class="btn" data-act="claude" ${can ? '' : 'disabled'} title="${esc(can ? TD('开一个单独的 Claude Code 会话（和伴读分开）看这一页的图片，给出顺序建议；用一点 Claude 额度，大约半分钟到两分钟') : (d.claude?.reason ?? TD('Claude Code 不可用')))}">${TD('让 Claude 整理')}</button>`
     st.panel.innerHTML = `
       <div class="oo-head">${T('第 {n} 页 · 文字顺序', { n: st.page })}<span style="flex:1"></span><button class="icon-btn" data-act="cancel" title="${T('不保存，关掉')}">${icon('x', { size: 14 })}</button></div>
       <div class="oo-body">
-        <div class="oo-hint">${T('框是识别出的文字块，数字是读的顺序。图上的字、图注插进了正文时，在这里理顺；保存后查找、Claude 读这一页都按新顺序。')}${d.annotations ? T('这一页有 {n} 条划线，会自动跟着对位（先备份）。', { n: d.annotations }) : ''}</div>
+        <div class="oo-hint">${TD('框是识别出的文字块，数字是读的顺序。图上的字、图注插进了正文时，在这里理顺；保存后查找、Claude 读这一页都按新顺序。')}${d.annotations ? T('这一页有 {n} 条划线，会自动跟着对位（先备份）。', { n: d.annotations }) : ''}</div>
         ${banner}${pending}
         <div class="oo-modes"><button data-oo-mode="seq" class="${st.mode === 'seq' ? 'on' : ''}">${T('依次点选排顺序')}</button><button data-oo-mode="aside" class="${st.mode === 'aside' ? 'on' : ''}">${T('点选标为不是正文')}</button></div>
         ${seqBar}
         <ol class="oo-list">${list}</ol>
         <details><summary>${T('预览正文')}</summary><pre>${esc(preview()) || T('（这一页没有正文）')}</pre></details>
-        ${can || running ? '' : `<div class="oo-hint">${T('让 Claude 整理用不了：{reason}', { reason: esc(d.claude?.reason ?? '') })}</div>`}
+        ${can || running ? '' : `<div class="oo-hint">${TD('让 Claude 整理用不了：{reason}', { reason: esc(d.claude?.reason ?? '') })}</div>`}
       </div>
       <div class="oo-foot">${claudeBtn}<span class="grow"></span><button class="link-btn" data-act="auto" title="${T('丢掉手动排的顺序，按识别时自动排的来')}">${T('恢复自动顺序')}</button><button class="btn primary" data-act="save" ${st.dirty || st.reset ? '' : 'disabled'}>${T('保存')}</button></div>`
   }
@@ -229,7 +229,7 @@ export function createOcrOrderEditor({ api, base, esc, toast, getViewer, afterSa
       await api(`${base}/ocr-order/${st.page}/claude`, { method: 'DELETE' }).catch(() => {})
       clearInterval(st.timer)
       st.job = null
-      st.banner = { text: T('已停止 Claude 整理。') }
+      st.banner = { text: TD('已停止 Claude 整理。') }
     } else if (act === 'save') return save()
     render()
   }
@@ -241,7 +241,7 @@ export function createOcrOrderEditor({ api, base, esc, toast, getViewer, afterSa
     st.dirty = true
     st.reset = false
     st.from = 'claude'
-    st.banner = { text: s.note ? T('这是 Claude 的建议：{note}。看一下页面上的序号，没问题就点「保存」；不满意可以接着改。', { note: s.note }) : T('这是 Claude 的建议。看一下页面上的序号，没问题就点「保存」；不满意可以接着改。') }
+    st.banner = { text: s.note ? TD('这是 Claude 的建议：{note}。看一下页面上的序号，没问题就点「保存」；不满意可以接着改。', { note: s.note }) : TD('这是 Claude 的建议。看一下页面上的序号，没问题就点「保存」；不满意可以接着改。') }
     render()
   }
 
@@ -250,7 +250,7 @@ export function createOcrOrderEditor({ api, base, esc, toast, getViewer, afterSa
     const res = await fetch(`${base}/ocr-order/${page}/claude`, { method: 'POST' })
     const j = await res.json().catch(() => ({}))
     if (!st || st.page !== page) return
-    if (!res.ok) { st.banner = { kind: 'err', text: j.error ?? T('没能请 Claude 整理') }; return render() }
+    if (!res.ok) { st.banner = { kind: 'err', text: j.error ?? TD('没能请 Claude 整理') }; return render() }
     st.job = j
     st.banner = null
     poll()
@@ -269,7 +269,7 @@ export function createOcrOrderEditor({ api, base, esc, toast, getViewer, afterSa
       clearInterval(st.timer)
       st.job = null
       if (j.stage === 'done' && j.suggestion) useSuggestion(j.suggestion)
-      else { st.banner = { kind: 'err', text: j.stage === 'cancelled' ? T('已停止 Claude 整理。') : T('Claude 没整理成：{reason}', { reason: j.error ?? T('不知道为什么') }) }; render() }
+      else { st.banner = { kind: 'err', text: j.stage === 'cancelled' ? TD('已停止 Claude 整理。') : TD('Claude 没整理成：{reason}', { reason: j.error ?? T('不知道为什么') }) }; render() }
     }, 1500)
   }
 

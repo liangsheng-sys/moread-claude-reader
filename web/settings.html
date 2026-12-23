@@ -114,15 +114,18 @@ const memUI = { editing: null, draft: null, hist: new Set(), showDeleted: false,
 const DAY = 864e5, STALE_DAYS = 60
 const trigKey = t => String(t ?? '').replace(/\s+/g, ' ').trim().toLowerCase()
 const daysSince = iso => Math.max(0, Math.floor((Date.now() - Date.parse(iso)) / DAY))
-const isStale = m => daysSince(m.usage?.last ?? m.createdAt) >= STALE_DAYS
+// 升级前的旧记忆没有使用记录：从开始记录（usageSince）算起，核心记忆每次都载入，不标「很久没用」
+const isStale = m => !m.core && daysSince([m.createdAt, memories.usageSince, m.usage?.last].filter(Boolean).reduce((a, b) => a > b ? a : b)) >= STALE_DAYS
+const preDated = m => !m.usage?.last && memories.usageSince && m.createdAt < memories.usageSince
 const deadTriggers = m => (m.triggers ?? []).filter(t => !m.usage?.trig?.[trigKey(t)])
 const memUnused = m => isStale(m) || deadTriggers(m).length > 0
 function useLine(m) {
   const u = m.usage, stale = isStale(m)
   const by = u?.by ?? {}
-  const tip = u?.last ? T('共用到 {n} 次（回忆 {a}、搜索 {b}、联想 {c}）', { n: u.n, a: by.recall?.n ?? 0, b: by.search?.n ?? 0, c: by.link?.n ?? 0 }) : T('回忆、搜索或联想用到这条记忆时才会记下；每次伴读开始载入的核心记忆不算')
+  const since = memories.usageSince ? moreadLang.date(memories.usageSince) : ''
+  const tip = u?.last ? T('共用到 {n} 次（回忆 {a}、搜索 {b}、联想 {c}）', { n: u.n, a: by.recall?.n ?? 0, b: by.search?.n ?? 0, c: by.link?.n ?? 0 }) : preDated(m) ? T('使用记录从 {date} 开始记，之前用到过也没有记录', { date: since }) : T('回忆、搜索或联想用到这条记忆时才会记下；每次伴读开始载入的核心记忆不算')
   const d = u?.last ? daysSince(u.last) : null
-  const txt = d == null ? T('还没用到过') : d === 0 ? T('最近用到：今天') : T('最近用到：{n} 天前', { n: d })
+  const txt = d == null ? (preDated(m) ? T('开始记录后还没用到过') : T('还没用到过')) : d === 0 ? T('最近用到：今天') : T('最近用到：{n} 天前', { n: d })
   return `<small class="use${stale ? ' stale' : ''}" title="${esc(tip)}">${txt}${stale ? ` · ${T('很久没用')}` : ''}</small>`
 }
 const memMeta = m => `${m.bookTitle ? `${T('《{title}》', { title: esc(m.bookTitle) })} · ` : ''}${moreadLang.date(m.createdAt)}`

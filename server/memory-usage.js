@@ -1,7 +1,7 @@
 // 记忆「用到没有」的记录（1.6）：单独存 memory-usage.json，不写进 memories.json，也不产生记忆版本。
 // 结构：{ memories: { <记忆 id>: { n, last, by: { recall|search|link|boot: { n, last } }, trig: { <触发词小写>: { n, last } } } } }
 // n / last 只统计「真用到」的（recall / search / link），boot（核心记忆每次伴读开始都载入）只记在 by.boot 里，不算用到。
-// 写盘节流：最多每 30 秒一次，退出时 flush。只是给用户看的参考，不触发任何自动删除。
+// since：开始记录的时间。写盘节流：最多每 30 秒一次，退出时 flush。只是给用户看的参考，不触发任何自动删除。
 import * as store from './store.js'
 
 export const VIA = ['recall', 'search', 'link', 'boot']
@@ -69,6 +69,12 @@ export function clearUsage(id) {
   if (!s.memories[id]) return
   delete s.memories[id]
   schedule()
+}
+/** 从哪天开始记录（文件第一次创建时写入，之后不变）。升级前的旧记忆没有使用记录，界面据此不把它们误判成「很久没用」 */
+export function usageSince() {
+  const s = state()
+  if (!s.since) { s.since = store.now(); schedule() }
+  return s.since
 }
 export const usageOf = id => state().memories[id] ?? null
 export const allUsage = () => state().memories

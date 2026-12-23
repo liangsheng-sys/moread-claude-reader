@@ -67,6 +67,9 @@ try {
   let r = await api('GET', '/api/memories')
   assert.ok(r.body.memories.every(m => m.usage === null))
   ok('全新数据：每条记忆 usage 都是空的（旧记忆照常读）')
+  const since0 = r.body.usageSince
+  assert.ok(since0 && Date.parse(since0) > Math.max(...JSON.parse(memRaw0).map(m => Date.parse(m.createdAt))), 'since 晚于所有旧记忆的创建时间')
+  ok('带 usageSince（开始记录的时间）：升级前创建的旧记忆都早于它，界面据此 60 天内不标「很久没用」')
   const mk = async (content, extra = {}) => (await tool('save_memory', { kind: 'insight', content, global: true, ...extra })).text.match(/id: (\w+)/)[1]
   const idA = await mk('使用记录测试甲：用户总把量子纠缠测试词和叠加态搞混', { triggers: ['量子纠缠测试词', '从不出现的词'] })
   assert.equal(await usageOf(idA), null)
@@ -113,12 +116,11 @@ try {
   // 节流：第一次写盘很快，之后 30 秒内不再写
   await sleep(1200)
   assert.ok(fs.existsSync(useFile), '第一次记录后应已写盘')
-  const early = diskUse().memories[idA]
-  assert.ok(early && early.n < 4, '写盘的是较早的状态：' + early?.n)
+  const early = JSON.stringify(diskUse().memories)   // 开始记录（since）那次已经写过盘，30 秒的窗口从那时算起
   await tool('recall_memory', { query: '量子纠缠测试词 叠加态', top_k: 1 })
   await tool('recall_memory', { query: '量子纠缠测试词 叠加态', top_k: 1 })
   await sleep(1500)
-  assert.equal(diskUse().memories[idA].n, early.n, '30 秒内不会再写盘')
+  assert.equal(JSON.stringify(diskUse().memories), early, '30 秒内不会再写盘')
   assert.equal((await usageOf(idA)).n, 6)
   ok('写盘节流：30 秒内内存里在涨、磁盘不动')
   // memories.json 没被碰
@@ -180,7 +182,8 @@ try {
   await start()
   u = await usageOf(idC)
   assert.ok(u.by.boot.n >= 2)
-  ok('重启后使用记录还在')
+  assert.equal((await api('GET', '/api/memories')).body.usageSince, since0)
+  ok('重启后使用记录还在，开始记录的时间不变')
   // 只读旧记忆没丢
   const orig = JSON.parse(memRaw0)
   const fin = JSON.parse(fs.readFileSync(memFile, 'utf8'))

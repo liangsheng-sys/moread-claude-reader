@@ -431,6 +431,7 @@
   "你的笔记": "Your notes",
   "你的连读记录是 {n} 天，它现在有点紧张。": "Your streak is at {n} days, and it's getting a bit nervous.",
   "你说的话、新读到的一章里出现了你在别的书里批注过、讨论过的概念时，在发给 Claude 的消息后面附一两行出处，让 Claude 能把几本书联系起来。只用本机检索，不额外花 Claude 用量": "When something you say, or a chapter you start, mentions a concept you annotated or discussed in another book, add a line or two pointing to it in the message to Claude, so Claude can connect your books. Uses local search only, no extra Claude usage",
+  "使用记录从 {date} 开始记，之前用到过也没有记录": "Usage tracking started on {date}; earlier uses were not recorded",
   "依据": "Basis",
   "依次点选排顺序": "Click in order to set the sequence",
   "侧栏「批注」页里；在书页上点划线照旧弹出面板": "In the sidebar “Notes” tab; clicking a highlight on the page still opens the panel as before",
@@ -837,6 +838,7 @@
   "开始第 {n} 遍：从头读起，目录和随读段评按这一遍重新算，以前的批注照样显示。": "Start read #{n}: begin from the start; the table of contents and margin notes are recalculated for this read-through, and earlier notes still show.",
   "开始第 {n} 遍：从头读起，目录和随读段评按这一遍重新算；以前的批注照样显示，第 {prev} 遍的读完记录留在纪念页。": "Start read #{n}: begin from the start; the table of contents and margin notes are recalculated for this read-through; earlier notes still show, and the record of finishing read #{prev} stays on the keepsake page.",
   "开始第 {n} 遍：从头读起，目录和随读段评按这一遍重新算；以前的批注照样显示，第 {prev} 遍的读完记录留在这里。": "Start read #{n}: begin from the start; the table of contents and margin notes are recalculated for this read-through; earlier notes still show, and the record of finishing read #{prev} stays here.",
+  "开始记录后还没用到过": "Not used since tracking began",
   "开始读": "Start reading",
   "开始读《{title}》第 {n} 遍了": "Started read #{n} of “{title}”",
   "开始读第 {n} 遍{book}": "Started read #{n} of {book}",
@@ -1084,7 +1086,10 @@
     "other": "{n} books have organizing suggestions to review"
   },
   "有 {n} 本书的标签建议待确认": "{n} books have tag suggestions waiting for you",
-  "有 {n} 条超过 60 天没用到 · {m} 个触发词从没命中": "{n} memories unused for 60+ days · {m} trigger words never matched",
+  "有 {n} 条超过 60 天没用到 · {m} 个触发词从没命中": {
+    "one": "{n} memory unused for 60+ days · {m} trigger word(s) never matched",
+    "other": "{n} memories unused for 60+ days · {m} trigger word(s) never matched"
+  },
   "有 {n} 段没派段评": {
     "one": "1 passage without margin notes",
     "other": "{n} passages without margin notes"

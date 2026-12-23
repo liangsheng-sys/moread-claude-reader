@@ -6,6 +6,7 @@
 <title>CC伴读 · 设置</title>
 <link rel="icon" href="/favicon.svg">
 <script src="/theme.js"></script>
+<script>window.MOREAD_AI_RELOAD = true</script>
 <script src="/i18n.js"></script>
 <script src="/model-label.js"></script>
 <link rel="stylesheet" href="/style.css">
@@ -239,10 +240,10 @@ function render() {
   </section>
   <section>
     <h2>${T('伴读')}</h2>
-    ${row(T('伴读后端'), T('用哪个程序陪你读。Claude Code 是原来的做法；Gemini 用 Google 的 Antigravity 命令行（agy），占 Google 的额度，不占 Claude 的。换了之后下次启动伴读才生效'), `<select data-path="companion.backend"><option value="claude"${agyOn ? '' : ' selected'}>Claude Code</option><option value="agy"${agyOn ? ' selected' : ''}>${T('Gemini（Antigravity）')}</option></select>`)}
+    ${row(T('伴读后端'), T('默认用哪个开始伴读；按钮旁的角标可以临时换另一个。Claude Code 是原来的做法；Gemini 用 Google 的 Antigravity 命令行（agy），占 Google 的额度，不占 Claude 的。选 Gemini 时，整理书库、标签建议这类小功能也默认交给 Gemini。换了之后下次启动伴读才生效'), `<select data-path="companion.backend"><option value="claude"${agyOn ? '' : ' selected'}>Claude Code</option><option value="agy"${agyOn ? ' selected' : ''}>${T('Gemini（Antigravity）')}</option></select>`)}
     ${agyOn ? row(T('Gemini 模型'), T('Gemini 伴读只能在阅读器里聊，不能在终端里打字。第一次用要在 agy 里信任「CC伴读」文件夹（启动时弹出的窗口会教你）；没装 agy 的话先安装，再运行 agy login 登录。'), `<select data-path="companion.agyModel">${agyModelOpts()}</select>`, { sub: true }) : ''}
     ${agyOn && !agy.installed ? `<div class="foot">${T('没找到 agy（Antigravity CLI）：请先安装，再在终端运行 agy login 登录。')}</div>` : ''}
-    <div class="desc">${T('只对「和Claude一起读」启动的伴读生效，不影响你在终端里开发、或在别的目录用 Claude Code。阅读风格、角色和对话长度改了之后，下次启动伴读才用上。')}</div>
+    <div class="desc">${TA('只对「和Claude一起读」启动的伴读生效，不影响你在终端里开发、或在别的目录用 Claude Code。阅读风格、角色和对话长度改了之后，下次启动伴读才用上。')}</div>
     ${row(TA('阅读风格'), esc((styles.styles.find(s => s.id === settings.companionStyle)?.description) ?? TA('和以前一样：不加阅读风格，语气照 CLAUDE.md 里写的')), `<select data-path="companionStyle">${styles.styles.map(s => `<option value="${s.id}"${s.id === settings.companionStyle ? ' selected' : ''}>${s.custom ? TA('我的 · ') : ''}${esc(s.label)}</option>`).join('')}<option value="${styles.none}"${settings.companionStyle === styles.none ? ' selected' : ''}>${TA('不使用（和以前一样）')}</option></select> <a class="btn" href="/styles.html">${TA('管理语气')}</a>`)}
     ${row(TA('伴读角色'), (() => { const p = personas.personas.find(p => p.id === personas.current); return p ? TA('用角色卡「{name}」的口吻陪读', { name: esc(p.nickname || p.name) }) : TA('不用角色卡，就是 Claude') })() + TA('；可导入 SillyTavern 角色卡和世界书'), `<a class="btn" href="/personas.html">${TA('管理角色和世界书')}</a>`)}
     ${row(TA('对话多长时自动压缩'), TA('伴读开得越久，Claude 记着的对话越长，越占用量，也容易扯回早先的话题。到这个长度就把前面的对话压缩成摘要接着聊。token 是 Claude 算长度的单位，一个汉字约 1~2 个'), `<select data-path="companion.compactWindow">${[[100000, TA('10 万 token（最省）')], [150000, TA('15 万 token')], [200000, TA('20 万 token（推荐）')], [300000, TA('30 万 token')], [0, TA('不限（和以前一样，快塞满才压缩）')]].map(([v, l]) => `<option value="${v}"${Number(settings.companion?.compactWindow ?? 200000) === v ? ' selected' : ''}>${l}</option>`).join('')}</select>`)}
@@ -256,10 +257,10 @@ function render() {
     ${row(T('显示「继续阅读」卡片'), T('书库页顶部列出最近在读的 2~3 本，点一下直接进书；读完、搁置的不列'), sw('library.showContinue', settings.library?.showContinue !== false))}
     ${row(T('标签颜色'), T('给每个标签配一种颜色，书库页里更好认。关掉就是原来的浅灰'), sw('tags.colors', !!settings.tags?.colors))}
     ${settings.tags?.colors ? `<div class="row sub"><div class="label"><small>${T('每个标签自动分到一种颜色，点色块可以改选；「自动」是回到按名字分配的颜色')}</small><div id="tcEditor" style="margin-top:8px"></div></div></div>` : ''}
-    ${row(T('类目配色'), T('杜威十进分类法、中图法的大类各一种颜色（「请 Claude 整理书库」产出的类目标签，如「900 历史与地理」「K24 宋史」，同大类同色）。单个标签自己选的颜色优先'), `<button class="btn" data-cctoggle>${ccOpen ? T('收起') : T('展开')}</button>`)}
+    ${row(T('类目配色'), TD('杜威十进分类法、中图法的大类各一种颜色（「请 Claude 整理书库」产出的类目标签，如「900 历史与地理」「K24 宋史」，同大类同色）。单个标签自己选的颜色优先'), `<button class="btn" data-cctoggle>${ccOpen ? T('收起') : T('展开')}</button>`)}
     ${ccOpen ? `<div class="row sub"><div class="label"><div id="ccEditor"></div></div></div>` : ''}
     ${row(T('书上的色标'), T('在书库页的书上按标签颜色加标记：圆点是书名前最多 3 个彩色圆点（类目标签优先）；书标像图书馆贴在书脊下部的横条，印着类名和类号（取第一个类目标签，没有就取第一个标签）。不用打开上面的「标签颜色」'), `<select data-path="tags.marks">${[['none', T('不显示')], ['dots', T('彩色圆点')], ['spine', T('书标')]].map(([v, l]) => `<option value="${v}"${(settings.tags?.marks ?? 'none') === v ? ' selected' : ''}>${l}</option>`).join('')}</select>`)}
-    ${row(T('新书自动建议标签'), T('新加的书解析完后，请 Claude 在后台给几个标签建议（用你已有的标签）。只是建议，书库页里确认了才会生效；要用到 Claude Code（不需要开伴读）'), sw('tags.autoSuggest', settings.tags?.autoSuggest !== false))}
+    ${row(T('新书自动建议标签'), TD('新加的书解析完后，请 Claude 在后台给几个标签建议（用你已有的标签）。只是建议，书库页里确认了才会生效；要用到 Claude Code（不需要开伴读）'), sw('tags.autoSuggest', settings.tags?.autoSuggest !== false))}
   </section>
   <section>
     <h2>${T('阅读')}</h2>
@@ -311,7 +312,7 @@ function remindSection() {
     ${row(T('什么时候提醒'), fixed ? '' : T('每天在这段时间里随机挑一个时刻，猜不到才有意思'), `<select data-path="reminders.mode"><option value="random"${fixed ? '' : ' selected'}>${T('随机时刻')}</option><option value="fixed"${fixed ? ' selected' : ''}>${T('固定时刻')}</option></select>`, { sub: true, off })}
     ${fixed ? row(T('每天'), T('电脑睡着错过了，3 小时内醒来会补一条'), `<input type="time" data-path="reminders.at" value="${esc(r.at)}">`, { sub2: true, off })
       : row(T('时段'), T('电脑睡着错过了，时段结束前醒来会补一条'), `<span><input type="time" data-path="reminders.from" value="${esc(r.from)}"> ~ <input type="time" data-path="reminders.to" value="${esc(r.to)}"></span>`, { sub2: true, off })}
-    ${row(T('好几天没读时请 Claude 写一句'), T('超过这么多天没读，这次提醒改由 Claude 按你最后在读的书、之前聊过的话写一句，也会留在那本书的伴读对话里。会用一点 Claude 订阅用量；没登录或失败时照常用普通提醒'), `<span style="display:inline-flex;gap:12px;align-items:center">${num('reminders.awayDays', r.awayDays ?? 3, T('天'))}${sw('reminders.claudeAway', !!r.claudeAway)}</span>`, { sub: true, off })}
+    ${row(TD('好几天没读时请 Claude 写一句'), TD('超过这么多天没读，这次提醒改由 Claude 按你最后在读的书、之前聊过的话写一句，也会留在那本书的伴读对话里。会用一点 Claude 订阅用量；没登录或失败时照常用普通提醒'), `<span style="display:inline-flex;gap:12px;align-items:center">${num('reminders.awayDays', r.awayDays ?? 3, T('天'))}${sw('reminders.claudeAway', !!r.claudeAway)}</span>`, { sub: true, off })}
     ${row(T('试一条'), T('照你现在的阅读情况马上弹一条，看看效果；不算进每天的提醒'), `<button class="btn" data-remindtry${tryMsg === 'busy' ? ' disabled' : ''}>${tryMsg === 'busy' ? T('正在弹出…') : T('现在试一条')}</button>`, { sub: true })}
     ${tryMsg && tryMsg !== 'busy' ? `<div class="remind-try"${tryMsg.err ? '' : ' data-no-i18n'}>${esc(tryMsg.err ?? `${tryMsg.title} · ${tryMsg.body}`)}</div>` : ''}
     ${auto.error ? '' : row(T('开机启动'), T('开机后在后台静默启动阅读器（没有窗口、不开浏览器）'), `<label class="switch"><input type="checkbox" data-autostart="enabled"${auto.enabled ? ' checked' : ''}><span></span></label>`)}
@@ -348,7 +349,7 @@ $('#root').addEventListener('change', async e => {
   const keys = path.split('.')
   keys.reduce((o, k, i) => (o[k] = i === keys.length - 1 ? value : {}), patch)
   ;({ settings, quota } = await post(patch))
-  if (path === 'companion.backend') { moreadAi.set(value); return location.reload() }   // 界面里指伴读的字跟着换
+  if (path === 'companion.backend') { moreadAi.set(value); moreadAi.setDefault(value); return location.reload() }   // 界面里指伴读的字跟着换
   if (keys[0] === 'reminders') remind = await fetch('/api/reminders').then(r => r.json()).catch(() => remind)
   render()
   flash()

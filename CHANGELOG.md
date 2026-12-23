@@ -13,6 +13,8 @@ Read with Gemini: the reading companion can now run on Google's Antigravity CLI 
 - **Names follow the backend.** With the Gemini backend, everywhere the interface means the companion ("Ask Claude", "Claude online", the annotation filter, reply boxes, toasts, the Settings text about the companion) says "Gemini" instead. With Claude Code it is unchanged, word for word. Not renamed: Claude Code itself, the "Read with Claude" launcher, reading styles, and the one-off Claude Code features (library tidy-up, scanned-page reading order, the "haven't read in a while" line). All five languages are covered.
 - **Settings → Companion.** New "Companion backend" (Claude Code / Gemini (Antigravity)) and, for Gemini, a model menu (falls back to a built-in list if `agy` can't list models). Notes: Gemini can only be chatted with inside the reader, trust the CC Reader folder in `agy` on first use, install `agy` and run `agy login` if missing. Reading style, companion role, auto-compact and switch-book handling work with both backends. Like Claude, Gemini can look things up on the web (keeping what the book says apart from what it found online, with sources) and look at pictures in the book.
 - Server: `companion.backend`, `companion.agyModel` (default `gemini-4-hydrogen-medium`), `GET /api/agy/models`, and `backend` in `/api/status`.
+- **Start button follows the default, with a one-time switch.** The "Read with Claude" button reads "Read with Gemini" when Gemini is the default backend (all five languages; the `.bat` file and shortcut names are unchanged). A small caret on the button lets you start with the other backend just this once, without touching Settings (Gemini is greyed out if `agy` isn't installed; the button hides while a companion is running). Settings now sets the *default*; with Gemini as the default, one-off helpers (organize library, tag suggestions, OCR reading-order tidy-up, the away-for-days reminder line) also default to Gemini, and their labels say so.
+- **Names follow the live companion, without reloading.** The companion's name now follows whichever backend is actually online (e.g. default Gemini but you quick-started Claude). It updates in place: the reader never reloads mid-reading; static text, the status line, input placeholder and side panels refresh, everything else uses the new name the next time it's drawn.
 
 ---
 
@@ -25,6 +27,8 @@ Read with Gemini: the reading companion can now run on Google's Antigravity CLI 
 - **称呼跟着后端换**：用 Gemini 后端时，界面里指伴读的地方（「问 Claude」「Claude 在线」、批注筛选、回复框、提示、设置页里关于伴读的说明）都改称「Gemini」；用 Claude Code 时和以前一字不差。不换的：Claude Code 程序本身、「和Claude一起读」启动器、阅读风格，以及仍由 Claude Code 一次性完成的功能（整理书库、扫描页阅读顺序、久未读时的一句话）。五种界面语言都已覆盖。
 - **设置 → 伴读**：新增「伴读后端」（Claude Code / Gemini（Antigravity）），选 Gemini 时多一个模型下拉（`agy` 列不出模型时用内置列表）。说明：Gemini 伴读只能在阅读器里聊，第一次用要在 agy 里信任「CC伴读」文件夹，没装 `agy` 要先安装并运行 `agy login`。阅读风格、伴读角色、自动压缩、换书处理两种后端都支持。Gemini 和 Claude 一样能上网查资料（分清书里说的和网上查到的，附来源）、看书里的图。
 - 服务端：设置 `companion.backend`、`companion.agyModel`（默认 `gemini-4-hydrogen-medium`），接口 `GET /api/agy/models`，`/api/status` 多了 `backend`。
+- **启动按钮跟着默认项换名，可临时换一次**：默认后端是 Gemini 时，「和Claude一起读」按钮显示「和Gemini一起读」（五种语言；`.bat` 文件名和快捷方式名不变）。按钮旁多了个小角标，点开可以「这一次」改用另一个后端开始，不改设置（没装 agy 时 Gemini 那项灰掉；伴读在线时按钮本来就不显示）。设置里选的是「默认项」；默认选 Gemini 时，整理书库、标签建议、OCR 阅读顺序整理、久未读时那一句话这些一次性小功能也默认交给 Gemini，对应文字跟着改。
+- **称呼跟着在线的伴读走，且不重载页面**：界面里的名字跟随真正在线的伴读（比如默认 Gemini，这次快捷用了 Claude），就地更新：阅读页不会因此重载，静态文字、顶栏状态、提问框提示、侧栏即时刷新，其余文字下次渲染时用新名字。
 
 ## 1.6.0 · 2026-12-23
 

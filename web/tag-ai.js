@@ -38,7 +38,7 @@ export async function refresh() {
     if (typeof view.note === 'string' && document.activeElement?.id !== 'tgNote') note = view.note
     // 刚跑完：用一句话告诉用户
     const j = view.job
-    if (j && lastJob?.stage === 'running' && j.stage !== 'running' && j.source === 'manual' && j.stage === 'done') ctx.toast(j.got ? (j.targets?.folders ? T('Claude 给 {n} 本书提了整理建议，请确认', { n: j.got }) : T('Claude 给 {n} 本书提了标签建议，请确认', { n: j.got })) : T('这次没有新的标签建议'))
+    if (j && lastJob?.stage === 'running' && j.stage !== 'running' && j.source === 'manual' && j.stage === 'done') ctx.toast(j.got ? (j.targets?.folders ? TD('Claude 给 {n} 本书提了整理建议，请确认', { n: j.got }) : TD('Claude 给 {n} 本书提了标签建议，请确认', { n: j.got })) : T('这次没有新的标签建议'))
     lastJob = j
   } catch {}
   draw()
@@ -74,11 +74,11 @@ function draw() {
   const lastErr = interrupted || err || (job?.stage === 'error' ? job.error : '') || (!running && view?.lastError?.source === 'auto' ? view.lastError.message : '')
   const chk = (key, label) => `<label class="tgopt"><input type="checkbox" data-tg-target="${key}"${targets[key] ? ' checked' : ''}${running ? ' disabled' : ''}> ${label}</label>`
   const schemeHint = scheme === 'clc' ? T('标签写成「K24 宋史」这样的类号 + 类名，只到二级类目，不求严谨') : scheme === 'ddc' ? T('标签写成「940 欧洲史」这样的三位类号 + 类名，到十大类或百位一级') : T('优先沿用你已有的标签，不造近义词')
-  const ctl = `<div class="tgrow"><span class="tglabel">${T('整理')}</span>${chk('tags', T('标签'))}${chk('folders', T('文件夹〔整理什么〕'))}${targets.folders ? `<span class="muted tghint">${T('Claude 会优先用现有的文件夹，确实没合适的才提新文件夹；挪不挪由你确认，挪过去的书阅读进度和批注都不变')}</span>` : ''}</div>
+  const ctl = `<div class="tgrow"><span class="tglabel">${T('整理')}</span>${chk('tags', T('标签'))}${chk('folders', T('文件夹〔整理什么〕'))}${targets.folders ? `<span class="muted tghint">${TD('Claude 会优先用现有的文件夹，确实没合适的才提新文件夹；挪不挪由你确认，挪过去的书阅读进度和批注都不变')}</span>` : ''}</div>
     ${targets.tags ? `<div class="tgrow"><span class="tglabel">${T('方式')}</span>${opt('tgscheme', 'mine', T('我的标签'))}${opt('tgscheme', 'clc', T('按中图法'))}${opt('tgscheme', 'ddc', T('按杜威十大类'))}<span class="muted tghint">${schemeHint}</span></div>` : ''}
-    <div class="tgrow tgnoterow"><span class="tglabel">${T('备注〔给 Claude 的〕')}</span><textarea id="tgNote" maxlength="${MAX_NOTE}" rows="2" placeholder="${T('给 Claude 的备注，例如：历史书按朝代分；小说只标体裁')}"${running ? ' disabled' : ''}>${esc(note)}</textarea></div>
+    <div class="tgrow tgnoterow"><span class="tglabel">${TD('备注〔给 Claude 的〕')}</span><textarea id="tgNote" maxlength="${MAX_NOTE}" rows="2" placeholder="${TD('给 Claude 的备注，例如：历史书按朝代分；小说只标体裁')}"${running ? ' disabled' : ''}>${esc(note)}</textarea></div>
     <div class="tgrow"><span class="tglabel">${T('范围')}</span>${opt('tgscope', 'untagged', T('还没打标签的'), counts.untagged)}${opt('tgscope', 'all', T('全部'), counts.all)}${opt('tgscope', 'selected', T('当前选中的'), sel, !sel)}</div>
-    <div class="tgrow"><button class="btn primary" data-tg="run"${running || busy || claudeBad ? ' disabled' : ''}>${T('开始整理')}</button><span class="muted tghint">${T('Claude 会看到书名、作者、书的类型、所在的分类文件夹、目录前几条和你已有的标签，不读正文；整理完先给你看建议，你确认了才会加上。')}</span></div>`
+    <div class="tgrow"><button class="btn primary" data-tg="run"${running || busy || claudeBad ? ' disabled' : ''}>${T('开始整理')}</button><span class="muted tghint">${TD('Claude 会看到书名、作者、书的类型、所在的分类文件夹、目录前几条和你已有的标签，不读正文；整理完先给你看建议，你确认了才会加上。')}</span></div>`
   const folderRow = p => {
     if (!p.folder) return ''
     const f = p.folder, on = !offMove.has(p.id)
@@ -89,7 +89,7 @@ function draw() {
     <div class="tglist">${pend.map(p => `<div class="tgitem" data-tg-id="${p.id}" data-tg-v="${esc(p.v)}"><div class="tgbook" data-no-i18n><span class="tgt">${esc(p.title)}</span>${p.author ? ` <span class="muted">${esc(p.author)}</span>` : ''}${p.existing.length ? ` <span class="muted">${p.existing.map(t => '#' + esc(t)).join(' ')}</span>` : ''}</div>
       ${folderRow(p)}<div class="tgtags">${p.tags.map(t => `<label class="chip sug${off.has(p.id + '|' + t.name) ? ' offc' : ''}${tagCls(t.name)}"><input type="checkbox" data-tg-tag="${esc(t.name)}"${off.has(p.id + '|' + t.name) ? '' : ' checked'}> <span data-no-i18n>${esc(t.name)}</span>${t.isNew ? ` <i class="tgnew" title="${T('书库里还没有这个标签')}">${T('新')}</i>` : ''}</label>`).join('')}<button class="btn tgi" data-tg="apply1">${T('采纳这本')}</button><button class="btn tgi" data-tg="dismiss1">${T('忽略')}</button></div></div>`).join('')}</div>` : ''
   const ae = document.activeElement, focusNote = ae?.id === 'tgNote' && ctx.panel.contains(ae), caret = focusNote ? [ae.selectionStart, ae.selectionEnd] : null
-  ctx.panel.innerHTML = `<div class="tgtop"><b>${T('请 Claude 整理书库')}</b><span style="flex:1"></span><button class="x" data-tg="close" title="${T('关闭')}" aria-label="${T('关闭')}">${icon('x', { size: 15 })}</button></div>
+  ctx.panel.innerHTML = `<div class="tgtop"><b>${TD('请 Claude 整理书库')}</b><span style="flex:1"></span><button class="x" data-tg="close" title="${T('关闭')}" aria-label="${T('关闭')}">${icon('x', { size: 15 })}</button></div>
     ${claudeBad ? `<div class="tgerr">${esc(view.claude.reason)}</div>` : ''}${lastErr ? `<div class="tgerr">${esc(lastErr)}</div>` : ''}
     ${ctl}${prog}${list}`
   const ta = ctx.panel.querySelector('#tgNote')

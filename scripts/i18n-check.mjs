@@ -20,7 +20,7 @@ const webFiles = [...list('web', /\.(js|html)$/)]
 const serverFiles = list('server', /\.js$/)
 
 // T('…') 调用：返回 { key, bad } 列表（bad = 模板字符串里有 ${}，提取不到）
-const CALL = /(?<![\w$.])TA?\(\s*(['"`])((?:\\[\s\S]|(?!\1)[^\\])*)\1/g
+const CALL = /(?<![\w$.])T[AD]?\(\s*(['"`])((?:\\[\s\S]|(?!\1)[^\\])*)\1/g
 const unescape = (s, q) => q === '`' ? s.replace(/\\`/g, '`').replace(/\\\\/g, '\\') : (() => { try { return JSON.parse('"' + s.replace(/\\'/g, "'").replace(/"/g, '\\"') + '"') } catch { return s } })()
 function calls(code) {
   const out = []

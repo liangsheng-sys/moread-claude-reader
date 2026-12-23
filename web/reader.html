@@ -7,6 +7,7 @@
 <link rel="icon" href="/favicon.svg">
 <script src="/theme.js"></script>
 <script src="/i18n.js"></script>
+<script src="/model-label.js"></script>
 <link rel="stylesheet" href="/style.css">
 <style>
   body { display: grid; grid-template-rows: auto 1fr; grid-template-columns: 1fr auto; height: 100vh; overflow: hidden; }
@@ -126,6 +127,9 @@
   .who { display: inline-flex; align-items: center; gap: 4px; font-weight: 600; color: var(--ink-2); }
   .avatar { width: 20px; height: 20px; border-radius: 50%; display: inline-grid; place-items: center; font-size: 11px; color: #fff; flex: none; }
   .avatar.claude { background: var(--accent); }
+  .model-tag { font-size: 10.5px; color: var(--ink-3); font-weight: 400; white-space: nowrap; max-width: 12em; overflow: hidden; text-overflow: ellipsis; display: inline-block; vertical-align: bottom; }
+  .model-line { margin-bottom: 1px; line-height: 1.2; }
+  .msg .model-tag { margin-left: 6px; }
   .avatar.me { background: var(--me); }
   .avatar.persona { position: relative; overflow: hidden; width: 28px; height: 28px; font-size: 13px; }
   .avatar.persona img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: top; }
@@ -283,7 +287,7 @@
   <div class="panel" id="panel" data-no-i18n></div>
   <div class="composer" id="composer" hidden>
     <div class="attach-strip" id="chatStrip" hidden></div>
-    <textarea id="chatInput" rows="2" placeholder="和 Claude 说点什么…（Ctrl+Enter 发送；可粘贴图片）"></textarea>
+    <textarea id="chatInput" rows="2" data-ai placeholder="和 Claude 说点什么…（Ctrl+Enter 发送；可粘贴图片）"></textarea>
     <div class="row"><span class="hint" id="chatHint"></span><span style="flex:1"></span><button class="btn primary" id="chatSend">发送</button></div>
   </div>
 </aside>

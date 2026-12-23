@@ -248,7 +248,7 @@ const ocrButton = b => {
   const st = b.ocr?.stage
   if (!st || st === 'done' || b.status.stage !== 'ready' && b.status.stage !== 'embedding') return ''
   const [act, label] = { none: ['start', T('识别文字')], paused: ['start', T('继续识别')], error: ['start', T('重试识别')], queued: ['stop', T('取消')], running: ['stop', T('暂停')] }[st]
-  return `<button class="ocr-btn" data-ocr="${act}" data-book="${b.id}" title="${T('用本机的文字识别（RapidOCR）把扫描页转成文字，之后能查找、划线，Claude 也能直接读。不联网、不上传。')}">${label}</button>`
+  return `<button class="ocr-btn" data-ocr="${act}" data-book="${b.id}" title="${TA('用本机的文字识别（RapidOCR）把扫描页转成文字，之后能查找、划线，Claude 也能直接读。不联网、不上传。')}">${label}</button>`
 }
 
 // ---------- 筛选：阅读状态 + 分类 / 标签（记在本机，下次打开还在） ----------
@@ -341,8 +341,8 @@ async function openMenu(id, anchor) {
     ${known.length ? `<div class="tagset">${known.slice(0, 12).map(t => `<button class="chip sug${tagCls(t)}" data-addtag="${esc(t)}" title="${T('加上')}">+ ${esc(t)}</button>`).join('')}</div>` : ''}
     <input type="text" id="newTag" placeholder="${T('新标签，回车添加')}">
     <h4>${T('类型')}${b.kind !== 'fiction' && b.kindHint === 'fiction' ? ` <span class="hint">· ${T('看起来像小说')}</span>` : ''}</h4>
-    <button class="act${b.kind !== 'fiction' ? ' on' : ''}" data-kind="study" title="${T('Claude 整理术语、大纲、自测题')}">${T('学习类')}</button>
-    <button class="act${b.kind === 'fiction' ? ' on' : ''}" data-kind="fiction" title="${T('Claude 像一起追书的朋友：整理人物、伏笔、剧情摘要，防剧透更严')}">${T('小说')}</button>
+    <button class="act${b.kind !== 'fiction' ? ' on' : ''}" data-kind="study" title="${TA('Claude 整理术语、大纲、自测题')}">${TA('学习类')}</button>
+    <button class="act${b.kind === 'fiction' ? ' on' : ''}" data-kind="fiction" title="${TA('Claude 像一起追书的朋友：整理人物、伏笔、剧情摘要，防剧透更严')}">${TA('小说')}</button>
     <h4>${T('阅读状态 · 现在是「{status}」', { status: STATUS_LABEL[b.readStatus] })}</h4>
     <button class="act${b.shelved ? ' on' : ''}" data-shelve="${b.shelved ? 0 : 1}" title="${T('暂时不读了，筛选时单独归一类。再翻页会自动回到「在读」')}">${T('搁置')}</button>
     <button class="act${b.finished ? ' on' : ''}" data-finish="${b.finished ? 0 : 1}">${T('已读完')}</button>
@@ -485,7 +485,7 @@ const markSeen = key => { try { localStorage.setItem(SEEN_KEY, JSON.stringify([.
 function recapHtml(s) {
   const pdf = s.unit === '页'   // i18n-ignore 服务端给的单位标记，不是显示文字
   const pages = s.from === s.to ? (pdf ? T('第 {n} 页', { n: s.from }) : T('第 {n} 节', { n: s.from })) : (pdf ? T('第 {a}–{b} 页', { a: s.from, b: s.to }) : T('第 {a}–{b} 节', { a: s.from, b: s.to }))
-  const l1 = [T('刚才在《{title}》读了 {n} 分钟', { title: esc(s.title), n: s.minutes }), pages, s.highlights ? T('划了 {n} 处', { n: s.highlights }) : '', s.rounds ? T('和 Claude 聊了 {n} 轮', { n: s.rounds }) : ''].filter(Boolean).join(' · ')
+  const l1 = [TA('刚才在《{title}》读了 {n} 分钟', { title: esc(s.title), n: s.minutes }), pages, s.highlights ? TA('划了 {n} 处', { n: s.highlights }) : '', s.rounds ? TA('和 Claude 聊了 {n} 轮', { n: s.rounds }) : ''].filter(Boolean).join(' · ')
   const l2 = [T('今天一共读了 {n} 分钟', { n: Math.max(s.todayMinutes, s.minutes) }), s.streak ? T('已经连续 {n} 天翻开书', { n: s.streak }) : ''].join(' · ')
   const nx = (s.finishedNow || s.partDone) && s.next ? (s.next.inLibrary
     ? (s.next.part ? T('下一本：《{book}》里的「{title}」，<a href="{url}">现在打开</a>', { book: esc(s.next.bookTitle), title: esc(s.next.title), url: `/reader.html?id=${s.next.bookId}${s.next.section != null ? `&amp;section=${s.next.section}` : ''}` })

@@ -7,6 +7,7 @@
 <link rel="icon" href="/favicon.svg">
 <script src="/theme.js"></script>
 <script src="/i18n.js"></script>
+<script src="/model-label.js"></script>
 <link rel="stylesheet" href="/style.css">
 <script type="module" src="/nav.js"></script>
 <style>
@@ -135,7 +136,7 @@ function memoriesHtml() {
   const nStale = list.filter(isStale).length, nDead = list.reduce((n, m) => n + deadTriggers(m).length, 0)
   if (!nStale && !nDead) memUI.onlyUnused = false
   const shown = memUI.onlyUnused ? list.filter(memUnused) : list
-  const by = b => b === 'user' ? T('你') : 'Claude'
+  const by = b => b === 'user' ? T('你') : moreadAi.name()
   const one = m => {
     if (memUI.editing === m.id) return `<div class="mem" data-mid="${m.id}"><span class="tag">${esc(memories.kinds[m.kind] ?? m.kind)}</span><div class="mem-edit"><textarea data-memtext data-no-i18n>${esc(memUI.draft?.id === m.id ? memUI.draft.content : m.content)}</textarea><input type="text" data-memtrig data-no-i18n value="${esc(memUI.draft?.id === m.id ? memUI.draft.trig : (m.triggers ?? []).join('、'))}" placeholder="${esc(T('触发词（可选，用顿号隔开）'))}"><div class="bar"><button class="btn primary" data-memsave="${m.id}">${T('保存')}</button><button class="btn" data-memcancel>${T('取消')}</button></div></div></div>`
     const h = m.history ?? []
@@ -166,6 +167,13 @@ let remind = await fetch('/api/reminders').then(r => r.json()).catch(() => ({}))
 let auto = await fetch('/api/autostart').then(r => r.json()).catch(() => ({ error: 'offline' }))
 let tryMsg = null
 let ccOpen = false
+// Gemini（agy）伴读的模型：服务端问 agy 列出；接口不存在 / 出错时用内置列表（和默认值同一套命名）
+const AGY_FALLBACK = ['hydrogen', 'helium'].flatMap(n => ['low', 'medium', 'high', 'xhigh'].map(l => ({ id: `gemini-${n === 'hydrogen' ? '4-' : ''}${n}-${l}`, label: '' })))
+let agy = { installed: true, models: AGY_FALLBACK }
+try {
+  const r = await fetch('/api/agy/models')
+  if (r.ok) { const j = await r.json(); if (Array.isArray(j) && j.length) agy = { installed: true, models: j }; else if (j && j.installed === false) agy = { installed: false, models: AGY_FALLBACK } }
+} catch {}
 let tagList = await fetch('/api/tags').then(r => r.json()).catch(() => [])
 
 const sw = (path, on) => `<label class="switch"><input type="checkbox" data-path="${path}"${on ? ' checked' : ''}><span></span></label>`
@@ -173,7 +181,14 @@ const num = (path, v, unit) => `<span><input type="number" data-path="${path}" v
 const row = (label, hint, control, { sub = false, sub2 = false, sub3 = false, off = false, dim = false, cls = '' } = {}) =>
   `<div class="row${sub ? ' sub' : ''}${sub2 ? ' sub2' : ''}${sub3 ? ' sub3' : ''}${off ? ' off' : ''}${dim ? ' dim' : ''}${cls ? ' ' + cls : ''}"><div class="label">${label}${hint ? `<small>${hint}</small>` : ''}</div>${control}</div>`
 
+const agyModelOpts = () => {
+  const cur = settings.companion?.agyModel ?? 'gemini-4-hydrogen-medium'
+  const list = agy.models.some(m => m.id === cur) ? agy.models : [{ id: cur }, ...agy.models]
+  return list.map(m => `<option value="${esc(m.id)}"${m.id === cur ? ' selected' : ''}>${esc(moreadModel.label(m.id) === m.id ? (m.label || m.id) : moreadModel.label(m.id))}</option>`).join('')
+}
 function render() {
+  const agyOn = settings.companion?.backend === 'agy'
+  const ccOnly = agyOn ? ` <small style="font-weight:400">${T('（仅 Claude Code）')}</small>` : ''
   const p = settings.proactive
   const off = !p.chapterAnnotations
   const byChapter = p.annotationMode !== 'pages'
@@ -185,14 +200,14 @@ function render() {
   <section>
     <h2>${moreadLang.lang === 'en' ? 'Language' : `${T('语言')} · Language`}</h2>
     ${row(T('界面语言'), T('「跟随系统」按浏览器的语言选；没有的语言用英文'), `<select id="uiLang">${langOpts(moreadLang.get(), ['auto', T('跟随系统')])}</select>`)}
-    ${row(T('Claude 和你说话用的语言'), T('伴读时 Claude 的回答、批注、笔记用这种语言写；书里的原文照原样引用。改了之后下一条消息就生效'), `<select data-path="companion.replyLang">${langOpts(settings.companion?.replyLang ?? 'ui', ['ui', T('和界面语言一样')])}</select>`)}
+    ${row(TA('Claude 和你说话用的语言'), TA('伴读时 Claude 的回答、批注、笔记用这种语言写；书里的原文照原样引用。改了之后下一条消息就生效'), `<select data-path="companion.replyLang">${langOpts(settings.companion?.replyLang ?? 'ui', ['ui', TA('和界面语言一样')])}</select>`)}
   </section>
   ${remindSection()}
   <section>
     <h2>${T('主动陪读')}</h2>
-    <div class="desc">${T('仅伴读模式下生效，会占用 Claude 订阅用量。')}</div>
-    <div class="quota"><span><span class="status-dot${quota.online ? ' on' : ''}"></span>${quota.online ? T('Claude 在线') : T('Claude 不在线')}</span><span>${T('今日主动批注 <b>{n}</b> / {max}', { n: quota.annotations, max: quota.annotationMax })}</span><span>${T('今日主动事件 <b>{n}</b> / {max}', { n: quota.events, max: quota.eventMax })}</span></div>
-    ${row(T('随读段评'), T('读完一章后，Claude 在书上留批注'), sw('proactive.chapterAnnotations', p.chapterAnnotations))}
+    <div class="desc">${TA('仅伴读模式下生效，会占用 Claude 订阅用量。')}</div>
+    <div class="quota"><span><span class="status-dot${quota.online ? ' on' : ''}"></span>${quota.online ? TA('Claude 在线') : TA('Claude 不在线')}</span><span>${TA('今日主动批注 <b>{n}</b> / {max}', { n: quota.annotations, max: quota.annotationMax })}</span><span>${TA('今日主动事件 <b>{n}</b> / {max}', { n: quota.events, max: quota.eventMax })}</span></div>
+    ${row(TA('随读段评'), TA('读完一章后，Claude 在书上留批注'), sw('proactive.chapterAnnotations', p.chapterAnnotations))}
     ${row(T('时机'), '', `<select data-path="proactive.timing"><option value="after"${p.timing === 'after' ? ' selected' : ''}>${T('读完一章后')}</option><option value="entry"${p.timing === 'entry' ? ' selected' : ''}>${T('进入章节时')}</option></select>`, { sub: true, off })}
     ${row(T('怎么分段'), '', '', { sub: true, off })}
     ${row(`<label><input type="radio" name="mode" data-path="proactive.annotationMode" value="chapter"${byChapter ? ' checked' : ''}>${T('按章节')}</label>`, '', '', { sub2: true, off, cls: 'mode' })}
@@ -206,7 +221,7 @@ function render() {
     ${row(T('至少读多久才算读完'), '', `<span><select data-path="proactive.minReadBasis"><option value="pages"${p.minReadBasis !== 'fixed' ? ' selected' : ''}>${T('按篇幅')}</option><option value="fixed"${p.minReadBasis === 'fixed' ? ' selected' : ''}>${T('固定时长')}</option></select> ${p.minReadBasis === 'fixed' ? num('proactive.chapterMinMinutes', p.chapterMinMinutes, T('分钟')) : num('proactive.minMinutesPer10Pages', p.minMinutesPer10Pages, T('分钟 / 10 页'))}</span>`, { sub: true })}
     ${row(T('读完一章时整理术语'), '', sw('proactive.termsOnChapter', p.termsOnChapter))}
     ${row(T('读完一章时写大纲'), '', sw('proactive.outlineOnChapter', p.outlineOnChapter))}
-    ${row(T('对你划的线有话说时'), T('段评时 Claude 看得到你这一章划的线'), `<select data-path="proactive.remarkOnHighlights"><option value="annotation"${p.remarkOnHighlights !== 'chat' ? ' selected' : ''}>${T('回在那条划线下')}</option><option value="chat"${p.remarkOnHighlights === 'chat' ? ' selected' : ''}>${T('在伴读面板里说（旧）')}</option></select>`)}
+    ${row(TA('对你划的线有话说时'), TA('段评时 Claude 看得到你这一章划的线'), `<select data-path="proactive.remarkOnHighlights"><option value="annotation"${p.remarkOnHighlights !== 'chat' ? ' selected' : ''}>${TA('回在那条划线下')}</option><option value="chat"${p.remarkOnHighlights === 'chat' ? ' selected' : ''}>${TA('在伴读面板里说（旧）')}</option></select>`)}
     ${row(T('卡住时问一句'), '', sw('proactive.stuck', p.stuck))}
     ${row(T('停留多久算卡住'), '', num('proactive.stuckMinutes', p.stuckMinutes, T('分钟')), { sub: true, off: !p.stuck })}
     ${row(T('回来时打招呼'), '', sw('proactive.welcomeBack', p.welcomeBack))}
@@ -219,18 +234,21 @@ function render() {
   </section>
   <section>
     <h2>${T('小说')}</h2>
-    <div class="desc">${T('在书库「⋯」菜单或阅读器「Aa」里把书设为小说后生效。Claude 像一起追书的朋友：聊人物和情节，不出题、不整理术语。')}</div>
+    <div class="desc">${TA('在书库「⋯」菜单或阅读器「Aa」里把书设为小说后生效。Claude 像一起追书的朋友：聊人物和情节，不出题、不整理术语。')}</div>
     ${row(T('读完一章时整理人物、伏笔、剧情摘要'), T('显示在阅读器的「人物」页，只显示到你读到的地方'), sw('fiction.chapterNotes', settings.fiction?.chapterNotes !== false))}
-    ${row(T('小说也在「进入章节时」批注'), T('Claude 要先读完这一章你还没读的部分，批注和说话时可能不小心透露后面的情节。关着时，小说一律读完一章后再批注'), sw('fiction.allowEntry', !!settings.fiction?.allowEntry), { dim: p.timing !== 'entry' })}
+    ${row(TA('小说也在「进入章节时」批注'), TA('Claude 要先读完这一章你还没读的部分，批注和说话时可能不小心透露后面的情节。关着时，小说一律读完一章后再批注'), sw('fiction.allowEntry', !!settings.fiction?.allowEntry), { dim: p.timing !== 'entry' })}
   </section>
   <section>
     <h2>${T('伴读')}</h2>
+    ${row(T('伴读后端'), T('用哪个程序陪你读。Claude Code 是原来的做法；Gemini 用 Google 的 Antigravity 命令行（agy），占 Google 的额度，不占 Claude 的。换了之后下次启动伴读才生效'), `<select data-path="companion.backend"><option value="claude"${agyOn ? '' : ' selected'}>Claude Code</option><option value="agy"${agyOn ? ' selected' : ''}>${T('Gemini（Antigravity）')}</option></select>`)}
+    ${agyOn ? row(T('Gemini 模型'), T('Gemini 伴读只能在阅读器里聊，不能在终端里打字。第一次用要在 agy 里信任「CC伴读」文件夹（启动时弹出的窗口会教你）；没装 agy 的话先安装，再运行 agy login 登录。'), `<select data-path="companion.agyModel">${agyModelOpts()}</select>`, { sub: true }) : ''}
+    ${agyOn && !agy.installed ? `<div class="foot">${T('没找到 agy（Antigravity CLI）：请先安装，再在终端运行 agy login 登录。')}</div>` : ''}
     <div class="desc">${T('只对「和Claude一起读」启动的伴读生效，不影响你在终端里开发、或在别的目录用 Claude Code。阅读风格、角色和对话长度改了之后，下次启动伴读才用上。')}</div>
-    ${row(T('阅读风格'), esc((styles.styles.find(s => s.id === settings.companionStyle)?.description) ?? T('和以前一样：不加阅读风格，语气照 CLAUDE.md 里写的')), `<select data-path="companionStyle">${styles.styles.map(s => `<option value="${s.id}"${s.id === settings.companionStyle ? ' selected' : ''}>${s.custom ? T('我的 · ') : ''}${esc(s.label)}</option>`).join('')}<option value="${styles.none}"${settings.companionStyle === styles.none ? ' selected' : ''}>${T('不使用（和以前一样）')}</option></select> <a class="btn" href="/styles.html">${T('管理语气')}</a>`)}
-    ${row(T('伴读角色'), (() => { const p = personas.personas.find(p => p.id === personas.current); return p ? T('用角色卡「{name}」的口吻陪读', { name: esc(p.nickname || p.name) }) : T('不用角色卡，就是 Claude') })() + T('；可导入 SillyTavern 角色卡和世界书'), `<a class="btn" href="/personas.html">${T('管理角色和世界书')}</a>`)}
-    ${row(T('对话多长时自动压缩'), T('伴读开得越久，Claude 记着的对话越长，越占用量，也容易扯回早先的话题。到这个长度就把前面的对话压缩成摘要接着聊。token 是 Claude 算长度的单位，一个汉字约 1~2 个'), `<select data-path="companion.compactWindow">${[[100000, T('10 万 token（最省）')], [150000, T('15 万 token')], [200000, T('20 万 token（推荐）')], [300000, T('30 万 token')], [0, T('不限（和以前一样，快塞满才压缩）')]].map(([v, l]) => `<option value="${v}"${Number(settings.companion?.compactWindow ?? 200000) === v ? ' selected' : ''}>${l}</option>`).join('')}</select>`)}
-    ${row(T('换到另一本书时'), T('换了一本书并读了两分钟左右才算，点开看一眼不算。「压缩」把之前的对话缩成摘要；「开新会话」从头开始，靠这本书的学习摘要、批注和最近的对话接上前情。等 Claude 手上没事时才整理，伴读会重启半分钟左右，这期间发的消息不会丢'), `<select data-path="companion.onBookSwitch">${[['none', T('不处理（和以前一样）')], ['compact', T('压缩之前的对话')], ['new', T('开一个新会话')]].map(([v, l]) => `<option value="${v}"${(settings.companion?.onBookSwitch ?? 'none') === v ? ' selected' : ''}>${l}</option>`).join('')}</select>`)}
-    ${row(T('显示伴读使用的模型'), T('阅读器顶栏「Claude 在线」旁边显示这次伴读用的模型，比如「Opus 5.5」'), sw('companion.showModel', settings.companion?.showModel !== false))}
+    ${row(T('阅读风格') + ccOnly, esc((styles.styles.find(s => s.id === settings.companionStyle)?.description) ?? T('和以前一样：不加阅读风格，语气照 CLAUDE.md 里写的')), `<select data-path="companionStyle">${styles.styles.map(s => `<option value="${s.id}"${s.id === settings.companionStyle ? ' selected' : ''}>${s.custom ? T('我的 · ') : ''}${esc(s.label)}</option>`).join('')}<option value="${styles.none}"${settings.companionStyle === styles.none ? ' selected' : ''}>${T('不使用（和以前一样）')}</option></select> <a class="btn" href="/styles.html">${T('管理语气')}</a>`)}
+    ${row(T('伴读角色') + ccOnly, (() => { const p = personas.personas.find(p => p.id === personas.current); return p ? T('用角色卡「{name}」的口吻陪读', { name: esc(p.nickname || p.name) }) : T('不用角色卡，就是 Claude') })() + T('；可导入 SillyTavern 角色卡和世界书'), `<a class="btn" href="/personas.html">${T('管理角色和世界书')}</a>`)}
+    ${row(TA('对话多长时自动压缩') + ccOnly, TA('伴读开得越久，Claude 记着的对话越长，越占用量，也容易扯回早先的话题。到这个长度就把前面的对话压缩成摘要接着聊。token 是 Claude 算长度的单位，一个汉字约 1~2 个'), `<select data-path="companion.compactWindow">${[[100000, TA('10 万 token（最省）')], [150000, TA('15 万 token')], [200000, TA('20 万 token（推荐）')], [300000, TA('30 万 token')], [0, TA('不限（和以前一样，快塞满才压缩）')]].map(([v, l]) => `<option value="${v}"${Number(settings.companion?.compactWindow ?? 200000) === v ? ' selected' : ''}>${l}</option>`).join('')}</select>`)}
+    ${row(TA('换到另一本书时') + ccOnly, TA('换了一本书并读了两分钟左右才算，点开看一眼不算。「压缩」把之前的对话缩成摘要；「开新会话」从头开始，靠这本书的学习摘要、批注和最近的对话接上前情。等 Claude 手上没事时才整理，伴读会重启半分钟左右，这期间发的消息不会丢'), `<select data-path="companion.onBookSwitch">${[['none', TA('不处理（和以前一样）')], ['compact', TA('压缩之前的对话')], ['new', TA('开一个新会话')]].map(([v, l]) => `<option value="${v}"${(settings.companion?.onBookSwitch ?? 'none') === v ? ' selected' : ''}>${l}</option>`).join('')}</select>`)}
+    ${row(TA('显示伴读使用的模型'), TA('阅读器顶栏「Claude 在线」旁边显示这次伴读用的模型，比如「Opus 5.5」'), sw('companion.showModel', settings.companion?.showModel !== false))}
   </section>
   <section>
     <h2>${T('书库')}</h2>
@@ -254,20 +272,20 @@ function render() {
   </section>
   <section>
     <h2>${T('批注与收藏')}</h2>
-    ${row(T('标出 Claude 新写的'), T('Claude 新留的批注、在你的划线下新写的回复：书页上那条线带一圈柔光，侧栏「批注」页的卡片标「新」'), sw('newMark.enabled', nm.enabled !== false))}
+    ${row(TA('标出 Claude 新写的'), TA('Claude 新留的批注、在你的划线下新写的回复：书页上那条线带一圈柔光，侧栏「批注」页的卡片标「新」'), sw('newMark.enabled', nm.enabled !== false))}
     ${row(T('什么时候不再标出'), T('可以多选，满足任一条就不再标出'), '', { sub: true, off: nm.enabled === false })}
     ${row(T('点开看过之后'), T('在书页上点那条线，或在侧栏点开那张卡片'), sw('newMark.clearOnOpen', !!nm.clearOnOpen), { sub2: true, off: nm.enabled === false })}
-    ${row(T('下一批随读段评来了之后'), T('Claude 开始留下一批主动批注时，之前的不再标出'), sw('newMark.clearOnBatch', !!nm.clearOnBatch), { sub2: true, off: nm.enabled === false })}
+    ${row(TA('下一批随读段评来了之后'), TA('Claude 开始留下一批主动批注时，之前的不再标出'), sw('newMark.clearOnBatch', !!nm.clearOnBatch), { sub2: true, off: nm.enabled === false })}
     ${row(T('过一段时间之后'), '', `<span style="display:inline-flex;gap:12px;align-items:center">${num('newMark.clearMinutes', nm.clearMinutes ?? 30, T('分钟'))}${sw('newMark.clearAfter', !!nm.clearAfter)}</span>`, { sub2: true, off: nm.enabled === false })}
-    ${nm.enabled !== false && !nm.clearOnOpen && !nm.clearOnBatch && !nm.clearAfter ? `<div class="foot">${T('三条都关着时，标出的会一直留着，直到关掉「标出 Claude 新写的」。')}</div>` : ''}
+    ${nm.enabled !== false && !nm.clearOnOpen && !nm.clearOnBatch && !nm.clearAfter ? `<div class="foot">${TA('三条都关着时，标出的会一直留着，直到关掉「标出 Claude 新写的」。')}</div>` : ''}
     ${row(T('点有讨论的批注卡片时'), T('侧栏「批注」页里；在书页上点划线照旧弹出面板'), `<select data-path="sidebar.cardExpand" data-bool><option value="false"${settings.sidebar?.cardExpand ? '' : ' selected'}>${T('弹出面板')}</option><option value="true"${settings.sidebar?.cardExpand ? ' selected' : ''}>${T('在卡片里原地展开')}</option></select>`)}
-    ${row(T('侧栏按批分隔'), T('随读段评每一批的第一条批注上方加一条分隔线，标明是 Claude 哪一次写的'), sw('annotationBatch.sidebarDivider', settings.annotationBatch?.sidebarDivider !== false))}
-    ${row(T('书页上标出每批第一条'), T('每一批随读段评里排最前的那条划线，顶部加一条细线，读到这里就知道后面是 Claude 这一批新写的'), sw('annotationBatch.markOnPage', !!settings.annotationBatch?.markOnPage))}
+    ${row(TA('侧栏按批分隔'), TA('随读段评每一批的第一条批注上方加一条分隔线，标明是 Claude 哪一次写的'), sw('annotationBatch.sidebarDivider', settings.annotationBatch?.sidebarDivider !== false))}
+    ${row(TA('书页上标出每批第一条'), TA('每一批随读段评里排最前的那条划线，顶部加一条细线，读到这里就知道后面是 Claude 这一批新写的'), sw('annotationBatch.markOnPage', !!settings.annotationBatch?.markOnPage))}
     ${row(T('收藏星标常驻'), T('关着时，没收藏的星标只在鼠标移到那条消息或卡片上时出现；收藏了的一直显示'), sw('sidebar.starAlways', !!settings.sidebar?.starAlways))}
   </section>
   <section>
-    <h2>${T('Claude 记住的事')}</h2>
-    ${row(T('跨书联想'), T('你说的话、新读到的一章里出现了你在别的书里批注过、讨论过的概念时，在发给 Claude 的消息后面附一两行出处，让 Claude 能把几本书联系起来。只用本机检索，不额外花 Claude 用量'), sw('memory.crossLinks', settings.memory?.crossLinks !== false))}
+    <h2>${TA('Claude 记住的事')}</h2>
+    ${row(TA('跨书联想'), TA('你说的话、新读到的一章里出现了你在别的书里批注过、讨论过的概念时，在发给 Claude 的消息后面附一两行出处，让 Claude 能把几本书联系起来。只用本机检索，不额外花 Claude 用量'), sw('memory.crossLinks', settings.memory?.crossLinks !== false))}
     
     ${memoriesHtml()}
   </section>`
@@ -331,6 +349,7 @@ $('#root').addEventListener('change', async e => {
   const keys = path.split('.')
   keys.reduce((o, k, i) => (o[k] = i === keys.length - 1 ? value : {}), patch)
   ;({ settings, quota } = await post(patch))
+  if (path === 'companion.backend') { moreadAi.set(value); return location.reload() }   // 界面里指伴读的字跟着换
   if (keys[0] === 'reminders') remind = await fetch('/api/reminders').then(r => r.json()).catch(() => remind)
   render()
   flash()

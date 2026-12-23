@@ -139,7 +139,7 @@ async function load() {
   }).join('')}</div>` : ''
 
   const mine = [[k.mine.highlights, n => T('{n} 处', { n }), T('你划的线')], [k.mine.annotationsWithNote, n => T('{n} 条', { n }), T('你写了字的批注')], ...(k.mine.notes ? [[k.mine.notes, n => T('{n} 篇', { n }), T('你的笔记')]] : [])]
-  const theirs = [[k.claude.annotations, n => T('{n} 条', { n }), T('Claude 的批注')], [k.claude.rounds, n => T('{n} 轮', { n }), T('和 Claude 聊过')], ...(k.claude.notes ? [[k.claude.notes, n => T('{n} 篇', { n }), T('Claude 的笔记')]] : [])]
+  const theirs = [[k.claude.annotations, n => TA('{n} 条', { n }), TA('Claude 的批注')], [k.claude.rounds, n => TA('{n} 轮', { n }), TA('和 Claude 聊过')], ...(k.claude.notes ? [[k.claude.notes, n => TA('{n} 篇', { n }), TA('Claude 的笔记')]] : [])]
   const extra = [...(k.vocab ? [[k.vocab, n => T('{n} 个', { n }), T('生词本里的词')]] : []), ...(k.characters ? [[k.characters, n => T('{n} 位', { n }), T('整理出的人物')]] : [])]
   const maxPart = Math.max(...(k.dayparts ?? []).map(p => p.seconds), 1)
 
@@ -150,7 +150,7 @@ async function load() {
     return `/reader.html?${q}`
   }
   const favs = k.favorites.length
-    ? k.favorites.map(f => `<a class="fav" href="${jump(f)}">${f.quote ? `<div class="q" data-no-i18n>${esc(f.quote.slice(0, 120))}</div>` : ''}${thumbsHtml(f.images, `/api/books/${encodeURIComponent(id)}`)}${f.text ? `<div class="body" data-no-i18n>${esc(f.text.replace(/\*\*|^#+ /gm, ''))}</div>` : ''}<div class="meta">${f.type === 'message' ? T('伴读消息') : T('批注')} · ${f.by === 'claude' ? 'Claude' : T('你')}${f.section != null ? ' · ' + (b.format === 'pdf' ? T('第 {n} 页', { n: f.section }) : T('第 {n} 节', { n: f.section })) : ''} · ${T('收藏于 {date}', { date: md(new Date(f.favoritedAt).toLocaleDateString('sv')) })}</div></a>`).join('')
+    ? k.favorites.map(f => `<a class="fav" href="${jump(f)}">${f.quote ? `<div class="q" data-no-i18n>${esc(f.quote.slice(0, 120))}</div>` : ''}${thumbsHtml(f.images, `/api/books/${encodeURIComponent(id)}`)}${f.text ? `<div class="body" data-no-i18n>${esc(f.text.replace(/\*\*|^#+ /gm, ''))}</div>` : ''}<div class="meta">${f.type === 'message' ? TA('伴读消息') : TA('批注')} · ${f.by === 'claude' ? 'Claude' : TA('你')}${f.section != null ? ' · ' + (b.format === 'pdf' ? TA('第 {n} 页', { n: f.section }) : TA('第 {n} 节', { n: f.section })) : ''} · ${TA('收藏于 {date}', { date: md(new Date(f.favoritedAt).toLocaleDateString('sv')) })}</div></a>`).join('')
     : `<div class="empty">${T('还没有收藏。在批注或伴读消息上点 ☆ 收藏，喜欢的话会留在这里。')}</div>`
 
   $('#root').innerHTML = `
@@ -164,11 +164,11 @@ async function load() {
     ${readingsPanel}
     ${k.dayparts ? `<div class="panel"><h3>${T('常在什么时段读')}</h3><div class="parts">${k.dayparts.map(p => `<div data-tip="${T(p.name)} · ${dur(p.seconds)}"><div class="bar"><i style="height:${p.seconds ? Math.max(4, p.seconds / maxPart * 100) : 0}%"></i></div>${T(p.name)}</div>`).join('')}</div></div>` : ''}
     ${runsHtml(k)}
-    <h2>${T('你留下的，和 Claude 留下的')}</h2>
+    <h2>${TA('你留下的，和 Claude 留下的')}</h2>
     ${tiles([...mine, ...theirs, ...extra])}
     <h2>${T('收藏')}</h2>
     <div class="panel" style="margin-top:0">${favs}</div>
-    ${k.summary ? `<h2>${T('陪读摘要')}</h2><div class="panel" style="margin-top:0"><details class="sum"><summary>${(b.kind === 'fiction' ? T('Claude 以前写的陪读摘要') : T('Claude 以前写的学习摘要')) + ' · ' + T('更新于 {date}', { date: md(new Date(k.summary.updatedAt).toLocaleDateString('sv')) })}</summary><div class="txt" data-no-i18n>${esc(k.summary.content)}</div></details></div>` : ''}`
+    ${k.summary ? `<h2>${TA('陪读摘要')}</h2><div class="panel" style="margin-top:0"><details class="sum"><summary>${(b.kind === 'fiction' ? TA('Claude 以前写的陪读摘要') : TA('Claude 以前写的学习摘要')) + ' · ' + TA('更新于 {date}', { date: md(new Date(k.summary.updatedAt).toLocaleDateString('sv')) })}</summary><div class="txt" data-no-i18n>${esc(k.summary.content)}</div></details></div>` : ''}`
 }
 // ---------- 每一段阅读 ----------
 const hm = iso => moreadLang.time(iso, { hour: '2-digit', minute: '2-digit', hour12: false })

@@ -15,13 +15,13 @@ function render() {
   const s = d.settings
   root.innerHTML = `<section>
     <h2>${T('读外文书')}</h2>
-    <div class="desc">${T('给读英文等外文书用：选中 / 双击单词查词，生词本，Claude 帮忙写词条、词下注释和段落翻译。每本书的「学习语言」在阅读器侧栏「外语」里设置，读中文书时这些都不会出现。')}</div>
+    <div class="desc">${TA('给读英文等外文书用：选中 / 双击单词查词，生词本，Claude 帮忙写词条、词下注释和段落翻译。每本书的「学习语言」在阅读器侧栏「外语」里设置，读中文书时这些都不会出现。')}</div>
     ${row(T('译文目标语言'), T('词条、注释、翻译都用这种语言写；默认简体中文'), `<select data-lang="targetLang">${Object.entries(d.targets).map(([k, v]) => `<option value="${k}"${s.targetLang === k ? ' selected' : ''}>${esc(targetName(k, v))}</option>`).join('')}</select>`)}
     ${row(T('双击单词查词'), T('关掉后，只能选中文字再点工具条上的「查词」'), sw('dblClick', s.dblClick))}
-    ${row(T('查不到时请 Claude 写词条'), T('本地词典没有这个词时，卡片上出现「请 Claude 写一条」；需要伴读模式在线'), sw('aiFallback', s.aiFallback))}
-    ${row(T('默认显示词下注释'), T('Claude 给某一节挑的生词释义，显示在词的下方（仅 EPUB）；阅读器里可单独开关'), sw('glosses', s.glosses))}
+    ${row(TA('查不到时请 Claude 写词条'), TA('本地词典没有这个词时，卡片上出现「请 Claude 写一条」；需要伴读模式在线'), sw('aiFallback', s.aiFallback))}
+    ${row(TA('默认显示词下注释'), TA('Claude 给某一节挑的生词释义，显示在词的下方（仅 EPUB）；阅读器里可单独开关'), sw('glosses', s.glosses))}
     ${row(T('查过的词自动进生词本'), T('外文书里查词后自动加入，带上出处原句；生词本里标「自动」，可单独筛选。已在生词本里的不重复加'), sw('autoVocab', s.autoVocab))}
-    ${row(T('我的外语水平'), T('写给 Claude 挑生词时参考，比如「大学英语四级」「读得懂新闻但小说吃力」'), `<input type="text" data-lang="glossLevel" value="${esc(s.glossLevel)}" style="width:240px" placeholder="${T('留空 = 中级学习者')}">`)}
+    ${row(TA('我的外语水平'), TA('写给 Claude 挑生词时参考，比如「大学英语四级」「读得懂新闻但小说吃力」'), `<input type="text" data-lang="glossLevel" value="${esc(s.glossLevel)}" style="width:240px" placeholder="${TA('留空 = 中级学习者')}">`)}
     <div class="row"><div class="label">${T('词典目录')}<small>${T('把 .mdx 词典连同同名的 .mdd、.css 放进去（可以一本词典一个文件夹）。下面是目前的位置，改位置就在这里填新路径。')}</small></div></div>
     <div class="row sub"><input type="text" id="dictDir" value="${esc(s.dictionaryDir || d.dictionaryDir)}" style="flex:1"><button class="btn" id="dictSave">${T('保存')}</button><button class="btn" id="dictOpen">${T('打开文件夹')}</button><button class="btn" id="dictRescan">${T('重新扫描')}</button></div>
     <div id="dictList">${d.dictionaries.length ? d.dictionaries.map((x, i) => `<div class="row sub dict-row${x.enabled ? '' : ' dim'}" data-dict="${x.id}" draggable="true">

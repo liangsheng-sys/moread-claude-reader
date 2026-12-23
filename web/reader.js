@@ -159,6 +159,7 @@ const S = {
   k: await api(`${base}/knowledge`),
   status: await api('/api/status'),
   colors: settingsRes.settings.highlightColors ?? [],
+  showModel: settingsRes.settings.companion?.showModel !== false,
   newMark: settingsRes.settings.newMark ?? { enabled: false },
   newSince: settingsRes.newMarkSince ?? new Date().toISOString(),
   sidebarPrefs: settingsRes.settings.sidebar ?? {},
@@ -395,26 +396,20 @@ $('#bookmark').onclick = async () => {
 }
 
 const waiting = new Set()   // 用户在 Claude 忙时发的消息 id（见 clearWaiting）
-// claude-opus-5-5 → Opus 5.5；claude-3-5-sonnet-20241022 → Sonnet 3.5；认不出就原样显示
-function modelName(id) {
-  const s = String(id ?? '').replace(/\[.*?\]$/, '').replace(/-\d{8}$/, '')
-  const m = s.match(/^claude-(opus|sonnet|haiku)-(\d+(?:-\d+)?)$/) ?? s.match(/^claude-(\d+(?:-\d+)?)-(opus|sonnet|haiku)$/)
-  if (!m) return id
-  const [fam, ver] = /^\d/.test(m[1]) ? [m[2], m[1]] : [m[1], m[2]]
-  return `${fam[0].toUpperCase()}${fam.slice(1)} ${ver.replace('-', '.')}`
-}
+// 模型名：web/model-label.js（claude-opus-5-5 → Opus 5.5；gemini-4-hydrogen-medium → Hydrogen (Medium)）
+const modelName = id => moreadModel.short(id)
 function renderStatus() {
   const online = S.status.online
   const busy = online && S.status.busy
-  const label = !online ? T('Claude 离线') : busy ? T('Claude {label}…', { label: busy.label }) : S.status.model ? T('Claude 在线 · {model}', { model: esc(modelName(S.status.model)) }) : T('Claude 在线')
+  const label = !online ? TA('Claude 离线') : busy ? TA('Claude {label}…', { label: busy.label }) : S.status.model ? TA('Claude 在线 · {model}', { model: esc(modelName(S.status.model)) }) : TA('Claude 在线')
   $('#presence').innerHTML = `<span class="dot-status ${online ? (busy ? 'busy' : 'on') : ''}"></span>${label}`
   if (S.status.model && online) $('#presence').dataset.model = S.status.model; else delete $('#presence').dataset.model
   if (!busy || !online) clearWaiting()
   $('#presence').title = online
-    ? `${S.status.model ? T('伴读用的模型：{model}。', { model: S.status.model }) : ''}${T('伴读模式已连接：提问会实时送达，Claude 也会主动陪读。今日主动批注 {n}/{max}', { n: S.status.annotations, max: S.status.annotationMax })}`
-    : T('用「和Claude一起读」启动后，提问会实时送达，Claude 也会主动陪读')
-  $('#chatHint').textContent = busy?.kind === 'context' ? T('换书了，Claude 正在整理上下文，现在发的消息等它回来就送到')
-    : online ? T('Claude 在线，会实时收到') : T('Claude 不在伴读模式：下次在终端说话时才会看到')
+    ? `${S.status.model ? TA('伴读用的模型：{model}。', { model: S.status.model }) : ''}${TA('伴读模式已连接：提问会实时送达，Claude 也会主动陪读。今日主动批注 {n}/{max}', { n: S.status.annotations, max: S.status.annotationMax })}`
+    : TA('用「和Claude一起读」启动后，提问会实时送达，Claude 也会主动陪读')
+  $('#chatHint').textContent = busy?.kind === 'context' ? TA('换书了，Claude 正在整理上下文，现在发的消息等它回来就送到')
+    : online ? TA('Claude 在线，会实时收到') : TA('Claude 不在伴读模式：下次在终端说话时才会看到')
 }
 
 const THEMES = [['system', icon('sun-moon', { size: 17 }), T('跟随系统')], ['light', icon('sun', { size: 17 }), T('浅色')], ['sepia', '●', T('米黄')], ['green', '●', T('豆沙绿')], ['dark', icon('moon', { size: 17 }), T('深色')]]
@@ -508,10 +503,12 @@ if (focusPref === 'on') {
 }
 
 const KIND = { insight: T('理解'), struggle: T('困惑'), interest: T('兴趣'), habit: T('习惯'), milestone: T('进展') }
-const avatar = who => who === 'claude' ? '<span class="avatar claude">C</span>' : `<span class="avatar me">${T('我')}</span>`
-const whoName = who => who === 'claude' ? 'Claude' : T('我')
+const avatar = (who, model) => who === 'claude' ? `<span class="avatar claude">${moreadModel.author(model)[0]}</span>` : `<span class="avatar me">${T('我')}</span>`
+const whoName = (who, model) => who === 'claude' ? moreadModel.author(model) : TA('我')
+// 伴读写的东西上的模型名（小号灰字）；设置里关了「显示伴读使用的模型」、或旧数据没有 model 时不显示
+const modelTag = (who, model) => who === 'claude' && model && S.showModel ? `<span class="model-tag" title="${esc(model)}">${esc(moreadModel.label(model))}</span>` : ''
 // 伴读角色说的话（say 时伴读会话选了角色卡）：显示角色头像和名字；没有头像就显示名字的第一个字
-const msgAvatar = m => m.persona ? `<span class="avatar claude persona" title="${esc(m.persona.name)}">${esc([...m.persona.name][0] ?? 'C')}<img src="/api/personas/${encodeURIComponent(m.persona.id)}/avatar" alt="" onerror="this.remove()"></span>` : avatar(m.role)
+const msgAvatar = m => m.persona ? `<span class="avatar claude persona" title="${esc(m.persona.name)}">${esc([...m.persona.name][0] ?? 'C')}<img src="/api/personas/${encodeURIComponent(m.persona.id)}/avatar" alt="" onerror="this.remove()"></span>` : avatar(m.role, m.model)
 // 收藏星标：默认鼠标移到那条消息 / 卡片上才显示没收藏的（已收藏的一直在），设置里可选常驻
 document.documentElement.classList.toggle('star-hover', !S.sidebarPrefs.starAlways)
 const star = (on, attr) => `<button class="star${on ? ' on' : ''}" ${attr} title="${on ? T('取消收藏') : T('收藏')}">${icon('star', { size: 14, fill: on })}</button>`
@@ -538,9 +535,9 @@ function renderToc() {
   const cur = S.pos?.section
   let body = ''
   if (S.tocView === 'toc') {
-    const rebuild = `<button class="link-btn" data-request="toc">${T('请 Claude 根据书里的目录页重建')}</button>`
-    if (book.tocSource === 'claude') body += `<div class="toc-note">${T('这是 Claude 根据书里印的目录页重建的目录。')}<button class="link-btn" data-restoretoc>${T('恢复书自带的目录')}</button></div>`
-    else if (!book.tocUsable) body += `<div class="toc-note">${book.toc.length ? T('这本书自带的目录不能用来分章（比如每页一个书签），Claude 现在只能按每 10 页一段陪读。') : T('这本书没有目录，Claude 现在只能按每 10 页一段陪读。')}${rebuild}</div>`
+    const rebuild = `<button class="link-btn" data-request="toc">${TA('请 Claude 根据书里的目录页重建')}</button>`
+    if (book.tocSource === 'claude') body += `<div class="toc-note">${TA('这是 Claude 根据书里印的目录页重建的目录。')}<button class="link-btn" data-restoretoc>${TA('恢复书自带的目录')}</button></div>`
+    else if (!book.tocUsable) body += `<div class="toc-note">${book.toc.length ? TA('这本书自带的目录不能用来分章（比如每页一个书签），Claude 现在只能按每 10 页一段陪读。') : TA('这本书没有目录，Claude 现在只能按每 10 页一段陪读。')}${rebuild}</div>`
     if (!book.toc.length) body += book.tocUsable ? `<div class="empty">${T('这本书没有目录')}</div>` : ''
     else {
       const current = book.toc.filter(t => t.section != null && cur != null && t.section <= cur).pop()
@@ -549,7 +546,7 @@ function renderToc() {
       body += book.toc.map((t, i) => {
         const units = rows.get(i) ?? []
         const n = units.reduce((n, u) => n + (u.state === 'done' ? u.count : 0), 0)
-        return `<div class="toc-item${t === current ? ' current' : ''}${t.section != null && readTo(t.section) ? ' read' : ''}" data-section="${t.section ?? ''}" style="padding-left:${8 + t.depth * 14}px">${esc(t.title)}${n ? `<i class="cm" title="${esc(T('Claude 随读留了 {n} 条批注', { n }))}"></i>` : ''}${isPdf && t.section ? `<span class="num">${t.section}</span>` : ''}</div>` +
+        return `<div class="toc-item${t === current ? ' current' : ''}${t.section != null && readTo(t.section) ? ' read' : ''}" data-section="${t.section ?? ''}" style="padding-left:${8 + t.depth * 14}px">${esc(t.title)}${n ? `<i class="cm" title="${esc(TA('Claude 随读留了 {n} 条批注', { n }))}"></i>` : ''}${isPdf && t.section ? `<span class="num">${t.section}</span>` : ''}</div>` +
           units.filter(u => u.state === 'missed' || u.state === 'queued').map(u => missRow(u, t.depth)).join('')
       }).join('')
     }
@@ -560,16 +557,16 @@ function renderToc() {
       const o = S.k.outlines[c.start]
       return `<div class="outline"><div class="outline-title" data-section="${c.start}">${esc(c.title)}<span class="num">${isPdf ? c.start : ''}</span></div>${o
         ? `<ol>${o.points.map(p => `<li>${esc(p.text)}${p.quote ? `<details><summary>${T('依据')}</summary><div class="quote full" data-locate="${p.section ?? c.start}" data-quote="${esc(p.quote)}">${esc(p.quote)}</div></details>` : ''}</li>`).join('')}</ol>`
-        : `<button class="link-btn" data-request="outline" data-start="${c.start}" data-title="${esc(c.title)}">${T('请 Claude 写这一章的大纲')}</button>`}</div>`
-    }).join('') : `<div class="empty">${T('读过的章节会出现在这里，<br>Claude 可以为每章写要点大纲。')}</div>`
+        : `<button class="link-btn" data-request="outline" data-start="${c.start}" data-title="${esc(c.title)}">${TA('请 Claude 写这一章的大纲')}</button>`}</div>`
+    }).join('') : `<div class="empty">${TA('读过的章节会出现在这里，<br>Claude 可以为每章写要点大纲。')}</div>`
   } else if (S.tocView === 'terms') {
     const q = S.termQuery.trim().toLowerCase()
     const list = [...S.k.terms].sort((a, b) => (a.section ?? 0) - (b.section ?? 0))
       .filter(t => !q || [t.term, t.definition, ...t.aliases].some(x => x.toLowerCase().includes(q)))
     body = `<input type="text" id="termSearch" placeholder="${esc(T('搜索术语…'))}" value="${esc(S.termQuery)}" style="margin-bottom:10px">` +
       (list.length ? list.map(t => `<div class="card" data-locate="${t.section ?? ''}" data-quote="${esc(t.quote ?? '')}"><div class="head"><b style="color:var(--ink);font-size:14px">${esc(t.term)}</b>${t.aliases.length ? `<span>${esc(t.aliases.join(' / '))}</span>` : ''}<span style="flex:1"></span>${t.section != null ? `<span>${esc(where(t.section))}</span>` : ''}<button class="icon-btn" data-delterm="${t.id}" title="${T('删除')}" style="padding:0 4px">${icon('x', { size: 14 })}</button></div><div>${esc(t.definition)}</div></div>`).join('')
-        : `<div class="empty">${S.k.terms.length ? T('没有匹配的术语') : T('术语表还是空的。<br>Claude 读完一章时会顺手整理新概念。')}</div>`) +
-      `<button class="link-btn" data-request="terms">${T('请 Claude 整理目前读过部分的术语')}</button>`
+        : `<div class="empty">${S.k.terms.length ? TA('没有匹配的术语') : TA('术语表还是空的。<br>Claude 读完一章时会顺手整理新概念。')}</div>`) +
+      `<button class="link-btn" data-request="terms">${TA('请 Claude 整理目前读过部分的术语')}</button>`
   } else if (S.tocView === 'marks') {
     const list = [...S.k.bookmarks].sort((a, b) => a.section - b.section)
     body = list.length ? list.map(b => `<div class="toc-item" data-bookmark="${b.id}"><span>${icon('star', { size: 14, fill: true })}</span><span style="flex:1">${esc(b.label || where(b.section))}</span><span class="num">${fmtTime(b.createdAt)}</span><button class="icon-btn" data-delbm="${b.id}" title="${T('删除')}" style="padding:0 4px">${icon('x', { size: 14 })}</button></div>`).join('')
@@ -583,7 +580,7 @@ function renderToc() {
 
 // ---------- 陪读记录：每一段的随读段评状态 ----------
 
-const REASON = { quick: T('读得快，跳过了'), offline: T('当时 Claude 不在线'), quota: T('当天次数用完了'), unsent: T('当时没派出去'), unknown: T('没派出去') }
+const REASON = { quick: TA('读得快，跳过了'), offline: TA('当时 Claude 不在线'), quota: TA('当天次数用完了'), unsent: TA('当时没派出去'), unknown: TA('没派出去') }
 const unitLabel = u => isPdf ? (u.start === u.end ? T('第 {n} 页', { n: u.start }) : T('第 {a}–{b} 页', { a: u.start, b: u.end })) : T('「{title}」', { title: u.title })
 // 精确到秒：四舍五入成分钟会出现「读了约 3 分钟，不到 3 分钟」
 const dur = s => { s = Math.round(s); const m = Math.floor(s / 60), r = s % 60; return m ? (r ? T('{m} 分 {r} 秒', { m, r }) : T('{m} 分钟', { m })) : T('{r} 秒', { r }) }
@@ -603,7 +600,7 @@ function companionByRow() {
 
 function missRow(u, depth = 0) {
   const pad = `style="margin-left:${8 + depth * 14}px"`
-  if (u.state === 'queued') return `<div class="toc-miss queued" ${pad}><span>${esc(unitLabel(u))} · ${T('等 Claude 上线后补发')}</span><button class="x" data-dismiss="${u.start}" title="${T('不用补了')}">${icon('x', { size: 13 })}</button></div>`
+  if (u.state === 'queued') return `<div class="toc-miss queued" ${pad}><span>${esc(unitLabel(u))} · ${TA('等 Claude 上线后补发')}</span><button class="x" data-dismiss="${u.start}" title="${TA('不用补了')}">${icon('x', { size: 13 })}</button></div>`
   const why = [
     u.reason === 'quick' && u.active != null ? (u.inferred ? T('认真读了 {a}，按当时的规则要 {b} 才算读完', { a: dur(u.active), b: dur(u.need) }) : T('认真读了 {a}，要 {b} 才算读完', { a: dur(u.active), b: dur(u.need) })) : '',
     u.at ? (u.inferred ? T('读完于 {t}', { t: fmtTime(u.at) }) : `${fmtTime(u.at)}`) : '',
@@ -616,7 +613,7 @@ let resendAt = 0
 async function resend(start) {
   resendAt = Date.now()
   const r = await api(`${base}/companion/resend`, { method: 'POST', body: { start } }).catch(() => ({ ok: false, error: T('没发出去，稍后再试') }))
-  toast(r.ok ? T('已请 Claude 补写这一段') : r.queued ? T('Claude 现在不在线，上线后会自动补上') : r.reason === 'quota' ? T('今天的段评次数用完了，明天再补') : r.error ?? T('没发出去，稍后再试'))
+  toast(r.ok ? TA('已请 Claude 补写这一段') : r.queued ? TA('Claude 现在不在线，上线后会自动补上') : r.reason === 'quota' ? TA('今天的段评次数用完了，明天再补') : r.error ?? TA('没发出去，稍后再试'))
 }
 
 async function refreshCompanion() {
@@ -633,7 +630,7 @@ function onMissed(m) {
   if (missedRecent.length > 1) {
     return toastAction(T('有 {n} 段没派段评', { n: missedRecent.length }), T('查看'), () => { side.hidden = false; S.tocView = 'toc'; setTab('toc') })
   }
-  const what = m.reason === 'quick' ? T('{unit}读得快，没请 Claude 写段评', { unit: unitLabel(m) }) : T('{unit}没派段评：{reason}', { unit: unitLabel(m), reason: { offline: T('Claude 不在线'), quota: T('今天的次数用完了') }[m.reason] ?? T('没发出去') })
+  const what = m.reason === 'quick' ? TA('{unit}读得快，没请 Claude 写段评', { unit: unitLabel(m) }) : TA('{unit}没派段评：{reason}', { unit: unitLabel(m), reason: { offline: TA('Claude 不在线'), quota: TA('今天的次数用完了') }[m.reason] ?? TA('没发出去') })
   toastAction(what, T('补发'), () => resend(m.start))
 }
 
@@ -697,11 +694,11 @@ function batchFirsts() {
 const batchLabel = a => {
   const d = a.taskAt ? new Date(a.taskAt) : null
   const when = d && !isNaN(d) ? ` · ${moreadLang.dateTime(d, { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false })}` : ''
-  return (BATCH_TYPE[a.taskType] ? T('随读段评（{type}）', { type: BATCH_TYPE[a.taskType] }) : T('Claude 随读')) + when
+  return (BATCH_TYPE[a.taskType] ? TA('随读段评（{type}）', { type: BATCH_TYPE[a.taskType] }) : TA('Claude 随读')) + when
 }
 const isBatchFirst = a => !!a.taskId && S.batchPrefs.markOnPage && batchFirsts().get(a.taskId)?.id === a.id
 // 讨论里的一条回复（文字 + 附图缩略图）
-const replyRow = r => `<div class="reply">${avatar(r.author)}<div style="flex:1;min-width:0">${r.text ? `<div class="md">${mdp(r.text)}</div>` : ''}${thumbsHtml(r.images, base)}</div></div>`
+const replyRow = r => `<div class="reply">${avatar(r.author, r.model)}<div style="flex:1;min-width:0">${modelTag(r.author, r.model) ? `<div class="model-line">${modelTag(r.author, r.model)}</div>` : ''}${r.text ? `<div class="md">${mdp(r.text)}</div>` : ''}${thumbsHtml(r.images, base)}</div></div>`
 // 批注回复框的贴图：每个输入框一份，输入框重画后接回同一份
 const replyAtts = new Map()
 function replyAtt(key, ta, strip) {
@@ -721,7 +718,7 @@ const expandBody = a => {
   const more = `<button class="link-btn" data-cardmore="${a.id}" title="${esc(T('打开批注面板：改颜色、删除、存为想法'))}">${T('更多…')}</button>`
   const replies = a.replies.length ? `<div class="fav-replies">${a.replies.map(replyRow).join('')}</div>` : ''
   const foot = S.replyOpen.has(a.id)
-    ? `<div class="attach-strip" data-replystrip="${a.id}" hidden></div><textarea rows="2" data-replyfor="${a.id}" placeholder="${esc(mine ? T('写点想法，或问问 Claude…（Ctrl+Enter 发送，可粘贴图片）') : T('回复 Claude…（Ctrl+Enter 发送，可粘贴图片）'))}">${esc(S.drafts.get(a.id) ?? '')}</textarea><div class="card-actions">${more}<span style="flex:1"></span><button class="btn" data-cardcancel="${a.id}">${T('取消')}</button><button class="btn primary" data-cardsend="${a.id}">${mine ? T('问 Claude') : T('回复')}</button></div>`
+    ? `<div class="attach-strip" data-replystrip="${a.id}" hidden></div><textarea rows="2" data-replyfor="${a.id}" placeholder="${esc(mine ? TA('写点想法，或问问 Claude…（Ctrl+Enter 发送，可粘贴图片）') : TA('回复 Claude…（Ctrl+Enter 发送，可粘贴图片）'))}">${esc(S.drafts.get(a.id) ?? '')}</textarea><div class="card-actions">${more}<span style="flex:1"></span><button class="btn" data-cardcancel="${a.id}">${TA('取消')}</button><button class="btn primary" data-cardsend="${a.id}">${mine ? TA('问 Claude') : TA('回复')}</button></div>`
     : `<div class="card-actions"><button class="link-btn" data-cardreply="${a.id}">${T('回复')}</button>${more}<span style="flex:1"></span><button class="link-btn" data-cardfold="${a.id}">${T('收起')}</button></div>`
   return `<div class="card-expand">${replies}${foot}</div>`
 }
@@ -736,15 +733,15 @@ function renderAnnotations() {
   const withReplies = list.filter(a => a.replies.length)
   const allOpen = withReplies.length > 0 && withReplies.every(a => S.expanded.has(a.id))
   const toggleAll = withReplies.length ? `<button class="link-btn" data-expandall="${allOpen ? 'fold' : 'open'}" title="${allOpen ? T('收起所有批注下的讨论') : T('展开所有批注下的讨论')}">${allOpen ? T('全部折叠') : T('全部展开')}</button>` : ''
-  panel.innerHTML = `<div class="chips">${[['all', T('全部')], ['me', T('我的')], ['claude', 'Claude']].map(([k, l]) => `<button class="chip${S.annFilter === k ? ' on' : ''}" data-filter="${k}">${l}</button>`).join('')}<span style="flex:1"></span>${toggleAll}</div>` +
+  panel.innerHTML = `<div class="chips">${[['all', TA('全部')], ['me', TA('我的')], ['claude', moreadAi.name()]].map(([k, l]) => `<button class="chip${S.annFilter === k ? ' on' : ''}" data-filter="${k}">${l}</button>`).join('')}<span style="flex:1"></span>${toggleAll}</div>` +
     (list.length ? list.map(a => {
       const open = S.expanded.has(a.id)
       const isFresh = fresh.has(a.id)
-      const newTip = a.author === 'claude' && !a.replies.some(r => r.author === 'claude') ? T('Claude 新留的批注') : T('Claude 新写了回复')
-      const divider = firsts.has(a.id) ? `<div class="batch-divider" title="${esc(T('这一批批注是 Claude 同一次随读写的'))}"><span>${esc(batchLabel(a))}</span></div>` : ''
-      return divider + `<div class="card${isFresh ? ' is-new' : ''}${open ? ' open' : ''}" data-ann="${a.id}" data-section="${a.section}"><div class="head">${avatar(a.author)}<span>${esc(where(a.section))}</span>${a.proactive ? `<span title="${esc(T('Claude 主动留下的'))}">· ${T('随读')}</span>` : ''}${readingTag(a)}${isFresh ? `<span class="new-tag" title="${esc(newTip)}">${T('新')}</span>` : ''}<span style="flex:1"></span>${a.replies.length ? `${icon('message-square', { size: 13 })} ${a.replies.length}` : ''}${star(a.favoritedAt, `data-favann="${a.id}"`)}</div><div class="quote${open || S.expandAll ? ' full' : ''}" style="border-color:${lineColor(a.color)}">${esc(a.quote)}</div>${a.ocrUnmatched ? `<div class="hint" title="${esc(a.ocrQuote ?? a.quote)}">${T('这一页的文字顺序调整过，这条划线在页面上对不上了，内容都还在')}</div>` : ''}${a.note ? `<div class="md">${mdp(a.note)}</div>` : ''}${open ? expandBody(a) : ''}</div>`
+      const newTip = a.author === 'claude' && !a.replies.some(r => r.author === 'claude') ? TA('Claude 新留的批注') : TA('Claude 新写了回复')
+      const divider = firsts.has(a.id) ? `<div class="batch-divider" title="${esc(TA('这一批批注是 Claude 同一次随读写的'))}"><span>${esc(batchLabel(a))}</span></div>` : ''
+      return divider + `<div class="card${isFresh ? ' is-new' : ''}${open ? ' open' : ''}" data-ann="${a.id}" data-section="${a.section}"><div class="head">${avatar(a.author, a.model)}<span>${esc(where(a.section))}</span>${modelTag(a.author, a.model)}${a.proactive ? `<span title="${esc(TA('Claude 主动留下的'))}">· ${TA('随读')}</span>` : ''}${readingTag(a)}${isFresh ? `<span class="new-tag" title="${esc(newTip)}">${TA('新')}</span>` : ''}<span style="flex:1"></span>${a.replies.length ? `${icon('message-square', { size: 13 })} ${a.replies.length}` : ''}${star(a.favoritedAt, `data-favann="${a.id}"`)}</div><div class="quote${open || S.expandAll ? ' full' : ''}" style="border-color:${lineColor(a.color)}">${esc(a.quote)}</div>${a.ocrUnmatched ? `<div class="hint" title="${esc(a.ocrQuote ?? a.quote)}">${TA('这一页的文字顺序调整过，这条划线在页面上对不上了，内容都还在')}</div>` : ''}${a.note ? `<div class="md">${mdp(a.note)}</div>` : ''}${open ? expandBody(a) : ''}</div>`
     }).join('')
-      : `<div class="empty">${T('还没有批注。<br>选中文字就能划线，或者让 Claude 在书上留言。')}</div>`)
+      : `<div class="empty">${TA('还没有批注。<br>选中文字就能划线，或者让 Claude 在书上留言。')}</div>`)
   if (focus) {
     const ta = panel.querySelector(`[data-replyfor="${focus}"]`)
     if (ta) { ta.focus(); ta.setSelectionRange(caret, caret) }
@@ -762,7 +759,7 @@ async function sendCardReply(annId) {
   try {
     await api(`${base}/annotations/${annId}/replies`, { method: 'POST', body: { text, images } })
     att?.clear(); replyAtts.delete('card:' + annId)
-    toast(S.status.online ? T('已发给 Claude') : T('已发给 Claude，回终端说一声就行'))
+    toast(S.status.online ? TA('已发给 Claude') : TA('已发给 Claude，回终端说一声就行'))
   } catch { S.drafts.set(annId, text); S.replyOpen.add(annId); toast(T('没发出去，再试一次')); renderPanel() }
 }
 panel.addEventListener('input', e => { const i = e.target.dataset?.replyfor; if (i) S.drafts.set(i, e.target.value) })
@@ -806,9 +803,9 @@ function renderNotes() {
   const mems = S.k.memories
   panel.innerHTML = `<div style="display:flex;gap:6px;margin-bottom:10px"><button class="btn" id="newNote" style="flex:1">${icon('plus', { size: 14 })} ${T('写笔记')}</button><a class="btn" href="${base}/export.md" download title="${esc(T('导出这本书的摘要、大纲、术语、划线、笔记和对话'))}">${T('导出 Markdown')}</a></div><div id="noteForm"></div>` +
     (sum ? `<div class="card summary" style="cursor:default"><div class="head">${avatar('claude')}<b style="color:var(--ink)">${T('学习进度摘要')}</b><span style="flex:1"></span>${S.k.summaryHistoryCount ? `<button class="chip${S.sumHistOpen ? ' on' : ''}" data-sumhist style="margin-right:6px">${T('历史 {n}', { n: S.k.summaryHistoryCount })}</button>` : ''}<time>${fmtTime(sum.updatedAt)}</time></div><div class="md">${mdp(sum.content)}</div>${S.sumHistOpen ? sumHistHtml() : ''}</div>` : '') +
-    (mems.length ? `<details class="card" style="cursor:default"><summary class="head" style="cursor:pointer">${avatar('claude')}<b style="color:var(--ink)">${T('Claude 记住的 {n} 件事', { n: mems.length })}</b></summary>${[...mems].reverse().map(m => `<div class="mem"><span class="tag">${esc(KIND[m.kind] ?? m.kind)}</span>${esc(m.content)}<time> · ${fmtTime(m.createdAt)}</time></div>`).join('')}</details>` : '') +
+    (mems.length ? `<details class="card" style="cursor:default"><summary class="head" style="cursor:pointer">${avatar('claude')}<b style="color:var(--ink)">${TA('Claude 记住的 {n} 件事', { n: mems.length })}</b></summary>${[...mems].reverse().map(m => `<div class="mem"><span class="tag">${esc(KIND[m.kind] ?? m.kind)}</span>${esc(m.content)}<time> · ${fmtTime(m.createdAt)}</time></div>`).join('')}</details>` : '') +
     (S.notes.length ? [...S.notes].reverse().map(n => `<div class="card" style="cursor:default"><div class="head">${avatar(n.author)}<b style="color:var(--ink)">${esc(n.title || T('无题'))}</b><span style="flex:1"></span><time>${fmtTime(n.updatedAt)}</time></div><div class="md">${mdp(n.content)}</div></div>`).join('')
-      : (sum ? '' : `<div class="empty">${T('还没有笔记。<br>可以请 Claude 帮你做章节总结、知识点梳理或练习题。')}</div>`))
+      : (sum ? '' : `<div class="empty">${TA('还没有笔记。<br>可以请 Claude 帮你做章节总结、知识点梳理或练习题。')}</div>`))
 }
 
 // 用户在 Claude 忙的时候发的消息：显示「写完就来」，Claude 回话了或不忙了就去掉
@@ -819,8 +816,8 @@ function clearWaiting(rerender = true) {
 }
 function renderChat() {
   panel.innerHTML = S.messages.length
-    ? `<div class="chat">${S.messages.map(m => `<div class="msg ${m.role === 'claude' ? 'claude' : 'me'}">${msgAvatar(m)}<div class="body">${m.persona ? `<div class="who">${esc(m.persona.name)}</div>` : ''}${m.quote ? `<div class="quote" data-locate="${m.section}" data-quote="${esc(m.quote)}" style="cursor:pointer">${esc(m.quote)}</div>` : ''}${thumbsHtml(m.images, base)}${m.text ? `<div class="md">${mdp(m.text)}</div>` : ''}<time>${fmtTime(m.at)}${m.section != null ? ` · ${esc(where(m.section))}` : ''}</time>${star(m.favoritedAt, `data-favmsg="${m.id}"`)}${waiting.has(m.id) ? `<div class="wait-hint">${T('Claude 正在忙别的，写完就来')}</div>` : ''}</div></div>`).join('')}</div>`
-    : `<div class="empty">${T('这里是你和 Claude 的伴读对话。<br>选中文字点「问 Claude」，或在下面直接留言。')}</div>`
+    ? `<div class="chat">${S.messages.map(m => `<div class="msg ${m.role === 'claude' ? 'claude' : 'me'}">${msgAvatar(m)}<div class="body">${m.persona ? `<div class="who">${esc(m.persona.name)}</div>` : ''}${m.quote ? `<div class="quote" data-locate="${m.section}" data-quote="${esc(m.quote)}" style="cursor:pointer">${esc(m.quote)}</div>` : ''}${thumbsHtml(m.images, base)}${m.text ? `<div class="md">${mdp(m.text)}</div>` : ''}<time>${fmtTime(m.at)}${m.section != null ? ` · ${esc(where(m.section))}` : ''}</time>${modelTag(m.role, m.model)}${star(m.favoritedAt, `data-favmsg="${m.id}"`)}${waiting.has(m.id) ? `<div class="wait-hint">${TA('Claude 正在忙别的，写完就来')}</div>` : ''}</div></div>`).join('')}</div>`
+    : `<div class="empty">${TA('这里是你和 Claude 的伴读对话。<br>选中文字点「问 Claude」，或在下面直接留言。')}</div>`
 }
 
 const LIST_MAX = 100 // 侧栏只列前 100 处；底部的逐处跳用全部命中
@@ -834,7 +831,7 @@ function renderSearch() {
       `<div class="hint" style="margin-bottom:6px">${T('精确匹配 {n} 处', { n: result.total })}${result.total > list.length ? T('（列出前 {n} 处）', { n: list.length }) : ''}${list.length ? ` · ${T('Enter / Shift+Enter 在书里逐处跳')}` : ''}</div>` +
       list.map((h, i) => `<div class="hit${i === cur ? ' current' : ''}" data-hit="${i}"><span class="num">${esc(where(h.section))}${knownTo(h.section) ? '' : ` · ${T('未读')}`}</span>…${mark(h.context, h.match)}…</div>`).join('') +
       (result.related.length ? `<div class="hint" style="margin:14px 0 6px">${T('意思相关')}</div>` + result.related.map(r => `<div class="hit" data-locate="${r.section}" data-quote="${esc(r.text.slice(0, 20))}"><span class="num">${esc(where(r.section))}${knownTo(r.section) ? '' : ` · ${T('未读')}`}</span>${esc(r.text)}…</div>`).join('') : '') +
-      `<button class="btn" id="askFind" style="margin-top:14px">${T('没找到？让 Claude 找')}</button>`)
+      `<button class="btn" id="askFind" style="margin-top:14px">${TA('没找到？让 Claude 找')}</button>`)
   const input = $('#searchInput')
   // 查过的词再按 Enter：跳到下一处（Shift+Enter 上一处），像浏览器的查找
   input.addEventListener('keydown', e => {
@@ -917,7 +914,7 @@ const findStep = dir => findGo(find.i < 0 ? hitAfterHere(dir) : find.i + dir)
 
 async function request(text) {
   await api(`${base}/ask`, { method: 'POST', body: { text, section: S.pos?.section } })
-  toast(S.status.online ? T('已请 Claude 处理') : T('已留言，下次在终端说话时 Claude 会看到'))
+  toast(S.status.online ? TA('已请 Claude 处理') : TA('已留言，下次在终端说话时 Claude 会看到'))
 }
 
 // 对话里的图加载完才有高度：伴读页保持滚在最底
@@ -1042,7 +1039,7 @@ function noteForm() {
   }
 }
 
-$('#chatInput').placeholder = T('和 Claude 说点什么…（Ctrl+Enter 发送；可粘贴图片）')   // 静态 HTML 里的 placeholder 提取不到，这里包一层
+$('#chatInput').placeholder = TA('和 Claude 说点什么…（Ctrl+Enter 发送；可粘贴图片）')   // 静态 HTML 里的 placeholder 提取不到，这里包一层
 const chatAtt = attach({ textarea: $('#chatInput'), strip: $('#chatStrip'), base, toast })
 async function sendChat() {
   await chatAtt.wait()
@@ -1073,7 +1070,7 @@ function showSelbar(sel) {
   selPost = setTimeout(() => api(`${base}/selection`, { method: 'POST', body: sel ? { section: sel.section, text: sel.text } : {} }).catch(() => {}), 400)
   if (!sel) return hideSelbar()
   hidePopover()
-  selbar.innerHTML = `<div class="row">${swatches(S.colors).map(c => `<button class="sw" data-color="${c.id}" title="${esc(c.title)}" style="background:${fillColor(c.id).replace(/,\s*[\d.]+\)$/, ', .9)')}"></button>`).join('')}<span class="sep"></span><button class="icon-btn" data-act="wavy">${T('波浪线')}</button><button class="icon-btn" data-act="note" title="${esc(T('划线并写批注'))}">${T('笔记〔划线并写批注〕')}</button>${lang?.buttons(sel) ?? ''}<button class="icon-btn" data-act="ask">${T('问 Claude')}</button><button class="icon-btn" data-act="copy">${T('复制')}</button></div>`
+  selbar.innerHTML = `<div class="row">${swatches(S.colors).map(c => `<button class="sw" data-color="${c.id}" title="${esc(c.title)}" style="background:${fillColor(c.id).replace(/,\s*[\d.]+\)$/, ', .9)')}"></button>`).join('')}<span class="sep"></span><button class="icon-btn" data-act="wavy">${TA('波浪线')}</button><button class="icon-btn" data-act="note" title="${esc(TA('划线并写批注'))}">${TA('笔记〔划线并写批注〕')}</button>${lang?.buttons(sel) ?? ''}<button class="icon-btn" data-act="ask">${TA('问 Claude')}</button><button class="icon-btn" data-act="copy">${TA('复制')}</button></div>`
   place(selbar, sel.rect)
 }
 function hideSelbar() { selbar.hidden = true }
@@ -1099,7 +1096,7 @@ selbar.addEventListener('click', async e => {
     await navigator.clipboard.writeText(sel.text).catch(() => {})
     toast(T('已复制')); hideSelbar()
   } else if (act === 'ask') {
-    selbar.insertAdjacentHTML('beforeend', `<div class="ask"><div class="attach-strip" id="askStrip" hidden></div><textarea id="askInput" rows="2" placeholder="${esc(T('想问什么？留空就是「帮我讲讲这段」（可粘贴图片）'))}"></textarea><div style="display:flex;justify-content:flex-end;gap:6px"><button class="btn primary" id="askSend">${T('发给 Claude')}</button></div></div>`)
+    selbar.insertAdjacentHTML('beforeend', `<div class="ask"><div class="attach-strip" id="askStrip" hidden></div><textarea id="askInput" rows="2" placeholder="${esc(TA('想问什么？留空就是「帮我讲讲这段」（可粘贴图片）'))}"></textarea><div style="display:flex;justify-content:flex-end;gap:6px"><button class="btn primary" id="askSend">${TA('发给 Claude')}</button></div></div>`)
     selbar.querySelector('[data-act=ask]').disabled = true
     place(selbar, sel.rect)
     $('#askInput').focus()
@@ -1109,7 +1106,7 @@ selbar.addEventListener('click', async e => {
       await api(`${base}/ask`, { method: 'POST', body: { section: sel.section, quote: sel.text, text: $('#askInput').value.trim(), images: askAtt.ready() } })
       viewer.clearSelection(); hideSelbar()
       if (!$('#side').hidden) setTab('chat')
-      toast(S.status.online ? T('已发给 Claude') : T('已发给 Claude，回终端说一声就行'))
+      toast(S.status.online ? TA('已发给 Claude') : TA('已发给 Claude，回终端说一声就行'))
     }
     $('#askSend').onclick = send
     $('#askInput').addEventListener('keydown', e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) send() })
@@ -1133,11 +1130,11 @@ function showPopover(annId, rect, { compose } = {}) {
   hideSelbar()
   markSeen(a)
   const mine = a.author === 'me'
-  const placeholder = esc(popCompose ? T('写批注…（Ctrl+Enter 保存）') : mine ? T('写点想法，或问问 Claude…') : T('回复 Claude…（可粘贴图片）'))
+  const placeholder = esc(popCompose ? TA('写批注…（Ctrl+Enter 保存）') : mine ? TA('写点想法，或问问 Claude…') : TA('回复 Claude…（可粘贴图片）'))
   const right = popCompose
-    ? `<button class="btn" data-reply>${T('问 Claude')}</button><button class="btn primary" data-savenote>${T('保存')}</button>`
-    : `${mine ? `<button class="btn" data-savenote>${T('存为想法')}</button>` : ''}<button class="btn primary" data-reply>${mine ? T('问 Claude') : T('回复')}</button>`
-  pop.innerHTML = `<div class="head" style="display:flex;gap:8px;align-items:center;font-size:12px;color:var(--ink-3)">${avatar(a.author)}<span class="who">${whoName(a.author)}</span><span>${esc(where(a.section))} · ${fmtTime(a.createdAt)}</span>${readingTag(a)}<span style="flex:1"></span>${star(a.favoritedAt, 'data-favpop')}</div>
+    ? `<button class="btn" data-reply>${TA('问 Claude')}</button><button class="btn primary" data-savenote>${TA('保存')}</button>`
+    : `${mine ? `<button class="btn" data-savenote>${TA('存为想法')}</button>` : ''}<button class="btn primary" data-reply>${mine ? TA('问 Claude') : TA('回复')}</button>`
+  pop.innerHTML = `<div class="head" style="display:flex;gap:8px;align-items:center;font-size:12px;color:var(--ink-3)">${avatar(a.author, a.model)}<span class="who">${whoName(a.author, a.model)}</span>${modelTag(a.author, a.model)}<span>${esc(where(a.section))} · ${fmtTime(a.createdAt)}</span>${readingTag(a)}<span style="flex:1"></span>${star(a.favoritedAt, 'data-favpop')}</div>
     <div class="quote full" style="border-color:${lineColor(a.color)}">${esc(a.quote)}</div>
     ${a.note ? `<div class="md">${mdp(a.note)}</div>` : ''}
     <div class="replies">${a.replies.map(replyRow).join('')}</div>
@@ -1198,7 +1195,7 @@ pop.addEventListener('click', async e => {
     const images = patt?.ready() ?? []
     patt?.clear(); replyAtts.delete('pop:' + a.id)
     await api(`${base}/annotations/${a.id}/replies`, { method: 'POST', body: { text, images } })
-    toast(S.status.online ? T('已发给 Claude') : T('已发给 Claude，回终端说一声就行'))
+    toast(S.status.online ? TA('已发给 Claude') : TA('已发给 Claude，回终端说一声就行'))
   }
 })
 document.addEventListener('mousedown', e => {
@@ -1229,6 +1226,7 @@ const KNOWLEDGE = new Set(['outline', 'term', 'bookmark', 'summary', 'memory'])
 onServerEvent(async e => {
   if (e.type === 'status') {
     S.status = await api('/api/status')
+    if (S.status.ai) moreadAi.set(S.status.ai)   // 名字跟着在线的伴读走，下次打开页面时其余文字也跟上
     return renderStatus()
   }
   if (e.bookId !== id) return
@@ -1245,7 +1243,7 @@ onServerEvent(async e => {
   }
   if (e.type === 'toc') {
     book = { ...book, ...(await api(base)), finished: book.finished }
-    toast(book.tocSource === 'claude' ? T('Claude 重建了目录') : T('已恢复书自带的目录'))
+    toast(book.tocSource === 'claude' ? TA('Claude 重建了目录') : TA('已恢复书自带的目录'))
     if (S.tab === 'toc') renderPanel()
     return
   }
@@ -1263,26 +1261,26 @@ onServerEvent(async e => {
     clearTimeout(refreshTimer)
     refreshTimer = setTimeout(() => viewer.refreshAnnotations(), 100)
     if (e.type === 'annotation' && popId === e.item.id) showPopover(popId, pop.getBoundingClientRect())
-    if (e.item?.author === 'claude' && !e.item.replies.length && Date.now() - Date.parse(e.item.createdAt) < 5000) toast(T('Claude 在{where}留了批注', { where: where(e.item.section) }))
+    if (e.item?.author === 'claude' && !e.item.replies.length && Date.now() - Date.parse(e.item.createdAt) < 5000) toast(TA('Claude 在{where}留了批注', { where: where(e.item.section) }))
     // 只提示刚写的回复：存 CFI、改颜色等也会推这条更新，那时最后一条回复早就看过提示了
     else if (e.item?.replies?.at(-1)?.author === 'claude' && popId !== e.item.id && Date.now() - Date.parse(e.item.replies.at(-1).at) < 30000) {
       // 用户没在看这条：可能是段评时 Claude 回在了用户的划线下，给个入口跳过去
       const it = e.item
-      toastAction(it.author === 'me' && !it.note ? T('Claude 回复了你在{where}的划线', { where: where(it.section) }) : T('Claude 回复了你在{where}的批注', { where: where(it.section) }), T('看看'), () => {
+      toastAction(it.author === 'me' && !it.note ? TA('Claude 回复了你在{where}的划线', { where: where(it.section) }) : TA('Claude 回复了你在{where}的批注', { where: where(it.section) }), TA('看看'), () => {
         viewer?.goTo(it.section)
         setTimeout(() => showPopover(it.id, { left: innerWidth / 2 - 160, right: innerWidth / 2 + 160, top: 120, bottom: 140, width: 320, height: 20 }), 400)
       })
     }
   } else if (e.type === 'note') {
     S.notes = await api(`${base}/notes`)
-    if (e.item.author === 'claude') toast(T('Claude 写了笔记：{title}', { title: e.item.title }))
+    if (e.item.author === 'claude') toast(TA('Claude 写了笔记：{title}', { title: e.item.title }))
   } else if (e.type === 'message') {
     S.messages.push(e.item)
     if (e.item.role === 'user' && S.status.online && S.status.busy) waiting.add(e.item.id)
     else if (e.item.role === 'claude') waiting.clear()
     if (e.item.role === 'claude' && (S.tab !== 'chat' || $('#side').hidden)) {
       S.unread = true
-      toast(T('{name}：{text}', { name: e.item.persona?.name ?? 'Claude', text: `${e.item.text.slice(0, 40)}${e.item.text.length > 40 ? '…' : ''}` }))
+      toast(TA('{name}：{text}', { name: e.item.persona?.name ?? moreadAi.name(), text: `${e.item.text.slice(0, 40)}${e.item.text.length > 40 ? '…' : ''}` }))
     }
   } else if (e.type === 'message-updated') {
     const i = S.messages.findIndex(m => m.id === e.item.id)
@@ -1294,7 +1292,7 @@ onServerEvent(async e => {
     S.k = await api(`${base}/knowledge`)
     if (e.type === 'summary' && S.sumHistOpen) await loadSumHist()
     renderBookmarkButton()
-    if (e.type === 'outline') toast(T('Claude 更新了章节大纲'))
+    if (e.type === 'outline') toast(TA('Claude 更新了章节大纲'))
   } else return
   setTab(S.tab)
 })
@@ -1317,7 +1315,7 @@ function renderOcr() {
   if (stage === 'done') el.innerHTML = `<span class="ocr-tag" title="${esc(ocrHint)}">${T('本机识别文字')}</span>${orderBtn}`
   else if (stage === 'running' || stage === 'queued') el.innerHTML = `<span class="ocr-tag" title="${esc(ocrHintRunning)}">${stage === 'queued' ? T('排队识别') : T('本机识别中 {done}/{total}', { done: o.done, total: o.total })}</span><button class="icon-btn" data-ocr="stop">${T('暂停')}</button>`
   else if (ocrSetup && !ocrSetup.ready) el.innerHTML = `${doneTag()}<button class="icon-btn" data-ocr="setup" title="${esc(T('要先装好本机的文字识别组件，才能把扫描页转成文字'))}">${ocrSetup.installing && !ocrSetup.installing.finished ? T('正在安装识别组件…') : T('安装文字识别组件')}</button>`
-  else el.innerHTML = `${doneTag()}<button class="icon-btn" data-ocr="start" title="${esc(T('用本机的文字识别把扫描页转成文字（不联网、不上传）。之后能查找、划线，Claude 也能直接读文字。'))}">${o.done ? T('继续识别') : T('识别文字（OCR）')}</button>${o.done ? orderBtn : ''}`
+  else el.innerHTML = `${doneTag()}<button class="icon-btn" data-ocr="start" title="${esc(TA('用本机的文字识别把扫描页转成文字（不联网、不上传）。之后能查找、划线，Claude 也能直接读文字。'))}">${o.done ? TA('继续识别') : TA('识别文字（OCR）')}</button>${o.done ? orderBtn : ''}`
   syncOrderBtn()
 }
 // 只在本机识别出文字的页上出现（普通文字层 PDF、还没识别的页都没有）
@@ -1358,7 +1356,7 @@ async function onOcrStatus(o) {
     S.ocrLayer = await api(`${base}/ocr`)
     viewer?.refreshOcr?.()
     syncOrderBtn()
-    if (o?.stage === 'done') toast(T('文字识别完成：现在可以查找、划线，Claude 也能直接读这本书了'))
+    if (o?.stage === 'done') toast(TA('文字识别完成：现在可以查找、划线，Claude 也能直接读这本书了'))
   }
 }
 ocrFetched = Object.keys(S.ocrLayer).length

@@ -1733,10 +1733,8 @@
   "类目配色": "Category colors",
   "杜威十进分类法、中图法的大类各一种颜色（「请 Claude 整理书库」产出的类目标签，如「900 历史与地理」「K24 宋史」，同大类同色）。单个标签自己选的颜色优先": "One color per top-level class of the Dewey Decimal and Chinese Library Classification systems (applies to category tags made by \"Ask Claude to organize the library\", such as \"900 History & Geography\" or \"K24 Song history\": same class, same color). A color you picked for a single tag wins.",
   "书上的色标": "Color marks on books",
-  "在书库页的书上按标签颜色加标记：圆点是书名前最多 3 个彩色圆点（类目标签优先），书脊是封面左边一条色带（取第一个类目标签的颜色）。不用打开上面的「标签颜色」": "Mark books in the library by tag color: dots are up to 3 colored dots before the title (category tags first); spine is a color band along the cover's left edge (the first category tag's color). Works even if \"Tag colors\" above is off.",
   "不显示": "None",
   "彩色圆点": "Colored dots",
-  "书脊色带": "Spine band",
   "总类、计算机与信息": "General works, computers & information",
   "哲学与心理学": "Philosophy & psychology",
   "宗教": "Religion",
@@ -1770,5 +1768,7 @@
   "杜威十进分类法": "Dewey Decimal Classification",
   "中国图书馆分类法（中图法）": "Chinese Library Classification (CLC)",
   "这本书还在解析，等解析完再挪": "This book is still being processed; move it when that is done",
-  "这本书正在识别文字（OCR），等识别完或暂停后再挪": "Text recognition (OCR) is running on this book; move it when it finishes or is paused"
+  "这本书正在识别文字（OCR），等识别完或暂停后再挪": "Text recognition (OCR) is running on this book; move it when it finishes or is paused",
+  "在书库页的书上按标签颜色加标记：圆点是书名前最多 3 个彩色圆点（类目标签优先）；书标像图书馆贴在书脊下部的横条，印着类名和类号（取第一个类目标签，没有就取第一个标签）。不用打开上面的「标签颜色」": "Mark books in the library by tag color: dots are up to 3 colored dots before the title (category tags first); a call-number label is a band across the lower part of the cover, like the labels libraries stick on spines, showing the class name and number (the first category tag, or the first tag). Works even if \"Tag colors\" above is off.",
+  "书标": "Call-number label"
 }

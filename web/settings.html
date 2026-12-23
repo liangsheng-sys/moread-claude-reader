@@ -169,7 +169,7 @@ function render() {
     ${settings.tags?.colors ? `<div class="row sub"><div class="label"><small>${T('每个标签自动分到一种颜色，点色块可以改选；「自动」是回到按名字分配的颜色')}</small><div id="tcEditor" style="margin-top:8px"></div></div></div>` : ''}
     ${row(T('类目配色'), T('杜威十进分类法、中图法的大类各一种颜色（「请 Claude 整理书库」产出的类目标签，如「900 历史与地理」「K24 宋史」，同大类同色）。单个标签自己选的颜色优先'), `<button class="btn" data-cctoggle>${ccOpen ? T('收起') : T('展开')}</button>`)}
     ${ccOpen ? `<div class="row sub"><div class="label"><div id="ccEditor"></div></div></div>` : ''}
-    ${row(T('书上的色标'), T('在书库页的书上按标签颜色加标记：圆点是书名前最多 3 个彩色圆点（类目标签优先），书脊是封面左边一条色带（取第一个类目标签的颜色）。不用打开上面的「标签颜色」'), `<select data-path="tags.marks">${[['none', T('不显示')], ['dots', T('彩色圆点')], ['spine', T('书脊色带')]].map(([v, l]) => `<option value="${v}"${(settings.tags?.marks ?? 'none') === v ? ' selected' : ''}>${l}</option>`).join('')}</select>`)}
+    ${row(T('书上的色标'), T('在书库页的书上按标签颜色加标记：圆点是书名前最多 3 个彩色圆点（类目标签优先）；书标像图书馆贴在书脊下部的横条，印着类名和类号（取第一个类目标签，没有就取第一个标签）。不用打开上面的「标签颜色」'), `<select data-path="tags.marks">${[['none', T('不显示')], ['dots', T('彩色圆点')], ['spine', T('书标')]].map(([v, l]) => `<option value="${v}"${(settings.tags?.marks ?? 'none') === v ? ' selected' : ''}>${l}</option>`).join('')}</select>`)}
     ${row(T('新书自动建议标签'), T('新加的书解析完后，请 Claude 在后台给几个标签建议（用你已有的标签）。只是建议，书库页里确认了才会生效；要用到 Claude Code（不需要开伴读）'), sw('tags.autoSuggest', settings.tags?.autoSuggest !== false))}
   </section>
   <section>

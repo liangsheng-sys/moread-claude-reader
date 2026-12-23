@@ -119,6 +119,8 @@ try {
     const lum = c => { const [r, g, b] = rgb(c).map(v => v <= .03928 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4); return .2126 * r + .7152 * g + .0722 * b }
     const ratio = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x + .05) / (y + .05) }
     for (const mode of Object.keys(C.TONES)) for (let i = 0; i < 10; i++) { const { bg, fg } = C.colors(mode, i); assert.ok(ratio(bg, fg) >= 4.5, `${mode} #${i} 对比度 ${ratio(bg, fg).toFixed(2)}`) }
+    // 书标（封面上的横条）：字对底 >= 4.5
+    for (let i = 0; i < 10; i++) { const { bg, fg } = C.labelColors(i); assert.ok(ratio(bg, fg) >= 4.5, `书标 #${i} 对比度 ${ratio(bg, fg).toFixed(2)}`) }
   })
   await check('classOf：杜威 / 中图法类目标签识别，普通标签不算', () => {
     assert.deepEqual(C.classOf('900 历史与地理'), { scheme: 'ddc', key: '9' })
@@ -158,6 +160,7 @@ try {
     assert.equal(C.marksSpine({ tags: ['x'] }), '', 'dots 模式下没有书脊')
     C.setTagPrefs({ colors: false, colorMap: {}, classColors: {}, marks: 'spine' })
     assert.ok(C.marksSpine({ tags: ['小说', 'K24 宋史'] }).includes(`mk${C.CLC_DEFAULT.K}`))
+    assert.ok(C.marksSpine({ tags: ['K24 宋史'] }).includes('<span>宋史</span><b>K24</b>'), '书标写类名 + 类号')
     assert.ok(C.marksSpine({ tags: ['小说'] }).includes(`mk${C.autoIndex('小说')}`))
     assert.equal(C.marksSpine({ tags: [] }), '')
     assert.equal(C.marksDots({ tags: ['x'] }), '')

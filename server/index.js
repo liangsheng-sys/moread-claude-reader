@@ -36,6 +36,7 @@ import { fictionRouter } from './fiction-routes.js'
 import { ocrOrderRouter } from './ocr-order.js'
 import { ocrSetupRouter } from './ocr-setup.js'
 import { favoritesRouter } from './favorites.js'
+import { crossLinks, searchNotes, toClient as noteToClient } from './notes-index.js'
 import { initPersonas } from './persona.js'
 import { mountPersonaRoutes, worldInfoFor, isCompanionSession } from './persona-api.js'
 import { sectionInfo } from './eta.js'
@@ -478,6 +479,14 @@ app.get('/api/review', (req, res) => {
   }
   res.json({ books: books.map(b => ({ id: b.id, title: b.title, author: b.author, format: b.format })), annotations, notes })
 })
+// 复习页「搜我所有的笔记」：跨书检索（server/notes-index.js），和 MCP 的 search_notes 同一套，同样防剧透
+app.get('/api/notes/search', async (req, res) => {
+  const q = String(req.query.q ?? '').trim()
+  if (!q) return res.json({ results: [] })
+  const sources = String(req.query.sources ?? '').split(',').filter(Boolean)
+  const { results, usedVector, pendingVectors, total, ms } = await searchNotes(q, { bookId: req.query.book || undefined, sources, topK: Math.min(50, Number(req.query.limit) || 20) })
+  res.json({ results: results.map(e => noteToClient(e, q)), usedVector, pendingVectors, total, ms })
+})
 // 回顾页：把选中的划线交给 Claude（点评、串联、写总结）
 app.post('/api/review/ask', (req, res) => {
   const { text, items = [] } = req.body
@@ -737,6 +746,9 @@ app.all('/api/context', (req, res) => {
     const recent = Array.isArray(req.body.recent) ? req.body.recent.map(String) : []
     const wi = worldInfoFor([String(req.body.prompt), sel?.bookId === id && Date.now() - Date.parse(sel.at) < 30 * 60000 ? sel.text : '', ...recent], { companion: isCompanionSession(req.body.session_id) })
     if (wi) lines.push(wi)
+    // 跨书联想：这句话（和选中的文字）里提到的概念，用户在别的书里批注过 / 记过（server/notes-index.js）
+    const cl = crossLinks([String(req.body.prompt), sel?.bookId === id && Date.now() - Date.parse(sel.at) < 30 * 60000 ? sel.text : ''], { bookId: id })
+    if (cl) lines.push(cl)
   }
   if (lines.length && replyLangLine()) lines.push(replyLangLine())
   const promptChars = Number(req.body?.promptChars ?? 0)
@@ -778,7 +790,10 @@ app.get('/api/inbox/pending', (req, res) => {
     // 世界书：扫描这条消息、选中的原文和这本书最近几条对话
     const recent = i.bookId ? store.listMessages(i.bookId).slice(-7).filter(m => m.text !== i.text).slice(-6).reverse().map(m => m.text) : []
     const wi = ['list', 'dict', 'gloss', 'translate'].includes(i.kind) ? '' : worldInfoFor([i.text, i.quote, ...recent], { companion: true })
-    return { id: i.id, content: formatInboxItem(i) + (wi ? '\n\n' + wi : ''), meta }
+    // 跨书联想：同一条消息会被轮询好几次，按消息 id 记住结果（冷却只算一次）
+    const cl = ['list', 'dict', 'gloss', 'translate'].includes(i.kind) ? '' : crossLinks([i.text, i.quote], { bookId: i.bookId ?? null, key: i.id })
+    const extra = [wi, cl].filter(Boolean).join('\n')
+    return { id: i.id, content: formatInboxItem(i) + (extra ? '\n\n' + extra : ''), meta }
   }))
 })
 app.post('/api/inbox/ack', (req, res) => {

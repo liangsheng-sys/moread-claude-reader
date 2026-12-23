@@ -6,6 +6,7 @@ import { fictionChapterLines, fictionSessionLines, fictionStuckLine, fictionWelc
 import { getBook } from './library.js'
 import { sectionInfo } from './eta.js'
 import { getSettings } from './settings.js'
+import { crossLinks } from './notes-index.js'
 import * as store from './store.js'
 import { inGrace, channelConnected } from './companion-context.js'
 
@@ -297,8 +298,29 @@ function chapterTask(type, bookId, meta, ch, extra = '') {
   }
   lines.push(...rereadLines(bookId, ch, unit))
   lines.push(...highlightLines(bookId, ch, unit))
+  lines.push(...crossLinkLines(bookId, ch))
   lines.push(QUIET)
   return { section: ch.start, content: lines.join('\n'), task: n > 0 ? { start: ch.start, end: ch.end, max: n, unit } : null }
+}
+
+/** 跨书联想（1.5）：这一章正文里出现了用户在别的书里批注过 / 记过的概念，最多两行（server/notes-index.js）。 */
+const CROSS_SCAN_CHARS = 60000
+function crossLinkLines(bookId, ch) {
+  try {
+    const sections = sectionsOf(bookId)
+    if (!sections) return []
+    let text = ''
+    for (const x of sections) {
+      if (x.index < ch.start || x.index > ch.end || !x.text) continue
+      text += x.text + '\n'
+      if (text.length > CROSS_SCAN_CHARS) break
+    }
+    const found = crossLinks(text, { bookId })
+    return found ? ['这一章里出现了用户在别的书里读过、写过的概念（可以在批注里顺带联系，不必勉强；想看全文用 search_notes expand=〔〕里的 id）：', found] : []
+  } catch (e) {
+    console.error(`[跨书联想] ${e.message}`)
+    return []
+  }
 }
 
 // ---------- 触发 ----------

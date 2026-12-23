@@ -20,6 +20,7 @@ import { recordError } from './errors.js'
 import { fictionProgress, registerFictionTools, unreadGate } from './mcp-fiction.js'
 import { registerLangTools } from './lang-mcp.js'
 import { personaTag } from './persona-api.js'
+import { formatResults as formatNoteResults, getNote, headLine as noteHeadLine, searchNotes, SOURCES as NOTE_SOURCES } from './notes-index.js'
 
 const MAX_READ_CHARS = 8000
 
@@ -662,6 +663,39 @@ export function createMcpServer() {
     const list = await recallMemories(query, { bookId: book_id, topK: top_k })
     if (!list.length) return text('没有相关记忆。')
     return text(list.map(m => `- [${MEMORY_KINDS[m.kind] ?? m.kind}] ${m.content}（${m.createdAt.slice(0, 10)}${m.bookId ? ` · ${getBook(m.bookId)?.meta?.title ?? ''}` : ''}）`).join('\n'))
+  })
+
+  // ---------- 跨书检索（1.5，server/notes-index.js） ----------
+
+  server.registerTool('search_notes', {
+    description: '跨书检索用户所有书里写下和聊过的东西：批注串（原文 + 批注 + 讨论）、伴读面板里的对话、笔记、每本书的学习摘要、术语表、长期记忆。'
+      + '用户说「我以前在别的书里写过 / 聊过……」「这和哪本书讲的有关」「我记得在哪看过类似的说法」时，或者你想把眼前的概念和用户读过的别的书联系起来时，先用它找，再回答。'
+      + '只搜这一本书里的批注用 list_annotations（query）更直接；搜书的正文用 search_book。'
+      + '每条给一小段片段和 id；想看某一条的全部内容，传 expand=<id>。防剧透：每本书只给用户读到过的地方。',
+    inputSchema: {
+      query: z.string().optional().describe('要找的意思或关键词（按意思 + 关键词混合检索）'),
+      book_id: z.string().optional().describe('只搜这本书'),
+      exclude_book: z.string().optional().describe('不搜这本书（比如只想看别的书里的）'),
+      sources: z.array(z.enum(Object.keys(NOTE_SOURCES))).optional().describe(`只搜这几类：${Object.entries(NOTE_SOURCES).map(([k, v]) => `${k}=${v}`).join('，')}`),
+      author: z.enum(['user', 'claude']).optional().describe('user=用户写的 / 参与的，claude=你写的'),
+      top_k: z.number().int().min(1).max(30).optional().describe('最多几条，默认 8'),
+      expand: z.string().optional().describe('传一条结果的 id，返回这一条的完整内容（这时不用 query）'),
+    },
+  }, async ({ query, book_id, exclude_book, sources, author, top_k = 8, expand }) => {
+    if (expand) {
+      const e = getNote(expand.trim())
+      if (!e) return fail(`找不到 ${expand}（可能已删除，或在用户还没读到的地方）。`)
+      return text(`${noteHeadLine(e)}\n\n${e.text}`)
+    }
+    if (!query?.trim()) return fail('要传 query（要找什么），或者 expand（看某一条的全文）。')
+    const { results, usedVector, pendingVectors } = await searchNotes(query.trim(), { bookId: book_id, excludeBook: exclude_book, sources, author, topK: top_k })
+    if (!results.length) return text(`没找到和「${query}」相关的笔记、批注或对话。`)
+    const { text: body, shown } = formatNoteResults(results, query)
+    const notes = []
+    if (shown < results.length) notes.push(`篇幅所限只列了前 ${shown} 条。`)
+    if (!usedVector) notes.push(pendingVectors ? `这次只按关键词检索（按意思检索的索引还在后台建，还差 ${pendingVectors} 条）。` : '这次只按关键词检索。')
+    notes.push('看某一条的全部内容：expand=<id>。')
+    return text(`${body}\n\n（${notes.join('')}）`)
   })
 
   // ---------- 章节大纲与术语表 ----------

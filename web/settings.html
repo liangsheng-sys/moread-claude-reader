@@ -106,22 +106,28 @@ const post = body => fetch('/api/settings', { method: 'POST', headers: { 'Conten
 
 let { settings, quota } = await (await fetch('/api/settings')).json()
 let memories = await (await fetch('/api/memories')).json()
-const memUI = { editing: null, hist: new Set(), showDeleted: false }
+const memUI = { editing: null, draft: null, hist: new Set(), showDeleted: false }
 const memMeta = m => `${m.bookTitle ? `${T('《{title}》', { title: esc(m.bookTitle) })} · ` : ''}${moreadLang.date(m.createdAt)}`
 function memoriesHtml() {
   const list = memories.memories ?? [], gone = memories.deleted ?? []
   const nCore = list.filter(m => m.core).length
   const by = b => b === 'user' ? T('你') : 'Claude'
   const one = m => {
-    if (memUI.editing === m.id) return `<div class="mem" data-mid="${m.id}"><span class="tag">${esc(memories.kinds[m.kind] ?? m.kind)}</span><div class="mem-edit"><textarea data-memtext data-no-i18n>${esc(m.content)}</textarea><input type="text" data-memtrig data-no-i18n value="${esc((m.triggers ?? []).join('、'))}" placeholder="${esc(T('触发词（可选，用顿号隔开）'))}"><div class="bar"><button class="btn primary" data-memsave="${m.id}">${T('保存')}</button><button class="btn" data-memcancel>${T('取消')}</button></div></div></div>`
+    if (memUI.editing === m.id) return `<div class="mem" data-mid="${m.id}"><span class="tag">${esc(memories.kinds[m.kind] ?? m.kind)}</span><div class="mem-edit"><textarea data-memtext data-no-i18n>${esc(memUI.draft?.id === m.id ? memUI.draft.content : m.content)}</textarea><input type="text" data-memtrig data-no-i18n value="${esc(memUI.draft?.id === m.id ? memUI.draft.trig : (m.triggers ?? []).join('、'))}" placeholder="${esc(T('触发词（可选，用顿号隔开）'))}"><div class="bar"><button class="btn primary" data-memsave="${m.id}">${T('保存')}</button><button class="btn" data-memcancel>${T('取消')}</button></div></div></div>`
     const h = m.history ?? []
-    return `<div class="mem" data-mid="${m.id}"><span class="tag">${esc(memories.kinds[m.kind] ?? m.kind)}</span><div class="c" data-no-i18n>${esc(m.content)}<small>${memMeta(m)}${m.updatedAt ? ` · ${T('改于 {date}', { date: moreadLang.date(m.updatedAt) })}` : ''}</small>${m.triggers?.length ? `<small class="trig">${esc(m.triggers.join('、'))}</small>` : ''}</div><div class="acts"><button class="chip${m.core ? ' on' : ''}" data-memcore="${m.id}" title="${esc(T('核心记忆：每次伴读开始时自动载入'))}">${T('核心')}</button>${h.length ? `<button class="chip" data-memhist="${m.id}">${T('历史 {n}', { n: h.length })}</button>` : ''}<button class="icon-btn" data-memedit="${m.id}" title="${T('编辑')}">${icon('pencil', { size: 14 })}</button><button class="icon-btn" data-delmem="${m.id}" title="${T('删除')}">${icon('x', { size: 14 })}</button></div>${memUI.hist.has(m.id) ? `<div class="mem-hist">${[...h].map((v, i) => ({ v, i })).reverse().map(({ v, i }) => `<div class="v"><div class="c" data-no-i18n>${esc(v.content)}<small>${moreadLang.dateTime(v.at)} · ${T('被 {who} 改掉', { who: by(v.by) })}${v.core ? ` · ${T('核心')}` : ''}</small></div><button class="btn" data-memrestorev="${m.id}" data-vi="${i}">${T('恢复这版')}</button></div>`).join('')}</div>` : ''}</div>`
+    return `<div class="mem" data-mid="${m.id}"><span class="tag">${esc(memories.kinds[m.kind] ?? m.kind)}</span><div class="c" data-no-i18n>${esc(m.content)}<small>${memMeta(m)}${m.updatedAt ? ` · ${T('改于 {date}', { date: moreadLang.date(m.updatedAt) })}` : ''}</small>${m.triggers?.length ? `<small class="trig">${esc(m.triggers.join('、'))}</small>` : ''}</div><div class="acts"><button class="chip${m.core ? ' on' : ''}" data-memcore="${m.id}" title="${esc(T('核心记忆：每次伴读开始时自动载入'))}">${T('核心')}</button>${h.length ? `<button class="chip" data-memhist="${m.id}">${T('历史 {n}', { n: h.length })}</button>` : ''}<button class="icon-btn" data-memedit="${m.id}" title="${T('编辑')}">${icon('pencil', { size: 14 })}</button><button class="icon-btn" data-delmem="${m.id}" title="${T('删除')}">${icon('x', { size: 14 })}</button></div>${memUI.hist.has(m.id) ? `<div class="mem-hist">${[...h].map((v, i) => ({ v, i })).reverse().map(({ v, i }) => `<div class="v"><div class="c" data-no-i18n>${esc(v.content)}<small>${moreadLang.dateTime(v.at)} · ${v.by === 'user' ? T('被你改掉') : T('被 Claude 改掉')}${v.core ? ` · ${T('核心')}` : ''}</small></div><button class="btn" data-memrestorev="${m.id}" data-vi="${i}">${T('恢复这版')}</button></div>`).join('')}</div>` : ''}</div>`
   }
   const del = m => `<div class="mem gone"><span class="tag">${esc(memories.kinds[m.kind] ?? m.kind)}</span><div class="c" data-no-i18n>${esc(m.content)}<small>${T('删除于 {date}', { date: moreadLang.date(m.deletedAt) })} · ${by(m.deletedBy)}${m.deleteReason ? ` · ${esc(m.deleteReason)}` : ''}</small></div><div class="acts"><button class="btn" data-memrestore="${m.id}">${T('恢复')}</button><button class="btn" data-mempurge="${m.id}">${T('彻底删除')}</button></div></div>`
   return `<div class="foot" style="padding-left:0">${T('核心记忆 {n} / {max}：标为「核心」的记忆会在每次伴读开始时自动载入。', { n: nCore, max: memories.coreMax })}</div>` +
     (list.length ? [...list].reverse().map(one).join('') : `<div class="row"><div class="label muted">${T('还没有。')}</div></div>`) +
     (gone.length ? `<details class="mem-del" data-deleted${memUI.showDeleted ? ' open' : ''}><summary>${T('最近删除（{n}）', { n: gone.length })}</summary>${gone.map(del).join('')}</details>` : '')
 }
+// 正在编辑的草稿：页面重新渲染时保留
+document.addEventListener('input', e => {
+  const box = e.target.closest?.('[data-mid]')
+  if (!box || memUI.editing !== box.dataset.mid) return
+  memUI.draft = { id: box.dataset.mid, content: box.querySelector('[data-memtext]').value, trig: box.querySelector('[data-memtrig]').value }
+})
 const reloadMem = async () => { memories = await (await fetch('/api/memories')).json(); render() }
 const memCall = async (url, method, body) => {
   const r = await fetch(url, { method, headers: { 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined })
@@ -327,11 +333,11 @@ $('#root').addEventListener('click', async e => {
   if (det) memUI.showDeleted = !det.parentElement.open
   let id
   if ((id = g('data-delmem'))) { memUI.hist.delete(id); return memCall(`/api/memories/${id}`, 'DELETE') }
-  if ((id = g('data-memedit'))) { memUI.editing = id; return render() }
-  if (g('data-memcancel') != null) { memUI.editing = null; return render() }
+  if ((id = g('data-memedit'))) { memUI.editing = id; memUI.draft = null; return render() }
+  if (g('data-memcancel') != null) { memUI.editing = null; memUI.draft = null; return render() }
   if ((id = g('data-memsave'))) {
     const box = e.target.closest('[data-mid]')
-    memUI.editing = null
+    memUI.editing = null; memUI.draft = null
     return memCall(`/api/memories/${id}`, 'PATCH', { content: box.querySelector('[data-memtext]').value, triggers: box.querySelector('[data-memtrig]').value })
   }
   if ((id = g('data-memcore'))) {

@@ -80,6 +80,7 @@ process.stdin.on('data', d => {
   }
 })
 process.stdin.on('end', () => { logf({ type: 'eof' }); queue.then(() => process.exit(0)) })
+let lastText = ''
 async function handle(text, ascii) {
   logf({ type: 'recv', text, ascii })
   const book = /book_id=(\\w+)/.exec(text)?.[1]
@@ -88,15 +89,23 @@ async function handle(text, ascii) {
   if (text.includes('SLOW')) await new Promise(r => setTimeout(r, 3000))
   // SAYCRASH：say 成功之后、result 之前退出（重投的那次照常处理）
   if (text.includes('SAYCRASH') && book && !text.includes('中断了')) { await mcp('say', { book_id: book, message: 'fake reply to SAYCRASH' }); logf({ type: 'crash' }); process.exit(3) }
-  const nosay = text.includes('NOSAY') && !text.includes('驱动提示')
-  if (book && !nosay) {
+  // NOMCP1（第一次）/ NOMCPALL（每次）：模拟这个进程没挂上 moread MCP，一个工具都不调就给 result
+  const nomcp = text.includes('NOMCPALL') || (text.includes('NOMCP1') && count('nomcp') === 0)
+  // NOSAY：调了读取类工具但没 say，被提醒后再说；NEVERSAY：提醒后也不说
+  const nosay = (text.includes('NOSAY') && !text.includes('驱动提示')) || text.includes('NEVERSAY') || /NEVERSAY/.test(lastText)
+  lastText = text
+  if (nomcp) {
+    // 什么工具都不调
+  } else if (book && nosay) {
+    step({ step_index: 1, state: 'ACTIVE', step_type: 'tool', tool_name: 'call_mcp_tool', tool_info: { name: 'call_mcp_tool', parameters: { ServerName: 'moread', ToolName: 'get_recent_context', Arguments: {} } } })
+  } else if (book) {
     step({ step_index: 1, state: 'ACTIVE', step_type: 'tool', tool_name: 'call_mcp_tool', tool_info: { name: 'call_mcp_tool', parameters: { ServerName: 'moread', ToolName: 'say', Arguments: { book_id: book, message: 'fake reply' } } } })
     await mcp('say', { book_id: book, message: 'fake reply to ' + (/([QR]\\d+)/.exec(text)?.[1] ?? '?') })
   }
   const big = text.includes('BIG')
   step({ step_index: 2, state: 'DONE', step_type: 'agent_response', usage: { input_tokens: big ? 250000 : 1000, cache_read_tokens: 500, output_tokens: 50, total_tokens: 1050 } })
   logf({ type: 'result', text: text.slice(-40) })
-  out({ event: 'result', result: { conversation_id: conv, status: 'SUCCESS', response: 'done', usage: { total_tokens: 1050 } } })
+  out({ event: 'result', result: { conversation_id: conv, status: 'SUCCESS', response: nomcp ? '当前环境中没有挂载 call_mcp_tool' : nosay && text.includes('驱动提示') ? '这条不需要回复' : 'done', usage: { total_tokens: 1050 } } })
   // EXITIDLE：答完之后空闲时自己退出
   if (text.includes('EXITIDLE')) setTimeout(() => { logf({ type: 'idle-exit' }); process.exit(0) }, 200)
 }
@@ -208,7 +217,7 @@ try {
   const spawnArgs = fakeLog().filter(e => e.type === 'spawn').at(-1).args
   assert.deepEqual(spawnArgs.slice(0, 4), ['--model', 'fake-model-1', '--agent', 'moread-companion'])
   const setFile = spawnArgs[spawnArgs.indexOf('--settings') + 1]
-  assert.deepEqual(JSON.parse(fs.readFileSync(setFile, 'utf8')), { permissions: { allow: ['mcp(moread/*)'] } })
+  assert.deepEqual(JSON.parse(fs.readFileSync(setFile, 'utf8')), { permissions: { allow: ['mcp(moread/*)', 'read_url(*)'] } })
   assert.equal(fakeLog().filter(e => e.type === 'spawn').at(-1).cwd.toLowerCase(), ws.toLowerCase())
 
   // ---- 状态：在线、后端 agy、模型 ----
@@ -284,6 +293,36 @@ try {
   await api(`/api/books/${A.id}/ask`, { section: 1, text: 'Q7 正常' })
   await until(async () => (await api(`/api/books/${A.id}/messages`)).some(m => m.text === 'fake reply to Q7'), 15000, 'Q7')
   console.log('✓ 连续失败退避、记失败')
+
+  // ---- 这个 agy 进程没挂上阅读器工具（一个 MCP 工具都没调）：重启续接、带「中断了」重投，不提醒 ----
+  const sp0 = fakeLog().filter(e => e.type === 'spawn').length
+  await api(`/api/books/${A.id}/ask`, { section: 1, text: 'Q21 NOMCP1' })
+  await until(async () => (await api(`/api/books/${A.id}/messages`)).some(m => m.text === 'fake reply to Q21'), 15000, 'Q21 重启后送达')
+  assert.match(log, /Gemini 这次没连上阅读器的工具（多半是 Google 那边一时响应慢），重启后再试/)
+  const r21 = fakeLog().filter(e => e.type === 'recv' && e.text.includes('Q21'))
+  assert.equal(r21.length, 2, '重投一次')
+  assert.match(r21[1].text, /中断了/, '重投带「上次中断」')
+  assert.ok(!r21.some(e => e.text.includes('驱动提示')), '没挂上工具时不提醒')
+  assert.notEqual(r21[0].pid, r21[1].pid, '换了新进程')
+  const sp21 = fakeLog().filter(e => e.type === 'spawn').slice(sp0)
+  assert.ok(sp21.length >= 1 && sp21.every(e => e.args.includes('--conversation')), '新进程续接原来的对话')
+  // 一直没挂上：重投一次后放弃、记失败，不死循环；之后的消息照常
+  await api(`/api/books/${A.id}/ask`, { section: 1, text: 'Q22 NOMCPALL' })
+  await until(() => log.includes('重启后 Gemini 还是没连上阅读器的工具'), 20000, '一直没挂上：放弃')
+  await sleep(1500)
+  assert.equal(fakeLog().filter(e => e.type === 'recv' && e.text.includes('Q22')).length, 2, '只投两次')
+  await until(() => fs.readFileSync(path.join(dataDir, 'errors.jsonl'), 'utf8').includes('nomcp'), 5000, '记下 nomcp 失败')
+  await api(`/api/books/${A.id}/ask`, { section: 1, text: 'Q23 正常' })
+  await until(async () => (await api(`/api/books/${A.id}/messages`)).some(m => m.text === 'fake reply to Q23'), 15000, 'Q23')
+  console.log('✓ 没挂上阅读器工具：重启重投；一直这样就记失败')
+
+  // ---- 调过工具但提醒后还是没写回：不算完成，记失败 ----
+  await api(`/api/books/${A.id}/ask`, { section: 1, text: 'Q24 NEVERSAY' })
+  await until(() => log.includes('提醒后还是没回到阅读器（它说：这条不需要回复）'), 15000, '提醒后仍没写回')
+  assert.ok(!/补发 → 完成/.test(log), '不写「完成」')
+  await until(() => fs.readFileSync(path.join(dataDir, 'errors.jsonl'), 'utf8').includes('noreply'), 5000, '记下 noreply 失败')
+  assert.equal(fakeLog().filter(e => e.type === 'recv' && e.text.includes('Q24')).length, 1, '不重投')
+  console.log('✓ 提醒后仍没写回：记失败')
 
   // ---- say 成功后、result 前崩溃：查到已经回复过，不重投；agy 不在了要显示离线，重启后再上线 ----
   setMode({ startFail: true })   // 让重启失败一阵，好看清离线

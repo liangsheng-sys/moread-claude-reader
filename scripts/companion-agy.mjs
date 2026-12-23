@@ -270,6 +270,8 @@ export async function runAgyCompanion({ settings, dryRun = false } = {}) {
     if (s.step_type === 'tool' && s.state === 'ACTIVE') {
       const name = s.tool_info?.parameters?.ToolName ?? s.tool_name ?? s.tool_info?.name
       if (name) turn.tools.push(name)
+      // 调了阅读器（moread MCP）的工具：agy 偶尔启动时没挂上 MCP，那样整轮一次都不会有
+      if (s.tool_name === 'call_mcp_tool' || s.tool_info?.name === 'call_mcp_tool' || s.tool_info?.parameters?.ServerName === 'moread') turn.mcp++
     }
     // 上下文有多长：最近一次模型调用读进去的（input + cache_read）加它写出来的
     const u = s.usage
@@ -305,7 +307,7 @@ export async function runAgyCompanion({ settings, dryRun = false } = {}) {
     turn = null
     clearTimeout(t.timer)
     clearInterval(t.watch)
-    t.resolve({ ...outcome, tools: t.tools, secs: Math.round((Date.now() - t.started) / 1000) })
+    t.resolve({ ...outcome, tools: t.tools, mcp: t.mcp, secs: Math.round((Date.now() - t.started) / 1000) })
   }
 
   // 全部转成 ASCII 再写（\uXXXX）：Windows 管道上不会因为代码页把中文弄乱
@@ -315,10 +317,10 @@ export async function runAgyCompanion({ settings, dryRun = false } = {}) {
   function runTurn(text, { limitMs }) {
     const p = proc
     // agy 可能刚好在 ensureProc() 之后退出了：不写，按「没交出去」走统一重试
-    if (!p?.alive || !p.initDone) return { written: Promise.resolve(false), done: Promise.resolve({ ok: false, why: 'write', detail: L('Gemini 刚退出', 'Gemini just exited'), tools: [], secs: 0 }) }
+    if (!p?.alive || !p.initDone) return { written: Promise.resolve(false), done: Promise.resolve({ ok: false, why: 'write', detail: L('Gemini 刚退出', 'Gemini just exited'), tools: [], mcp: 0, secs: 0 }) }
     let resolve
     const done = new Promise(r => { resolve = r })
-    turn = { p, tools: [], started: Date.now(), resolve }
+    turn = { p, tools: [], mcp: 0, started: Date.now(), resolve }
     p.lastOutput = Date.now()
     turn.timer = setTimeout(() => { finishTurn({ ok: false, why: 'timeout', detail: L(`超过 ${dur(limitMs)}没完成`, `not done after ${dur(limitMs)}`) }) }, limitMs)
     turn.watch = setInterval(() => {
@@ -496,7 +498,7 @@ export async function runAgyCompanion({ settings, dryRun = false } = {}) {
     if (!parts.length) parts.push(kind === 'event' ? L('完成（这次没写什么）', 'done (nothing to add)') : L('完成', 'done'))
     return `${parts.join(L('、', ', '))}${L(`（${o.secs} 秒）`, ` (${o.secs}s)`)}`
   }
-  const WHY = { timeout: ['超时', 'timed out'], crash: ['Gemini 意外退出', 'Gemini exited unexpectedly'], killed: ['被中止', 'stopped'], error: ['出错', 'error'], write: ['没交出去', 'could not be sent'] }
+  const WHY = { nomcp: ['Gemini 这次没连上阅读器的工具（多半是 Google 那边一时响应慢）', 'Gemini did not get the reader tools this time (usually Google responding slowly)'], timeout: ['超时', 'timed out'], crash: ['Gemini 意外退出', 'Gemini exited unexpectedly'], killed: ['被中止', 'stopped'], error: ['出错', 'error'], write: ['没交出去', 'could not be sent'] }
 
   /** 一轮结束后：对话太长就安排下一条前开新会话。 */
   function checkLength() {
@@ -555,18 +557,30 @@ export async function runAgyCompanion({ settings, dryRun = false } = {}) {
     if (attempt === 0) { handled.add(it.id); await ack(it.id) }
     if (session.fresh) session.fresh = false
     let o = await t.done
-    if (o.ok) {
-      // 用户在等回复，它却没用工具回到阅读器：提醒一次
-      const expect = EXPECT[it.meta.kind]
-      if (expect && !o.tools.some(x => expect.includes(x)) && proc?.alive) {
+    // 一轮下来一次阅读器工具都没调：多半是这个 agy 进程启动时没挂上 moread MCP（之后每轮都会这样），
+    // 提醒也没用。按中断处理：杀掉、--conversation 续接起新进程（MCP 重新挂），这条带「上次中断」重投
+    if (o.ok && !o.mcp) o = { ...o, ok: false, why: 'nomcp', detail: L('这一轮没调用任何阅读器工具', 'no reader tool was called this turn') }
+    const expect = EXPECT[it.meta.kind]
+    if (o.ok && expect && !o.tools.some(x => expect.includes(x))) {
+      // 用户在等回复，它调过阅读器的工具（工具是挂上了的），却没用写回的工具回到阅读器：提醒一次
+      if (proc?.alive) {
         logEnd(`没回到阅读器，提醒它一次…（${o.secs} 秒）`, `did not reply in the reader; reminding it… (${o.secs}s)`)
         logStart('  补发', '  Follow-up')
         const nudge = runTurn(`[墨知] 驱动提示：这条消息（kind=${it.meta.kind}${it.meta.book_id ? ` book_id=${it.meta.book_id}` : ''}）你还没有用 ${expect.join(' / ')} 回到阅读器，用户看不到你的普通文字。请现在用工具完成；如果确实不需要回复，用一句话说明原因。`, { limitMs: TURN_MS })
         if (await nudge.written) {
           const o2 = await nudge.done
-          if (o2.ok) o = { ...o2, secs: o2.secs }
-          else o = o2
+          o = o2.ok ? { ...o2, tools: [...o.tools, ...o2.tools] } : o2
         }
+      }
+      // 提醒后还是没写回：不能算完成，用户在阅读器里什么也看不到
+      if (o.ok && !o.tools.some(x => expect.includes(x))) {
+        tries.delete(it.id)
+        const said = lastLine(o.result?.response).slice(0, 80)
+        logEnd(`提醒后还是没回到阅读器${said ? `（它说：${said}）` : ''}，这条没处理成，请在阅读器里重发一次（${o.secs} 秒）`,
+          `still did not reply in the reader after the reminder${said ? ` (it said: ${said})` : ''}; this one failed — please send it again in the reader (${o.secs}s)`)
+        await report({ failed: { kind: it.meta.kind, bookId: it.meta.book_id || null, reason: `noreply: ${said || 'no reader reply after reminder'}` } })
+        await report({ idle: true })
+        return
       }
     }
     if (o.ok) {
@@ -584,17 +598,20 @@ export async function runAgyCompanion({ settings, dryRun = false } = {}) {
     goOffline()   // agy 已经不在了：先显示离线，主循环重启好再连上
     const why = WHY[o.why] ?? WHY.error
     // 中断前可能已经回复过了（say 成功后才崩）：查一下，做过了就不重投，免得说两遍
-    const done = o.why !== 'write' && await alreadyHandled(it, startedAt)
+    const done = o.why !== 'write' && o.why !== 'nomcp' && await alreadyHandled(it, startedAt)
     if (done) {
       tries.delete(it.id)
       logEnd(`${why[0]}（${o.detail}），不过中断前已经回到阅读器了，不再重投`, `${why[1]} (${o.detail}), but it had already replied in the reader; not resending`)
     } else if (attempt + 1 < MAX_TRIES) {
       tries.set(it.id, attempt + 1)
       retryQueue.unshift(it)
-      logEnd(`${why[0]}（${o.detail}），重启 Gemini 后再试一次`, `${why[1]} (${o.detail}); restarting Gemini and trying once more`)
+      if (o.why === 'nomcp') logEnd(`${why[0]}，重启后再试（${o.secs} 秒）`, `${why[1]}; restarting and trying again (${o.secs}s)`)
+      else logEnd(`${why[0]}（${o.detail}），重启 Gemini 后再试一次`, `${why[1]} (${o.detail}); restarting Gemini and trying once more`)
     } else {
       tries.delete(it.id)
-      logEnd(`${why[0]}（${o.detail}），这条没处理成，请在阅读器里重发一次`, `${why[1]} (${o.detail}); this one failed — please send it again in the reader`)
+      if (o.why === 'nomcp') logEnd(`重启后 Gemini 还是没连上阅读器的工具，这条没处理成，请稍后在阅读器里重发一次（之后的消息会等一会儿再试；一直这样的话，在终端运行 agy 看看能否正常使用）`,
+        `Even after a restart Gemini did not get the reader tools; this one failed — please send it again later in the reader (the next messages will wait a bit; if this keeps happening, run agy in a terminal to check it works)`)
+      else logEnd(`${why[0]}（${o.detail}），这条没处理成，请在阅读器里重发一次`, `${why[1]} (${o.detail}); this one failed — please send it again in the reader`)
       await report({ failed: { kind: it.meta.kind, bookId: it.meta.book_id || null, reason: `${o.why}: ${o.detail}` } })
     }
     await report({ idle: true })
@@ -608,7 +625,9 @@ export async function runAgyCompanion({ settings, dryRun = false } = {}) {
     const t = runTurn(await compose('[墨知] 伴读开始。按「开场白」一节，用 say 发一次开场白（没有在读的书就省掉）。'), { limitMs: TURN_MS })
     if (!await t.written) return logEnd('没交出去', 'not sent')
     session.fresh = false
-    const o = await t.done
+    let o = await t.done
+    if (o.ok && !o.mcp) o = { ...o, ok: false, why: 'nomcp', detail: L('这一轮没调用任何阅读器工具', 'no reader tool was called this turn') }
+    if (o.why === 'nomcp') failures++   // 重启（不重发开场白）
     logEnd(o.ok ? summarize(o) : `${(WHY[o.why] ?? WHY.error)[0]}（${o.detail}）`, o.ok ? summarize(o) : `${(WHY[o.why] ?? WHY.error)[1]} (${o.detail})`)
     if (o.ok) failures = 0
     else { if (proc) await stopProc(proc); goOffline() }

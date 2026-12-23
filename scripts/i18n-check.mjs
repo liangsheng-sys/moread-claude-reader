@@ -20,7 +20,7 @@ const webFiles = [...list('web', /\.(js|html)$/)]
 const serverFiles = list('server', /\.js$/)
 
 // T('…') 调用：返回 { key, bad } 列表（bad = 模板字符串里有 ${}，提取不到）
-const CALL = /(?<![\w$.])TA?\(\s*(['"`])((?:\\[\s\S]|(?!\1)[^\\])*)\1/g
+const CALL = /(?<![\w$.])T[AD]?\(\s*(['"`])((?:\\[\s\S]|(?!\1)[^\\])*)\1/g
 const unescape = (s, q) => q === '`' ? s.replace(/\\`/g, '`').replace(/\\\\/g, '\\') : (() => { try { return JSON.parse('"' + s.replace(/\\'/g, "'").replace(/"/g, '\\"') + '"') } catch { return s } })()
 function calls(code) {
   const out = []
@@ -60,7 +60,7 @@ function unwrapped(code, file, startLine = 1) {
   if (/^\s*\/\/ i18n-ignore-file/.test(code)) return []
   const out = []
   let inBlock = false
-  code.split('\n').forEach((raw, i) => {
+  code.split(/\r?\n/).forEach((raw, i) => {
     let line = raw
     if (inBlock) { const e = line.indexOf('*/'); if (e < 0) return; line = line.slice(e + 2); inBlock = false }
     const b = line.indexOf('/*'); if (b >= 0 && line.indexOf('*/', b) < 0) { line = line.slice(0, b); inBlock = true }

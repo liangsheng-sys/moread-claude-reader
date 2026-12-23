@@ -1039,7 +1039,14 @@ function noteForm() {
   }
 }
 
-$('#chatInput').placeholder = TA('和 Claude 说点什么…（Ctrl+Enter 发送；可粘贴图片）')   // 静态 HTML 里的 placeholder 提取不到，这里包一层
+const setChatPlaceholder = () => { $('#chatInput').placeholder = TA('和 Claude 说点什么…（Ctrl+Enter 发送；可粘贴图片）') }   // 静态 HTML 里的 placeholder 提取不到，这里包一层
+setChatPlaceholder()
+// 伴读的名字中途变了（这次快捷换了另一个后端）：不重载。静态文字 moreadAi 已就地重换；这里重画常驻元素，其余动态文字下次渲染时自然用新名字
+window.addEventListener('moread:ai', () => {
+  setChatPlaceholder()
+  renderStatus()
+  if (!panel.querySelector('textarea')?.value && !document.activeElement?.closest?.('#panel')) renderPanel()   // 正在写字时不重画，免得丢草稿
+})
 const chatAtt = attach({ textarea: $('#chatInput'), strip: $('#chatStrip'), base, toast })
 async function sendChat() {
   await chatAtt.wait()
@@ -1226,7 +1233,7 @@ const KNOWLEDGE = new Set(['outline', 'term', 'bookmark', 'summary', 'memory'])
 onServerEvent(async e => {
   if (e.type === 'status') {
     S.status = await api('/api/status')
-    if (S.status.ai) moreadAi.set(S.status.ai)   // 名字跟着在线的伴读走，下次打开页面时其余文字也跟上
+    moreadAi.apply(S.status)   // 名字跟着在线的伴读走：变了就就地更新（不重载，用户在读书），见下面的 moread:ai
     return renderStatus()
   }
   if (e.bookId !== id) return

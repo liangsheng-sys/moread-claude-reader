@@ -12,3 +12,5 @@ CLAUDE.local.md
 # 伴读启动脚本按设置生成的 output style / settings（scripts/companion.mjs）
 .claude/output-styles/*.local.md
 .claude/companion-launch.local.json
+# Gemini 伴读启动时生成的 agent（scripts/companion-agy.mjs）
+/.agents/agents/moread-companion.md

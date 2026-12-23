@@ -23,7 +23,8 @@ const state = () => {
     cur = store.load(null, FILE, null)
     // 结构不对（被手改坏、合法 JSON 但字段类型错）就当没有记录，下次写盘覆盖；since 若还像样就留着
     if (!isObj(cur)) cur = { memories: {} }
-    else if (!isObj(cur.memories)) cur = { ...(typeof cur.since === 'string' ? { since: cur.since } : {}), memories: {} }
+    else if (!isObj(cur.memories)) cur = { since: cur.since, memories: {} }
+    if (typeof cur.since !== 'string' || Number.isNaN(Date.parse(cur.since))) delete cur.since   // 不是有效日期就重新从现在开始记
   }
   return cur
 }

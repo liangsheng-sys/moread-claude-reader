@@ -19,6 +19,8 @@ export const DEFAULTS = {
   ui: { lang: 'zh-CN' },
   // 世界书：按关键词把设定条目附在消息后面（终端走 hook，伴读走收件箱）
   worldInfo: { enabled: true, scanDepth: 4, budgetChars: 1500, caseSensitive: false, matchWholeWords: false },
+  // 跨书记忆（1.5）：crossLinks 消息 / 新章节里出现用户在别的书里批注过、记过的概念时，附一行 [跨书联想]（server/notes-index.js；关掉 = 1.4 的行为）
+  memory: { crossLinks: true },
   proactive: {
     // 读完 / 进入一章时请 Claude 留批注（MoRead「随读段评」）
     chapterAnnotations: true,

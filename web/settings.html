@@ -80,7 +80,7 @@
 <script type="module" src="/lang-settings.js"></script>
 <script type="module">
 import { icon } from '/icons.js'
-import { setTagPrefs, colorEditor, editorCss } from '/tag-color.js'
+import { setTagPrefs, colorEditor, classEditor, editorCss } from '/tag-color.js'
 document.getElementById('tcCss').textContent = editorCss
 const $ = s => document.querySelector(s)
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c])
@@ -93,6 +93,7 @@ const [styles, personas] = await Promise.all([fetch('/api/styles').then(r => r.j
 let remind = await fetch('/api/reminders').then(r => r.json()).catch(() => ({}))
 let auto = await fetch('/api/autostart').then(r => r.json()).catch(() => ({ error: 'offline' }))
 let tryMsg = null
+let ccOpen = false
 let tagList = await fetch('/api/tags').then(r => r.json()).catch(() => [])
 
 const sw = (path, on) => `<label class="switch"><input type="checkbox" data-path="${path}"${on ? ' checked' : ''}><span></span></label>`
@@ -166,6 +167,9 @@ function render() {
     ${row(T('显示「继续阅读」卡片'), T('书库页顶部列出最近在读的 2~3 本，点一下直接进书；读完、搁置的不列'), sw('library.showContinue', settings.library?.showContinue !== false))}
     ${row(T('标签颜色'), T('给每个标签配一种颜色，书库页里更好认。关掉就是原来的浅灰'), sw('tags.colors', !!settings.tags?.colors))}
     ${settings.tags?.colors ? `<div class="row sub"><div class="label"><small>${T('每个标签自动分到一种颜色，点色块可以改选；「自动」是回到按名字分配的颜色')}</small><div id="tcEditor" style="margin-top:8px"></div></div></div>` : ''}
+    ${row(T('类目配色'), T('杜威十进分类法、中图法的大类各一种颜色（「请 Claude 整理标签」产出的类目标签，如「900 历史与地理」「K24 宋史」，同大类同色）。单个标签自己选的颜色优先'), `<button class="btn" data-cctoggle>${ccOpen ? T('收起') : T('展开')}</button>`)}
+    ${ccOpen ? `<div class="row sub"><div class="label"><div id="ccEditor"></div></div></div>` : ''}
+    ${row(T('书上的色标'), T('在书库页的书上按标签颜色加标记：圆点是书名前最多 3 个彩色圆点（类目标签优先），书脊是封面左边一条色带（取第一个类目标签的颜色）。不用打开上面的「标签颜色」'), `<select data-path="tags.marks">${[['none', T('不显示')], ['dots', T('彩色圆点')], ['spine', T('书脊色带')]].map(([v, l]) => `<option value="${v}"${(settings.tags?.marks ?? 'none') === v ? ' selected' : ''}>${l}</option>`).join('')}</select>`)}
     ${row(T('新书自动建议标签'), T('新加的书解析完后，请 Claude 在后台给几个标签建议（用你已有的标签）。只是建议，书库页里确认了才会生效；要用到 Claude Code（不需要开伴读）'), sw('tags.autoSuggest', settings.tags?.autoSuggest !== false))}
   </section>
   <section>
@@ -195,6 +199,7 @@ function render() {
     ${memories.memories.length ? [...memories.memories].reverse().map(m => `<div class="mem"><span class="tag">${esc(memories.kinds[m.kind] ?? m.kind)}</span><div class="c" data-no-i18n>${esc(m.content)}<small>${m.bookTitle ? `${T('《{title}》', { title: esc(m.bookTitle) })} · ` : ''}${moreadLang.date(m.createdAt)}</small></div><button class="icon-btn" data-delmem="${m.id}" title="${T('删除')}">${icon('x', { size: 14 })}</button></div>`).join('') : `<div class="row"><div class="label muted">${T('还没有。')}</div></div>`}
   </section>`
   setTagPrefs(settings.tags)
+  if ($('#ccEditor')) classEditor($('#ccEditor'), async (scheme, key, i) => { ({ settings, quota } = await post({ tags: { classColors: { [scheme]: { [key]: i } } } })); render(); flash() }, esc, T)
   if ($('#tcEditor')) colorEditor($('#tcEditor'), tagList.map(t => t.name), async (name, i) => { ({ settings, quota } = await post({ tags: { colorMap: { [name]: i } } })); render(); flash() }, esc, T)
 }
 
@@ -258,6 +263,7 @@ $('#root').addEventListener('change', async e => {
   flash()
 })
 $('#root').addEventListener('click', async e => {
+  if (e.target.closest('[data-cctoggle]')) { ccOpen = !ccOpen; return render() }
   if (e.target.closest('[data-remindtry]')) {
     tryMsg = 'busy'
     render()

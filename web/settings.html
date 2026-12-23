@@ -124,6 +124,7 @@ function useLine(m) {
   const d = u?.last ? daysSince(u.last) : null
   const txt = d == null ? T('还没用到过') : d === 0 ? T('最近用到：今天') : T('最近用到：{n} 天前', { n: d })
   return `<small class="use${stale ? ' stale' : ''}" title="${esc(tip)}">${txt}${stale ? ` · ${T('很久没用')}` : ''}</small>`
+}
 const memMeta = m => `${m.bookTitle ? `${T('《{title}》', { title: esc(m.bookTitle) })} · ` : ''}${moreadLang.date(m.createdAt)}`
 function memoriesHtml() {
   const list = memories.memories ?? [], gone = memories.deleted ?? []

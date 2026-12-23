@@ -137,7 +137,7 @@ export async function runAgyCompanion({ settings, dryRun = false } = {}) {
     fs.mkdirSync(path.dirname(agentPath), { recursive: true })
     fs.writeFileSync(agentPath, buildAgentMarkdown({ mcpUrl: `${base}/mcp`, tools, style: style.base, personaText, langLine }))
     // 只放行本服务的 MCP 工具，不弹询问；只对这一次运行有效（agy --settings 不写回任何文件）
-    fs.writeFileSync(settingsFile, JSON.stringify({ permissions: { allow: ['mcp(moread/*)'] } }))
+    fs.writeFileSync(settingsFile, JSON.stringify({ permissions: { allow: ['mcp(moread/*)', 'read_url(*)'] } }))
   }
   const streamArgs = conv => ['--model', model, '--agent', AGENT_NAME, '--settings', settingsFile, '--input-format', 'stream-json', '--output-format', 'stream-json', ...(conv ? ['--conversation', conv] : [])]
 

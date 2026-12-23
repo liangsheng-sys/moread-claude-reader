@@ -227,7 +227,7 @@ try {
   const spawnArgs = fakeLog().filter(e => e.type === 'spawn').at(-1).args
   assert.deepEqual(spawnArgs.slice(0, 4), ['--model', 'fake-model-1', '--agent', 'moread-companion'])
   const setFile = spawnArgs[spawnArgs.indexOf('--settings') + 1]
-  assert.deepEqual(JSON.parse(fs.readFileSync(setFile, 'utf8')), { permissions: { allow: ['mcp(moread/*)', 'read_url(*)'], deny: ['read_url(localhost)', 'read_url(127.0.0.1)', 'read_url(0.0.0.0)', 'read_url([::1])'] } })
+  assert.deepEqual(JSON.parse(fs.readFileSync(setFile, 'utf8')), { permissions: { allow: ['mcp(moread/*)'], deny: ['read_url(localhost)', 'read_url(127.0.0.1)', 'read_url(0.0.0.0)', 'read_url([::1])'] } })
   assert.equal(fakeLog().filter(e => e.type === 'spawn').at(-1).cwd.toLowerCase(), ws.toLowerCase())
 
   // ---- 状态：在线、后端 agy、模型 ----

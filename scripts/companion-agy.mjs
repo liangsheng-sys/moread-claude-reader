@@ -140,7 +140,7 @@ export async function runAgyCompanion({ settings, dryRun = false } = {}) {
     fs.writeFileSync(agentPath, buildAgentMarkdown({ mcpUrl: `${base}/mcp`, tools, style: style.base, personaText, langLine }))
     // 只放行本服务的 MCP 工具，不弹询问；只对这一次运行有效（agy --settings 不写回任何文件）
     // deny：读网页不许读本机地址（阅读器服务、别的本地服务）。agy 1.7 时实测：这几种写法都能解析（cli 日志里 Deny 列表照样载入）
-    fs.writeFileSync(settingsFile, JSON.stringify({ permissions: { allow: ['mcp(moread/*)', 'read_url(*)'], deny: LOCAL_URL_DENY } }))
+    fs.writeFileSync(settingsFile, JSON.stringify({ permissions: { allow: ['mcp(moread/*)'], deny: LOCAL_URL_DENY } }))
   }
   const streamArgs = conv => ['--model', model, '--agent', AGENT_NAME, '--settings', settingsFile, '--input-format', 'stream-json', '--output-format', 'stream-json', ...(conv ? ['--conversation', conv] : [])]
 

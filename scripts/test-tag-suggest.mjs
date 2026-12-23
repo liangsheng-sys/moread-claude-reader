@@ -120,6 +120,67 @@ try {
     const ratio = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x + .05) / (y + .05) }
     for (const mode of Object.keys(C.TONES)) for (let i = 0; i < 10; i++) { const { bg, fg } = C.colors(mode, i); assert.ok(ratio(bg, fg) >= 4.5, `${mode} #${i} 对比度 ${ratio(bg, fg).toFixed(2)}`) }
   })
+  await check('classOf：杜威 / 中图法类目标签识别，普通标签不算', () => {
+    assert.deepEqual(C.classOf('900 历史与地理'), { scheme: 'ddc', key: '9' })
+    assert.deepEqual(C.classOf('940 欧洲史'), { scheme: 'ddc', key: '9' })
+    assert.deepEqual(C.classOf('005.1 软件工程'), { scheme: 'ddc', key: '0' })
+    assert.deepEqual(C.classOf('K24 宋史'), { scheme: 'clc', key: 'K' })
+    assert.deepEqual(C.classOf('TP31 计算机软件'), { scheme: 'clc', key: 'T' })
+    assert.deepEqual(C.classOf('I247.5 当代小说'), { scheme: 'clc', key: 'I' })
+    for (const n of ['历史', '科幻', '900', '900历史', 'K24', 'Python', 'science fiction', '2024 年计划', '']) assert.equal(C.classOf(n), null, n)
+  })
+  await check('类目默认配色：杜威 10 类各占一色、中图法 22 类都有色', () => {
+    assert.equal(new Set(C.DDC_DEFAULT).size, 10)
+    assert.equal(C.CLC_KEYS.length, 22)
+    for (const k of C.CLC_KEYS) assert.ok(C.CLC_DEFAULT[k] >= 0 && C.CLC_DEFAULT[k] < 10, k)
+    assert.equal(C.colorIndex('900 历史与地理'), 0)
+    assert.equal(C.colorIndex('940 欧洲史'), 0)
+    assert.equal(C.colorIndex('K24 宋史'), C.CLC_DEFAULT.K)
+    assert.equal(C.colorIndex('TP31 计算机软件'), C.colorIndex('U 交通'))   // 同在「工程技术」一组
+  })
+  await check('配色优先级：标签自己选的 > 类目（用户改的 > 默认）> 哈希；普通标签不受类目配色影响', () => {
+    const cc = { ddc: { 9: 5 }, clc: { K: 2 } }
+    assert.equal(C.colorIndex('940 欧洲史', {}, cc), 5, '用户改的类目色')
+    assert.equal(C.colorIndex('940 欧洲史', { '940 欧洲史': 8 }, cc), 8, '标签自己的色最优先')
+    assert.equal(C.colorIndex('K24 宋史', {}, cc), 2)
+    assert.equal(C.colorIndex('800 文学', {}, cc), C.DDC_DEFAULT[8], '没改的大类用默认')
+    assert.equal(C.colorIndex('K24 宋史', {}, { clc: { K: 99 } }), C.CLC_DEFAULT.K, '非法值退回默认')
+    assert.equal(C.colorIndex('历史', {}, cc), C.autoIndex('历史'))
+  })
+  await check('色标：圆点最多 3 个、类目标签优先；书脊取第一个类目标签，没有取第一个标签，没标签不显示', () => {
+    global.document = { getElementById: () => ({}), createElement: () => ({}), head: { append() {} } }
+    C.setTagPrefs({ colors: false, colorMap: {}, classColors: {}, marks: 'dots' })
+    const m = C.markIndexes(['小说', '科幻', '历史', '900 历史与地理', '诗'])
+    assert.deepEqual(m.map(x => x.name), ['900 历史与地理', '小说', '科幻'])
+    assert.equal(m[0].i, 0)
+    assert.equal((C.marksDots({ tags: ['a', 'b', 'c', 'd'] }).match(/<i /g) || []).length, 3)
+    assert.equal(C.marksDots({ tags: [] }), '')
+    assert.equal(C.marksSpine({ tags: ['x'] }), '', 'dots 模式下没有书脊')
+    C.setTagPrefs({ colors: false, colorMap: {}, classColors: {}, marks: 'spine' })
+    assert.ok(C.marksSpine({ tags: ['小说', 'K24 宋史'] }).includes(`mk${C.CLC_DEFAULT.K}`))
+    assert.ok(C.marksSpine({ tags: ['小说'] }).includes(`mk${C.autoIndex('小说')}`))
+    assert.equal(C.marksSpine({ tags: [] }), '')
+    assert.equal(C.marksDots({ tags: ['x'] }), '')
+    C.setTagPrefs({ colors: false, marks: 'none' })
+    assert.equal(C.marksSpine({ tags: ['x'] }) + C.marksDots({ tags: ['x'] }), '')
+    assert.equal(C.tagCls('历史'), '', '颜色关着时标签 chip 不变')
+    delete global.document
+  })
+  await check('色标颜色对四套主题的页面底色 / 卡片底色对比度 ≥ 3', async () => {
+    const rgb = hsl => { const [h, s, l] = hsl.match(/[\d.]+/g).map(Number); const a = s / 100 * Math.min(l / 100, 1 - l / 100); const f = n => { const k = (n + h / 30) % 12; return l / 100 - a * Math.max(-1, Math.min(k - 3, 9 - k, 1)) }; return [f(0), f(8), f(4)] }
+    const hex = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16) / 255)
+    const lum = c => { const [r, g, b] = c.map(v => v <= .03928 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4); return .2126 * r + .7152 * g + .0722 * b }
+    const ratio = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x + .05) / (y + .05) }
+    // 页面底色（--paper / --surface），取自 web/style.css
+    const css = fs.readFileSync(path.join(root, 'web/style.css'), 'utf8')
+    const block = sel => css.slice(css.indexOf(sel))
+    const grab = (sel, v) => block(sel).match(new RegExp(`--${v}:\\s*(#[0-9a-fA-F]{6})`))[1]
+    const bgs = { light: ':root {', sepia: ':root[data-mode="sepia"]', green: ':root[data-mode="green"]', dark: ':root[data-mode="dark"]' }
+    for (const [mode, sel] of Object.entries(bgs)) for (const v of ['paper', 'surface']) {
+      const bg = grab(sel, v)
+      for (let i = 0; i < 10; i++) { const r = ratio(rgb(C.markColor(mode, i)), hex(bg)); assert.ok(r >= 3, `${mode} 色标 #${i} 对 ${v} ${bg} 对比度 ${r.toFixed(2)}`) }
+    }
+  })
   await check('设置：默认关，自选色只收 0~9 的整数，null 清除', async () => {
     let s = (await api('/api/settings')).settings
     assert.equal(s.tags.colors, false)
@@ -128,6 +189,19 @@ try {
     assert.deepEqual(s.tags.colorMap, { 历史: 3 })
     s = (await api('/api/settings', { tags: { colorMap: { 历史: null } } })).settings
     assert.deepEqual(s.tags.colorMap, {})
+  })
+  await check('设置：类目配色只收合法大类和 0~9，marks 只认三个值', async () => {
+    let s = (await api('/api/settings')).settings
+    assert.equal(s.tags.marks, 'none')
+    assert.deepEqual(s.tags.classColors, { ddc: {}, clc: {} })
+    s = (await api('/api/settings', { tags: { classColors: { ddc: { 9: 3, 10: 1, x: 2, 4: 12, 5: 'a' }, clc: { K: 2, I: 0, Y: 1, KK: 3, a: 1 } } } })).settings
+    assert.deepEqual(s.tags.classColors, { ddc: { 9: 3 }, clc: { K: 2, I: 0 } })
+    s = (await api('/api/settings', { tags: { classColors: { ddc: { 9: null }, clc: { K: 4 } } } })).settings
+    assert.deepEqual(s.tags.classColors, { ddc: {}, clc: { K: 4, I: 0 } })
+    assert.equal((await api('/api/settings', { tags: { marks: 'dots' } })).settings.tags.marks, 'dots')
+    assert.equal((await api('/api/settings', { tags: { marks: 'bad' } })).settings.tags.marks, 'none')
+    s = (await api('/api/settings', { tags: { classColors: { clc: { K: null, I: null } }, marks: 'none' } })).settings
+    assert.deepEqual(s.tags.classColors, { ddc: {}, clc: {} })
   })
 
   console.log('整理现有的书')

@@ -75,8 +75,8 @@ export const DEFAULTS = {
   // classColors 用户改过的类目配色 { ddc: { '0'~'9': 色 }, clc: { 'A'~'Z': 色 } }（没改的用 web/tag-color.js 里的默认配色）；
   // marks 书上的色标：'none' | 'dots'（标签彩色圆点，最多 3 个）| 'spine'（封面左侧书脊色带），不依赖 colors 开关
   tags: { colors: false, colorMap: {}, classColors: { ddc: {}, clc: {} }, marks: 'none', autoSuggest: true },
-  // 一键更新：autoCheck 每天最多一次在后台 git fetch，有新版本时顶栏「设置」旁出现小圆点（只提示，不自动更新）
-  update: { autoCheck: true },
+  // 一键更新：autoCheck 每天最多一次在后台 git fetch，有新版本时顶栏「设置」旁出现小圆点（只提示，不自动更新）；popup 打开书库页时 24 小时最多弹一次更新提醒
+  update: { autoCheck: true, popup: true },
   // 读书提醒（server/reminders.js）：服务在跑时每天弹一条 Windows 通知。mode 'random' 在 from~to 之间每天随机一个时刻 | 'fixed' 每天 at；
   // claudeAway：超过 awayDays 天没读时，改为请 Claude（一次性 claude -p）写一条，默认关
   reminders: { enabled: true, mode: 'random', from: '09:00', to: '22:00', at: '20:00', claudeAway: false, awayDays: 3 },

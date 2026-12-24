@@ -722,6 +722,15 @@ app.get('/api/update/badge', async (req, res) => {
   const info = await updater.cachedInspect()
   res.json({ available: !!info.available, version: info.remoteVersion ?? null })
 })
+// 打开书库页时领取更新提醒（24 小时一次，服务端记）；设置里关了自动检查或提醒就不弹
+app.post('/api/update/popup/claim', async (req, res) => {
+  const u = getSettings().update ?? {}
+  if (u.autoCheck === false || u.popup === false) return res.json({ show: false })
+  const p = await updater.claimPopup().catch(() => null)
+  if (!p) return res.json({ show: false })
+  res.json({ show: true, ...p, notes: p.notes.map(n => ({ version: n.version, title: n.title, html: marked.parse(n.body) })) })
+})
+app.post('/api/update/popup/dismiss', (req, res) => res.json({ ok: updater.dismissPopup(req.body?.version) }))
 app.get('/api/update', async (req, res) => { updater.forget(); res.json(await updatePayload(await updater.cachedInspect())) })
 app.post('/api/update/check', async (req, res) => { const info = await updater.check(); updater.forget(); res.json(await updatePayload(info)) })
 app.post('/api/update/apply', async (req, res) => {

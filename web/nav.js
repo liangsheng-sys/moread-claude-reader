@@ -21,3 +21,5 @@ async function updateBadge() {
 }
 updateBadge()
 document.addEventListener('moread:update-badge', updateBadge)
+
+import('/add-status.js')   // 加书进度（书库页以外的页面）

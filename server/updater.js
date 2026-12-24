@@ -17,6 +17,7 @@ import { L } from '../scripts/cli-lang.mjs'
 export const REPO_URL = 'https://github.com/liangsheng-sys/moread-claude-reader'
 const CHECK_FILE = path.join(dataDir, 'update-check.json')
 const RESULT_FILE = path.join(dataDir, 'update-result.json')
+const POPUP_FILE = path.join(dataDir, 'update-popup.json')   // { lastShownAt, dismissedVersion }：打开书库页时的更新提醒
 export const LOG_FILE = path.join(dataDir, 'update.log')
 // npm install 可能顺手改写的文件：不算「用户改过」，更新前还原
 const GENERATED = ['package-lock.json']
@@ -198,6 +199,9 @@ export async function apply({ log = console.log } = {}) {
 
 // ---------- 服务端：后台定时检查、触发更新 ----------
 
+// 离上次不到 ms。取绝对值：系统时间往回调过、记下的时间在很远的未来时，不至于一直等到那一天
+const within = (at, ms) => Math.abs(Date.now() - (at ?? 0)) < ms
+
 let cache = null   // { at, info }：书库页等每个页面都会问一句「有没有新版本」，git 命令别每次都跑
 export async function cachedInspect() {
   if (cache && Date.now() - cache.at < 5 * 60e3) return cache.info
@@ -207,11 +211,41 @@ export async function cachedInspect() {
 }
 export const forget = () => { cache = null }
 
+// ---------- 打开书库页时的更新提醒（24 小时最多一次，状态存服务端，多个标签 / 浏览器共用） ----------
+const popupInterval = () => Number(process.env.MOREAD_POPUP_INTERVAL_MS) || 24 * 3600e3
+let checking = null
+/** 上次联网检查超过 22 小时就查一次（同时来的多个请求共用一次） */
+export function checkIfStale() {
+  if (within(lastCheck().checkedAt, 22 * 3600e3)) return Promise.resolve()
+  return checking ??= check().then(() => forget(), () => {}).finally(() => { checking = null })
+}
+/**
+ * 领取这次提醒：条件都满足时记下「刚提醒过」并返回要弹的内容，否则返回 null。
+ * 判断到写盘之间没有 await，Node 单线程下同时来的请求只有一个能领到。
+ */
+export async function claimPopup() {
+  await checkIfStale()
+  const info = await cachedInspect()
+  if (info.kind !== 'git' || !info.available || !info.canUpdate || !info.remoteVersion || compareVersions(info.remoteVersion, info.version) <= 0) return null
+  const st = readJson(POPUP_FILE, {})
+  if (within(st.lastShownAt, popupInterval())) return null
+  if (st.dismissedVersion && compareVersions(info.remoteVersion, st.dismissedVersion) <= 0) return null
+  writeJson(POPUP_FILE, { ...st, lastShownAt: Date.now() })
+  return { version: info.version, remoteVersion: info.remoteVersion, notes: info.notes ?? [], commits: info.commits ?? [] }
+}
+/** 「这个版本不再提醒」：只有出现更新的版本才再提醒 */
+export function dismissPopup(version) {
+  const st = readJson(POPUP_FILE, {})
+  if (!/^\d+\.\d+\.\d+$/.test(version ?? '')) return false
+  if (!st.dismissedVersion || compareVersions(version, st.dismissedVersion) > 0) writeJson(POPUP_FILE, { ...st, dismissedVersion: version })
+  return true
+}
+
 /** 每天最多联网检查一次（enabled() 为假时不查）。服务启动一分钟后第一次看要不要查。 */
 export function startAutoCheck(enabled) {
   const tick = async () => {
     if (!enabled()) return
-    if (Date.now() - (lastCheck().checkedAt ?? 0) < 22 * 3600e3) return
+    if (within(lastCheck().checkedAt, 22 * 3600e3)) return
     try { await check(); forget() } catch {}
   }
   setTimeout(tick, 60e3).unref()

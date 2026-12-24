@@ -22,7 +22,7 @@ const LIMIT = 1_500_000
 if (await fetch(`http://127.0.0.1:${port}/api/books`).then(() => true, () => false)) throw new Error(`端口 ${port} 已被占用`)
 const server = spawn(process.execPath, [path.join(root, 'server/index.js')], {
   cwd: root, stdio: ['ignore', 'pipe', 'pipe'],
-  env: { ...process.env, MOREAD_DATA_DIR: dataDir, MOREAD_LIBRARY_DIR: libDir, MOREAD_PORT: String(port), MOREAD_MAX_UPLOAD_BYTES: String(LIMIT) },
+  env: { ...process.env, MOREAD_DATA_DIR: dataDir, MOREAD_LIBRARY_DIR: libDir, MOREAD_PORT: String(port), MOREAD_MAX_UPLOAD_BYTES: String(LIMIT), MOREAD_TEST_ADD_GRACE: '0' },
 })
 let log = ''
 server.stdout.on('data', d => { log += d })
@@ -32,7 +32,10 @@ const books = async () => (await (await fetch(base + '/api/books')).json()).book
 const batch = async body => (await fetch(base + '/api/library/batch', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })).json()
 const upload = async (name, content, category = '') => {
   const r = await fetch(`${base}/api/library/upload?name=${encodeURIComponent(name)}&category=${encodeURIComponent(category)}`, { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: content })
-  return { ...(await r.json()), status: r.status }
+  const out = { ...(await r.json()), status: r.status }
+  // 1.8 起加完书才统一解析：等这一轮解析完再往下（没解析完的书不让挪）
+  for (let i = 0; i < 150 && (await books()).some(b => ['queued', 'extracting'].includes(b.status.stage)); i++) await new Promise(r => setTimeout(r, 100))
+  return out
 }
 const rescan = () => fetch(base + '/api/rescan', { method: 'POST' })
 const byRel = async name => (await books()).filter(b => b.path.endsWith(name))

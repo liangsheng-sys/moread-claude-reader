@@ -33,6 +33,7 @@ import { startImport, getJob, parseBookmarks, extractUrls } from './web-import.j
 import { createLangRouter } from './lang-routes.js'
 import { errorReport, initErrors, listErrors, makeRedactor, recordError } from './errors.js'
 import { libraryOpsRouter } from './library-ops.js'
+import { addActive, addBooksRouter, cleanStaleParts } from './add-books.js'
 import { initTagSuggest, pokeTagSuggest, stopTagSuggest, tagSuggestRouter } from './tag-suggest.js'
 import { fictionRouter } from './fiction-routes.js'
 import { ocrOrderRouter } from './ocr-order.js'
@@ -112,7 +113,8 @@ const bookOr404 = (req, res) => {
 }
 
 app.get('/api/books', (req, res) => res.json({ libraryDir: getLibraryDir(), books: listBooks() }))
-app.use(libraryOpsRouter())   // 加书、批量操作（server/library-ops.js）
+app.use(libraryOpsRouter())   // 分类、批量操作（server/library-ops.js）
+app.use(addBooksRouter())     // 加书：选文件后本机复制 / 上传，任务进度（server/add-books.js）
 app.use(tagSuggestRouter())   // 请 Claude 整理标签（server/tag-suggest.js）
 app.post('/api/rescan', (req, res) => res.json({ books: scan(true) }))
 
@@ -722,11 +724,22 @@ app.get('/api/update/badge', async (req, res) => {
   const info = await updater.cachedInspect()
   res.json({ available: !!info.available, version: info.remoteVersion ?? null })
 })
+// 打开书库页时领取更新提醒（24 小时一次，服务端记）；设置里关了自动检查或提醒就不弹
+app.post('/api/update/popup/claim', async (req, res) => {
+  const u = getSettings().update ?? {}
+  if (u.autoCheck === false || u.popup === false) return res.json({ show: false })
+  const p = await updater.claimPopup().catch(() => null)
+  if (!p) return res.json({ show: false })
+  res.json({ show: true, ...p, notes: p.notes.map(n => ({ version: n.version, title: n.title, body: n.body })) })
+})
+app.post('/api/update/popup/dismiss', (req, res) => res.json({ ok: updater.dismissPopup(req.body?.version) }))
 app.get('/api/update', async (req, res) => { updater.forget(); res.json(await updatePayload(await updater.cachedInspect())) })
 app.post('/api/update/check', async (req, res) => { const info = await updater.check(); updater.forget(); res.json(await updatePayload(info)) })
 app.post('/api/update/apply', async (req, res) => {
   const info = await updater.inspect()
   if (!info.canUpdate) return res.status(409).json({ error: info.reason ? updateText(info.reasonCode, info.reasonVars, info.reason) : T('已经是最新版本') })
+  // 更新会重启服务，没加完的书会丢：等加完（或取消）再更新
+  if (addActive()) return res.status(409).json({ error: T('正在加书，等加完（或取消）再更新') })
   updater.launchApply()   // 另一个进程会把本服务停掉，换好代码再拉起
   res.json({ ok: true, from: info.version, to: info.remoteVersion })
 })
@@ -884,6 +897,7 @@ app.use((err, req, res, next) => {
   if (!res.headersSent) res.status(500).json({ error: err.message })
 })
 
+try { cleanStaleParts() } catch (e) { console.error(e) }
 scan()
 initTagSuggest()
 proactive.setSectionsLoader(id => loadBook(id)?.sections)

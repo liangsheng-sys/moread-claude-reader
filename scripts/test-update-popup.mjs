@@ -69,7 +69,7 @@ try {
   await t('有新版本（上次检查已过期 → 触发检查）：弹，带版本号和要点', async () => {
     const r = await claim()
     assert.equal(r.show, true); assert.equal(r.remoteVersion, '9.1.0'); assert.equal(r.version, '9.0.0')
-    assert.deepEqual(r.notes.map(n => n.version), ['9.1.0']); assert.match(r.notes[0].html, /新增 A/)
+    assert.deepEqual(r.notes.map(n => n.version), ['9.1.0']); assert.match(r.notes[0].body, /新增 A/)
   })
   await t('24 小时内第二次打开：不弹', async () => { assert.equal((await claim()).show, false) })
 

@@ -1,6 +1,27 @@
 // 打开书库页时的「有新版本」提醒卡片：不挡操作，右下角一张小卡片。
 // 24 小时最多一次、「这个版本不再提醒」都记在服务端（server/updater.js 的 claimPopup / dismissPopup），多个标签只有一个能领到。
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]))
+// CHANGELOG 每版是「英文段 --- 中文段」：中文界面取中文段，其他取英文段；没有 --- 就整段用
+const pick = body => { const parts = String(body).split(/^\s*---\s*$/m).map(x => x.trim()); return parts.length < 2 ? parts[0] : /^zh/i.test(moreadLang.locale) ? parts[parts.length - 1] : parts[0] }
+const inline = t => esc(t).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').replace(/`([^`]+)`/g, '<code>$1</code>')
+const plain = t => t.replace(/\*\*(.+?)\*\*/g, '$1').replace(/`([^`]+)`/g, '$1')
+// 一条要点：折叠时只要加粗标题或首句，展开时要完整的一条
+const brief = t => { const m = t.match(/^\*\*(.+?)\*\*/); if (m) return m[1].replace(/[.。：:\s]+$/, ''); const s = plain(t).match(/^.*?[。.!?！？](?=\s|$)/); return s ? s[0] : plain(t) }
+// 折叠时最多显示整行数，不切半行；其余点「展开全部」
+const COLLAPSED_LINES = 5
+function entries(p) {
+  const out = []
+  for (const n of p.notes) {
+    out.push({ h: n.title })
+    for (const line of pick(n.body).split('\n')) {
+      const m = line.match(/^\s*[-*]\s+(.*)$/)
+      if (m) out.push({ li: m[1] })
+    }
+  }
+  if (!p.notes.length) for (const c of p.commits) out.push({ li: c })
+  return out
+}
+const listHtml = (es, full) => es.map(e => e.h != null ? `<h3>${esc(e.h)}</h3>` : `<ul><li>${full ? inline(e.li) : esc(brief(e.li))}</li></ul>`).join('').replace(/<\/ul><ul>/g, '')
 const sleep = ms => new Promise(r => setTimeout(r, ms))
 
 const css = document.createElement('style')
@@ -11,13 +32,15 @@ css.textContent = `.upd-pop { position: fixed; right: 20px; bottom: 20px; z-inde
 .upd-pop .hd .cur { color: var(--ink-3); font-size: 12px; }
 .upd-pop .x { position: absolute; top: 6px; right: 6px; border: 0; background: none; color: var(--ink-3); font-size: 18px; line-height: 1; padding: 4px 8px; border-radius: 6px; cursor: pointer; }
 .upd-pop .x:hover { background: var(--line); color: var(--ink); }
-.upd-pop .notes { margin: 8px 0 4px; max-height: 84px; overflow: hidden; position: relative; color: var(--ink-2); }
+.upd-pop .notes { margin: 8px 0 4px; color: var(--ink-2); }
 .upd-pop .notes.open { max-height: 260px; overflow: auto; }
-.upd-pop .notes:not(.open).more::after { content: ''; position: absolute; left: 0; right: 0; bottom: 0; height: 28px; background: linear-gradient(transparent, var(--surface, #fff)); pointer-events: none; }
 .upd-pop .notes h3 { font: 600 12px var(--serif, inherit); margin: 6px 0 2px; color: var(--ink); }
 .upd-pop .notes h3:first-child { margin-top: 0; }
 .upd-pop .notes ul { padding-left: 18px; margin: 2px 0; }
+.upd-pop .notes li { margin: 1px 0; }
+.upd-pop .notes:not(.open) li { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .upd-pop .notes p { margin: 3px 0; }
+.upd-pop .notes code { font-size: .92em; }
 .upd-pop .toggle { border: 0; background: none; color: var(--accent); padding: 0; font-size: 12px; cursor: pointer; }
 .upd-pop .acts { display: flex; align-items: center; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
 .upd-pop .acts .skip { margin-left: auto; border: 0; background: none; color: var(--ink-3); font-size: 12px; padding: 4px 2px; cursor: pointer; text-decoration: underline; }
@@ -34,22 +57,21 @@ function render(p, st = {}) {
   card = document.createElement('div')
   card.className = 'upd-pop'
   card.setAttribute('role', 'status')
-  const notes = (p.notes.length ? p.notes.map(n => `<h3>${esc(n.title)}</h3>${n.html}`).join('') : `<ul>${p.commits.map(c => `<li>${esc(c)}</li>`).join('')}</ul>`)
+  const es = entries(p), more = es.length > COLLAPSED_LINES
+  const notes = listHtml(es.slice(0, st.open ? es.length : COLLAPSED_LINES), !!st.open)
   card.innerHTML = `<button class="x" data-a="later" title="${esc(T('稍后'))}" aria-label="${esc(T('稍后'))}">×</button>
     <div class="hd"><b>${T('发现新版本 {v}', { v: esc(p.remoteVersion) })}</b><span class="cur">${T('当前 {v}', { v: esc(p.version) })}</span></div>
-    ${notes ? `<div class="notes" data-no-i18n>${notes}</div><button class="toggle" data-a="toggle" hidden>${T('展开全部')}</button>` : ''}
+    ${notes ? `<div class="notes" data-no-i18n>${notes}</div>${more ? `<button class="toggle" data-a="toggle">${st.open ? T('收起') : T('展开全部')}</button>` : ''}` : ''}
     ${st.msg ? `<div class="msg${st.err ? ' err' : ''}">${st.msg}</div>` : ''}
     <div class="acts"><button class="btn primary" data-a="now"${st.busy ? ' disabled' : ''}>${st.busy ? T('正在更新…') : T('现在更新')}</button>${st.busy ? '' : `<button class="btn" data-a="later">${T('稍后')}</button><button class="skip" data-a="skip">${T('这个版本不再提醒')}</button>`}</div>`
   document.body.append(card)
-  const box = card.querySelector('.notes'), tg = card.querySelector('.toggle')
-  if (box && tg && box.scrollHeight > box.clientHeight + 4) { box.classList.add('more'); tg.hidden = false }
-  if (st.open && box) { box.classList.add('open'); if (tg) tg.textContent = T('收起') }
+  if (st.open) card.querySelector('.notes')?.classList.add('open')
   card.onclick = async e => {
     const a = e.target.closest('[data-a]')?.dataset.a
     if (!a || st.busy) return
     if (a === 'later') return close()
     if (a === 'skip') { fetch('/api/update/popup/dismiss', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ version: p.remoteVersion }) }).catch(() => {}); return close() }
-    if (a === 'toggle') { const open = box.classList.toggle('open'); box.classList.toggle('more', !open && box.scrollHeight > box.clientHeight + 4); tg.textContent = open ? T('收起') : T('展开全部'); return }
+    if (a === 'toggle') return render(p, { ...st, open: !st.open })
     if (a === 'now') apply(p)
   }
 }

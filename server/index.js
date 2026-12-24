@@ -728,7 +728,7 @@ app.post('/api/update/popup/claim', async (req, res) => {
   if (u.autoCheck === false || u.popup === false) return res.json({ show: false })
   const p = await updater.claimPopup().catch(() => null)
   if (!p) return res.json({ show: false })
-  res.json({ show: true, ...p, notes: p.notes.map(n => ({ version: n.version, title: n.title, html: marked.parse(n.body) })) })
+  res.json({ show: true, ...p, notes: p.notes.map(n => ({ version: n.version, title: n.title, body: n.body })) })
 })
 app.post('/api/update/popup/dismiss', (req, res) => res.json({ ok: updater.dismissPopup(req.body?.version) }))
 app.get('/api/update', async (req, res) => { updater.forget(); res.json(await updatePayload(await updater.cachedInspect())) })

@@ -12,7 +12,22 @@
 <link rel="stylesheet" href="/style.css">
 <script type="module" src="/nav.js"></script>
 <style>
-  .page { max-width: 760px; }
+  .page { max-width: 1000px; }
+  .set-layout { display: grid; grid-template-columns: 172px minmax(0, 760px); gap: 28px; align-items: start; }
+  .set-main { min-width: 0; }
+  .set-main > div > section, .set-main > section { scroll-margin-top: 16px; }
+  .toc { position: sticky; top: 16px; display: flex; flex-direction: column; gap: 2px; max-height: calc(100vh - 32px); overflow-y: auto; font-size: 13px; }
+  .toc a { color: var(--ink-2); text-decoration: none; padding: 5px 10px; border-radius: 8px; border-left: 2px solid transparent; line-height: 1.4; overflow-wrap: anywhere; }
+  .toc a:hover { background: var(--line); color: var(--ink); }
+  .toc a.on { color: var(--ink); font-weight: 600; background: var(--accent-soft); border-left-color: var(--accent); }
+  @media (max-width: 900px) {
+    .set-layout { display: block; }
+    .toc { flex-direction: row; gap: 4px; top: 0; z-index: 5; margin: 0 -24px 14px; padding: 8px 24px; max-height: none; overflow-x: auto; overflow-y: hidden; background: var(--paper); border-bottom: 1px solid var(--line); scrollbar-width: none; }
+    .toc::-webkit-scrollbar { display: none; }
+    .toc a { flex: none; white-space: nowrap; border-left: 0; border: 1px solid var(--line); border-radius: 14px; padding: 3px 12px; }
+    .toc a.on { border-color: var(--accent); }
+    .set-main > div > section, .set-main > section { scroll-margin-top: 56px; }
+  }
   section { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 6px 18px; margin-bottom: 16px; }
   section h2 { font: 600 15px var(--serif); margin: 12px 0 2px; }
   section > .desc { font-size: 12px; color: var(--ink-3); margin-bottom: 6px; }
@@ -96,9 +111,14 @@
     <span style="flex:1"></span>
     <nav class="topnav" id="topnav"></nav>
   </div>
-  <div id="root"></div>
-  <div id="langRoot"></div>
-  <section id="update"><h2>版本与更新</h2><div class="row"><div class="label muted">正在读取…</div></div></section>
+  <div class="set-layout">
+    <nav class="toc" id="toc" aria-label="设置分类"></nav>
+    <div class="set-main">
+      <div id="root"></div>
+      <div id="langRoot"></div>
+      <section id="update"><h2>版本与更新</h2><div class="row"><div class="label muted">正在读取…</div></div></section>
+    </div>
+  </div>
 </div>
 <script type="module" src="/lang-settings.js"></script>
 <script type="module">
@@ -197,13 +217,13 @@ function render() {
   const pdfDark = (() => { try { return localStorage.getItem('moread.pdfDark') || 'invert' } catch { return 'invert' } })()
   const langOpts = (cur, first) => [first, ...moreadLang.supported.map(l => [l, moreadLang.names[l]])].map(([v, l]) => `<option value="${v}"${cur === v ? ' selected' : ''}>${l}</option>`).join('')
   $('#root').innerHTML = `
-  <section>
+  <section id="s-lang">
     <h2>${moreadLang.lang === 'en' ? 'Language' : `${T('语言')} · Language`}</h2>
     ${row(T('界面语言'), T('「跟随系统」按浏览器的语言选；没有的语言用英文'), `<select id="uiLang">${langOpts(moreadLang.get(), ['auto', T('跟随系统')])}</select>`)}
     ${row(TA('Claude 和你说话用的语言'), TA('伴读时 Claude 的回答、批注、笔记用这种语言写；书里的原文照原样引用。改了之后下一条消息就生效'), `<select data-path="companion.replyLang">${langOpts(settings.companion?.replyLang ?? 'ui', ['ui', TA('和界面语言一样')])}</select>`)}
   </section>
   ${remindSection()}
-  <section>
+  <section id="s-proactive">
     <h2>${T('主动陪读')}</h2>
     <div class="desc">${TA('仅伴读模式下生效，会占用 Claude 订阅用量。')}</div>
     <div class="quota"><span><span class="status-dot${quota.online ? ' on' : ''}"></span>${quota.online ? TA('Claude 在线') : TA('Claude 不在线')}</span><span>${TA('今日主动批注 <b>{n}</b> / {max}', { n: quota.annotations, max: quota.annotationMax })}</span><span>${TA('今日主动事件 <b>{n}</b> / {max}', { n: quota.events, max: quota.eventMax })}</span></div>
@@ -232,13 +252,13 @@ function render() {
     ${row(T('连续读多久提醒'), '', num('proactive.breakMinutes', p.breakMinutes, T('分钟')), { sub: true, off: !p.breakReminder })}
     ${row(T('每天主动事件上限'), '', num('proactive.dailyEventMax', p.dailyEventMax, T('次')))}
   </section>
-  <section>
+  <section id="s-fiction">
     <h2>${T('小说')}</h2>
     <div class="desc">${TA('在书库「⋯」菜单或阅读器「Aa」里把书设为小说后生效。Claude 像一起追书的朋友：聊人物和情节，不出题、不整理术语。')}</div>
     ${row(T('读完一章时整理人物、伏笔、剧情摘要'), T('显示在阅读器的「人物」页，只显示到你读到的地方'), sw('fiction.chapterNotes', settings.fiction?.chapterNotes !== false))}
     ${row(TA('小说也在「进入章节时」批注'), TA('Claude 要先读完这一章你还没读的部分，批注和说话时可能不小心透露后面的情节。关着时，小说一律读完一章后再批注'), sw('fiction.allowEntry', !!settings.fiction?.allowEntry), { dim: p.timing !== 'entry' })}
   </section>
-  <section>
+  <section id="s-companion">
     <h2>${T('伴读')}</h2>
     ${row(T('伴读后端'), T('默认用哪个开始伴读；按钮旁的角标可以临时换另一个。Claude Code 是原来的做法；Gemini 用 Google 的 Antigravity 命令行（agy），占 Google 的额度，不占 Claude 的。选 Gemini 时，整理书库、标签建议这类小功能也默认交给 Gemini。换了之后下次启动伴读才生效'), `<select data-path="companion.backend"><option value="claude"${agyOn ? '' : ' selected'}>Claude Code</option><option value="agy"${agyOn ? ' selected' : ''}>${T('Gemini（Antigravity）')}</option></select>`)}
     ${agyOn ? row(T('Gemini 模型'), T('Gemini 伴读只能在阅读器里聊，不能在终端里打字。第一次用要在 agy 里信任「CC伴读」文件夹（启动时弹出的窗口会教你）；没装 agy 的话先安装，再运行 agy login 登录。'), `<select data-path="companion.agyModel">${agyModelOpts()}</select>`, { sub: true }) : ''}
@@ -250,7 +270,7 @@ function render() {
     ${row(TA('换到另一本书时'), TA('换了一本书并读了两分钟左右才算，点开看一眼不算。「压缩」把之前的对话缩成摘要；「开新会话」从头开始，靠这本书的学习摘要、批注和最近的对话接上前情。等 Claude 手上没事时才整理，伴读会重启半分钟左右，这期间发的消息不会丢'), `<select data-path="companion.onBookSwitch">${[['none', TA('不处理（和以前一样）')], ['compact', TA('压缩之前的对话')], ['new', TA('开一个新会话')]].map(([v, l]) => `<option value="${v}"${(settings.companion?.onBookSwitch ?? 'none') === v ? ' selected' : ''}>${l}</option>`).join('')}</select>`)}
     ${row(TA('显示伴读使用的模型'), TA('阅读器顶栏「Claude 在线」旁边显示这次伴读用的模型，比如「Opus 5.5」'), sw('companion.showModel', settings.companion?.showModel !== false))}
   </section>
-  <section>
+  <section id="s-library">
     <h2>${T('书库')}</h2>
     ${row(T('书单的先后'), T('书库页上方书单一栏的排列'), `<select data-path="library.listOrder"><option value="recent"${settings.library?.listOrder !== 'manual' ? ' selected' : ''}>${T('最近在读的在前，读完的在后')}</option><option value="manual"${settings.library?.listOrder === 'manual' ? ' selected' : ''}>${T('和书单页一样')}</option></select>`)}
     ${row(T('隐藏读完的书单'), T('书单里的书全部读完后，书库页不再列出它；书单页里还在'), sw('library.hideFinishedLists', !!settings.library?.hideFinishedLists))}
@@ -262,7 +282,7 @@ function render() {
     ${row(T('书上的色标'), T('在书库页的书上按标签颜色加标记：圆点是书名前最多 3 个彩色圆点（类目标签优先）；书标像图书馆贴在书脊下部的横条，印着类名和类号（取第一个类目标签，没有就取第一个标签）。不用打开上面的「标签颜色」'), `<select data-path="tags.marks">${[['none', T('不显示')], ['dots', T('彩色圆点')], ['spine', T('书标')]].map(([v, l]) => `<option value="${v}"${(settings.tags?.marks ?? 'none') === v ? ' selected' : ''}>${l}</option>`).join('')}</select>`)}
     ${row(T('新书自动建议标签'), TD('新加的书解析完后，请 Claude 在后台给几个标签建议（用你已有的标签）。只是建议，书库页里确认了才会生效；要用到 Claude Code（不需要开伴读）'), sw('tags.autoSuggest', settings.tags?.autoSuggest !== false))}
   </section>
-  <section>
+  <section id="s-reading">
     <h2>${T('阅读')}</h2>
     ${row(T('防剧透'), '', sw('spoilerGuard', settings.spoilerGuard))}
     ${row(T('自选荧光笔颜色'), '', `<button class="btn" data-addcolor>${icon('plus', { size: 14 })} ${T('添加')}</button>`)}
@@ -270,7 +290,7 @@ function render() {
     ${row(T('主题'), '', `<select id="theme"><option value="system"${theme === 'system' ? ' selected' : ''}>${T('跟随系统')}</option><option value="light"${theme === 'light' ? ' selected' : ''}>${T('浅色')}</option><option value="sepia"${theme === 'sepia' ? ' selected' : ''}>${T('米黄（护眼）')}</option><option value="green"${theme === 'green' ? ' selected' : ''}>${T('豆沙绿（护眼）')}</option><option value="dark"${theme === 'dark' ? ' selected' : ''}>${T('深色')}</option></select>`)}
     ${row(T('深色主题下的 PDF 页面'), T('反色（默认）适合纯文字；带图的书选「原样」或「调暗」。'), `<select id="pdfDark">${[['invert', T('反色（默认）')], ['none', T('原样')], ['dim', T('调暗')]].map(([v, l]) => `<option value="${v}"${pdfDark === v ? ' selected' : ''}>${l}</option>`).join('')}</select>`)}
   </section>
-  <section>
+  <section id="s-notes">
     <h2>${T('批注与收藏')}</h2>
     ${row(TA('标出 Claude 新写的'), TA('Claude 新留的批注、在你的划线下新写的回复：书页上那条线带一圈柔光，侧栏「批注」页的卡片标「新」'), sw('newMark.enabled', nm.enabled !== false))}
     ${row(T('什么时候不再标出'), T('可以多选，满足任一条就不再标出'), '', { sub: true, off: nm.enabled === false })}
@@ -283,7 +303,7 @@ function render() {
     ${row(TA('书页上标出每批第一条'), TA('每一批随读段评里排最前的那条划线，顶部加一条细线，读到这里就知道后面是 Claude 这一批新写的'), sw('annotationBatch.markOnPage', !!settings.annotationBatch?.markOnPage))}
     ${row(T('收藏星标常驻'), T('关着时，没收藏的星标只在鼠标移到那条消息或卡片上时出现；收藏了的一直显示'), sw('sidebar.starAlways', !!settings.sidebar?.starAlways))}
   </section>
-  <section>
+  <section id="s-memory">
     <h2>${TA('Claude 记住的事')}</h2>
     ${row(TA('跨书联想'), TA('你说的话、新读到的一章里出现了你在别的书里批注过、讨论过的概念时，在发给 Claude 的消息后面附一两行出处，让 Claude 能把几本书联系起来。只用本机检索，不额外花 Claude 用量'), sw('memory.crossLinks', settings.memory?.crossLinks !== false))}
     
@@ -303,7 +323,7 @@ function remindSection() {
     : remind.handled === 'read' ? T('今天读过了，不再提醒')
     : remind.handled === 'backoff' ? T('最近的提醒都没理会，今天歇一天')
     : remind.target && remind.target > Date.now() ? T('今天的提醒在 {time} 左右', { time: moreadLang.time(remind.target) }) : ''
-  return `<section>
+  return `<section id="s-remind">
     <h2>${T('读书提醒')}</h2>
     <div class="desc">${T('每天弹一条 Windows 通知，点一下直接打开书。通知由 Windows 的计划任务发出，不用开着阅读器。今天读过就不提醒；一直没理会，提醒会自己变少，最后停下，等你再读书时恢复。')}</div>
     ${remind.supported === false ? `<div class="row"><div class="label muted">${T('通知只支持 Windows。')}</div></div>` : ''}
@@ -401,6 +421,61 @@ $('#root').addEventListener('click', async e => {
 })
 render()
 
+// ---------- 左侧分类目录：从页面上所有分区的标题生成（含脚本渲染的、随后端变化的标题），分区重绘后自动重建 ----------
+const tocEl = $('#toc')
+const secs = () => [...document.querySelectorAll('.set-main section[id]')]
+const tocLabel = sec => sec.id === 's-lang' ? (moreadLang.lang === 'en' ? 'Language' : T('语言')) : (sec.querySelector('h2')?.textContent.trim() ?? '')
+let tocSig = ''
+function buildToc() {
+  const list = secs().map(sec => ({ id: sec.id, label: tocLabel(sec) }))
+  const sig = JSON.stringify(list)
+  if (sig === tocSig) return
+  tocSig = sig
+  tocEl.innerHTML = list.map(x => `<a href="#${x.id}" data-toc="${x.id}">${esc(x.label)}</a>`).join('')
+  markToc()
+}
+let tocCur = ''
+function markToc() {
+  const list = secs()
+  if (!list.length) return
+  let cur = list[0].id
+  const atEnd = window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 4
+  if (atEnd) cur = list[list.length - 1].id
+  else for (const sec of list) if (sec.getBoundingClientRect().top <= window.innerHeight * 0.3) cur = sec.id
+  tocCur = cur
+  for (const a of tocEl.children) {
+    const on = a.dataset.toc === cur
+    a.classList.toggle('on', on)
+    if (on) a.setAttribute('aria-current', 'true'); else a.removeAttribute('aria-current')
+  }
+  const a = tocEl.querySelector('a.on')
+  if (a && tocEl.scrollWidth > tocEl.clientWidth + 2 && getComputedStyle(tocEl).flexDirection === 'row') tocEl.scrollTo({ left: a.offsetLeft - 24, behavior: 'smooth' })
+}
+const goHash = (smooth = false) => {
+  const id = decodeURIComponent(location.hash.slice(1))
+  const sec = id && secs().find(x => x.id === id || (id === 'reminders' && x.id === 's-remind'))
+  if (sec) sec.scrollIntoView({ behavior: smooth ? 'smooth' : 'auto' })
+}
+tocEl.addEventListener('click', e => {
+  const a = e.target.closest('a[data-toc]')
+  if (!a) return
+  e.preventDefault()
+  history.replaceState(null, '', '#' + a.dataset.toc)
+  document.getElementById(a.dataset.toc)?.scrollIntoView({ behavior: 'smooth' })
+})
+window.addEventListener('hashchange', () => goHash(true))
+let tocTimer = 0
+const tocObs = new MutationObserver(() => { clearTimeout(tocTimer); tocTimer = setTimeout(() => { buildToc(); markToc() }, 60) })
+for (const el of [$('#root'), $('#langRoot'), $('#update')]) tocObs.observe(el, { childList: true, subtree: true, characterData: true })
+// 滚动高亮：分区进出视口时重算（IntersectionObserver），再加滚动兜底
+const io = new IntersectionObserver(() => markToc(), { rootMargin: '-30% 0px -69% 0px', threshold: [0, 1] })
+let ioSecs = new Set()
+setInterval(() => { for (const sec of secs()) if (!ioSecs.has(sec)) { ioSecs.add(sec); io.observe(sec) } }, 500)
+window.addEventListener('scroll', () => requestAnimationFrame(markToc), { passive: true })
+window.addEventListener('resize', markToc)
+buildToc()
+goHash()
+
 // ---------- 版本与更新（server/updater.js） ----------
 const upd = { info: null, busy: '', msg: null }
 const fmtTime = t => t ? moreadLang.dateTime(t) : ''
@@ -473,7 +548,7 @@ $('#update').addEventListener('change', async e => {
   ;({ settings, quota } = await post({ update: { autoCheck: e.target.checked } }))
   flash()
 })
-loadUpdate().then(() => { if (location.hash === '#update') $('#update').scrollIntoView() })
+loadUpdate().then(() => { buildToc(); goHash() })
 </script>
 </body>
 </html>

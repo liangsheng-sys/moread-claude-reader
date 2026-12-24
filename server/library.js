@@ -2,7 +2,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { createHash } from 'node:crypto'
-import { runBookJob } from './book-worker.js'
+import { childJobs } from './child-job.js'
 import { needsConvert, CONVERT_FORMATS } from './convert.js'
 import { chunkSections, BookIndex } from './search.js'
 import { embeddingEnabled, embedPassages } from './embed.js'
@@ -442,7 +442,7 @@ function enqueue(id) {
 }
 
 // 暂停解析 / 建索引（1.8）：加书时复制、上传还没完，先别开始解析新书，免得和复制抢 CPU、磁盘；
-// 全部加完再统一排队。正在算向量的书在两批之间停下，正在解析的那本（在工作线程里）做完这一本再停。
+// 全部加完再统一排队。正在算向量的书在两批之间停下，正在解析的那本（在子进程里）做完这一本再停。
 const holds = new Set()
 let resumeWaiters = []
 /** 挂起后台解析，key 用来对应 releaseProcessing。 */
@@ -455,6 +455,9 @@ export function releaseProcessing(key) {
 export const processingHeld = () => holds.size > 0
 /** 被挂起时等到放开；没挂起时立刻返回。 */
 const whenFree = () => holds.size ? new Promise(r => resumeWaiters.push(r)) : null
+
+// 解析、转换在子进程里做（book-worker.js），闲一分钟就退出
+const bookJob = childJobs('book-worker.js', { idleMs: 60_000 })
 
 async function runQueue() {
   working = true
@@ -491,13 +494,12 @@ async function processBook(book) {
     const t0 = Date.now()
     let source = book.file
     if (needsConvert(book.file)) {
-      const { epub } = await runBookJob('convert', book.file)
       const tmp = `${convertedPath(book.id)}.tmp`
-      fs.writeFileSync(tmp, epub)
+      await bookJob({ op: 'convert', file: book.file, out: tmp, dataDir: dataFile('') })
       fs.renameSync(tmp, convertedPath(book.id))
       source = convertedPath(book.id)
     }
-    const data = await runBookJob('extract', source)
+    const data = await bookJob({ op: 'extract', file: source, dataDir: dataFile('') })
     if (needsConvert(book.file)) data.sourceFormat = CONVERT_FORMATS[path.extname(book.file).toLowerCase()]
     // 重新解析时把之前本机识别的文字并回去
     const ocr = loadOcr(book.id)

@@ -371,7 +371,7 @@ try {
     await start()
   }
 
-  await check('解析在工作线程里：解析 / 建索引时服务照常响应（书库接口每次 < 1s）', async () => {
+  await check('解析在子进程里：解析 / 建索引时服务照常响应（书库接口每次 < 1s）', async () => {
     // 造一本 400 页的 PDF（每页一行字），加进来后量解析、建索引期间的响应
     const pages = 400
     const objs = ['<< /Type /Catalog /Pages 2 0 R >>', `<< /Type /Pages /Kids [${Array.from({ length: pages }, (_, i) => `${4 + i * 2} 0 R`).join(' ')}] /Count ${pages} >>`, '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>']
@@ -402,6 +402,21 @@ try {
     console.log(`    （经历 ${[...saw].join(' → ')}，最慢 ${max}ms）`)
     assert.ok(saw.has('ready'), '解析完了')
     assert.ok(max < 1000, `最慢 ${max}ms`)
+  })
+
+  await check('解析的子进程中途崩掉：服务没事，自动重来一次，书照样能读', async () => {
+    const f = mkTxt('戊书.txt', '戊书的正文，写长一点。\n'.repeat(200000))
+    const kids = () => execFileSync('powershell.exe', ['-NoProfile', '-Command', `Get-CimInstance Win32_Process -Filter "ParentProcessId=${server.pid}" | Where-Object { $_.CommandLine -like '*book-worker*' } | ForEach-Object { $_.ProcessId }`], { encoding: 'utf8' }).split(/\s+/).filter(Boolean).map(Number)
+    const old = kids()
+    assert.equal(old.length, 1, '上一本解析完，子进程还在待命')
+    pick([f])
+    await json('/api/library/add/pick', { category: '' })
+    await until(async () => (await bookByFile(path.join(libDir, '戊书.txt')))?.status.stage === 'extracting', '开始解析')
+    process.kill(old[0])
+    await until(async () => (await bookByFile(path.join(libDir, '戊书.txt'))).status.stage !== 'extracting', '重来一次后解析完', 60000)
+    const st = (await bookByFile(path.join(libDir, '戊书.txt'))).status
+    assert.ok(['ready', 'embedding'].includes(st.stage), JSON.stringify(st))
+    assert.notDeepEqual(kids(), old)
   })
 
   console.log(`\n全部通过（${ok} 项）`)

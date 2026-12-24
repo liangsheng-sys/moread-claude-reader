@@ -1,32 +1,24 @@
-// 向量模型的工作线程（1.8，主线程那一半见 server/embed.js）：收到 load 时加载模型，之后一次算一批。
-// 加载失败（比如第一次用时没联网）线程不退出，等下一次 load 再试。
-import { parentPort, workerData } from 'node:worker_threads'
+// 向量模型的子进程（1.8，由 embed.js 经 child-job.js 启动）：第一次用时加载模型，之后一次算一批。
+import { serveJobs } from './child-job.js'
 
-const { cacheDir, remoteHost, model, dtype } = workerData
-let extractor
-
-async function load() {
-  try {
+let loading = null
+function load({ cacheDir, remoteHost, model, dtype }) {
+  loading ??= (async () => {
     const { pipeline, env } = await import('@huggingface/transformers')
     env.cacheDir = cacheDir
     if (remoteHost) env.remoteHost = remoteHost
-    extractor ??= await pipeline('feature-extraction', model, { dtype })
-    parentPort.postMessage({ type: 'ready' })
-  } catch (e) {
-    parentPort.postMessage({ type: 'loadError', error: e?.message ?? String(e) })
-  }
+    return pipeline('feature-extraction', model, { dtype })
+  })()
+  loading.catch(() => { loading = null })   // 比如第一次用时没联网：下次再试
+  return loading
 }
 
-async function embed({ id, texts }) {
-  try {
-    const out = await extractor(texts, { pooling: 'mean', normalize: true })
-    const [n, dim] = out.dims
-    const vectors = []
-    for (let i = 0; i < n; i++) vectors.push(out.data.slice(i * dim, (i + 1) * dim))
-    parentPort.postMessage({ type: 'done', id, vectors })
-  } catch (e) {
-    parentPort.postMessage({ type: 'error', id, error: e?.message ?? String(e) })
-  }
-}
-
-parentPort.on('message', m => { m.type === 'load' ? load() : embed(m) })
+serveJobs(async ({ settings, texts }) => {
+  const extractor = await load(settings)
+  if (!texts) return true
+  const out = await extractor(texts, { pooling: 'mean', normalize: true })
+  const [n, dim] = out.dims
+  const vectors = []
+  for (let i = 0; i < n; i++) vectors.push(out.data.slice(i * dim, (i + 1) * dim))
+  return vectors
+})

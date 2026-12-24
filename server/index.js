@@ -33,7 +33,7 @@ import { startImport, getJob, parseBookmarks, extractUrls } from './web-import.j
 import { createLangRouter } from './lang-routes.js'
 import { errorReport, initErrors, listErrors, makeRedactor, recordError } from './errors.js'
 import { libraryOpsRouter } from './library-ops.js'
-import { addBooksRouter, cleanStaleParts } from './add-books.js'
+import { addActive, addBooksRouter, cleanStaleParts } from './add-books.js'
 import { initTagSuggest, pokeTagSuggest, stopTagSuggest, tagSuggestRouter } from './tag-suggest.js'
 import { fictionRouter } from './fiction-routes.js'
 import { ocrOrderRouter } from './ocr-order.js'
@@ -738,6 +738,8 @@ app.post('/api/update/check', async (req, res) => { const info = await updater.c
 app.post('/api/update/apply', async (req, res) => {
   const info = await updater.inspect()
   if (!info.canUpdate) return res.status(409).json({ error: info.reason ? updateText(info.reasonCode, info.reasonVars, info.reason) : T('已经是最新版本') })
+  // 更新会重启服务，没加完的书会丢：等加完（或取消）再更新
+  if (addActive()) return res.status(409).json({ error: T('正在加书，等加完（或取消）再更新') })
   updater.launchApply()   // 另一个进程会把本服务停掉，换好代码再拉起
   res.json({ ok: true, from: info.version, to: info.remoteVersion })
 })

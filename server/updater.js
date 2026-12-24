@@ -199,6 +199,9 @@ export async function apply({ log = console.log } = {}) {
 
 // ---------- 服务端：后台定时检查、触发更新 ----------
 
+// 离上次不到 ms。取绝对值：系统时间往回调过、记下的时间在很远的未来时，不至于一直等到那一天
+const within = (at, ms) => Math.abs(Date.now() - (at ?? 0)) < ms
+
 let cache = null   // { at, info }：书库页等每个页面都会问一句「有没有新版本」，git 命令别每次都跑
 export async function cachedInspect() {
   if (cache && Date.now() - cache.at < 5 * 60e3) return cache.info
@@ -213,7 +216,7 @@ const popupInterval = () => Number(process.env.MOREAD_POPUP_INTERVAL_MS) || 24 *
 let checking = null
 /** 上次联网检查超过 22 小时就查一次（同时来的多个请求共用一次） */
 export function checkIfStale() {
-  if (Date.now() - (lastCheck().checkedAt ?? 0) < 22 * 3600e3) return Promise.resolve()
+  if (within(lastCheck().checkedAt, 22 * 3600e3)) return Promise.resolve()
   return checking ??= check().then(() => forget(), () => {}).finally(() => { checking = null })
 }
 /**
@@ -225,7 +228,7 @@ export async function claimPopup() {
   const info = await cachedInspect()
   if (info.kind !== 'git' || !info.available || !info.canUpdate || !info.remoteVersion || compareVersions(info.remoteVersion, info.version) <= 0) return null
   const st = readJson(POPUP_FILE, {})
-  if (Date.now() - (st.lastShownAt ?? 0) < popupInterval()) return null
+  if (within(st.lastShownAt, popupInterval())) return null
   if (st.dismissedVersion && compareVersions(info.remoteVersion, st.dismissedVersion) <= 0) return null
   writeJson(POPUP_FILE, { ...st, lastShownAt: Date.now() })
   return { version: info.version, remoteVersion: info.remoteVersion, notes: info.notes ?? [], commits: info.commits ?? [] }
@@ -242,7 +245,7 @@ export function dismissPopup(version) {
 export function startAutoCheck(enabled) {
   const tick = async () => {
     if (!enabled()) return
-    if (Date.now() - (lastCheck().checkedAt ?? 0) < 22 * 3600e3) return
+    if (within(lastCheck().checkedAt, 22 * 3600e3)) return
     try { await check(); forget() } catch {}
   }
   setTimeout(tick, 60e3).unref()

@@ -691,6 +691,7 @@
   "复制中 {p}%": "Copying {p}%",
   "复制失败：{reason}": "Copy failed: {reason}",
   "复制报错信息": "Copy error message",
+  "复制时原文件变了（可能还在下载或同步），等它写完再加一次": "The original file changed while copying (it may still be downloading or syncing). Add it again once it is finished",
   "外文书": "Foreign-language books",
   "外文书里查词": "Lookups in foreign-language books",
   "外文书里查词后自动加入，带上出处原句；生词本里标「自动」，可单独筛选。已在生词本里的不重复加": "Words are added automatically after you look them up in a foreign-language book, with the source sentence; they’re tagged “Auto” in Vocabulary so you can filter them. Words already in Vocabulary aren’t added twice",
@@ -1212,6 +1213,7 @@
     "one": "Adding {n} book. Parsing and indexing start when all are added. You can leave this page.",
     "other": "Adding {n} books. Parsing and indexing start when all are added. You can leave this page."
   },
+  "正在加书，等加完（或取消）再更新": "Books are still being added. Wait until they finish (or cancel them), then update",
   "正在启动…": "Starting…",
   "正在回复你的批注": "Replying to your note",
   "正在回答你的问题": "Answering your question",

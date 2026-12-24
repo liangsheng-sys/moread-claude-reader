@@ -8,7 +8,8 @@ import http from 'node:http'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+import { childJobs } from '../server/child-job.js'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const port = Number(process.env.MOREAD_TEST_PORT || 18883)
@@ -417,6 +418,30 @@ try {
     const st = (await bookByFile(path.join(libDir, '戊书.txt'))).status
     assert.ok(['ready', 'embedding'].includes(st.stage), JSON.stringify(st))
     assert.notDeepEqual(kids(), old)
+  })
+
+  await check('子进程卡死：到时杀掉、这件报错，后面排队的照常做', async () => {
+    const w = path.join(work, 'hang-worker.mjs')
+    fs.writeFileSync(w, `import { serveJobs } from ${JSON.stringify(new URL('../server/child-job.js', import.meta.url).href)}\nserveJobs(j => j === 'hang' ? new Promise(() => {}) : j + 1)`)
+    const run = childJobs(pathToFileURL(w).href, { idleMs: 200 })
+    const hung = run('hang', { timeoutMs: 1500 }), next = run(1, { timeoutMs: 10000 })
+    await assert.rejects(hung, /超时/)
+    assert.equal(await next, 2)
+  })
+
+  await check('复制途中原文件被改：不收，.part 清掉', async () => {
+    await stop()
+    await start({ MOREAD_TEST_COPY_DELAY: '100' })
+    const f = mkBig('在变.txt', 6)
+    pick([f])
+    await json('/api/library/add/pick', { category: '' })
+    await until(async () => (await state()).items.some(x => x.name === '在变.txt' && x.done > 0), '开始复制')
+    fs.appendFileSync(f, '又写了一点')
+    await idle()
+    const it = (await state()).items.find(x => x.name === '在变.txt')
+    assert.equal(it.state, 'failed', JSON.stringify(it))
+    assert.ok(!fs.existsSync(path.join(libDir, '在变.txt')))
+    assert.deepEqual(parts(libDir), [])
   })
 
   console.log(`\n全部通过（${ok} 项）`)

@@ -109,6 +109,11 @@ try {
     await post('/api/settings', { update: { autoCheck: true } })
   })
 
+  await t('系统时间往回调过（记下的时间在未来）：照样能弹', async () => {
+    ago(popupFile, 'lastShownAt', -30 * 24 * H); ago(checkFile, 'checkedAt', -30 * 24 * H)
+    assert.equal((await claim()).show, true)
+  })
+
   await t('两个以上标签同时打开：只有一个领到', async () => {
     age24()
     const rs = await Promise.all(Array.from({ length: 8 }, claim))
@@ -120,6 +125,17 @@ try {
     const rs = await Promise.all(Array.from({ length: 6 }, claim))
     assert.equal(rs.filter(r => r.show).length, 1)
     assert.equal(rs.find(r => r.show).remoteVersion, '9.4.0')
+  })
+
+  await t('正在加书时点「现在更新」：拦下，不重启服务', async () => {
+    const { request } = await import('node:http')
+    const up = request(base + '/api/library/upload?name=slow.txt&category=', { method: 'POST', headers: { 'Content-Type': 'application/octet-stream', 'Content-Length': 1000 } })
+    up.on('error', () => {}); up.write('x')
+    for (let i = 0; i < 50 && !(await fetch(base + '/api/library/add').then(r => r.json())).active; i++) await new Promise(r => setTimeout(r, 50))
+    const r = await fetch(base + '/api/update/apply', { method: 'POST' })
+    const body = await r.json()
+    up.destroy()
+    assert.equal(r.status, 409); assert.match(body.error, /正在加书|still being added/)
   })
 
   await t('开发仓库（本地有自己的提交、和远程分叉）：不弹', async () => {

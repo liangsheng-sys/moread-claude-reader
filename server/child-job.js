@@ -10,7 +10,8 @@ process.on('exit', () => { for (const c of children) try { c.kill() } catch {} }
 
 /**
  * file：子进程入口（server/ 下的文件名，用 serveJobs 接活）。idleMs：闲这么久就让子进程退出、释放内存（不给就一直留着）。
- * onDeath：子进程意外没了时通知一声。返回 run(任务, { urgent }) → Promise；urgent 插在排队的前面。
+ * onDeath：子进程意外没了时通知一声。返回 run(任务, { urgent, timeoutMs }) → Promise；urgent 插在排队的前面；
+ * timeoutMs 从真正开始做算起，到时杀掉子进程、这件按失败算（不重来），后面排队的照常做。
  */
 export function childJobs(file, { idleMs = 0, onDeath } = {}) {
   const waiting = []
@@ -25,6 +26,7 @@ export function childJobs(file, { idleMs = 0, onDeath } = {}) {
       if (!busy || busy.id !== m.id) return
       const job = busy
       busy = null
+      clearTimeout(job.timer)
       if (m.error !== undefined) job.reject(new Error(m.error)); else job.resolve(m.ok)
       pump()
     })
@@ -38,7 +40,9 @@ export function childJobs(file, { idleMs = 0, onDeath } = {}) {
       onDeath?.()
       const job = busy
       busy = null
-      if (job && !job.retried) { job.retried = true; waiting.unshift(job) }
+      clearTimeout(job?.timer)
+      if (job?.timedOut) job.reject(new Error('后台处理超时，已停止'))   // i18n-ignore
+      else if (job && !job.retried) { job.retried = true; waiting.unshift(job) }
       else job?.reject(new Error(`后台进程意外退出（${why}）`))   // i18n-ignore
       pump()
     }
@@ -63,11 +67,13 @@ export function childJobs(file, { idleMs = 0, onDeath } = {}) {
     busy = waiting.splice(i >= 0 ? i : 0, 1)[0]
     child ??= start()
     child.ref(); child.channel?.ref()
+    const c = child, job = busy
+    if (job.timeoutMs) job.timer = setTimeout(() => { job.timedOut = true; c.kill('SIGKILL') }, job.timeoutMs)
     child.send({ id: busy.id, job: busy.job }, () => { /* 发不出去 = 子进程没了，由 exit 处理 */ })
   }
 
-  return (job, { urgent = false } = {}) => new Promise((resolve, reject) => {
-    waiting.push({ id: ++seq, job, resolve, reject, urgent })
+  return (job, { urgent = false, timeoutMs = 0 } = {}) => new Promise((resolve, reject) => {
+    waiting.push({ id: ++seq, job, resolve, reject, urgent, timeoutMs })
     pump()
   })
 }

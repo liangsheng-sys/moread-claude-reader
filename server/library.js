@@ -457,7 +457,9 @@ export const processingHeld = () => holds.size > 0
 const whenFree = () => holds.size ? new Promise(r => resumeWaiters.push(r)) : null
 
 // 解析、转换在子进程里做（book-worker.js），闲一分钟就退出
-const bookJob = childJobs('book-worker.js', { idleMs: 60_000 })
+const runBookJob = childJobs('book-worker.js', { idleMs: 60_000 })
+// 坏文件可能让解析一直不返回：给个很宽的上限（正常最慢的一两分钟），免得堵住后面所有的书
+const bookJob = job => runBookJob(job, { timeoutMs: 20 * 60_000 })
 
 async function runQueue() {
   working = true

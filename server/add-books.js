@@ -141,11 +141,14 @@ async function copyOne(it) {
   try {
     await pipeline(fs.createReadStream(it.src, { highWaterMark: Number(process.env.MOREAD_TEST_COPY_CHUNK) || 1 << 20 }), counter, ws, { signal: ac.signal })
     if (it.cancelling) throw new Error('cancelled')
+    // 复制期间源文件被改过（还在下载、同步软件在写）：复制到的可能前后不是一份，不收
+    const now = fs.statSync(it.src)
+    if (now.size !== st.size || now.mtimeMs !== st.mtimeMs || fs.statSync(tmp).size !== st.size) throw Object.assign(new Error('changed'), { changed: true })
     finish(it, place(it, dir, tmp))
   } catch (e) {
     await dropPart(ws, tmp)
     if (it.cancelling || ac.signal.aborted) finish(it, 'cancelled')
-    else finish(it, 'failed', T('复制失败：{reason}', { reason: e.code ?? e.message }))
+    else finish(it, 'failed', e.changed ? T('复制时原文件变了（可能还在下载或同步），等它写完再加一次') : T('复制失败：{reason}', { reason: e.code ?? e.message }))
   }
 }
 

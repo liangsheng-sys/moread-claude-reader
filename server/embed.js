@@ -31,7 +31,7 @@ export function warmEmbedding() {
 
 async function job(texts, urgent = false) {
   const { cacheDir, remoteHost, model, dtype = 'q8' } = settings
-  const out = await run({ settings: { cacheDir, remoteHost, model, dtype }, texts }, { urgent })
+  const out = await run({ settings: { cacheDir, remoteHost, model, dtype }, texts }, { urgent, timeoutMs: extractorReady ? 5 * 60_000 : 60 * 60_000 })   // 第一次可能要下载模型，给足时间
   extractorReady = true
   return out
 }

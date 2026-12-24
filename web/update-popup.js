@@ -38,7 +38,8 @@ css.textContent = `.upd-pop { position: fixed; right: 20px; bottom: 20px; z-inde
 .upd-pop .notes h3:first-child { margin-top: 0; }
 .upd-pop .notes ul { padding-left: 18px; margin: 2px 0; }
 .upd-pop .notes li { margin: 1px 0; }
-.upd-pop .notes:not(.open) li { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.upd-pop .notes:not(.open) ul { padding-left: 4px; }
+.upd-pop .notes:not(.open) li { list-style-position: inside; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .upd-pop .notes p { margin: 3px 0; }
 .upd-pop .notes code { font-size: .92em; }
 .upd-pop .toggle { border: 0; background: none; color: var(--accent); padding: 0; font-size: 12px; cursor: pointer; }

@@ -288,6 +288,89 @@ try {
     const all = await books()
     for (const [rel, id] of idsBefore) assert.ok(all.some(b => b.id === id), rel)
   })
+  // 界面：真开一次书库页（本机没有 Chrome 就跳过）
+  const chrome = process.env.CHROME_PATH || 'C:/Program Files/Google/Chrome/Application/chrome.exe'
+  if (!fs.existsSync(chrome)) console.log('  - 没找到 Chrome，跳过界面检查')
+  else {
+    await stop()
+    // 前面造的几本假 PDF（全是同一个字母）pdf.js 要翻很久才认输，先拿掉，免得占着解析队列
+    for (const n of ['大书.pdf', '慢二.pdf', '慢三.pdf']) fs.rmSync(path.join(libDir, n), { force: true })
+    await start({ MOREAD_TEST_COPY_DELAY: '80' })
+    console.log('界面')
+    const { default: puppeteer } = await import('puppeteer-core')
+    const browser = await puppeteer.launch({ executablePath: chrome, headless: true, defaultViewport: { width: 1300, height: 900 } })
+    try {
+      const page = await browser.newPage()
+      const errs = []
+      page.on('pageerror', e => errs.push(e.message))
+      const text = sel => page.$eval(sel, e => e.textContent).catch(() => '')
+      const itemOf = async name => (await state()).items.find(x => x.name === name)
+      const openPanel = async () => {
+        await page.waitForSelector('#grid .book')
+        if (await page.$eval('#add', e => e.hidden)) await page.click('#addBtn')
+        await page.waitForSelector('#addPick:not([disabled])')
+      }
+      await check('书库页点「选择文件…」：列表有进度，点 × 能取消，「全部取消」也行', async () => {
+        await page.goto(base + '/')
+        await openPanel()
+        pick([mkBig('界面一.pdf', 8), mkBig('界面二.pdf', 8), mkBig('界面三.pdf', 8)])
+        await page.click('#addPick')
+        await until(async () => /复制中 \d+%/.test(await text('#addJobs')), '列表里出现复制进度')
+        const id = (await itemOf('界面一.pdf')).id
+        await page.click('[data-cancel="' + id + '"]')
+        await until(async () => (await itemOf('界面一.pdf')).state === 'cancelled', '× 取消')
+        await until(async () => (await itemOf('界面二.pdf')).state === 'copying', '下一本接着复制')
+        await page.click('[data-cancel-all]')
+        await idle()
+        await until(async () => (await page.$$('[data-cancel]')).length === 0, '列表里没有进行中的')
+        assert.equal((await itemOf('界面三.pdf')).state, 'cancelled')
+        assert.deepEqual(parts(libDir), [])
+      })
+      await check('换到设置页：任务继续，顶栏有进度、点了回书库页', async () => {
+        await page.goto(base + '/')
+        await openPanel()
+        pick([mkBig('界面四.pdf', 12)])
+        await page.click('#addPick')
+        await until(async () => (await state()).active, '开始复制')
+        await page.goto(base + '/settings.html')
+        await page.waitForSelector('.add-pill')
+        assert.match(await text('.add-pill'), /加书/)
+        assert.equal(await page.$eval('.add-pill', e => e.getAttribute('href')), '/#add')
+        await idle()
+        assert.equal((await itemOf('界面四.pdf')).state, 'added')
+        assert.equal(fs.statSync(path.join(libDir, '界面四.pdf')).size, 12 << 20)
+        await until(async () => /加书完成/.test(await text('.add-pill')), '顶栏显示加完了')
+      })
+      await check('拖进来的文件上传：离开页面会提醒，点 × 取消、全部取消', async () => {
+        await page.goto(base + '/')
+        await openPanel()
+        const cdp = await page.createCDPSession()
+        await cdp.send('Network.enable')
+        await cdp.send('Network.emulateNetworkConditions', { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: 1 << 20 })
+        const input = await page.$('#addFiles')
+        await input.uploadFile(mkBig('上传界面.pdf', 20), mkBig('上传界面二.pdf', 20))
+        const it = await until(async () => { const x = await itemOf('上传界面.pdf'); return x?.state === 'uploading' && x }, '开始上传')
+        await page.waitForSelector('[data-cancel="' + it.id + '"]')
+        let asked = null
+        page.once('dialog', d => { asked = d.type(); d.dismiss() })
+        await page.evaluate(() => { setTimeout(() => { location.href = '/settings.html' }, 0) })
+        await until(() => asked, '离开提醒')
+        assert.equal(asked, 'beforeunload')
+        await page.click('[data-cancel="' + it.id + '"]')
+        await until(async () => (await itemOf('上传界面.pdf')).state === 'cancelled', '取消上传')
+        await until(async () => (await itemOf('上传界面二.pdf'))?.state === 'uploading', '下一本接着传')
+        await page.click('[data-cancel-all]')
+        await idle()
+        assert.deepEqual(parts(libDir), [])
+        assert.ok(!fs.existsSync(path.join(libDir, '上传界面.pdf')))
+      })
+      await check('页面没有脚本错误', async () => assert.deepEqual(errs, []))
+    } finally { await browser.close() }
+    await stop()
+    fs.rmSync(path.join(libDir, '界面四.pdf'), { force: true })
+    await start()
+  }
+
   await check('解析在工作线程里：解析 / 建索引时服务照常响应（书库接口每次 < 1s）', async () => {
     // 造一本 400 页的 PDF（每页一行字），加进来后量解析、建索引期间的响应
     const pages = 400

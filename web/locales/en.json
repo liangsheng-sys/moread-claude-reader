@@ -224,6 +224,7 @@
   "{tip}。点击切换：全书剩余 / 不显示": "{tip}. Click to switch: rest of book / hidden",
   "{title} · 纪念页 · CC伴读": "{title} · Keepsake page · CC Reader",
   "{title}·读书笔记.md": "{title} · reading notes.md",
+  "{title}：{error}": "{title}: {error}",
   "{unit}没派段评：{reason}": "{unit}: no margin notes: {reason}",
   "{unit}读得快，没请 Claude 写段评": "{unit}: you read quickly, so Claude wasn’t asked for margin notes",
   "{{char}} / {{user}} 在伴读时会换成角色名和你的称呼。": "{{char}} / {{user}} are replaced with the character’s name and your name during reading.",

@@ -12,9 +12,10 @@ export const defaultModelDir = () => path.join(os.homedir(), '.cache', 'moread-d
 
 let settings = null
 let worker = null
-let workerReady = null   // 模型加载好的 Promise
+let loading = null       // 模型加载好的 Promise；失败后清空，下次再试
+let loadDone = null      // 上面那个 Promise 的 { resolve, reject }
 let extractorReady = false
-const waiting = []       // 还没发给线程的任务 { texts, resolve, reject, urgent }
+const waiting = []       // 还没发给线程的任务 { id, texts, resolve, reject, urgent }
 let busy = null          // 线程上正在做的任务
 let seq = 0
 
@@ -30,55 +31,64 @@ export const embeddingModel = () => settings?.model ?? null
 /** 在后台加载模型，不等它。 */
 export function warmEmbedding() {
   if (!embeddingEnabled() || extractorReady) return
-  startWorker().catch(() => { /* 加载失败时检索照样走词法 */ })
+  loadModel().catch(() => { /* 加载失败时检索照样走词法 */ })
 }
 
-function startWorker() {
-  if (workerReady) return workerReady
+function ensureWorker() {
+  if (worker) return worker
   const w = new Worker(new URL('./embed-worker.js', import.meta.url), {
-    workerData: { cacheDir: settings.cacheDir, remoteHost: settings.remoteHost, model: settings.model, dtype: settings.dtype ?? 'q8', threads: settings.threads },
+    workerData: { cacheDir: settings.cacheDir, remoteHost: settings.remoteHost, model: settings.model, dtype: settings.dtype ?? 'q8' },
   })
-  w.unref()   // 不因为它拖住进程退出
-  worker = w
-  workerReady = new Promise((resolve, reject) => {
-    w.on('message', m => {
-      if (m.type === 'ready') { extractorReady = true; resolve() }
-      else if (m.type === 'loadError') reject(new Error(m.error))
-      else if (m.type === 'done' || m.type === 'error') {
-        const job = busy
-        busy = null
-        if (job?.id === m.id) m.type === 'done' ? job.resolve(m.vectors) : job.reject(new Error(m.error))
-        pump()
-      }
-    })
-    const dead = e => {
-      // 线程没了（加载失败、崩溃）：手上和排队的都报错，下次用时重新起一个
-      if (worker !== w) return
-      worker = null; workerReady = null; extractorReady = false
-      const err = e instanceof Error ? e : new Error(`向量线程退出（${e}）`)
-      reject(err)
-      busy?.reject(err); busy = null
-      for (const j of waiting.splice(0)) j.reject(err)
+  w.on('message', m => {
+    if (m.type === 'ready') { extractorReady = true; loadDone?.resolve() }
+    else if (m.type === 'loadError') { loadDone?.reject(new Error(m.error)); loading = null }
+    else if (busy?.id === m.id) {
+      const job = busy
+      busy = null
+      if (m.type === 'done') job.resolve(m.vectors); else job.reject(new Error(m.error))
+      pump()
     }
-    w.on('error', dead)
-    w.on('exit', code => dead(code))
+    idle()
   })
-  workerReady.catch(() => {
-    // 模型加载失败：结束这个线程，下次再试
-    if (worker === w) { worker = null; workerReady = null; w.terminate().catch(() => {}) }
-  })
-  return workerReady
+  // 线程没了：手上和排队的都报错，下次用时重新起一个
+  const dead = e => {
+    if (worker !== w) return
+    worker = null; extractorReady = false
+    const err = e instanceof Error ? e : new Error(`向量线程退出（${e}）`)
+    loadDone?.reject(err); loading = null
+    busy?.reject(err); busy = null
+    for (const j of waiting.splice(0)) j.reject(err)
+  }
+  w.on('error', dead)
+  w.on('exit', dead)
+  worker = w
+  return w
+}
+
+/** 没活时不让线程拖住进程退出（脚本里引用到这个模块时）。 */
+function idle() { if (worker && (extractorReady || !loading) && !busy && !waiting.length) worker.unref() }
+
+function loadModel() {
+  if (!loading) {
+    loading = new Promise((resolve, reject) => { loadDone = { resolve, reject } })
+    loading.catch(() => {})
+    const w = ensureWorker()
+    w.ref()
+    w.postMessage({ type: 'load' })
+  }
+  return loading
 }
 
 function pump() {
-  if (busy || !worker || !extractorReady || !waiting.length) return
+  if (busy || !worker || !waiting.length) return
   const i = waiting.findIndex(j => j.urgent)
   busy = waiting.splice(i >= 0 ? i : 0, 1)[0]
+  worker.ref()
   worker.postMessage({ type: 'embed', id: busy.id, texts: busy.texts })
 }
 
 async function embed(texts, urgent = false) {
-  await startWorker()
+  await loadModel()
   return new Promise((resolve, reject) => {
     waiting.push({ id: ++seq, texts, resolve, reject, urgent })
     pump()

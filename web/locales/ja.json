@@ -167,6 +167,7 @@
   "{tip}。点击切换：全书剩余 / 不显示": "{tip}。クリックで切り替え：本全体の残り / 非表示",
   "{title} · 纪念页 · CC伴读": "{title} · 記念ページ · CC Reader",
   "{title}·读书笔记.md": "{title}·読書ノート.md",
+  "{title}：{error}": "{title}：{error}",
   "{unit}没派段评：{reason}": "{unit}は余白コメントなし：{reason}",
   "{unit}读得快，没请 Claude 写段评": "{unit}は速く読んだため、Claude に余白コメントを頼みませんでした",
   "{{char}} / {{user}} 在伴读时会换成角色名和你的称呼。": "{{char}} / {{user}} は、伴読中にキャラクター名とあなたの呼び名に置き換わります。",

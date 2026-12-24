@@ -167,6 +167,7 @@
   "{tip}。点击切换：全书剩余 / 不显示": "{tip}. 눌러서 전환: 전체 남은 분량 / 숨김",
   "{title} · 纪念页 · CC伴读": "{title} · 기념 페이지 · CC Reader",
   "{title}·读书笔记.md": "{title}·독서 노트.md",
+  "{title}：{error}": "{title}: {error}",
   "{unit}没派段评：{reason}": "{unit} 여백 메모 없음: {reason}",
   "{unit}读得快，没请 Claude 写段评": "{unit}을(를) 빨리 읽어서 Claude에게 여백 메모를 요청하지 않았어요",
   "{{char}} / {{user}} 在伴读时会换成角色名和你的称呼。": "{{char}} / {{user}}는 함께 읽을 때 캐릭터 이름과 내 호칭으로 바뀌어요.",

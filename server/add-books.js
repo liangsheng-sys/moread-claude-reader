@@ -9,6 +9,7 @@
 // 测试开关：MOREAD_TEST_ADD_PATHS（不真弹窗，用 | 分隔的路径当作选中的文件；写 - 当作用户取消；@文件 = 每次从这个文件读）、
 // MOREAD_TEST_COPY_DELAY（复制时每块之后等的毫秒数）、MOREAD_TEST_COPY_CHUNK（每块字节数）、MOREAD_TEST_ADD_GRACE（加完后等多久再放开解析，毫秒）。
 import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import { spawn } from 'node:child_process'
 import { Transform } from 'node:stream'
@@ -197,12 +198,15 @@ $d.Multiselect = $true
 $d.Title = $env:MOREAD_PICK_TITLE
 $d.Filter = $env:MOREAD_PICK_FILTER
 $d.RestoreDirectory = $true
+if ($env:MOREAD_PICK_DIR) { $d.InitialDirectory = $env:MOREAD_PICK_DIR }
 $r = $d.ShowDialog($owner)
 $owner.Close()
 if ($r -eq [System.Windows.Forms.DialogResult]::OK) { foreach ($f in $d.FileNames) { [Console]::Out.WriteLine('F ' + $f) } } else { [Console]::Out.WriteLine('CANCEL') }
 `
 const EXT_LIST = '*.pdf;*.epub;*.txt;*.md;*.markdown;*.mobi;*.azw3;*.azw;*.fb2;*.fbz;*.cbz'
 let picking = false
+let lastDir = ''   // 上次选文件的文件夹；第一次从「下载」开始
+const startDir = () => [lastDir, path.join(os.homedir(), 'Downloads')].find(d => d && fs.existsSync(d)) ?? ''
 
 /** 弹出选文件窗口，返回选中的绝对路径（用户取消返回 []）。 */
 function pickFiles() {
@@ -214,7 +218,7 @@ function pickFiles() {
   }
   return new Promise((resolve, reject) => {
     const ps = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-STA', '-EncodedCommand', Buffer.from(PICK_SCRIPT, 'utf16le').toString('base64')], {
-      env: { ...process.env, MOREAD_PICK_TITLE: T('选择要加进书库的书'), MOREAD_PICK_FILTER: `${T('电子书')}|${EXT_LIST}|${T('所有文件')}|*.*` },
+      env: { ...process.env, MOREAD_PICK_TITLE: T('选择要加进书库的书'), MOREAD_PICK_FILTER: `${T('电子书')}|${EXT_LIST}|${T('所有文件')}|*.*`, MOREAD_PICK_DIR: startDir() },
       windowsHide: true,
     })
     let out = '', err = ''
@@ -223,6 +227,7 @@ function pickFiles() {
     ps.on('error', reject)
     ps.on('close', code => {
       const files = [...out.matchAll(/^F (.+?)\r?$/gm)].map(m => m[1])
+      if (files.length) lastDir = path.dirname(files[0])
       if (files.length || /^CANCEL/m.test(out)) resolve(files)
       else reject(new Error(err.trim().split('\n')[0] || `powershell ${code}`))
     })
@@ -323,12 +328,12 @@ export function addBooksRouter() {
       await dropPart(ws, tmp)
       if (e.tooLarge) {
         finish(it, 'failed', tooBig())
-        if (!res.headersSent) res.status(413).set('Connection', 'close').json({ error: tooBig() })
+        if (!res.headersSent) res.status(413).set('Connection', 'close').json({ error: tooBig(), id: it.id })
         return
       }
-      if (it.cancelling || req.aborted || req.destroyed) { finish(it, 'cancelled'); if (!res.headersSent && !res.destroyed) res.status(499).json({ error: T('已取消') }); return }
+      if (it.cancelling || req.aborted || req.destroyed) { finish(it, 'cancelled'); if (!res.headersSent && !res.destroyed) res.status(499).json({ error: T('已取消'), id: it.id }); return }
       finish(it, 'failed', T('保存失败：{reason}', { reason: e.message }))
-      if (!res.headersSent) res.status(500).json({ error: T('保存失败：{reason}', { reason: e.message }) })
+      if (!res.headersSent) res.status(500).json({ error: T('保存失败：{reason}', { reason: e.message }), id: it.id })
     }
   })
   return r

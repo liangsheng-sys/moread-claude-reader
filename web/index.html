@@ -723,13 +723,13 @@ async function openAdd() {
   $('#add').hidden = false
   if (!$('#addPick') || catsStale) await renderAddPanel()
 }
-const ACTIVE = new Set(['queued', 'copying', 'uploading'])
-const pct = it => it.size ? Math.min(100, Math.floor(it.done / it.size * 100)) : 0
+const ADD_ACTIVE = new Set(['queued', 'copying', 'uploading'])
+const addPct = it => it.size ? Math.min(100, Math.floor(it.done / it.size * 100)) : 0
 function stateText(it) {
   switch (it.state) {
     case 'queued': return T('等待')
-    case 'copying': return T('复制中 {p}%', { p: pct(it) })
-    case 'uploading': return T('上传中 {p}%', { p: pct(it) })
+    case 'copying': return T('复制中 {p}%', { p: addPct(it) })
+    case 'uploading': return T('上传中 {p}%', { p: addPct(it) })
     case 'added': return T('已加入书库')
     case 'renamed': return T('已加入，同名文件已存在，改名为「{name}」', { name: it.finalName })
     case 'exists': return T('书库里已有这本，已跳过')
@@ -744,26 +744,27 @@ function renderJobs() {
   const shown = new Set(addItems.map(it => it.client).filter(Boolean))
   const local = pendingUp.filter(u => !shown.has(u.key)).map(u => `<div><span class="t" title="${esc(u.f.name)}" data-no-i18n>${esc(u.f.name)}</span><span class="r">${T('等待')}</span><button class="x" data-cancel-local="${u.key}" title="${esc(T('取消'))}" aria-label="${esc(T('取消'))}">×</button></div>`)
   // 只是进度变了：就地改数字，不重画（重画会吞掉正按下去的「×」）
-  const sig = [...pendingUp.filter(u => !shown.has(u.key)).map(u => u.key), ...addItems.map(it => it.id + (ACTIVE.has(it.state) ? '+' : '-') + (it.state === 'queued' ? 'q' : ''))].join()
+  const sig = [...pendingUp.filter(u => !shown.has(u.key)).map(u => u.key), ...addItems.map(it => it.id + (ADD_ACTIVE.has(it.state) ? '+' : '-') + (it.state === 'queued' ? 'q' : ''))].join()
   if (sig === box.dataset.sig) {
     for (const it of addItems) {
       const row = box.querySelector(`[data-row="${CSS.escape(it.id)}"]`)
       if (!row) continue
       const pr = row.querySelector('progress'), r = row.querySelector('.r')
-      if (pr) pr.value = pct(it)
+      if (pr) pr.value = addPct(it)
       if (r) { r.textContent = stateText(it); r.className = 'r' + stateCls(it) }
     }
   } else {
     box.dataset.sig = sig
     const rows = [...addItems].reverse().map(it => {
-    const on = ACTIVE.has(it.state)
-    return `<div data-row="${esc(it.id)}"${on ? ' class="on"' : ''}><span class="t" title="${esc(it.name)}" data-no-i18n>${esc(it.name)}</span>${on && it.state !== 'queued' ? `<progress max="100" value="${pct(it)}"></progress>` : ''}<span class="r${stateCls(it)}">${esc(stateText(it))}</span>${on ? `<button class="x" data-cancel="${esc(it.id)}" title="${esc(T('取消'))}" aria-label="${esc(T('取消'))}">×</button>` : ''}</div>`
+      const on = ADD_ACTIVE.has(it.state)
+      return `<div data-row="${esc(it.id)}"${on ? ' class="on"' : ''}><span class="t" title="${esc(it.name)}" data-no-i18n>${esc(it.name)}</span>${on && it.state !== 'queued' ? `<progress max="100" value="${addPct(it)}"></progress>` : ''}<span class="r${stateCls(it)}">${esc(stateText(it))}</span>${on ? `<button class="x" data-cancel="${esc(it.id)}" title="${esc(T('取消'))}" aria-label="${esc(T('取消'))}">×</button>` : ''}</div>`
     })
     box.innerHTML = [...local, ...rows].join('')
   }
-  const active = addItems.filter(it => ACTIVE.has(it.state)).length + pendingUp.filter(u => !shown.has(u.key)).length
-  const finished = addItems.some(it => !ACTIVE.has(it.state))
-  head.innerHTML = active || finished ? `<span>${active ? T('正在加 {n} 本，加完后再统一解析、建索引。可以离开这个页面。', { n: active }) : ''}</span><span class="sp"></span>${active ? `<button class="btn" data-cancel-all>${T('全部取消')}</button>` : ''}${finished ? `<button class="btn" data-clear-done>${T('清除已完成')}</button>` : ''}` : ''
+  const active = addItems.filter(it => ADD_ACTIVE.has(it.state)).length + pendingUp.filter(u => !shown.has(u.key)).length
+  const finished = addItems.some(it => !ADD_ACTIVE.has(it.state))
+  const headHtml = active || finished ? `<span>${active ? T('正在加 {n} 本，加完后再统一解析、建索引。可以离开这个页面。', { n: active }) : ''}</span><span class="sp"></span>${active ? `<button class="btn" data-cancel-all>${T('全部取消')}</button>` : ''}${finished ? `<button class="btn" data-clear-done>${T('清除已完成')}</button>` : ''}` : ''
+  if (head.dataset.html !== headHtml) { head.dataset.html = headHtml; head.innerHTML = headHtml }   // 同上：没变就不重画，免得吞掉「全部取消」的点击
 }
 async function loadAddItems() {
   const j = await fetch('/api/library/add').then(r => r.ok ? r.json() : null).catch(() => null)
@@ -804,7 +805,15 @@ function sendFile(job) {
     const done = ok => { curUp = null; resolve(ok) }
     xhr.onerror = () => { if (!addItems.some(it => it.client === job.key)) shelfToast(T('上传失败')); done(false) }
     xhr.onabort = () => done(false)
-    xhr.onload = () => done(xhr.status === 200)
+    xhr.onload = () => {
+      // 还没登记成任务就被拒绝的（文件太大、文件名不合法、分类被删了）：列表里没有这一条，提示出来
+      if (xhr.status !== 200) {
+        let j = {}
+        try { j = JSON.parse(xhr.responseText) } catch {}
+        if (!j.id) shelfToast(T('{title}：{error}', { title: job.f.name, error: j.error ?? T('上传失败') }))
+      }
+      done(xhr.status === 200)
+    }
     xhr.send(job.f)
   })
 }

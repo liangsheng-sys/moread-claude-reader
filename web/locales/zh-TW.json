@@ -167,6 +167,7 @@
   "{tip}。点击切换：全书剩余 / 不显示": "{tip}。點選切換：全書剩餘 / 不顯示",
   "{title} · 纪念页 · CC伴读": "{title} · 紀念頁 · CC伴讀",
   "{title}·读书笔记.md": "{title}·讀書筆記.md",
+  "{title}：{error}": "{title}：{error}",
   "{unit}没派段评：{reason}": "{unit}沒派段評：{reason}",
   "{unit}读得快，没请 Claude 写段评": "{unit}讀得快，沒請 Claude 寫段評",
   "{{char}} / {{user}} 在伴读时会换成角色名和你的称呼。": "{{char}} / {{user}} 在伴讀時會換成角色名和你的稱呼。",

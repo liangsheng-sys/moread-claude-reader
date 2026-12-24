@@ -13,7 +13,7 @@ const fmt = n => n > 1e9 ? (n / 1e9).toFixed(1) + ' GB' : n > 1e6 ? Math.round(n
 
 function render() {
   const s = d.settings
-  root.innerHTML = `<section>
+  root.innerHTML = `<section id="s-foreign">
     <h2>${T('读外文书')}</h2>
     <div class="desc">${TA('给读英文等外文书用：选中 / 双击单词查词，生词本，Claude 帮忙写词条、词下注释和段落翻译。每本书的「学习语言」在阅读器侧栏「外语」里设置，读中文书时这些都不会出现。')}</div>
     ${row(T('译文目标语言'), T('词条、注释、翻译都用这种语言写；默认简体中文'), `<select data-lang="targetLang">${Object.entries(d.targets).map(([k, v]) => `<option value="${k}"${s.targetLang === k ? ' selected' : ''}>${esc(targetName(k, v))}</option>`).join('')}</select>`)}

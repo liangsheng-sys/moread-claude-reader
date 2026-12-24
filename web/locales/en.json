@@ -1530,6 +1530,7 @@
   "设为当前": "Set as current",
   "设状态": "Set status",
   "设置": "Settings",
+  "设置分类": "Settings sections",
   "设置开机启动失败：{error}": "Couldn't change start at login: {error}",
   "设置里关闭了「请 Claude 写词条」。": "“Ask Claude to write entries” is turned off in Settings.",
   "访问太频繁，被网站限制了（429），过一会儿再试": "Too many requests; the site limited you (429). Try again in a moment",

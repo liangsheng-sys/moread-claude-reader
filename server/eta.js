@@ -3,8 +3,9 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { bookDir, pastReadings } from './store.js'
 import { estimate } from '../web/eta.js'
+import { paragraphBreaks } from './read-pos.js'
 
-const cache = new Map() // id -> { mtime, sectionChars, cjk }
+const cache = new Map() // id -> { mtime, sectionChars, cjk, breaks }
 
 export function sectionInfo(id) {
   const file = path.join(bookDir(id), 'sections.json')
@@ -17,7 +18,9 @@ export function sectionInfo(id) {
     const sectionChars = sections.map(s => (s.text ?? '').length)
     const sample = sections.slice(0, 6).map(s => s.text ?? '').join('').slice(0, 4000)
     const cjk = (sample.match(/[㐀-鿿]/g) ?? []).length > sample.length * 0.3
-    const info = { mtime, sectionChars, cjk }
+    // 长的节（EPUB 一个文件可能上万字）：段落结尾的位置，随读段评按字数切段时用
+    const breaks = new Map(sections.map((s, i) => [i, s.text ?? '']).filter(([, t]) => t.length > 2000).map(([i, t]) => [i, paragraphBreaks(t)]))
+    const info = { mtime, sectionChars, cjk, breaks }
     cache.set(id, info)
     return info
   } catch { return null }

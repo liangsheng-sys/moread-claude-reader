@@ -1,4 +1,5 @@
 // 轻量 JSON 持久化：每本书一个目录，内存缓存 + 延迟写盘。
+import { reachOf } from './read-pos.js'
 import fs from 'node:fs'
 import path from 'node:path'
 import { EventEmitter } from 'node:events'
@@ -124,6 +125,11 @@ export const runsOf = state => [...(state.runs ?? []), ...(state.lastRun && stat
 export const readingNo = state => state?.reading?.n ?? 1
 export const pastReadings = state => Array.isArray(state?.pastReadings) ? state.pastReadings : []
 export const readingStartedAt = state => state?.reading?.startedAt ?? null
+/** 用户读到过的最远位置（历次取最大，不含；节号 + 节内比例，见 read-pos.js）。 */
+export function knownReach(state) {
+  const all = [state, ...pastReadings(state)].map(reachOf).filter(x => x != null)
+  return all.length ? Math.max(...all) : null
+}
 export function knownFurthest(state) {
   const all = [state?.furthest, ...pastReadings(state).map(r => r.furthest)].filter(x => x != null)
   return all.length ? Math.max(...all) : null
@@ -170,7 +176,13 @@ export function updateProgress(id, p) {
   state.progress = { ...p, updatedAt: now() }
   touchRun(state, p.section, null)
   pruneSaved(state)
-  if (state.furthest == null || p.section > state.furthest) state.furthest = p.section
+  // furthestIn：最远那一节里看到了多少（0~1，EPUB 才有；没有 = 按整节读过算，见 read-pos.js）。
+  // 1.8.0 及以前的记录没有它：没读完的书在最远那一节再次翻动时开始记，已读完的书不动（整本都算读过）
+  const seen = typeof p.inTo === 'number' ? Math.max(0, Math.min(1, p.inTo)) : null
+  if (state.furthest == null || p.section > state.furthest) {
+    state.furthest = p.section
+    if (seen != null) state.furthestIn = seen; else delete state.furthestIn
+  } else if (p.section === state.furthest && seen != null && (state.furthestIn != null || !state.finished)) state.furthestIn = Math.max(state.furthestIn ?? 0, seen)
   state.lastOpened = now()
   save(id, 'state', state)
   const g = load(null, 'global', {})

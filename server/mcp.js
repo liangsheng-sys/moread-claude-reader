@@ -6,7 +6,8 @@ import { grep } from './search.js'
 import { readEpubImage, normalizeChars } from './extract.js'
 import * as store from './store.js'
 import { getSettings } from './settings.js'
-import { chapterAt, chaptersOf, channelOnline, quotaStatus, readPermit, useAnnotationQuota } from './proactive.js'
+import { chapterAt, chaptersOf, channelOnline, quotaStatus, useAnnotationQuota } from './proactive.js'
+import { EPS, offsetAt, quoteFrac, readPermit } from './read-pos.js'
 import { currentModel } from './companion-status.js'
 import { recordUse } from './memory-usage.js'
 import { CORE_MAX, coreMemories, deleteMemory, getBookSummary, getMemory, MEMORY_KINDS, recallMemories, saveBookSummary, saveMemory, updateMemory } from './memory.js'
@@ -68,10 +69,22 @@ function scopeOf(id, meta, includeUnread, consent) {
   if (!getSettings().spoilerGuard || furthest == null) return { max: Infinity, furthest }
   // 小说读未读部分要先问过用户（mcp-fiction.js unreadGate）；学习类照旧
   if (includeUnread) { const error = unreadGate(id, consent); return error ? { error, max: furthest, furthest } : { max: Infinity, furthest } }
-  return { max: Math.max(furthest, readPermit(id) ?? -1), furthest }
+  // reach：读到的位置（不含）。EPUB 一节可能很长，最远那一节只到用户看过的地方（1.8.1）
+  const reach = Math.max(store.knownReach(store.getState(id)), readPermit(id) ?? -1)
+  return { max: Math.max(furthest, Math.ceil(reach) - 1), reach, furthest }
 }
+/** 这一节里用户读到的部分的长度（字）；整节都读过返回全长。 */
+const readableChars = (s, scope) => scope.reach == null || s.index + 1 <= scope.reach + EPS ? s.text.length : offsetAt(s.text, scope.reach - s.index)
+/** 只留用户读到的部分（书的内容本身不动）。 */
+const readableSection = (s, scope) => { const n = readableChars(s, scope); return n < s.text.length ? { ...s, text: s.text.slice(0, n) } : s }
 
 const chars = s => [...(s ?? '')].length
+
+/** EPUB：屏幕上显示的是这一节的第几到第几字（read_book_section 的 start_char / end_char）。 */
+function onScreen(id, p) {
+  const s = p.inTo != null && loadBook(id).sections.find(x => x.index === p.section)
+  return s ? { on_screen: { start_char: offsetAt(s.text, p.inFrom ?? 0), end_char: offsetAt(s.text, p.inTo), section_chars: s.text.length } } : {}
+}
 
 /** get_reading_progress 里「第几遍」「读完」的说法（和 proactive.js 的 session_end 任务一致）。 */
 export function readingLines(meta, state) {
@@ -289,7 +302,7 @@ export function createMcpServer() {
       book_id: id, title: meta.title, author: meta.author, format: meta.sourceFormat ?? meta.format,
       file: getBook(id).file,
       total: `${meta.sectionCount}${meta.sectionUnit}`,
-      current: p ? { section: p.section, where: sectionName(meta, p.section), label: p.label, chapter: p.tocLabel ?? tocItemFor(meta, p.section), percent: Math.round((p.fraction ?? 0) * 100), updated_at: p.updatedAt } : null,
+      current: p ? { section: p.section, where: sectionName(meta, p.section), ...onScreen(id, p), label: p.label, chapter: p.tocLabel ?? tocItemFor(meta, p.section), percent: Math.round((p.fraction ?? 0) * 100), updated_at: p.updatedAt } : null,
       chapter_range: p && chapterAt(meta, p.section) ? (({ title, start, end }) => ({ title, start, end }))(chapterAt(meta, p.section)) : undefined,
       learning_summary: visibleSummary(id) ?? undefined,
       reading_lists: (l => l.length ? l.map(x => `「${x.name}」${shelf.placeLabel(x)}${x.item?.part ? `（书单里是其中的「${x.item.title}」）` : ''}${x.next ? `，下一本${shelf.itemLabel(x.next)}` : x.allDone ? '，书单的主读都读完了' : ''}`) : undefined)(shelf.listsWithBook(id)),
@@ -397,19 +410,25 @@ export function createMcpServer() {
       from: z.number().int().describe('起始页 / 节'),
       to: z.number().int().optional().describe('结束页 / 节（含），默认同 from'),
       offset: z.number().int().optional().describe('跳过前多少字，用于续读'),
+      start_char: z.number().int().min(0).optional().describe('EPUB 一节很长时只读其中一段：从 from 这一节的第几字开始（陪读任务、get_reading_progress 的 on_screen 会给出）。只读一节时用'),
+      end_char: z.number().int().min(1).optional().describe('读到 from 这一节的第几字为止（不含）'),
     },
-  }, async ({ book_id, from, to, offset = 0, include_unread, user_consent }) => {
+  }, async ({ book_id, from, to, offset = 0, start_char, end_char, include_unread, user_consent }) => {
     const r = resolve(book_id)
     if (r.error) return fail(r.error)
     const { sections } = loadBook(r.id)
     const scope = scopeOf(r.id, r.meta, include_unread, user_consent)
     if (scope.error) return fail(scope.error)
-    const end = Math.min(to ?? from, from + 30)
+    const slice = start_char != null || end_char != null
+    const end = slice ? from : Math.min(to ?? from, from + 30)
     if (from > scope.max) return fail(`${sectionName(r.meta, from)} 用户还没读到（最远读到 ${sectionName(r.meta, scope.furthest)}）。如用户同意剧透，可传 include_unread: true。`)
     const picked = sections.filter(s => s.index >= from && s.index <= Math.min(end, scope.max))
+    const cut = picked.find(s => readableChars(s, scope) < s.text.length)
     let body = picked.map(s => {
+      const n = readableChars(s, scope)
+      const shown = slice ? s.text.slice(start_char ?? 0, Math.min(n, end_char ?? n)) : s.text.slice(0, n)
       const head = `【${sectionName(r.meta, s.index)}${s.label && r.meta.format === 'epub' ? ' · ' + s.label : ''}${s.images ? ` · 含 ${s.images} 张图` : ''}${s.ocr ? ' · 本机 OCR 识别，可能有错字' : ''}】`
-      return `${head}\n${s.text || '（本页没有文字层，也还没识别：用 view_page 看图）'}`
+      return `${head}${slice ? `（第 ${start_char ?? 0}–${Math.min(n, end_char ?? n)} 字，全节 ${s.text.length} 字）` : ''}\n${shown || (s.text ? '（这一段用户还没读到）' : '') || '（本页没有文字层，也还没识别：用 view_page 看图）'}`
     }).join('\n\n')
     body = body.slice(offset)
     let more = ''
@@ -417,6 +436,7 @@ export function createMcpServer() {
       more = `\n\n……（已截断，传 offset: ${offset + MAX_READ_CHARS} 继续）`
       body = body.slice(0, MAX_READ_CHARS)
     }
+    if (cut && (!slice || (end_char ?? cut.text.length) > readableChars(cut, scope))) more += `\n（${sectionName(r.meta, cut.index)}用户读到第 ${readableChars(cut, scope)} 字，后面的已省略；全节 ${cut.text.length} 字。如用户同意剧透，可传 include_unread: true）`
     if (end > scope.max) more += `\n（${sectionName(r.meta, scope.max + 1)} 之后用户还没读到，已省略）`
     const imgs = picked.filter(s => s.images)
     if (imgs.length) more += r.meta.format === 'pdf'
@@ -440,13 +460,17 @@ export function createMcpServer() {
     const { index } = loadBook(r.id)
     const scope = scopeOf(r.id, r.meta, include_unread, user_consent)
     if (scope.error) return fail(scope.error)
-    const allow = c => c.section <= scope.max && (from == null || c.section >= from) && (to == null || c.section <= to)
+    // 读到一半的那一节：只搜读过的片段。片段在这一节里的起点越过读到的位置就不给，跨在分界上的裁掉后半
+    const { sections } = loadBook(r.id)
+    const half = scope.reach == null ? null : sections.find(s => s.index === scope.max && readableChars(s, scope) < s.text.length)
+    const readable = c => { if (!half || c.section !== half.index) return c.text; const at = half.text.indexOf(c.text); if (at >= 0) return c.text.slice(0, Math.max(0, readableChars(half, scope) - at)); return (quoteFrac(half, c.text) ?? 1) + half.index < scope.reach ? c.text : '' }
+    const allow = c => c.section <= scope.max && !!readable(c) && (from == null || c.section >= from) && (to == null || c.section <= to)
     const { results, usedVector, semanticError } = await index.search(query, { allow, topK: top_k, mode })
     const note = []
     if (!usedVector) note.push(r.book.status.stage === 'embedding' ? '向量索引还在构建，本次只用了词法检索。' : semanticError ? `向量检索失败（${semanticError}），只用了词法检索。` : '')
     if (scope.max !== Infinity) note.push(`范围：已读部分（至 ${sectionName(r.meta, scope.max)}）。`)
     if (!results.length) return text(`没有找到相关内容。${note.join(' ')}`)
-    return text(results.map((h, i) => `[${i + 1}] ${sectionName(r.meta, h.section)}${tocItemFor(r.meta, h.section) ? ' · ' + tocItemFor(r.meta, h.section) : ''}（${h.via.join('+')}）\n${h.text}`).join('\n\n') + (note.join(' ') ? `\n\n${note.join(' ')}` : ''))
+    return text(results.map((h, i) => `[${i + 1}] ${sectionName(r.meta, h.section)}${tocItemFor(r.meta, h.section) ? ' · ' + tocItemFor(r.meta, h.section) : ''}（${h.via.join('+')}）\n${readable(h)}`).join('\n\n') + (note.join(' ') ? `\n\n${note.join(' ')}` : ''))
   })
 
   server.registerTool('grep_book', {
@@ -463,7 +487,7 @@ export function createMcpServer() {
     const scope = scopeOf(r.id, r.meta, include_unread, user_consent)
     if (scope.error) return fail(scope.error)
     let res
-    try { res = grep(sections, pattern, { regex, allow: s => s.index <= scope.max, max }) }
+    try { res = grep(sections.filter(s => s.index <= scope.max).map(s => readableSection(s, scope)), pattern, { regex, allow: s => s.index <= scope.max, max }) }
     catch (e) { return fail(`正则无效：${e.message}`) }
     if (!res.total) return text('没有命中。')
     return text(`共 ${res.total} 处${res.total > res.hits.length ? `，显示前 ${res.hits.length} 处` : ''}：\n` +
@@ -565,13 +589,15 @@ export function createMcpServer() {
     const s = loadBook(r.id).sections.find(x => x.index === section)
     if (!s) return fail(`没有${sectionName(r.meta, section)}。`)
     if (section > scopeOf(r.id, r.meta, false).max) return fail(`${sectionName(r.meta, section)}用户还没读到，不能在那里留批注。`)
+    const pos = quoteFrac(s, quote), reach = scopeOf(r.id, r.meta, false).reach
+    if (pos != null && reach != null && section + pos >= reach) return fail(`这句原文在${sectionName(r.meta, section)}里用户还没读到的地方，不能在那里留批注。`)
     const squash = t => normalizeChars(t).replace(/\s+/g, '')
     if (!squash(s.text).includes(squash(quote))) return fail(`${sectionName(r.meta, section)}里找不到这段原文，请用 read_book_section 核对后逐字引用。`)
     if (store.listAnnotations(r.id).some(a => a.author === 'claude' && a.section === section && squash(a.quote) === squash(quote))) return fail('你已经在这段原文上留过批注了。')
     // taskId / taskAt（任务派出的时间）：阅读器据此判断「同一批」主动批注，下一批来了之前的「新」标记就消失
     let batch = {}
     if (task_id) {
-      const q = useAnnotationQuota(task_id, r.id, section)
+      const q = useAnnotationQuota(task_id, r.id, section, quote)
       if (!q.ok) return fail(q.reason)
       batch = { taskId: task_id, taskAt: q.taskAt, ...(q.taskType && { taskType: q.taskType }) }
     }

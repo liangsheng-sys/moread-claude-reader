@@ -2,6 +2,28 @@
 
 版本号规则：`主版本.功能版本.修复版本`。加了新功能升中间一位，只修 bug 升最后一位。
 
+## 1.8.1 · 2026-12-24
+
+Fixes for EPUBs whose chapters are one long file.
+
+- **Claude no longer comments on parts you haven't reached.** An EPUB file can hold a whole chapter, and CC Reader treated opening the file as having read all of it. It now tracks how far into the file you are. Long files are split by length (600 characters count as a page, following "Pages per segment"), and Claude is only sent the part you have finished.
+- **The spoiler guard is just as precise.** Reading, searching and annotating stop at the last screen you have seen, not at the end of the file.
+- **"Finished" and "stuck" are fixed too.** Opening the last file of a book no longer marks the book finished, and reading on through a long chapter no longer looks like being stuck on one page.
+- **Clicking an annotation in the sidebar goes to the right screen**, not to the start of the file. The same goes for table-of-contents entries that share a file, and the contents list highlights the right one.
+- **Clicking the page closes the annotation popup in EPUBs**, as it already did in PDFs (also the dictionary card and the display menu). A half-written reply is kept for next time.
+- Notes Claude already left ahead of your position are kept.
+
+---
+
+修的是「一整章是一个长文件」的 EPUB。
+
+- **Claude 不再评你还没读到的内容**：EPUB 的一个文件可能装着一整章，以前只要打开这个文件就当成整章读完了。现在会记住读到文件里的哪个位置；长文件按字数切段（600 字算一页，跟着「每段页数」走），读完一段才把这一段发给 Claude。
+- **防剧透同样精确**：Claude 读原文、搜索、留批注，都只到你看过的那一屏，不再是整个文件。
+- **「读完」和「卡住」的判断也修了**：刚打开最后一个文件，不会再被算成读完整本书；在长章里一直往下读，不会再被当成卡在一页。
+- **点侧栏批注会跳到批注所在的那一屏**，不再停在文件开头。目录里同在一个文件的小节也能跳准，高亮的也是正在读的那一节。
+- **EPUB 里点书页就能关掉批注弹窗**，和 PDF 一样（查词卡片、显示菜单也是）。写了一半的回复会留着，下次打开接着写。
+- Claude 以前提前留下的批注不会删。
+
 ## 1.8.0 · 2026-12-24
 
 Adding books no longer stalls, Settings gets a sidebar, and new versions announce themselves.

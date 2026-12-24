@@ -540,13 +540,14 @@ function renderToc() {
     else if (!book.tocUsable) body += `<div class="toc-note">${book.toc.length ? TA('这本书自带的目录不能用来分章（比如每页一个书签），Claude 现在只能按每 10 页一段陪读。') : TA('这本书没有目录，Claude 现在只能按每 10 页一段陪读。')}${rebuild}</div>`
     if (!book.toc.length) body += book.tocUsable ? `<div class="empty">${T('这本书没有目录')}</div>` : ''
     else {
-      const current = book.toc.filter(t => t.section != null && cur != null && t.section <= cur).pop()
+      // 同一个文件里有几个小节时，按阅读器认出的小节标题高亮，不能都算成最后一个
+      const current = (!isPdf && book.toc.find(t => t.section === cur && t.title === S.pos?.tocLabel)) || book.toc.filter(t => t.section != null && cur != null && t.section <= cur).pop()
       const { rows, loose } = companionByRow()
       body += loose.map(missRow).join('')
       body += book.toc.map((t, i) => {
         const units = rows.get(i) ?? []
         const n = units.reduce((n, u) => n + (u.state === 'done' ? u.count : 0), 0)
-        return `<div class="toc-item${t === current ? ' current' : ''}${t.section != null && readTo(t.section) ? ' read' : ''}" data-section="${t.section ?? ''}" style="padding-left:${8 + t.depth * 14}px">${esc(t.title)}${n ? `<i class="cm" title="${esc(TA('Claude 随读留了 {n} 条批注', { n }))}"></i>` : ''}${isPdf && t.section ? `<span class="num">${t.section}</span>` : ''}</div>` +
+        return `<div class="toc-item${t === current ? ' current' : ''}${t.section != null && readTo(t.section) ? ' read' : ''}" data-section="${t.section ?? ''}" data-toc="${esc(t.title)}" style="padding-left:${8 + t.depth * 14}px">${esc(t.title)}${n ? `<i class="cm" title="${esc(TA('Claude 随读留了 {n} 条批注', { n }))}"></i>` : ''}${isPdf && t.section ? `<span class="num">${t.section}</span>` : ''}</div>` +
           units.filter(u => u.state === 'missed' || u.state === 'queued').map(u => missRow(u, t.depth)).join('')
       }).join('')
     }
@@ -973,8 +974,7 @@ panel.addEventListener('click', async e => {
     if (d.cardsend) return sendCardReply(d.cardsend)
     if (d.cardmore) {
       const card = cardBtn.closest('[data-ann]')
-      viewer?.goTo(Number(card.dataset.section))
-      return setTimeout(() => showPopover(d.cardmore, card.getBoundingClientRect()), 300)
+      return openAnn(d.cardmore, card.getBoundingClientRect())
     }
   }
   if (t.closest('.card-expand')) return
@@ -1015,13 +1015,20 @@ panel.addEventListener('click', async e => {
   if (ca && S.sidebarPrefs.cardExpand && ca.replies.length) {
     if (S.expanded.has(ca.id)) { S.expanded.delete(ca.id); S.replyOpen.delete(ca.id); return renderPanel() }
     S.expanded.add(ca.id)
-    viewer?.goTo(ca.section)
+    viewer?.goToAnn(ca)
     markSeen(ca)
     return renderPanel()
   }
-  if (sec && sec.dataset.section !== '') viewer?.goTo(Number(sec.dataset.section))
-  if (ann) setTimeout(() => showPopover(ann.dataset.ann, ann.getBoundingClientRect()), 300)
+  if (ann) return openAnn(ann.dataset.ann, ann.getBoundingClientRect())
+  if (sec && sec.dataset.section !== '') return !isPdf && sec.dataset.toc ? viewer?.goToToc(Number(sec.dataset.section), sec.dataset.toc) : viewer?.goTo(Number(sec.dataset.section))
 })
+/** 翻到批注那一处，再打开它（翻页会关掉弹窗，所以等翻完）。 */
+async function openAnn(annId, rect) {
+  const a = S.annotations.find(x => x.id === annId)
+  if (!a) return
+  await viewer?.goToAnn(a)
+  setTimeout(() => showPopover(annId, rect), 300)
+}
 
 // 收藏 / 取消收藏：服务端改完会推实时更新，侧栏、弹窗跟着刷新
 async function setFav(coll, itemId, on) {
@@ -1124,12 +1131,13 @@ selbar.addEventListener('click', async e => {
 
 // compose：刚用「笔记」划的线，输入框就是写批注（Ctrl+Enter 保存）；什么都没写就关掉，这条划线也不留
 let popRect = null, popCompose = false
+const popDrafts = new Map()   // 回复写了一半就点到书页上关掉了：留着，下次打开接着写
 function showPopover(annId, rect, { compose } = {}) {
   const a = S.annotations.find(x => x.id === annId)
   if (!a) return
   // 同一条批注重画（Claude 回复了、改了颜色）：输入框里写了一半的字和位置都留着
   const same = popId === annId && !pop.hidden
-  const draft = same ? $('#replyInput')?.value ?? '' : ''
+  const draft = same ? $('#replyInput')?.value ?? '' : popDrafts.get(annId) ?? ''
   const hadFocus = same && document.activeElement?.id === 'replyInput'
   if (!same) popCompose = !!compose
   popRect = same && popRect ? popRect : rect
@@ -1165,6 +1173,10 @@ function hidePopover() {
     const text = $('#replyInput')?.value.trim()
     if (a && text) api(`${base}/annotations/${a.id}`, { method: 'PATCH', body: { note: a.note ? `${a.note}\n\n${text}` : text } }).catch(() => {})
     else if (a && !a.note && !a.replies.length) api(`${base}/annotations/${a.id}`, { method: 'DELETE' }).catch(() => {})
+  }
+  else {
+    const text = $('#replyInput')?.value ?? ''
+    if (text.trim()) popDrafts.set(popId, text); else popDrafts.delete(popId)
   }
   popCompose = false
   pop.hidden = true; popId = null; popRect = null
@@ -1274,8 +1286,7 @@ onServerEvent(async e => {
       // 用户没在看这条：可能是段评时 Claude 回在了用户的划线下，给个入口跳过去
       const it = e.item
       toastAction(it.author === 'me' && !it.note ? TA('Claude 回复了你在{where}的划线', { where: where(it.section) }) : TA('Claude 回复了你在{where}的批注', { where: where(it.section) }), TA('看看'), () => {
-        viewer?.goTo(it.section)
-        setTimeout(() => showPopover(it.id, { left: innerWidth / 2 - 160, right: innerWidth / 2 + 160, top: 120, bottom: 140, width: 320, height: 20 }), 400)
+        openAnn(it.id, { left: innerWidth / 2 - 160, right: innerWidth / 2 + 160, top: 120, bottom: 140, width: 320, height: 20 })
       })
     }
   } else if (e.type === 'note') {
@@ -1646,7 +1657,8 @@ try {
 
 // 所有程序性跳转都先记下当前位置，好「返回原处」
 rawLocate = viewer.locate
-for (const k of ['goTo', 'locate', 'goToFraction']) {
+viewer.goToAnn ??= a => viewer.goTo(a.section)   // PDF：批注所在的页
+for (const k of ['goTo', 'locate', 'goToFraction', ...(isPdf ? [] : ['goToAnn', 'goToToc'])]) {
   const f = viewer[k]
   if (f) viewer[k] = (...args) => jump(() => f(...args))
 }

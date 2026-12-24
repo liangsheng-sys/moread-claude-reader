@@ -84,9 +84,28 @@ export async function createEpubViewer({ stage, url, initial, onRelocate, onSele
     } catch { return null }
   }
 
+  // 屏幕上显示的是这一节的哪一段（0~1，按去掉空白的字数，和服务端 read-pos.js 同一口径）。
+  // EPUB 一个文件可能有上万字：服务端靠它判断「这一段读完了没」、哪些内容用户还没看到
+  const bare = s => s.replace(/\s+/g, '').length
+  const bodyChars = new WeakMap()
+  const onScreen = range => {
+    const doc = range?.startContainer?.ownerDocument
+    if (!doc?.body) return {}
+    try {
+      const all = doc.createRange()
+      all.selectNodeContents(doc.body)
+      let total = bodyChars.get(doc)
+      if (total == null) bodyChars.set(doc, total = bare(all.toString()))
+      const upTo = (node, offset) => { const g = all.cloneRange(); g.setEnd(node, offset); return total ? Math.min(1, bare(g.toString()) / total) : 0 }
+      const atEnd = (seenInSection() ?? 0) >= 0.999
+      return { inFrom: upTo(range.startContainer, range.startOffset), inTo: atEnd || !total ? 1 : upTo(range.endContainer, range.endOffset) }
+    } catch { return {} }
+  }
+
   view.addEventListener('relocate', ({ detail: d }) => {
     const section = d.section?.current ?? 0
     onRelocate({
+      ...onScreen(d.range),
       section, fraction: d.fraction ?? 0, cfi: d.cfi, tocLabel: d.tocItem?.label?.trim(), secEnd: seenInSection(),
       label: T('{pct}% · 位置 {cur}/{total}', { pct: Math.round((d.fraction ?? 0) * 100), cur: d.location?.current != null ? d.location.current + 1 : '?', total: d.location?.total ?? '?' }),
     })
@@ -110,6 +129,8 @@ export async function createEpubViewer({ stage, url, initial, onRelocate, onSele
       const context = (block?.textContent ?? '').replace(/\s+/g, ' ').trim().slice(0, 1500)
       return { section: index, text, cfi: view.getCFI(index, range), rect: toPage(range.getBoundingClientRect(), doc), context }
     }
+    // iframe 里的点击不冒泡到外层：转一份出去，点书页就能关掉批注弹窗、查词卡片、显示菜单（和 PDF 一样）
+    for (const [from, to] of [['pointerdown', 'mousedown'], ['click', 'click']]) doc.addEventListener(from, () => stage.dispatchEvent(new MouseEvent(to, { bubbles: true })))
     // 按住拖选文字时，两侧翻页热区让开，拖到页边也能接着选
     doc.addEventListener('pointerdown', () => stage.closest('main')?.classList.add('selecting'))
     doc.addEventListener('pointerup', () => {
@@ -502,6 +523,24 @@ export async function createEpubViewer({ stage, url, initial, onRelocate, onSele
     }
   }
 
+  // 跳到某一节里的某一处（不只是节首）：anchor 在那一节的文档载入后算出位置
+  const goInside = (index, anchor) => view.renderer.goTo({ index, anchor })
+  /** 节内比例 → 那个字所在的位置 */
+  const rangeAt = (doc, frac) => {
+    const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT)
+    let left = Math.floor(bare(doc.body.textContent) * frac)
+    for (let n; (n = walker.nextNode());) {
+      const len = bare(n.nodeValue)
+      if (left >= len) { left -= len; continue }
+      let i = 0
+      for (; i < n.nodeValue.length; i++) if (!/\s/.test(n.nodeValue[i]) && left-- === 0) break
+      const g = doc.createRange()
+      g.setStart(n, i); g.setEnd(n, Math.min(n.nodeValue.length, i + 1))
+      return g
+    }
+    return 0
+  }
+
   await view.init({ lastLocation: initial?.cfi ?? null, showTextStart: !initial })
 
   return {
@@ -531,7 +570,24 @@ export async function createEpubViewer({ stage, url, initial, onRelocate, onSele
       }
     },
     ttsSource,
-    goTo: target => view.goTo(target),
+    // 数字是节号，可以带小数（7.5 = 第 7 节的一半处，陪读分段用）
+    goTo: target => typeof target === 'number' && !Number.isInteger(target) ? goInside(Math.floor(target), doc => rangeAt(doc, target % 1)) : view.goTo(target),
+    // 跳到批注所在的那一屏：CFI 要这一节显示过才有，没有就按原文找
+    goToAnn: a => goInside(a.section, doc => {
+      let range = null
+      try { range = a.cfi ? view.resolveCFI(a.cfi).anchor(doc) : null } catch { /* CFI 失效就按原文找 */ }
+      return (range && !range.collapsed ? range : findQuote(doc.body, a.quote)) ?? 0
+    }),
+    // 目录：同一个文件里的几个小节靠锚点区分，只有节号会都跳到文件开头
+    goToToc: async (section, title) => {
+      const flat = items => (items ?? []).flatMap(t => [t, ...flat(t.subitems)])
+      for (const t of flat(view.book.toc)) {
+        if (t.label?.trim() !== title || !t.href) continue
+        const to = await Promise.resolve(view.book.resolveHref(t.href)).catch(() => null)
+        if (to?.index === section) return view.goTo(t.href)
+      }
+      return view.goTo(section)
+    },
     goToFraction: frac => view.goToFraction(Math.max(0, Math.min(1, frac))),
     // 返回原处用：CFI 能精确回到那一屏
     getPosition: () => {

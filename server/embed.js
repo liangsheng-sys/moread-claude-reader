@@ -1,14 +1,22 @@
 // 本地向量模型（transformers.js + ONNX），首次使用时自动下载。
 // multilingual-e5 要求查询加 "query: "、正文加 "passage: " 前缀。
+// 1.8：模型跑在常驻工作线程里（server/embed-worker.js）。onnxruntime-node 的推理是同步的，
+// 一批 16 段要一两秒，放在主线程时建索引期间整个服务每次卡几秒（实测加书时第二本上传被拖住半分钟）。
+// 工作线程一次只做一件事；查询（检索时要等的）插在排队的正文批次前面。
 import os from 'node:os'
 import path from 'node:path'
+import { Worker } from 'node:worker_threads'
 
 // onnxruntime 在 Windows 上读不了含中文的路径，模型默认放在用户目录下的纯英文路径
 export const defaultModelDir = () => path.join(os.homedir(), '.cache', 'moread-desk', 'models')
 
-let extractorPromise = null
-let extractorReady = false
 let settings = null
+let worker = null
+let workerReady = null   // 模型加载好的 Promise
+let extractorReady = false
+const waiting = []       // 还没发给线程的任务 { texts, resolve, reject, urgent }
+let busy = null          // 线程上正在做的任务
+let seq = 0
 
 export function initEmbedding(cfg) {
   settings = { ...cfg, cacheDir: cfg.modelDir ?? defaultModelDir() }
@@ -22,39 +30,71 @@ export const embeddingModel = () => settings?.model ?? null
 /** 在后台加载模型，不等它。 */
 export function warmEmbedding() {
   if (!embeddingEnabled() || extractorReady) return
-  getExtractor().catch(() => { /* 加载失败时检索照样走词法 */ })
+  startWorker().catch(() => { /* 加载失败时检索照样走词法 */ })
 }
 
-async function getExtractor() {
-  if (!extractorPromise) {
-    extractorPromise = (async () => {
-      const { pipeline, env } = await import('@huggingface/transformers')
-      env.cacheDir = settings.cacheDir
-      if (settings.remoteHost) env.remoteHost = settings.remoteHost
-      const p = await pipeline('feature-extraction', settings.model, { dtype: settings.dtype ?? 'q8' })
-      extractorReady = true
-      return p
-    })()
-    extractorPromise.catch(() => { extractorPromise = null })
-  }
-  return extractorPromise
+function startWorker() {
+  if (workerReady) return workerReady
+  const w = new Worker(new URL('./embed-worker.js', import.meta.url), {
+    workerData: { cacheDir: settings.cacheDir, remoteHost: settings.remoteHost, model: settings.model, dtype: settings.dtype ?? 'q8', threads: settings.threads },
+  })
+  w.unref()   // 不因为它拖住进程退出
+  worker = w
+  workerReady = new Promise((resolve, reject) => {
+    w.on('message', m => {
+      if (m.type === 'ready') { extractorReady = true; resolve() }
+      else if (m.type === 'loadError') reject(new Error(m.error))
+      else if (m.type === 'done' || m.type === 'error') {
+        const job = busy
+        busy = null
+        if (job?.id === m.id) m.type === 'done' ? job.resolve(m.vectors) : job.reject(new Error(m.error))
+        pump()
+      }
+    })
+    const dead = e => {
+      // 线程没了（加载失败、崩溃）：手上和排队的都报错，下次用时重新起一个
+      if (worker !== w) return
+      worker = null; workerReady = null; extractorReady = false
+      const err = e instanceof Error ? e : new Error(`向量线程退出（${e}）`)
+      reject(err)
+      busy?.reject(err); busy = null
+      for (const j of waiting.splice(0)) j.reject(err)
+    }
+    w.on('error', dead)
+    w.on('exit', code => dead(code))
+  })
+  workerReady.catch(() => {
+    // 模型加载失败：结束这个线程，下次再试
+    if (worker === w) { worker = null; workerReady = null; w.terminate().catch(() => {}) }
+  })
+  return workerReady
 }
 
-async function embed(texts) {
-  const extractor = await getExtractor()
-  const out = await extractor(texts, { pooling: 'mean', normalize: true })
-  const [n, dim] = out.dims
-  const vectors = []
-  for (let i = 0; i < n; i++) vectors.push(out.data.slice(i * dim, (i + 1) * dim))
-  return vectors
+function pump() {
+  if (busy || !worker || !extractorReady || !waiting.length) return
+  const i = waiting.findIndex(j => j.urgent)
+  busy = waiting.splice(i >= 0 ? i : 0, 1)[0]
+  worker.postMessage({ type: 'embed', id: busy.id, texts: busy.texts })
 }
 
-export const embedQuery = async q => (await embed([`query: ${q}`]))[0]
+async function embed(texts, urgent = false) {
+  await startWorker()
+  return new Promise((resolve, reject) => {
+    waiting.push({ id: ++seq, texts, resolve, reject, urgent })
+    pump()
+  })
+}
 
-export async function embedPassages(texts, onProgress) {
+export const embedQuery = async q => (await embed([`query: ${q}`], true))[0]
+
+/**
+ * 正文向量，16 段一批。opts.between：每批之前 await 一下（加书期间暂停建索引用，见 library.js 的 holdProcessing）。
+ */
+export async function embedPassages(texts, onProgress, opts = {}) {
   const all = []
   const batch = 16
   for (let i = 0; i < texts.length; i += batch) {
+    if (opts.between) await opts.between()
     all.push(...await embed(texts.slice(i, i + batch).map(t => `passage: ${t}`)))
     onProgress?.(Math.min(i + batch, texts.length), texts.length)
   }

@@ -33,6 +33,7 @@ import { startImport, getJob, parseBookmarks, extractUrls } from './web-import.j
 import { createLangRouter } from './lang-routes.js'
 import { errorReport, initErrors, listErrors, makeRedactor, recordError } from './errors.js'
 import { libraryOpsRouter } from './library-ops.js'
+import { addBooksRouter, cleanStaleParts } from './add-books.js'
 import { initTagSuggest, pokeTagSuggest, stopTagSuggest, tagSuggestRouter } from './tag-suggest.js'
 import { fictionRouter } from './fiction-routes.js'
 import { ocrOrderRouter } from './ocr-order.js'
@@ -112,7 +113,8 @@ const bookOr404 = (req, res) => {
 }
 
 app.get('/api/books', (req, res) => res.json({ libraryDir: getLibraryDir(), books: listBooks() }))
-app.use(libraryOpsRouter())   // 加书、批量操作（server/library-ops.js）
+app.use(libraryOpsRouter())   // 分类、批量操作（server/library-ops.js）
+app.use(addBooksRouter())     // 加书：选文件后本机复制 / 上传，任务进度（server/add-books.js）
 app.use(tagSuggestRouter())   // 请 Claude 整理标签（server/tag-suggest.js）
 app.post('/api/rescan', (req, res) => res.json({ books: scan(true) }))
 
@@ -884,6 +886,7 @@ app.use((err, req, res, next) => {
   if (!res.headersSent) res.status(500).json({ error: err.message })
 })
 
+try { cleanStaleParts() } catch (e) { console.error(e) }
 scan()
 initTagSuggest()
 proactive.setSectionsLoader(id => loadBook(id)?.sections)

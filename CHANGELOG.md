@@ -11,7 +11,7 @@ Fixes for EPUBs whose chapters are one long file.
 - **"Finished" and "stuck" are fixed too.** Opening the last file of a book no longer marks the book finished, and reading on through a long chapter no longer looks like being stuck on one page.
 - **Clicking an annotation in the sidebar goes to the right screen**, not to the start of the file. The same goes for table-of-contents entries that share a file, and the contents list highlights the right one.
 - **Clicking the page closes the annotation popup in EPUBs**, as it already did in PDFs (also the dictionary card and the display menu). A half-written reply is kept for next time.
-- **Quoted text in annotations is easier to read.** Excerpts used a thin serif font (STSong on many Windows PCs) at a small size; they now use the interface font.
+- **Quoted text in annotations is easier to read.** Since 0.20 excerpts could end up in a thin, flat serif (STSong) on Windows PCs; Chinese is back to SimSun and English now uses Georgia, so excerpts still look different from the notes. On a Simplified Chinese Windows, the Traditional Chinese and Japanese interfaces now use their own fonts instead of YaHei.
 - Notes Claude already left ahead of your position are kept, and Claude is told not to bring them up.
 
 ---
@@ -23,7 +23,7 @@ Fixes for EPUBs whose chapters are one long file.
 - **「读完」和「卡住」的判断也修了**：刚打开最后一个文件，不会再被算成读完整本书；在长章里一直往下读，不会再被当成卡在一页。
 - **点侧栏批注会跳到批注所在的那一屏**，不再停在文件开头。目录里同在一个文件的小节也能跳准，高亮的也是正在读的那一节。
 - **EPUB 里点书页就能关掉批注弹窗**，和 PDF 一样（查词卡片、显示菜单也是）。写了一半的回复会留着，下次打开接着写。
-- **批注里的摘录更清楚**：原来在很多 Windows 电脑上显示成又细又扁的华文宋体，现在和界面用同一种字体。
+- **批注里的摘录更清楚**：0.20 起在很多 Windows 电脑上会显示成又细又扁的华文宋体，现在中文换回宋体、英文改用 Georgia，和批注的黑体仍有对比。简体 Windows 上，繁体和日文界面不再用雅黑，改用各自的字体。
 - Claude 以前提前留下的批注不会删，但会提醒它：你还没读到那里，别提。
 
 ## 1.8.0 · 2026-12-24

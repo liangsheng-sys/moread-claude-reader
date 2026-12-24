@@ -494,7 +494,8 @@ function renderUpdate() {
     ${i.canUpdate ? row(T('更新到 {v}', { v: esc(i.remoteVersion) }), T('大约一分钟。阅读器会短暂断开，更新完自动刷新；书、批注、设置都不受影响。出了问题会自动退回现在的版本') + (i.companionOnline ? T('。<b>伴读正在运行</b>：更新完要关掉伴读窗口、重新双击「和Claude一起读」，Claude 才会用上新版本') : ''), `<button class="btn primary" data-upd="apply"${upd.busy ? ' disabled' : ''}>${upd.busy === 'apply' ? T('正在更新…') : T('更新')}</button>`) : ''}
     ${i.reason && (i.available || i.kind !== 'git') ? `<div class="upd-msg err">${esc(i.reason)}${i.kind === 'download' ? `<br><a href="${esc(i.repoUrl)}" target="_blank" rel="noopener">${esc(i.repoUrl)}</a>` : ''}</div>` : ''}
     ${upd.lnk && !upd.lnk.error ? row(T('快捷方式'), T('桌面：{desktop} · 开始菜单：{startmenu}。「CC伴读」打开阅读器，「和Claude一起读」启动伴读；程序文件夹挪了位置后点一下重新创建即可。Win10 想要开始屏幕磁贴：在开始菜单里右键「CC伴读」，选「固定到“开始”屏幕」（Windows 不允许程序替你固定）', { desktop: upd.lnk.desktop ? T('已有') : T('没有'), startmenu: upd.lnk.startmenu ? T('已有') : T('没有') }), `<button class="btn" data-upd="lnk"${upd.busy ? ' disabled' : ''}>${upd.busy === 'lnk' ? T('正在创建…') : upd.lnk.desktop && upd.lnk.startmenu ? T('重新创建') : T('创建')}</button>`) : ''}
-    ${i.kind === 'git' ? row(T('自动检查更新'), T('每天最多一次，在后台问 GitHub 有没有新版本；有的话顶栏「设置」旁出现一个小圆点。只提示，不会自己更新。也可以双击程序文件夹里的「更新.bat」来更新'), `<label class="switch"><input type="checkbox" data-updauto${settings.update?.autoCheck !== false ? ' checked' : ''}><span></span></label>`) : ''}`
+    ${i.kind === 'git' ? row(T('自动检查更新'), T('每天最多一次，在后台问 GitHub 有没有新版本；有的话顶栏「设置」旁出现一个小圆点。只提示，不会自己更新。也可以双击程序文件夹里的「更新.bat」来更新'), `<label class="switch"><input type="checkbox" data-updauto${settings.update?.autoCheck !== false ? ' checked' : ''}><span></span></label>`) : ''}
+    ${i.kind === 'git' && settings.update?.autoCheck !== false ? row(T('打开时弹出更新提醒'), T('打开书库页时，有新版本就弹一张提醒卡片（不挡操作）。24 小时最多弹一次，即使这期间出了好几个版本也只提醒一次；卡片上点「这个版本不再提醒」后，要等更新的版本出现才会再提醒。关掉后仍保留顶栏的小圆点'), `<label class="switch"><input type="checkbox" data-updpopup${settings.update?.popup !== false ? ' checked' : ''}><span></span></label>`) : ''}`
 }
 const loadUpdate = async () => {
   ;[upd.info, upd.lnk] = await Promise.all([fetch('/api/update').then(r => r.json()), fetch('/api/shortcuts').then(r => r.json()).catch(() => null)])
@@ -544,8 +545,10 @@ $('#update').addEventListener('click', async e => {
   waitForRestart()
 })
 $('#update').addEventListener('change', async e => {
-  if (!('updauto' in e.target.dataset)) return
-  ;({ settings, quota } = await post({ update: { autoCheck: e.target.checked } }))
+  const key = 'updauto' in e.target.dataset ? 'autoCheck' : 'updpopup' in e.target.dataset ? 'popup' : null
+  if (!key) return
+  ;({ settings, quota } = await post({ update: { [key]: e.target.checked } }))
+  renderUpdate()
   flash()
 })
 loadUpdate().then(() => { buildToc(); goHash() })

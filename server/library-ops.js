@@ -1,10 +1,8 @@
-// 书库页的 GUI 操作：加书（上传，流式写盘）、批量操作（标签 / 状态 / 移到分类 / 删除到回收站）。
+// 书库页的 GUI 操作：分类、批量操作（标签 / 状态 / 移到分类 / 删除到回收站）。
 // 书的 id 靠 data/paths.json 记「路径 → id」：移动、删除后记录都不丢（见 library.js 的 scan / movedFrom）。
 import fs from 'node:fs'
 import path from 'node:path'
 import { spawn } from 'node:child_process'
-import { Transform } from 'node:stream'
-import { pipeline } from 'node:stream/promises'
 import express from 'express'
 import { BOOK_EXT, bookFileCheck, getBook, getLibraryDir, moveBookFile, readStatus, scan, setFinished, setShelved } from './library.js'
 import { getState } from './store.js'
@@ -111,7 +109,8 @@ export function moveBooks(books, dir) {
   return { done, failed }
 }
 
-function freeName(dir, name) {
+/** dir 里不和已有文件重名的名字：「书名 (2).pdf」…… */
+export function freeName(dir, name) {
   if (!fs.existsSync(path.join(dir, name))) return name
   const ext = path.extname(name), stem = name.slice(0, name.length - ext.length)
   for (let i = 2; i < 1000; i++) {
@@ -156,37 +155,7 @@ export function libraryOpsRouter() {
     res.status(out.error ? 400 : 200).json(out)
   })
 
-  // 加书：请求体就是文件本身（application/octet-stream），文件名、分类放在查询参数里；边收边写，不整个读进内存
-  r.post('/api/library/upload', async (req, res) => {
-    const name = String(req.query.name ?? '')
-    if (!safeSegment(name)) return res.status(400).json({ error: T('文件名不合法') })
-    if (!BOOK_EXT.test(name)) return res.status(400).json({ error: T('不支持的格式') })
-    const dir = categoryDir(req.query.category)
-    if (!dir) return res.status(400).json({ error: T('分类不存在') })
-    const limit = maxUploadBytes()
-    if (Number(req.headers['content-length']) > limit) return res.status(413).json({ error: T('文件太大（超过 {n} MB）', { n: Math.round(limit / 1048576) }) })
-    let received = 0
-    const cap = new Transform({ transform(chunk, enc, cb) { received += chunk.length; cb(received > limit ? Object.assign(new Error('too large'), { tooLarge: true }) : null, chunk) } })
-    const tmp = path.join(dir, `.upload-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.part`)
-    try {
-      await pipeline(req, cap, fs.createWriteStream(tmp))
-      if (req.aborted || req.destroyed && !req.complete) throw new Error('aborted')
-      const size = fs.statSync(tmp).size
-      const target = path.join(dir, name)
-      if (fs.existsSync(target) && fs.statSync(target).size === size) {
-        fs.rmSync(tmp, { force: true })
-        return res.json({ status: 'exists', name })
-      }
-      const finalName = freeName(dir, name)
-      fs.renameSync(tmp, path.join(dir, finalName))
-      scan()
-      res.json({ status: finalName === name ? 'added' : 'renamed', name: finalName })
-    } catch (e) {
-      fs.rmSync(tmp, { force: true })
-      if (e.tooLarge) { if (!res.headersSent) res.status(413).set('Connection', 'close').json({ error: T('文件太大（超过 {n} MB）', { n: Math.round(limit / 1048576) }) }); return }
-      if (!res.headersSent) res.status(500).json({ error: T('保存失败：{reason}', { reason: e.message }) })
-    }
-  })
+  // 加书（选文件 / 上传）在 server/add-books.js
 
   // 批量操作：{ ids, action: 'tags' | 'status' | 'move' | 'trash', ... }
   r.post('/api/library/batch', async (req, res) => {

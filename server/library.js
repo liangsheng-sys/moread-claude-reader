@@ -2,8 +2,8 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { createHash } from 'node:crypto'
-import { extractBook } from './extract.js'
-import { convertToEpub, needsConvert, CONVERT_FORMATS } from './convert.js'
+import { childJobs } from './child-job.js'
+import { needsConvert, CONVERT_FORMATS } from './convert.js'
 import { chunkSections, BookIndex } from './search.js'
 import { embeddingEnabled, embedPassages } from './embed.js'
 import { bookDir, dataFile, events, flushAll, getState, load, readingInfo, save } from './store.js'
@@ -438,12 +438,32 @@ export function currentBookId() {
 
 function enqueue(id) {
   if (!queue.includes(id)) queue.push(id)
-  if (!working) runQueue()
+  if (!working && !holds.size) runQueue()
 }
+
+// 暂停解析 / 建索引（1.8）：加书时复制、上传还没完，先别开始解析新书，免得和复制抢 CPU、磁盘；
+// 全部加完再统一排队。正在算向量的书在两批之间停下，正在解析的那本（在子进程里）做完这一本再停。
+const holds = new Set()
+let resumeWaiters = []
+/** 挂起后台解析，key 用来对应 releaseProcessing。 */
+export function holdProcessing(key) { holds.add(key) }
+export function releaseProcessing(key) {
+  if (!holds.delete(key) || holds.size) return
+  for (const f of resumeWaiters.splice(0)) f()
+  if (queue.length && !working) runQueue()
+}
+export const processingHeld = () => holds.size > 0
+/** 被挂起时等到放开；没挂起时立刻返回。 */
+const whenFree = () => holds.size ? new Promise(r => resumeWaiters.push(r)) : null
+
+// 解析、转换在子进程里做（book-worker.js），闲一分钟就退出
+const bookJob = childJobs('book-worker.js', { idleMs: 60_000 })
 
 async function runQueue() {
   working = true
   while (queue.length) {
+    await whenFree()
+    if (!queue.length) break
     const id = queue.shift()
     const book = books.get(id)
     if (!book) continue
@@ -474,13 +494,12 @@ async function processBook(book) {
     const t0 = Date.now()
     let source = book.file
     if (needsConvert(book.file)) {
-      const { epub } = await convertToEpub(book.file)
       const tmp = `${convertedPath(book.id)}.tmp`
-      fs.writeFileSync(tmp, epub)
+      await bookJob({ op: 'convert', file: book.file, out: tmp, dataDir: dataFile('') })
       fs.renameSync(tmp, convertedPath(book.id))
       source = convertedPath(book.id)
     }
-    const data = await extractBook(source)
+    const data = await bookJob({ op: 'extract', file: source, dataDir: dataFile('') })
     if (needsConvert(book.file)) data.sourceFormat = CONVERT_FORMATS[path.extname(book.file).toLowerCase()]
     // 重新解析时把之前本机识别的文字并回去
     const ocr = loadOcr(book.id)
@@ -513,7 +532,7 @@ async function processBook(book) {
     try {
       vectors = await embedPassages(chunks.map(c => c.text), (done, total) => {
         if (Date.now() - last > 1000) { last = Date.now(); setStatus(book, { stage: 'embedding', done, total, vectors: false }) }
-      })
+      }, { between: whenFree })
     } catch (e) {
       // 向量是锦上添花：失败时书照常可读，检索退回纯词法；下次启动或重新扫描时再试
       console.error(`[书库] 向量索引失败《${meta.title}》：${e.message}（可运行 npm run fetch-model 手动下载模型）`)

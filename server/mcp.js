@@ -564,9 +564,13 @@ export function createMcpServer() {
       .filter(a => (from == null || a.section >= from) && (to == null || a.section <= to) && (!author || a.author === author))
       .filter(a => !q || [a.quote, a.note, ...a.replies.map(x => x.text)].some(s => s?.toLowerCase().includes(q)))
       .sort((a, b) => a.section - b.section)
+    // 以前提前留下的批注可能在用户还没读到的地方：标出来，免得聊天时说漏
+    const { reach } = scopeOf(r.id, r.meta, false)
+    const ahead = a => reach != null && (a.section >= reach || (a.section + 1 > reach + EPS && a.section + (quoteFrac(loadBook(r.id).sections.find(x => x.index === a.section), a.quote) ?? 0) >= reach))
     if (!list.length) return text(q ? `没有含「${query}」的划线或批注。` : '还没有划线或批注。')
     return text(list.map(a => ({
       id: a.id, where: sectionName(r.meta, a.section), by: a.author === 'claude' ? '你' : '用户',
+      unread: ahead(a) ? '用户还没读到这里，不要跟他提这条的内容' : undefined,
       quote: a.quote, note: a.note || undefined, style: a.style, favorite: a.favoritedAt ? true : undefined,
       replies: a.replies.length ? a.replies.map(x => `${x.author === 'claude' ? '你' : '用户'}：${x.text}${x.images?.length ? `（附了 ${x.images.length} 张图，用 get_attachment 看，attachment_id：${x.images.map(im => im.id).join(' / ')}）` : ''}`) : undefined,
     })))
@@ -589,8 +593,8 @@ export function createMcpServer() {
     const s = loadBook(r.id).sections.find(x => x.index === section)
     if (!s) return fail(`没有${sectionName(r.meta, section)}。`)
     if (section > scopeOf(r.id, r.meta, false).max) return fail(`${sectionName(r.meta, section)}用户还没读到，不能在那里留批注。`)
-    const pos = quoteFrac(s, quote), reach = scopeOf(r.id, r.meta, false).reach
-    if (pos != null && reach != null && section + pos >= reach) return fail(`这句原文在${sectionName(r.meta, section)}里用户还没读到的地方，不能在那里留批注。`)
+    const pos = quoteFrac(s, quote, { end: true }), reach = scopeOf(r.id, r.meta, false).reach
+    if (pos != null && reach != null && section + pos > reach + EPS) return fail(`这句原文（或它的后半句）在${sectionName(r.meta, section)}里用户还没读到的地方，不能在那里留批注。`)
     const squash = t => normalizeChars(t).replace(/\s+/g, '')
     if (!squash(s.text).includes(squash(quote))) return fail(`${sectionName(r.meta, section)}里找不到这段原文，请用 read_book_section 核对后逐字引用。`)
     if (store.listAnnotations(r.id).some(a => a.author === 'claude' && a.section === section && squash(a.quote) === squash(quote))) return fail('你已经在这段原文上留过批注了。')

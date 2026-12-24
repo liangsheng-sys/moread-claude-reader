@@ -71,6 +71,9 @@ try {
   check('查找不给没看过的', /没有命中/.test(await mcp('grep_book', { book_id: id, pattern: '甲第100段' })) && /共 1 处/.test(await mcp('grep_book', { book_id: id, pattern: '甲第005段' })))
   check('检索不给没看过的', !/甲第(0[2-9]|1)\d+段/.test(await mcp('search_book', { book_id: id, query: '甲第100段开头', mode: 'lexical' })))
   check('不能在没看过的地方留批注', /还没读到/.test(await mcp('add_annotation', { book_id: id, section: 1, quote: '甲第100段开头', note: 'x' })))
+  check('引文后半句没看过也不能留', /还没读到/.test(await mcp('add_annotation', { book_id: id, section: 1, quote: Array.from({ length: 30 }, (_, i) => `甲第0${String(i).padStart(2, '0')}段开头，${'宋代的制度与社会变迁。'.repeat(8)}`).slice(5, 25).join(''), note: 'x' })))
+  await api(`${url}/annotations`, { section: 1, quote: '甲第110段开头', style: 'highlight', color: 'blue' })
+  check('没读到处的批注列出时有标记', /甲第110段[^}]*/.test(await mcp('list_annotations', { book_id: id })) && /还没读到这里/.test(await mcp('list_annotations', { book_id: id })))
   check('读到的位置告诉 Claude', /on_screen/.test(await mcp('get_reading_progress', { book_id: id })))
 
   for (let p = 0.1; p < mid; p += 0.05) { await at(1, p, Math.min(1, p + 0.05)); await read() }
@@ -123,6 +126,13 @@ try {
     await card('甲第090段')
     await until(popOpen, 5000)
     check('写了一半的回复还在', await page.$eval('#replyInput', e => e.value) === '写了一半')
+    await page.evaluate(() => document.querySelector('#popover [data-savenote]').click())
+    await sleep(500)
+    await page.mouse.click(200, 400)
+    await sleep(300)
+    await card('甲第090段')
+    await until(popOpen, 5000)
+    check('保存过的文字不会再当草稿带回来', await page.$eval('#replyInput', e => e.value) === '')
     await page.mouse.click(200, 400)
     await page.evaluate(() => document.querySelector('#display').click())
     await page.mouse.click(200, 400)

@@ -53,13 +53,13 @@ export function cutsOf(k, breaks = []) {
 
 const squash = t => normalizeChars(t ?? '').replace(/\s+/g, '')
 const squashed = new WeakMap()   // 节对象 -> 去掉空白的文字
-/** 原文在这一节里的位置（节内比例），找不到返回 null。 */
-export function quoteFrac(section, quote) {
+/** 原文在这一节里的位置（节内比例；end = 要结尾的位置），找不到返回 null。 */
+export function quoteFrac(section, quote, { end = false } = {}) {
   if (!section?.text) return null
   let s = squashed.get(section)
   if (s == null) squashed.set(section, s = squash(section.text))
-  const i = s.indexOf(squash(quote))
-  return i < 0 || !s.length ? null : i / s.length
+  const q = squash(quote), i = s.indexOf(q)
+  return i < 0 || !s.length ? null : (i + (end ? q.length : 0)) / s.length
 }
 
 // ---------- 临时放开还没读到的部分 ----------

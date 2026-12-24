@@ -581,8 +581,9 @@ export async function createEpubViewer({ stage, url, initial, onRelocate, onSele
     // 目录：同一个文件里的几个小节靠锚点区分，只有节号会都跳到文件开头
     goToToc: async (section, title) => {
       const flat = items => (items ?? []).flatMap(t => [t, ...flat(t.subitems)])
+      const plain = s => (s ?? '').replace(/\s+/g, '')
       for (const t of flat(view.book.toc)) {
-        if (t.label?.trim() !== title || !t.href) continue
+        if (plain(t.label) !== plain(title) || !t.href) continue
         const to = await Promise.resolve(view.book.resolveHref(t.href)).catch(() => null)
         if (to?.index === section) return view.goTo(t.href)
       }

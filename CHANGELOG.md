@@ -2,6 +2,26 @@
 
 版本号规则：`主版本.功能版本.修复版本`。加了新功能升中间一位，只修 bug 升最后一位。
 
+## 1.8.0 · 2026-12-24
+
+Adding books no longer stalls, Settings gets a sidebar, and new versions announce themselves.
+
+- **Adding books is fast and keeps going.** "Choose files…" now opens the normal Windows file window, and CC Reader copies the files itself. A 16 MB PDF plus a small EPUB used to take 23–43 seconds in our test and now takes about 1 second. Adding carries on when you go to another page; the library page lists progress, and other pages show a small "Adding 2/5" you can click.
+- **You can cancel.** Cancel one file or all of them; half-copied files are cleaned up. Files dragged onto the page are still uploaded by the browser (it can't tell us where they are), so they can be cancelled too, and the browser warns you before you leave mid-upload.
+- **Why it used to hang.** Extracting text and building the search index ran inside the same process that serves the pages, so the second book waited for the first. That work now runs separately and starts only after all the books are in. Indexing itself is not faster (a 1,000-page book can still take several minutes), but it no longer blocks anything.
+- **Settings sidebar.** Sections are listed on the left; click to jump, and the current one is highlighted. It is still one page, so Ctrl+F finds everything. On narrow windows the list becomes a row at the top.
+- **Update reminder.** When a new version is out, a small card on the library page shows what's new, with "Update now", "Later" and "Skip this version". At most once every 24 hours, however many versions came out. Turn it off in Settings → Version & updates; the dot next to Settings stays. Only for installs made with git.
+
+---
+
+加书不再卡住，设置页有了左侧目录，出新版本时会提醒你。
+
+- **加书变快，离开页面也不中断**：「选择文件…」现在打开的是 Windows 自己的选文件窗口，由 CC伴读 直接复制。实测一本 16 MB 的 PDF 加一本小 EPUB，原来要 23～43 秒，现在约 1 秒。切到别的页面照样继续；书库页有进度列表，其他页面顶栏显示「加书 2/5」，点一下就回来。
+- **可以取消**：单个取消或全部取消，复制了一半的文件会清掉。直接拖进页面的书仍由浏览器上传（浏览器不告诉我们文件在哪），同样能取消，传到一半要离开页面时会提醒。
+- **以前为什么卡住**：提取文字、建检索索引和页面用的是同一个进程，第二本要等第一本忙完。现在这些活单独跑，等书全部加完才开始。建索引本身没有变快（上千页的书仍可能要好几分钟），只是不再挡着别的事。
+- **设置页左侧目录**：列出所有分区，点一下就跳过去，当前分区会高亮。仍是一整页，Ctrl+F 能搜到全部设置。窗口窄时变成顶部一行。
+- **更新提醒**：有新版本时，书库页右下角弹一张小卡片，写着更新要点，带「现在更新」「稍后」「这个版本不再提醒」。不管出了几个版本，24 小时最多弹一次。可以在「设置 → 版本与更新」里关掉，「设置」旁的小圆点照旧。只对用 git 安装的有效。
+
 ## 1.7.0 · 2026-12-23
 
 Read with Gemini: the reading companion can now run on Google's Antigravity CLI (`agy`) instead of Claude Code.

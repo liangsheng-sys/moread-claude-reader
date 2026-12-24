@@ -24,6 +24,7 @@ import { exportBookMarkdown } from './export.js'
 import { fenceText, formatInboxItem } from './inbox.js'
 import { attachmentFile, cleanImages, saveAttachment, MAX_ATTACH_BYTES } from './attachments.js'
 import * as companionStatus from './companion-status.js'
+import { reachOf, round4 } from './read-pos.js'
 import * as companionContext from './companion-context.js'
 import { buildId } from './build.js'
 import { coverFor, MIME as COVER_MIME } from './cover.js'
@@ -170,23 +171,27 @@ app.post('/api/books/:id/progress', (req, res) => {
   const book = bookOr404(req, res)
   if (!book) return
   const { section, fraction, label, tocLabel, cfi, offset, activeSeconds, idleSeconds, secEnd } = req.body
+  // EPUB：屏幕上显示的是这一节的哪一段（0~1，按字数）。一个文件可能有上万字，只有节号分不清读到哪
+  const ratio = x => typeof x === 'number' && x >= 0 && x <= 1 ? round4(x) : undefined
+  const inFrom = ratio(req.body.inFrom), inTo = ratio(req.body.inTo)
   let finished = false, partsDone = []
   // 开启 / 撤回第 n 遍之后，还开着的旧阅读页会把旧位置写回来（立刻又判读完）：位置不是这一遍的就丢掉，时长照记
   const stale = Number.isInteger(section) && staleReading(store.getState(book.id), req.body)
   if (Number.isInteger(section) && !stale) {
     const before = store.getState(book.id)
     const prev = before.progress?.section ?? null
-    const prevFurthest = before.furthest
+    const prevPos = prev == null ? null : prev + (before.progress.inFrom ?? 0)
+    const prevReach = reachOf(before)
     // offset：PDF 页内滚到的位置（0~1，页顶为 0），重开时回到页内同一处；老数据没有就停在页顶
     const off = typeof offset === 'number' && offset >= 0 && offset <= 1 ? Math.round(offset * 1000) / 1000 : undefined
-    store.updateProgress(book.id, { section, fraction, label, tocLabel, cfi, offset: off })
+    store.updateProgress(book.id, { section, fraction, label, tocLabel, cfi, offset: off, inFrom, inTo })
     // 搁置的书又翻页了，就回到「在读」
     if (before.shelved && prev != null && section !== prev) setShelved(book.id, false)
     // 主动陪读出错不能连累进度保存
-    try { proactive.onProgress(book.id, prev, section) } catch (e) { recordError('proactive', e, { where: 'onProgress', bookId: book.id }) }
+    try { proactive.onProgress(book.id, prevPos, section + (inFrom ?? 0)) } catch (e) { recordError('proactive', e, { where: 'onProgress', bookId: book.id }) }
     // 书单里指向这本书某一部分的条目（合集分册）：读到那一段的结尾就算这一条读完，问一句下一本
     try { partsDone = shelf.notePartProgress(book.id, prev, section, secEnd).map(p => ({ ...p, next: shelf.nextBookInLists(book.id, p.itemId) })) } catch (e) { recordError('shelf', e, { where: 'notePartProgress', bookId: book.id }) }
-    if (checkFinished(book.id, prevFurthest)) {
+    if (checkFinished(book.id, prevReach)) {
       finished = true
       store.logExchange({ role: 'system', kind: 'book_done', bookId: book.id, title: book.meta?.title })
       try { proactive.onFinished(book.id) } catch (e) { recordError('proactive', e, { where: 'onFinished', bookId: book.id }) }

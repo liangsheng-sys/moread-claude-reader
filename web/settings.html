@@ -236,7 +236,7 @@ function render() {
     ${row(`<label><input type="radio" name="mode" data-path="proactive.annotationMode" value="pages"${byChapter ? '' : ' checked'}>${T('按页数分段')}</label>`, '', '', { sub2: true, off, cls: 'mode' })}
     ${row(T('每段页数'), '', num('proactive.segmentPages', p.segmentPages, T('页')), { sub3: true, off, dim: byChapter })}
     ${row(T('每段条数'), '', `<span>${num('proactive.minPerChapter', p.minPerChapter, '~')}${num('proactive.maxPerChapter', p.maxPerChapter, T('条'))}</span>`, { sub3: true, off, dim: byChapter })}
-    <div class="foot${off ? ' off' : ''}">${T('没有目录的书，一律按页数分段（EPUB 按节）。')}</div>
+    <div class="foot${off ? ' off' : ''}">${T('没有目录的书，一律按页数分段。EPUB 没有页，按 600 字算一页。')}</div>
     ${row(T('每天最多留'), '', num('proactive.dailyMax', p.dailyMax, T('条')), { sub: true, off })}
     ${row(T('至少读多久才算读完'), '', `<span><select data-path="proactive.minReadBasis"><option value="pages"${p.minReadBasis !== 'fixed' ? ' selected' : ''}>${T('按篇幅')}</option><option value="fixed"${p.minReadBasis === 'fixed' ? ' selected' : ''}>${T('固定时长')}</option></select> ${p.minReadBasis === 'fixed' ? num('proactive.chapterMinMinutes', p.chapterMinMinutes, T('分钟')) : num('proactive.minMinutesPer10Pages', p.minMinutesPer10Pages, T('分钟 / 10 页'))}</span>`, { sub: true })}
     ${row(T('读完一章时整理术语'), '', sw('proactive.termsOnChapter', p.termsOnChapter))}

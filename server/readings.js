@@ -7,7 +7,7 @@ import { T } from './i18n.js'
 
 const { canUndo } = store
 // 撤销时原样放回的字段。原来没有的字段（undefined）记进 absent，撤销时删掉，不变成 null / false
-const SAVED_KEYS = ['finished', 'shelved', 'progress', 'furthest', 'chapterActive', 'reading']
+const SAVED_KEYS = ['finished', 'shelved', 'progress', 'furthest', 'furthestIn', 'chapterActive', 'reading']
 // 开启这一遍之后写进足迹的系统记录：撤销时一起删掉
 const SYSTEM_KINDS = new Set(['reread_start', 'chapter_done', 'book_done'])
 
@@ -22,7 +22,7 @@ export function startReading(id) {
   past.push({
     n, startedAt: store.readingStartedAt(st), endedAt: at,
     finishedAt: st.finished ? st.finished.at : null, finishedBy: st.finished ? st.finished.by : undefined,
-    furthest: st.furthest ?? null,
+    furthest: st.furthest ?? null, furthestIn: st.furthestIn,
     // 撤销时原样放回
     saved: { ...Object.fromEntries(SAVED_KEYS.filter(k => st[k] !== undefined).map(k => [k, st[k]])), absent: SAVED_KEYS.filter(k => st[k] === undefined) },
   })
@@ -32,6 +32,7 @@ export function startReading(id) {
   st.shelved = null
   st.chapterActive = {}
   st.furthest = base
+  if (book.meta.format === 'epub') st.furthestIn = 0; else delete st.furthestIn
   st.progress = { section: base, fraction: 0, offset: 0, updatedAt: at }
   store.save(id, 'state', st)
   store.logExchange({ role: 'system', kind: 'reread_start', bookId: id, title: book.meta.title, n: n + 1 })
@@ -49,7 +50,7 @@ export function undoReading(id) {
   const since = Date.parse(st.reading.startedAt)
   for (const k of SAVED_KEYS) {
     if (k in s) st[k] = s[k]
-    else if (s.absent?.includes(k)) delete st[k]
+    else if (s.absent?.includes(k) || k === 'furthestIn') delete st[k]   // 1.8.0 开启的重读没记 furthestIn
   }
   if (!st.pastReadings.length) delete st.pastReadings
   store.save(id, 'state', st)

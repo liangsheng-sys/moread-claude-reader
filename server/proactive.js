@@ -8,6 +8,7 @@ import { sectionInfo } from './eta.js'
 import { getSettings } from './settings.js'
 import { crossLinks } from './notes-index.js'
 import * as store from './store.js'
+import { CHARS_PER_PAGE, cutsOf, endOf, EPS, grantRead, isPartial, offsetAt, quoteFrac, reachOf, round4 } from './read-pos.js'
 import { inGrace, channelConnected } from './companion-context.js'
 
 const EVENT_TTL_MS = 20 * 60000   // 事件 20 分钟内没送达就作废，过时的「你卡住了吗」没有意义
@@ -96,28 +97,60 @@ export const chapterAt = (meta, section) => chaptersOf(meta).filter(c => c.start
  * 随读段评的触发单位：
  * - chapter（按章节）：一章一次，条数按这一章的篇幅算；
  * - pages（按页数分段）：长章每 N 页左右一段，每段一次，条数固定（0.5 之前目录坏掉时的实际效果）。
- * EPUB 没有页，分段时按节（每个文件）切。
+ * EPUB 没有页：每节（一个文件）至少一段，长的节再按 600 字一页切开（1.8.1；以前一个上万字的文件只算一段，
+ * 刚打开就当成读到了结尾）。切出来的单元 start 带小数（7.5 = 第 7 节的一半处），endPos 是结尾（不含），end 仍是整数节号。
+ * 每节的第一段 start 总是整数，所以 1.8.0 及以前按节记下的陪读记录照样对得上。
  */
-export function unitsOf(meta) {
+export function unitsOf(bookId, meta) {
   const chapters = chaptersOf(meta)
   const s = getSettings().proactive
   // 没有可用目录时一律按页数分段：chaptersOf 已经按「每段页数」切好了（0.7 起；以前固定每 10 页一段、条数按密度算）
-  if (chapters.fallback) return chapters
-  if (s.annotationMode !== 'pages') return chapters
-  const n = meta.format === 'pdf' ? s.segmentPages : 1
+  if (!chapters.fallback && s.annotationMode !== 'pages') return chapters
+  if (chapters.fallback && meta.format === 'pdf') return chapters
+  const info = meta.format === 'pdf' ? null : sectionInfo(bookId)
   const out = []
   for (const c of chapters) {
-    const len = c.end - c.start + 1
-    const parts = Math.max(1, Math.round(len / n))
-    for (let i = 0; i < parts; i++) {
-      const start = c.start + Math.round(i * len / parts)
-      const end = c.start + Math.round((i + 1) * len / parts) - 1
-      out.push({ index: out.length, title: parts > 1 ? `${c.title}（${i + 1}/${parts}）` : c.title, start, end, chapter: parts > 1 ? c.title : undefined })
+    const pieces = []
+    if (meta.format === 'pdf') {
+      const len = c.end - c.start + 1
+      const parts = Math.max(1, Math.round(len / s.segmentPages))
+      for (let i = 0; i < parts; i++) pieces.push({ start: c.start + Math.round(i * len / parts), end: c.start + Math.round((i + 1) * len / parts) - 1 })
+    } else {
+      for (let sec = c.start; sec <= c.end; sec++) {
+        const i = sec - meta.sectionBase
+        const cuts = cutsOf(Math.round((info?.sectionChars[i] ?? 0) / (s.segmentPages * CHARS_PER_PAGE)), info?.breaks.get(i))
+        const at = [0, ...cuts, 1]
+        for (let k = 0; k + 1 < at.length; k++) pieces.push({ start: round4(sec + at[k]), end: sec, endPos: round4(sec + at[k + 1]) })
+      }
     }
+    pieces.forEach((x, i) => out.push({ index: out.length, title: pieces.length > 1 ? `${c.title}（${i + 1}/${pieces.length}）` : c.title, ...x, chapter: pieces.length > 1 ? c.title : undefined }))
   }
   return out
 }
-const unitAt = (meta, section) => unitsOf(meta).filter(c => c.start <= section).pop() ?? null
+/** pos：节号 + 节内比例（PDF 就是页码）。 */
+const unitAt = (bookId, meta, pos) => unitsOf(bookId, meta).filter(c => c.start <= pos + EPS).pop() ?? null
+
+const sectionOf = (bookId, index) => sectionsOf(bookId)?.find(x => x.index === index) ?? null
+/** 批注在不在这个单元里：整节的单元看节号，切开的再看原文在这一节的哪个位置（找不到就算在节首）。 */
+function inUnit(bookId, u, a) {
+  if (a.section < Math.floor(u.start) || a.section > u.end) return false
+  if (!isPartial(u)) return true
+  const pos = a.section + (quoteFrac(sectionOf(bookId, a.section), a.quote) ?? 0)
+  return pos >= u.start - EPS && pos < endOf(u) - EPS
+}
+/** EPUB 单元的字数（切开的只算那一部分）；取不到返回 null。 */
+function unitChars(bookId, u) {
+  const sections = sectionsOf(bookId)
+  if (!sections) return null
+  return sections.filter(x => x.index >= Math.floor(u.start) && x.index <= u.end)
+    .reduce((n, x) => n + (x.text?.length ?? 0) * (Math.min(endOf(u), x.index + 1) - Math.max(u.start, x.index)), 0)
+}
+/** 切开的单元：给 Claude 看的字数范围（read_book_section 的 start_char / end_char）。 */
+function charRange(bookId, u) {
+  const sec = Math.floor(u.start)
+  const text = sectionOf(bookId, sec)?.text
+  return text && isPartial(u) ? { from: sec, start: offsetAt(text, u.start - sec), end: offsetAt(text, endOf(u) - sec) } : null
+}
 
 /** 这一段该留几条：按章节模式按篇幅算（每 10 页 density 条；EPUB 每 6000 字算 10 页），按页数分段模式用固定条数。 */
 function annotationRange(bookId, meta, ch) {
@@ -126,9 +159,7 @@ function annotationRange(bookId, meta, ch) {
   let tens
   if (meta.format === 'pdf') tens = (ch.end - ch.start + 1) / 10
   else {
-    const sections = sectionsOf(bookId)
-    const chars = sections ? sections.filter(x => x.index >= ch.start && x.index <= ch.end).reduce((n, x) => n + (x.text?.length ?? 0), 0) : 6000
-    tens = chars / 6000
+    tens = (unitChars(bookId, ch) ?? 6000) / 6000
   }
   const max = Math.min(s.maxPerUnit, Math.max(1, Math.round(tens * s.density)))
   const min = Math.min(max, Math.max(s.minPerChapter, Math.floor(max / 2)))
@@ -159,11 +190,12 @@ export function quotaStatus() {
 }
 
 /** add_annotation 带 task_id 时调用：检查并占用这一章 / 今天的主动批注额度。 */
-export function useAnnotationQuota(taskId, bookId, section) {
+export function useAnnotationQuota(taskId, bookId, section, quote) {
   const p = ledger()
   const task = p.tasks[taskId]
   if (!task || task.bookId !== bookId) return { ok: false, reason: '没有这个陪读任务（task_id 无效或已过期）' }
-  if (section < task.start || section > task.end) return { ok: false, reason: `这个任务只针对第 ${task.start}–${task.end} ${task.unit}` }
+  if (section < Math.floor(task.start) || section > task.end) return { ok: false, reason: `这个任务只针对第 ${Math.floor(task.start)}–${task.end} ${task.unit}` }
+  if (!inUnit(bookId, task, { section, quote })) return { ok: false, reason: `这个任务只针对${task.label ?? '这一节里的一段'}，这句原文不在里面` }
   const s = getSettings().proactive
   if (task.used >= task.max) return { ok: false, reason: `本章主动批注已达上限（${task.max} 条）` }
   if (p.annotations >= s.dailyMax) return { ok: false, reason: `今日主动批注已达上限（${s.dailyMax} 条）` }
@@ -173,19 +205,12 @@ export function useAnnotationQuota(taskId, bookId, section) {
   return { ok: true, taskAt: task.createdAt, taskType: task.type }
 }
 
-/** chapter_entry 任务会临时允许 Claude 读到这一章末尾（用户在设置里选了「进入章节时」）。 */
-const permits = new Map()
-export function readPermit(bookId) {
-  const p = permits.get(bookId)
-  return p && p.until > Date.now() ? p.upto : null
-}
-
 // ---------- 运行时状态 ----------
 
 const rt = new Map()
 const runtime = id => {
   let r = rt.get(id)
-  if (!r) rt.set(id, r = { section: null, sectionActive: 0, lastBeat: 0, session: null, endDwell: 0 })
+  if (!r) rt.set(id, r = { pos: null, sectionActive: 0, lastBeat: 0, session: null, endDwell: 0 })
   return r
 }
 
@@ -226,7 +251,7 @@ export function onReadingChange(bookId, { removed } = {}) {
   if (removed) for (const m of ['done', 'missed', 'dismissed']) for (const k of Object.keys(p[m] ?? {})) if (k.startsWith(`${bookId}~${removed}:`)) delete p[m][k]
   commit(p)
   const r = rt.get(bookId)
-  if (r) { r.section = null; r.sectionActive = 0; r.endDwell = 0 }
+  if (r) { r.pos = null; r.sectionActive = 0; r.endDwell = 0 }
   store.events.emit('change', { type: 'companion', bookId })
 }
 
@@ -249,7 +274,7 @@ const QUIET = '这是阅读器自动派来的陪读任务，用户在看书、�
 /** 这一段里用户自己划的线：列给 Claude，想对哪条说话就回在那条下面（设置里可改回在伴读面板里说）。 */
 function highlightLines(bookId, ch, unit) {
   if (getSettings().proactive.remarkOnHighlights === 'chat') return []
-  const mine = thisReading(bookId, store.listAnnotations(bookId)).filter(a => a.author === 'me' && a.section >= ch.start && a.section <= ch.end)
+  const mine = thisReading(bookId, store.listAnnotations(bookId)).filter(a => a.author === 'me' && inUnit(bookId, ch, a))
   if (!mine.length) return []
   const cut = (s, n) => (s.length > n ? `${s.slice(0, n)}…` : s)
   return [
@@ -265,7 +290,7 @@ function rereadLines(bookId, ch, unit) {
   const n = store.readingNo(st)
   if (n < 2) return []
   const cut = (s, k) => (s.length > k ? `${s.slice(0, k)}…` : s)
-  const old = store.listAnnotations(bookId).filter(a => a.section >= ch.start && a.section <= ch.end && !store.inCurrentReading(st, a.createdAt))
+  const old = store.listAnnotations(bookId).filter(a => inUnit(bookId, ch, a) && !store.inCurrentReading(st, a.createdAt))
   const theirs = old.filter(a => a.author === 'claude'), mine = old.filter(a => a.author === 'me')
   const lines = [`这是用户第 ${n} 遍读这本书。以前几遍的批注都还显示在书上。`]
   if (theirs.length) lines.push(`以前你在这里留过 ${theirs.length} 条批注${theirs.length > 6 ? '（下面是其中 6 条）' : ''}：`, ...theirs.slice(0, 6).map(a => `- 第 ${a.section} ${unit}（第 ${store.readingAt(st, a.createdAt)} 遍）：「${cut(a.quote ?? '', 30)}」${a.note ? `：${cut(a.note, 50)}` : ''}`))
@@ -281,11 +306,13 @@ function chapterTask(type, bookId, meta, ch, extra = '') {
   const left = Math.max(0, s.dailyMax - p.annotations)
   const want = annotationRange(bookId, meta, ch)
   const n = Math.min(want.max, left)
-  const range = `第 ${ch.start}–${ch.end} ${unit}`
+  const part = charRange(bookId, ch)
+  const range = part ? `第 ${part.from} ${unit}第 ${part.start}–${part.end} 字` : `第 ${ch.start}–${ch.end} ${unit}`
   const what = ch.chapter ? '一段' : '一章'
   const lines = [type === 'chapter_complete'
     ? `[主动陪读·读完${what}] 用户刚读完《${meta.title}》「${ch.title}」（${range}${extra}）。`
-    : `[主动陪读·进入新章] 用户刚开始读《${meta.title}》「${ch.title}」（${range}）。这一章已临时对你开放，可以先读完整章。`]
+    : `[主动陪读·进入新章] 用户刚开始读《${meta.title}》「${ch.title}」（${range}）。这${what}已临时对你开放，可以先读完。`]
+  if (part) lines.push(`这一节很长，这次只看其中一段：用 read_book_section（from: ${part.from}, start_char: ${part.start}, end_char: ${part.end}）读。批注、${isFiction(bookId) ? '人物、伏笔、剧情摘要' : '术语、大纲'}和 say 都只写到这一段为止，后面的内容用户还没读到。`)
   // 小说：批注聊人物和情节，读完一章整理人物 / 伏笔 / 剧情摘要，不整理术语、不写大纲（fiction-tasks.js）
   if (isFiction(bookId)) lines.push(...fictionChapterLines({ type, bookId, meta, ch, n, want, what }))
   else {
@@ -300,7 +327,7 @@ function chapterTask(type, bookId, meta, ch, extra = '') {
   lines.push(...highlightLines(bookId, ch, unit))
   lines.push(...crossLinkLines(bookId, ch))
   lines.push(QUIET)
-  return { section: ch.start, content: lines.join('\n'), task: n > 0 ? { start: ch.start, end: ch.end, max: n, unit } : null }
+  return { section: Math.floor(ch.start), content: lines.join('\n'), task: n > 0 ? { start: ch.start, end: ch.end, ...(part && { endPos: ch.endPos, label: range }), max: n, unit } : null }
 }
 
 /** 跨书联想（1.5）：这一章正文里出现了用户在别的书里批注过 / 记过的概念，最多两行（server/notes-index.js）。 */
@@ -311,8 +338,8 @@ function crossLinkLines(bookId, ch) {
     if (!sections) return []
     let text = ''
     for (const x of sections) {
-      if (x.index < ch.start || x.index > ch.end || !x.text) continue
-      text += x.text + '\n'
+      if (x.index < Math.floor(ch.start) || x.index > ch.end || !x.text) continue
+      text += x.text.slice(offsetAt(x.text, ch.start - x.index), offsetAt(x.text, endOf(ch) - x.index)) + '\n'
       if (text.length > CROSS_SCAN_CHARS) break
     }
     const found = crossLinks(text, { bookId })
@@ -325,27 +352,29 @@ function crossLinkLines(bookId, ch) {
 
 // ---------- 触发 ----------
 
-/** 进度变化（停留 1.5 秒后才上报）。 */
-export function onProgress(bookId, prevSection, section) {
+/** 进度变化（停留 1.5 秒后才上报）。位置 = 节号 + 屏幕顶端在这一节的比例（PDF 就是页码）。 */
+export function onProgress(bookId, prevPos, pos) {
   const book = getBook(bookId)
   const meta = book?.meta
   if (!meta) return
   const s = getSettings().proactive
   const r = runtime(bookId)
-  if (r.section !== section) { r.section = section; r.sectionActive = 0; r.endDwell = 0 }
+  const section = Math.floor(pos)
+  // 换了一屏就重新计「停留多久」：EPUB 一节有很多屏，按节计会把正常往下读当成卡住
+  if (r.pos !== pos) { r.pos = pos; r.sectionActive = 0; r.endDwell = 0 }
   if (r.session) {
     r.session.from = Math.min(r.session.from, section)
     r.session.to = Math.max(r.session.to, section)
   }
-  if (prevSection == null || prevSection === section) return
-  const oldCh = unitAt(meta, prevSection)
-  const newCh = unitAt(meta, section)
+  if (prevPos == null || prevPos === pos) return
+  const oldCh = unitAt(bookId, meta, prevPos)
+  const newCh = unitAt(bookId, meta, pos)
   if (oldCh && newCh && newCh.start > oldCh.start) maybeComplete(bookId, meta, oldCh)
-  if (s.chapterAnnotations && timingOf(bookId) === 'entry' && newCh && newCh.start !== oldCh?.start && section > prevSection && !store.getState(bookId).finished && !isTinyUnit(bookId, meta, newCh)) {
+  if (s.chapterAnnotations && timingOf(bookId) === 'entry' && newCh && newCh.start !== oldCh?.start && pos > prevPos && !store.getState(bookId).finished && !isTinyUnit(bookId, meta, newCh)) {
     once(`${rk(bookId)}:entry:${newCh.start}`, () => {
       const t = chapterTask('chapter_entry', bookId, meta, newCh)
       const ok = emit('chapter_entry', bookId, t)
-      if (ok) permits.set(bookId, { upto: newCh.end, until: Date.now() + 30 * 60000 })
+      if (ok) grantRead(bookId, endOf(newCh))
       return ok
     })
   }
@@ -357,6 +386,7 @@ export function onProgress(bookId, prevSection, section) {
 const TINY_CHARS = 150, TINY_BOOK_CHARS = 3000
 const prefixCache = new WeakMap()
 export function isTinyUnit(bookId, meta, ch) {
+  if (isPartial(ch)) return false
   const pages = ch.end - ch.start + 1
   // PDF 只看单页：扫描页没识别时没有文字，两页以上的章可能是正文
   if (meta.format === 'pdf' && pages !== 1) return false
@@ -378,8 +408,7 @@ function minActiveSeconds(bookId, meta, ch) {
   let tens
   if (meta.format === 'pdf') tens = (ch.end - ch.start + 1) / 10
   else {
-    const sections = sectionsOf(bookId)
-    tens = sections ? sections.filter(x => x.index >= ch.start && x.index <= ch.end).reduce((n, x) => n + (x.text?.length ?? 0), 0) / 6000 : 1
+    tens = (unitChars(bookId, ch) ?? 6000) / 6000
   }
   return Math.round(tens * s.minMinutesPer10Pages * MIN)
 }
@@ -397,7 +426,7 @@ function noteMissed(bookId, ch, reason, extra = {}) {
   commit(p)
   // 原因变了才通知（读得快的判断在心跳里会反复做）：阅读器弹一个轻提示，目录里那一段标出来
   if (was !== reason) store.events.emit('change', { type: 'companion', bookId, missed: p.missed[key] })
-  if (was !== reason) console.log(`[陪读] 未派段评（${{ quick: '读得快', offline: 'Claude 不在线', quota: '今日次数用完' }[reason] ?? reason}）《${getBook(bookId)?.meta?.title}》第${ch.start}–${ch.end}`)
+  if (was !== reason) console.log(`[陪读] 未派段评（${{ quick: '读得快', offline: 'Claude 不在线', quota: '今日次数用完' }[reason] ?? reason}）《${getBook(bookId)?.meta?.title}》第${ch.start}–${ch.endPos ?? ch.end}`)
 }
 function clearMissed(bookId, ch) {
   const p = ledger()
@@ -414,9 +443,9 @@ function clearMissed(bookId, ch) {
  */
 function maybeComplete(bookId, meta, ch, { fromDwell = false } = {}) {
   const s = getSettings().proactive
-  const furthest = store.getState(bookId).furthest ?? -1
+  const reach = reachOf(store.getState(bookId)) ?? -1
   const active = store.getState(bookId).chapterActive?.[ch.start] ?? 0
-  if (furthest < ch.end) return
+  if (reach < endOf(ch) - EPS) return
   if (isTinyUnit(bookId, meta, ch)) return
   const need = minActiveSeconds(bookId, meta, ch)
   if (active < need) {
@@ -425,7 +454,7 @@ function maybeComplete(bookId, meta, ch, { fromDwell = false } = {}) {
     return
   }
   // 读完一章本身就是足迹，不管 Claude 在不在线都记下
-  once(`${rk(bookId)}:chapterdone:${ch.start}`, () => store.logExchange({ role: 'system', kind: 'chapter_done', bookId, title: ch.title, section: ch.start }))
+  once(`${rk(bookId)}:chapterdone:${ch.start}`, () => store.logExchange({ role: 'system', kind: 'chapter_done', bookId, title: ch.title, section: Math.floor(ch.start) }))
   if (!s.chapterAnnotations || timingOf(bookId) !== 'after') return
   // 读完整本书之后的重翻不再派段评（重建目录后章节起点变了，也不会对旧章重复留言）
   const fin = store.getState(bookId).finished
@@ -433,7 +462,7 @@ function maybeComplete(bookId, meta, ch, { fromDwell = false } = {}) {
   once(`${rk(bookId)}:complete:${ch.start}`, () => {
     // 改过分段方式（每段页数、按章节 / 按页数）后，新的段起点可能落在已经评过的页里：Claude 在这一段已有随读批注就不再派
     // （重读时只看这一遍开始之后的批注）
-    if (thisReading(bookId, store.listAnnotations(bookId)).some(a => a.author === 'claude' && a.proactive && a.section >= ch.start && a.section <= ch.end)) { clearMissed(bookId, ch); return true }
+    if (thisReading(bookId, store.listAnnotations(bookId)).some(a => a.author === 'claude' && a.proactive && inUnit(bookId, ch, a))) { clearMissed(bookId, ch); return true }
     const offline = !channelOnline()
     const capped = ledger().events >= s.dailyEventMax
     const ok = emit('chapter_complete', bookId, chapterTask('chapter_complete', bookId, meta, ch, `，认真读了约 ${Math.max(1, Math.round(active / MIN))} 分钟`))
@@ -480,7 +509,8 @@ export function onHeartbeat(bookId, seconds) {
   store.save(bookId, 'state', state)
   if (section == null) return
   r.sectionActive += seconds
-  const ch = unitAt(meta, section)
+  const { inFrom, inTo } = state.progress
+  const ch = unitAt(bookId, meta, section + (inFrom ?? 0))
   // 每章读了多久存进 state，服务重启也不丢
   if (ch) {
     state.chapterActive ??= {}
@@ -488,16 +518,16 @@ export function onHeartbeat(bookId, seconds) {
     store.save(bookId, 'state', state)
   }
 
-  // 读到一章最后一页并停留了 90 秒：不必等翻到下一章
-  if (ch && section === ch.end) {
+  // 读到一章最后一页（EPUB：这一段的结尾在屏幕上了）并停留了 90 秒：不必等翻到下一章
+  if (ch && section + (inTo ?? 1) >= endOf(ch) - EPS) {
     r.endDwell += seconds
     if (r.endDwell >= 90) maybeComplete(bookId, meta, ch, { fromDwell: true })
   }
 
   if (s.stuck && r.sectionActive >= s.stuckMinutes * MIN) {
-    once(`${rk(bookId)}:stuck:${section}`, () => emit('stuck', bookId, {
+    once(`${rk(bookId)}:stuck:${round4(section + (inFrom ?? 0))}`, () => emit('stuck', bookId, {
       section,
-      content: [`[主动陪读·停留较久] 用户在《${meta.title}》第 ${section} ${unit}已经停留了约 ${Math.round(r.sectionActive / MIN)} 分钟（期间一直在操作）。可能卡住了，也可能在认真做练习。`,
+      content: [`[主动陪读·停留较久] 用户在《${meta.title}》第 ${section} ${unit}${screenChars(bookId, state.progress)}已经停留了约 ${Math.round(r.sectionActive / MIN)} 分钟（期间一直在操作）。可能卡住了，也可能在认真做练习。`,
         isFiction(bookId) ? fictionStuckLine : '先 read_book_section 看这一页（有图就看图），然后用 say 轻轻问一句要不要帮忙，可以点出这页最可能卡人的地方。不要直接长篇讲解。', QUIET].join('\n'),
     }))
   }
@@ -509,6 +539,14 @@ export function onHeartbeat(bookId, seconds) {
       content: `[主动陪读·休息提醒] 用户已经连续读了约 ${Math.round(r.session.active / MIN)} 分钟。用 say 提醒休息一下，可以顺带${isFiction(bookId) ? `聊一句刚读到的情节。${NO_SPOILER}` : '一句这段读到的要点。'}${QUIET}`,
     })
   }
+}
+
+/** EPUB：屏幕上是这一节的第几到第几字（「的第 a–b 字（…）」），没有就空着。 */
+function screenChars(bookId, p) {
+  const text = p?.inTo != null && sectionOf(bookId, p.section)?.text
+  if (!text) return ''
+  const a = offsetAt(text, p.inFrom ?? 0), b = offsetAt(text, p.inTo)
+  return `的第 ${a}–${b} 字（read_book_section 传 from: ${p.section}, start_char: ${a}, end_char: ${b} 只读这一屏）`
 }
 
 function endSession(bookId, r, { summarize = true } = {}) {
@@ -600,7 +638,7 @@ export function onFinished(bookId) {
   if (!meta) return
   const r = runtime(bookId)
   const state = store.getState(bookId)
-  const ch = unitAt(meta, state.furthest)
+  const ch = unitAt(bookId, meta, Math.max(state.furthest, reachOf(state) - 0.01))
   if (ch) maybeComplete(bookId, meta, ch)
   if (!getSettings().proactive.sessionMemory) return
   if (r.session) { r.session.to = Math.max(r.session.to, state.furthest); endSession(bookId, r, { summarize: false }) }
@@ -645,7 +683,8 @@ export function companionStatus(bookId) {
   const p = ledger()
   const state = store.getState(bookId)
   const furthest = state.furthest ?? -1
-  const units = unitsOf(meta)
+  const reach = reachOf(state) ?? -1
+  const units = unitsOf(bookId, meta)
   const anns = thisReading(bookId, store.listAnnotations(bookId)).filter(a => a.author === 'claude' && a.proactive)
   const key0 = rk(bookId)
   const complete = doneStarts(p, key0, 'complete')
@@ -663,16 +702,16 @@ export function companionStatus(bookId) {
   const sameSplit = span.length > 0 && span.filter(u => ca[u.start] != null).length >= span.length * 0.8
   const out = units.map(u => {
     const key = `${key0}:${u.start}`
-    const count = anns.filter(a => a.section >= u.start && a.section <= u.end).length
+    const count = anns.filter(a => inUnit(bookId, u, a)).length
     const base = { start: u.start, end: u.end, title: u.title, count }
     if (complete.has(u.start) || entry.has(u.start)) return { ...base, state: 'done' }
     if (p.resend?.[key]) return { ...base, state: 'queued' }
-    if (furthest < u.end) return { ...base, state: count ? 'done' : 'unread' }
+    if (reach < endOf(u) - EPS) return { ...base, state: count ? 'done' : 'unread' }
     if (isTinyUnit(bookId, meta, u)) return { ...base, state: count ? 'done' : 'read' }
     if (p.dismissed?.[key]) return { ...base, state: 'read' }
     const m = p.missed?.[key]
     if (m) return { ...base, state: 'missed', reason: m.reason, at: m.at, active: m.active, need: m.need }
-    if (infer) {
+    if (infer && !isPartial(u)) {   // 旧记录是按整节记的，切开的段推断不了
       const cd = chapterdone.get(u.start)
       if (cd && !count && !(fin && Date.parse(cd) > fin + 60000)) return { ...base, state: 'missed', reason: 'unsent', at: cd, inferred: true }
       const active = state.chapterActive?.[u.start] ?? 0
@@ -689,10 +728,9 @@ export function companionStatus(bookId) {
 export function resendUnit(bookId, start) {
   const meta = getBook(bookId)?.meta
   if (!meta) return { ok: false, error: '书不存在' }
-  const ch = unitsOf(meta).find(u => u.start === start)
+  const ch = unitsOf(bookId, meta).find(u => u.start === start)
   if (!ch) return { ok: false, error: '这一段已经不在目录里了（目录或分段方式变过）' }
-  const furthest = store.getState(bookId).furthest ?? -1
-  if (furthest < ch.end) return { ok: false, error: '这一段还没读完' }
+  if ((reachOf(store.getState(bookId)) ?? -1) < endOf(ch) - EPS) return { ok: false, error: '这一段还没读完' }
   if (isTinyUnit(bookId, meta, ch)) return { ok: false, error: '这一段几乎没字，不派段评' }
   const s = getSettings().proactive
   const p = ledger()

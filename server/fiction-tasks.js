@@ -30,7 +30,7 @@ export function fictionChapterLines({ type, bookId, meta, ch, n, want, what }) {
   if (s.fiction?.chapterNotes !== false) {
     if (type === 'chapter_complete') lines.push(...notesLines(bookId, meta, ch.end))
     // 进入新章时这一章用户还没读：只整理到上一章为止
-    else if (ch.start > meta.sectionBase) lines.push(...notesLines(bookId, meta, ch.start - 1), `这一章（第 ${ch.start} ${unitOf(meta)}起）用户还没读，人物、伏笔、剧情摘要里都不要写这一章的内容。`)
+    else if (ch.start > meta.sectionBase) lines.push(...notesLines(bookId, meta, Math.ceil(ch.start) - 1), `这${what}（第 ${ch.start} ${unitOf(meta)}起）用户还没读，人物、伏笔、剧情摘要里都不要写这${what}的内容。`)
   }
   if (type === 'chapter_complete') lines.push('最后可以用 say 说一句（可选）：读到这里的感受，或者一个关于人物的问题——问他怎么看，不要考他。')
   return lines

@@ -2,6 +2,7 @@
 // 走现成的模式：阅读器发请求 → 收件箱 → 伴读 Claude 调 MCP 工具写回 → SSE 通知前端。结果都缓存，下次直接用。
 // 词条格式参照 MoRead 的 AiDictionaryEntry（definition 富文本 + 极短 gloss + phonetic）；
 // 译文按（原文哈希 + 目标语言）缓存，参照 ParagraphTranslation（原文变了就不会拿到旧译文）。
+import { grantRead } from './read-pos.js'
 import { createHash } from 'node:crypto'
 import * as store from './store.js'
 import { getBook } from './library.js'
@@ -188,6 +189,8 @@ export function formatLangItem(i, { fence = false } = {}) {
     ].filter(Boolean).join('\n')
   }
   if (i.kind === 'gloss') {
+    // 注释要给整节标，用户可能才读到这一节开头：临时放开整节
+    if (Number.isInteger(i.section)) grantRead(i.bookId, i.section + 1)
     const level = getLang().glossLevel
     return [
       `请为${where}挑出对这位读者偏难的${lang}词，写简短释义，显示在词的下方（book_id=${i.bookId}，section=${i.section}，request_id=${i.requestId}）。`,

@@ -1,4 +1,5 @@
 // 书库：扫描目录、后台解析 / 建索引、按需加载。
+import { EPS, reachOf } from './read-pos.js'
 import fs from 'node:fs'
 import path from 'node:path'
 import { createHash } from 'node:crypto'
@@ -356,13 +357,13 @@ export function endOfBody(meta) {
   const back = tail.find(t => BACK_MATTER.test(t.title))
   return back ? Math.max(meta.sectionBase, back.section - 1) : last
 }
-/** 进度变化时检查：最远位置第一次越过正文结尾，就标记读完（之后手动取消也不会被自动改回来）。 */
-export function checkFinished(id, prevFurthest) {
+/** 进度变化时检查：最远位置第一次到正文结尾（EPUB 要看到最后一节的末尾，不是刚打开它），就标记读完（之后手动取消也不会被自动改回来）。 */
+export function checkFinished(id, prevReach) {
   const book = books.get(id)
   const state = getState(id)
   const end = endOfBody(book?.meta)
-  if (end == null || state.finished || state.furthest == null || state.furthest < end) return false
-  if (prevFurthest != null && prevFurthest >= end) return false
+  if (end == null || state.finished || state.furthest == null || reachOf(state) < end + 1 - EPS) return false
+  if (prevReach != null && prevReach >= end + 1 - EPS) return false
   state.finished = { at: new Date().toISOString(), by: 'auto' }
   save(id, 'state', state)
   return true
@@ -379,7 +380,7 @@ export function summary(book) {
   const state = getState(book.id)
   const m = book.meta
   // 0.5.0 之前读完的书：补记一次（finished 为 false 表示用户手动取消过）
-  if (state.finished === undefined && m && state.furthest != null && state.furthest >= endOfBody(m)) {
+  if (state.finished === undefined && m && state.furthest != null && reachOf(state) >= endOfBody(m) + 1 - EPS) {
     state.finished = { at: state.lastActiveAt ?? state.lastOpened ?? new Date().toISOString(), by: 'auto' }
     save(book.id, 'state', state)
   }

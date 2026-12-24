@@ -137,8 +137,13 @@ try {
 } finally {
   server.kill()
   await new Promise(r => setTimeout(r, 500))
-  try { execFileSync('cmd', ['/c', 'rmdir', path.join(install, 'node_modules')], { stdio: 'ignore' }) } catch {}
-  fs.rmSync(work, { recursive: true, force: true, maxRetries: 5 })
+  // 先只删 junction 本身（不递归）；删不掉就绝不递归删目录——递归删会顺着 junction 删掉真正的 node_modules
+  const link = path.join(install, 'node_modules')
+  try { fs.unlinkSync(link) } catch { try { fs.rmdirSync(link) } catch {} }
+  let linkGone = false
+  try { fs.lstatSync(link) } catch { linkGone = true }
+  if (linkGone) fs.rmSync(work, { recursive: true, force: true, maxRetries: 5 })
+  else console.warn(`没能断开 ${link}，为安全起见没有删除测试目录 ${work}，请手动处理`)
 }
 console.log(fails.length ? `\n${fails.length} 项失败\n${log.slice(-1500)}` : `\n全部通过（${pass} 项）`)
 process.exit(fails.length ? 1 : 0)

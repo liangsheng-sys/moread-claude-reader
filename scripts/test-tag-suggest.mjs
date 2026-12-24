@@ -244,7 +244,8 @@ try {
   await check('设置：默认关，自选色只收 0~9 的整数，null 清除', async () => {
     let s = (await api('/api/settings')).settings
     assert.equal(s.tags.colors, false)
-    assert.equal(s.tags.autoSuggest, true)
+    assert.equal(s.tags.autoSuggest, false)
+    await api('/api/settings', { tags: { autoSuggest: true } })   // 后面要测自动建议
     s = (await api('/api/settings', { tags: { colorMap: { 历史: 3, 坏: 99, 也坏: 'x' } } })).settings
     assert.deepEqual(s.tags.colorMap, { 历史: 3 })
     s = (await api('/api/settings', { tags: { colorMap: { 历史: null } } })).settings

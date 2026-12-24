@@ -71,10 +71,10 @@ export const DEFAULTS = {
   // 书库页的书单：listOrder 'recent' 最近读过的书所在的书单在前、读完的在后 | 'manual' 按书单页的顺序（0.8 及以前）
   library: { listOrder: 'recent', hideFinishedLists: false, showContinue: true },
   // 标签（1.4）：colors 给标签配颜色（默认关，浅灰）；colorMap 用户自选的颜色 { 标签名: 0~9 }，没选的按名字自动分；
-  // autoSuggest 新加的书解析完后请 Claude 在后台建议标签（只建议，用户确认才生效，server/tag-suggest.js）
+  // autoSuggest（1.8 起默认关）新加的书解析完后请 Claude 在后台建议标签（只建议，用户确认才生效，server/tag-suggest.js）
   // classColors 用户改过的类目配色 { ddc: { '0'~'9': 色 }, clc: { 'A'~'Z': 色 } }（没改的用 web/tag-color.js 里的默认配色）；
   // marks 书上的色标：'none' | 'dots'（标签彩色圆点，最多 3 个）| 'spine'（封面左侧书脊色带），不依赖 colors 开关
-  tags: { colors: false, colorMap: {}, classColors: { ddc: {}, clc: {} }, marks: 'none', autoSuggest: true },
+  tags: { colors: false, colorMap: {}, classColors: { ddc: {}, clc: {} }, marks: 'none', autoSuggest: false },
   // 一键更新：autoCheck 每天最多一次在后台 git fetch，有新版本时顶栏「设置」旁出现小圆点（只提示，不自动更新）；popup 打开书库页时 24 小时最多弹一次更新提醒
   update: { autoCheck: true, popup: true },
   // 读书提醒（server/reminders.js）：服务在跑时每天弹一条 Windows 通知。mode 'random' 在 from~to 之间每天随机一个时刻 | 'fixed' 每天 at；

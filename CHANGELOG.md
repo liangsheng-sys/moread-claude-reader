@@ -10,6 +10,7 @@ Adding books no longer stalls, Settings gets a sidebar, and new versions announc
 - **You can cancel.** Cancel one file or all of them; half-copied files are cleaned up. Files dragged onto the page are still uploaded by the browser (it can't tell us where they are), so they can be cancelled too, and the browser warns you before you leave mid-upload.
 - **Why it used to hang.** Extracting text and building the search index ran inside the same process that serves the pages, so the second book waited for the first. That work now runs separately and starts only after all the books are in. Indexing itself is not faster (a 1,000-page book can still take several minutes), but it no longer blocks anything.
 - **Settings sidebar.** Sections are listed on the left; click to jump, and the current one is highlighted. It is still one page, so Ctrl+F finds everything. On narrow windows the list becomes a row at the top.
+- **Tag suggestions for new books are now off by default.** If you want Claude to suggest tags whenever you add a book, turn on "Suggest tags for new books" in Settings. If you had already set this switch yourself, your choice is kept.
 - **Update reminder.** When a new version is out, a small card on the library page shows what's new, with "Update now", "Later" and "Skip this version". At most once every 24 hours, however many versions came out. Turn it off in Settings → Version & updates; the dot next to Settings stays. Only for installs made with git.
 
 ---
@@ -20,6 +21,7 @@ Adding books no longer stalls, Settings gets a sidebar, and new versions announc
 - **可以取消**：单个取消或全部取消，复制了一半的文件会清掉。直接拖进页面的书仍由浏览器上传（浏览器不告诉我们文件在哪），同样能取消，传到一半要离开页面时会提醒。
 - **以前为什么卡住**：提取文字、建检索索引和页面用的是同一个进程，第二本要等第一本忙完。现在这些活单独跑，等书全部加完才开始。建索引本身没有变快（上千页的书仍可能要好几分钟），只是不再挡着别的事。
 - **设置页左侧目录**：列出所有分区，点一下就跳过去，当前分区会高亮。仍是一整页，Ctrl+F 能搜到全部设置。窗口窄时变成顶部一行。
+- **「新书自动建议标签」默认关闭**：想让 Claude 在每次加书后自动建议标签，到设置里打开。你自己动过这个开关的，照你设的不变。
 - **更新提醒**：有新版本时，书库页右下角弹一张小卡片，写着更新要点，带「现在更新」「稍后」「这个版本不再提醒」。不管出了几个版本，24 小时最多弹一次。可以在「设置 → 版本与更新」里关掉，「设置」旁的小圆点照旧。只对用 git 安装的有效。
 
 ## 1.7.0 · 2026-12-23

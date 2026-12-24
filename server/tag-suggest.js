@@ -7,7 +7,7 @@
 //   - 三种方式：'mine' 我的标签（优先沿用已有标签）/ 'clc' 按中图法（「K24 宋史」这种类号 + 类名，到二级类目）/ 'ddc' 按杜威十大类（「940 欧洲史」，到百位）。
 //   - 整理什么（targets）：标签、文件夹，至少一个；默认只有标签。文件夹建议优先现有的，新文件夹最多两层；采纳时走和书库页批量移动同一套代码（library-ops.js 的 moveBooks），书的 id 不变。
 //   - 用户可以写一段「给 Claude 的备注」（note，最多 500 字），手动和自动建议都带上。targets / note / scheme 存在 tag-suggest.json。
-//   - 整理现有的书：分批调用，有进度、可取消。新加的书：解析完后台自动请 Claude 建议（设置 tags.autoSuggest，默认开）。
+//   - 整理现有的书：分批调用，有进度、可取消。新加的书：解析完后台自动请 Claude 建议（设置 tags.autoSuggest，1.8 起默认关）。
 // 新书 = 加入书库的时间晚于这个功能第一次启动（baseline），升级前就在书库里的书不会被自动整理。
 import fs from 'node:fs'
 import os from 'node:os'

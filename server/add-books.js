@@ -177,8 +177,13 @@ using System; using System.Runtime.InteropServices;
 public static class MoreadFg {
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
   [DllImport("user32.dll")] public static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra);
+  [DllImport("user32.dll")] public static extern bool SetProcessDpiAwarenessContext(IntPtr v);
+  [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
 }
 '@
+# powershell 没声明支持屏幕缩放，缩放不是 100% 时窗口会被系统拉大、字发糊。必须在建任何窗口之前声明；旧系统没有前一个函数 i18n-ignore
+try { $dpi = [MoreadFg]::SetProcessDpiAwarenessContext([IntPtr](-4)) } catch { $dpi = $false }
+if (-not $dpi) { [void][MoreadFg]::SetProcessDPIAware() }
 [System.Windows.Forms.Application]::EnableVisualStyles()
 # 不可见的置顶小窗当对话框的主人：对话框跟着置顶，不会被浏览器挡住 i18n-ignore
 $owner = New-Object System.Windows.Forms.Form

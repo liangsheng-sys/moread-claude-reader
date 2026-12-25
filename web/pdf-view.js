@@ -3,7 +3,8 @@ import { findQuote, mergeRects, fillColor, lineColor } from './anchor.js'
 
 const wave = color => `url("data:image/svg+xml,${encodeURIComponent(`<svg xmlns='http://www.w3.org/2000/svg' width='8' height='4'><path d='M0 3 Q2 0 4 3 T8 3' fill='none' stroke='${color}' stroke-width='1.4'/></svg>`)}") repeat-x left bottom`
 
-export async function createPdfViewer({ stage, url, initial, onRelocate, onSelect, onAnnotationClick, getAnnotations, isBatchFirst = () => false, getOcrPage = () => null, onWordDblClick, onOffset, keysBlocked = () => false }) {
+// touch：手机版（web/m/reader.js）。只取看到的那几页（不在后台把整本拉完），双指缩放，点书页报 onTap
+export async function createPdfViewer({ stage, url, initial, onRelocate, onSelect, onAnnotationClick, getAnnotations, isBatchFirst = () => false, getOcrPage = () => null, onWordDblClick, onOffset, keysBlocked = () => false , touch = false, onTap }) {
   const pdfjsLib = await import('/vendor/pdfjs/build/pdf.mjs')
   pdfjsLib.GlobalWorkerOptions.workerSrc = '/vendor/pdfjs/build/pdf.worker.mjs'
   globalThis.pdfjsLib = pdfjsLib
@@ -18,11 +19,12 @@ export async function createPdfViewer({ stage, url, initial, onRelocate, onSelec
   const container = stage.firstElementChild
   const eventBus = new EventBus()
   const linkService = new PDFLinkService({ eventBus })
-  const viewer = new PDFViewer({ container, eventBus, linkService, textLayerMode: 1, removePageBorders: false })
+  const viewer = new PDFViewer({ container, eventBus, linkService, textLayerMode: 1, removePageBorders: touch, ...(touch && { maxCanvasPixels: 8388608 }) })
   linkService.setViewer(viewer)
 
   const pdf = await pdfjsLib.getDocument({
     url, cMapUrl: '/vendor/pdfjs/cmaps/', cMapPacked: true, standardFontDataUrl: '/vendor/pdfjs/standard_fonts/',
+    ...(touch && { disableAutoFetch: true, disableStream: true, rangeChunkSize: 262144 }),
   }).promise
   viewer.setDocument(pdf)
   linkService.setDocument(pdf)
@@ -173,6 +175,7 @@ export async function createPdfViewer({ stage, url, initial, onRelocate, onSelec
   }
   container.addEventListener('mouseup', () => setTimeout(() => onSelect(readSel()), 10))
   container.addEventListener('dblclick', () => setTimeout(() => { const s = readSel(); if (s) onWordDblClick?.(s) }, 20))
+  let hadSel = false   // 手机版：按下时已经选着字，这一下是取消选择，不算点书页
   container.addEventListener('click', e => {
     if (!document.getSelection()?.isCollapsed) return
     const page = e.target.closest?.('.page')
@@ -182,7 +185,28 @@ export async function createPdfViewer({ stage, url, initial, onRelocate, onSelec
         return onAnnotationClick(el.dataset.id, r)
       }
     }
+    if (touch && !hadSel && !e.target.closest?.('a')) onTap?.({ x: e.clientX, y: e.clientY })
   })
+  if (touch) {
+    let selTimer
+    document.addEventListener('selectionchange', () => { clearTimeout(selTimer); selTimer = setTimeout(() => onSelect(readSel()), 300) })
+    container.addEventListener('pointerdown', () => { hadSel = !(document.getSelection()?.isCollapsed ?? true) }, true)
+    container.addEventListener('contextmenu', e => e.preventDefault())
+    // 双指缩放：交给 pdf.js 的 updateScale（先拉伸画布，停手后再重画清楚）
+    container.style.touchAction = 'pan-x pan-y'
+    let pinch = 0
+    const gap = e => Math.hypot(e.touches[0].clientX - e.touches[1].clientX, e.touches[0].clientY - e.touches[1].clientY)
+    container.addEventListener('touchstart', e => { pinch = e.touches.length === 2 ? gap(e) : 0 }, { passive: true })
+    container.addEventListener('touchmove', e => {
+      if (e.touches.length !== 2 || !pinch) return
+      e.preventDefault()
+      const d = gap(e), f = d / pinch
+      if (Math.abs(f - 1) < 0.02) return
+      const next = viewer.currentScale * f
+      if (next > 0.2 && next < 6) viewer.updateScale({ drawingDelay: 400, scaleFactor: f, origin: [(e.touches[0].clientX + e.touches[1].clientX) / 2, (e.touches[0].clientY + e.touches[1].clientY) / 2] })
+      pinch = d
+    }, { passive: false })
+  }
 
   // ---- 翻页键 ----
   let flip = stored(flipKey) === 'page' ? 'page' : 'screen'
@@ -509,6 +533,8 @@ export async function createPdfViewer({ stage, url, initial, onRelocate, onSelec
       if (delta === 0) viewer.currentScaleValue = viewer.spreadMode ? 'page-fit' : 'page-width'
       else viewer.currentScale = Math.max(0.3, Math.min(5, viewer.currentScale * (delta > 0 ? 1.1 : 1 / 1.1)))
     },
+    // 手机版点两侧：按屏翻
+    screen: dir => { touched = true; dir > 0 ? screenDown() : screenUp() },
     next: () => viewer.nextPage(),
     prev: () => viewer.previousPage(),
     clearSelection: () => document.getSelection()?.removeAllRanges(),

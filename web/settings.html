@@ -270,6 +270,7 @@ function render() {
     ${row(TA('换到另一本书时'), TA('换了一本书并读了两分钟左右才算，点开看一眼不算。「压缩」把之前的对话缩成摘要；「开新会话」从头开始，靠这本书的学习摘要、批注和最近的对话接上前情。等 Claude 手上没事时才整理，伴读会重启半分钟左右，这期间发的消息不会丢'), `<select data-path="companion.onBookSwitch">${[['none', TA('不处理（和以前一样）')], ['compact', TA('压缩之前的对话')], ['new', TA('开一个新会话')]].map(([v, l]) => `<option value="${v}"${(settings.companion?.onBookSwitch ?? 'none') === v ? ' selected' : ''}>${l}</option>`).join('')}</select>`)}
     ${row(TA('显示伴读使用的模型'), TA('阅读器顶栏「Claude 在线」旁边显示这次伴读用的模型，比如「Opus 5.5」'), sw('companion.showModel', settings.companion?.showModel !== false))}
   </section>
+  ${phoneSection()}
   <section id="s-library">
     <h2>${T('书库')}</h2>
     ${row(T('书单的先后'), T('书库页上方书单一栏的排列'), `<select data-path="library.listOrder"><option value="recent"${settings.library?.listOrder !== 'manual' ? ' selected' : ''}>${T('最近在读的在前，读完的在后')}</option><option value="manual"${settings.library?.listOrder === 'manual' ? ' selected' : ''}>${T('和书单页一样')}</option></select>`)}
@@ -313,6 +314,34 @@ function render() {
   if ($('#ccEditor')) classEditor($('#ccEditor'), async (scheme, key, i) => { ({ settings, quota } = await post({ tags: { classColors: { [scheme]: { [key]: i } } } })); render(); flash() }, esc, T)
   if ($('#tcEditor')) colorEditor($('#tcEditor'), tagList.map(t => t.name), async (name, i) => { ({ settings, quota } = await post({ tags: { colorMap: { [name]: i } } })); render(); flash() }, esc, T)
 }
+
+// 手机阅读（server/remote.js）：开关、连接状态、手机上要打开的地址
+let phone = await fetch('/api/remote').then(r => r.json()).catch(() => ({ state: 'off' }))
+function phoneSection() {
+  const on = !!settings.remote?.enabled
+  const link = u => `<a href="${esc(u)}" target="_blank" rel="noreferrer" data-no-i18n>${esc(u)}</a>`
+  const now = !on ? '' : {
+    starting: T('正在连接…'),
+    missing: T('这台电脑上还没有连接程序（remote 文件夹里的 ccreader-remote.exe）。'),
+    login: T('第一次用要登录 Tailscale，打开这个地址，同意添加这台电脑：{url}', { url: link(phone.url) }),
+    ready: T('已经连上。手机打开 Tailscale，用浏览器访问 {url}，打不开就用 {ip}', { url: link(phone.url), ip: link(phone.ip) }),
+    error: T('连接断开了：{msg}', { msg: esc(phone.message) }),
+  }[phone.state] ?? ''
+  return `<section id="s-phone">
+    <h2>${T('手机阅读')}</h2>
+    <div class="desc">${T('在手机上读电脑里的书，进度、批注和对话都接着电脑上的来。电脑和手机用同一个 Tailscale 账号登录，只有你自己的设备连得上；不改这台电脑的网络设置。手机上只能读书、写批注、聊天，不能加书删书、改设置。')}</div>
+    ${row(T('允许手机连接'), T('要读的时候，电脑和阅读器得开着'), sw('remote.enabled', on))}
+    ${now ? `<div class="foot">${now}</div>` : ''}
+  </section>`
+}
+setInterval(async () => {
+  if (!settings.remote?.enabled || document.hidden) return
+  const next = await fetch('/api/remote').then(r => r.json()).catch(() => null)
+  if (!next || JSON.stringify(next) === JSON.stringify(phone)) return
+  phone = next
+  const el = $('#s-phone')
+  if (el) el.outerHTML = phoneSection()
+}, 2000)
 
 function remindSection() {
   const r = settings.reminders ?? {}

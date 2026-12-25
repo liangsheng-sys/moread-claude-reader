@@ -21,6 +21,8 @@ export const DEFAULTS = {
   companion: { showModel: true, compactWindow: 200000, onBookSwitch: 'none', replyLang: 'ui', backend: 'claude', agyModel: 'gemini-4-hydrogen-medium' },
   // 界面语言：由前端（web/i18n.js）解析后报上来，服务端的提示文字和 Claude 的回复语言用它
   ui: { lang: 'zh-CN' },
+  // 手机阅读（server/remote.js）：开了才启动连接程序，默认关
+  remote: { enabled: false },
   // 世界书：按关键词把设定条目附在消息后面（终端走 hook，伴读走收件箱）
   worldInfo: { enabled: true, scanDepth: 4, budgetChars: 1500, caseSensitive: false, matchWholeWords: false },
   // 跨书记忆（1.5）：crossLinks 消息 / 新章节里出现用户在别的书里批注过、记过的概念时，附一行 [跨书联想]（server/notes-index.js；关掉 = 1.4 的行为）

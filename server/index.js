@@ -53,6 +53,7 @@ import { startReminders, reminderEngine, setLinks, addAwayMessage } from './remi
 import { syncScheduler, schedulerState } from './scheduler.js'
 import { notifySupported } from './notify.js'
 import { marked } from 'marked'
+import { syncRemote, pkgDir, remoteStatus, phonePrefs } from './remote.js'
 
 const config = loadConfig()
 // 调试：MOREAD_DATA_DIR 指向一份数据副本、MOREAD_PORT 换个端口，不碰真实的阅读记录。
@@ -598,10 +599,13 @@ app.post('/api/settings', (req, res) => {
   const settings = updateSettings(req.body)
   if (req.body?.reminders && !!settings.reminders?.enabled !== wasOn) syncRemindTask()   // 开关提醒：注册 / 删掉计划任务和 ccreader:// 协议
   if (req.body?.companion) events.emit('change', { type: 'status' })
+  if (req.body?.remote) syncRemote()   // 手机阅读开关（server/remote.js）
   if (req.body?.tags && 'autoSuggest' in req.body.tags) pokeTagSuggest()
   if (req.body?.reminders) { try { reminderEngine()?.replan() } catch (e) { recordError('reminders', e, { where: 'replan' }) } }   // 显示 / 隐藏模型，打开着的阅读器跟着变
   res.json({ settings, quota: proactive.quotaStatus() })
 })
+app.get('/api/remote', (req, res) => res.json(remoteStatus()))
+app.get('/api/m/prefs', (req, res) => res.json(phonePrefs(newMarkSince)))
 mountPersonaRoutes(app)   // 伴读角色 / 阅读风格 / 世界书（server/persona-api.js）
 const statusNow = () => {
   const q = proactive.quotaStatus()
@@ -890,8 +894,8 @@ app.get('/api/events', (req, res) => {
 // ---------- 静态资源 ----------
 
 app.use('/vendor/foliate', express.static(path.join(root, 'vendor/foliate-js')))
-app.use('/vendor/pdfjs', express.static(path.join(root, 'node_modules/pdfjs-dist')))
-app.use('/vendor/marked', express.static(path.join(root, 'node_modules/marked/lib')))
+app.use('/vendor/pdfjs', express.static(pkgDir('pdfjs-dist')))
+app.use('/vendor/marked', express.static(path.join(pkgDir('marked'), 'lib')))
 app.use(express.static(path.join(root, 'web')))
 
 // 接口里没接住的错误：记下来，返回 500
@@ -925,5 +929,6 @@ updater.startAutoCheck(() => getSettings().update?.autoCheck !== false)
 app.listen(config.port, '127.0.0.1', () => {
   console.log(`CC伴读已启动：http://127.0.0.1:${config.port}`)
   console.log(`书库目录：${getLibraryDir()}（放入 PDF / EPUB / TXT / MOBI 等即可，30 秒自动扫描）`)
+  syncRemote({ app, root, mainPort: config.port })
   console.log(`MCP 接口：http://127.0.0.1:${config.port}/mcp`)
 })

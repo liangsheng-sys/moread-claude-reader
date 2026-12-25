@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#f7f4ec">
+<title>CC伴读</title>
+<link rel="icon" href="/favicon.svg">
+<script src="/theme.js"></script>
+<script src="/i18n.js"></script>
+<script src="/model-label.js"></script>
+<link rel="stylesheet" href="/style.css">
+<link rel="stylesheet" href="/m/m.css">
+</head>
+<body>
+<main class="rd" id="rd">
+  <div id="stage" data-no-i18n></div>
+  <div class="edge" id="hd" data-no-i18n><span id="chap"></span></div>
+  <div class="edge" id="ft" data-no-i18n><span id="loc"></span><span id="pct"></span></div>
+  <div class="center" id="wait" data-no-i18n></div>
+  <button class="pill" id="back" hidden>返回原处</button>
+  <div class="bar" id="top">
+    <button class="ib" id="home" data-ic="arrow-left" aria-label="返回书库"></button>
+    <div class="name" id="name" data-no-i18n></div>
+    <button class="ib" id="search" data-ic="search" aria-label="在书中查找"></button>
+    <button class="ib" id="mark" aria-label="书签"></button>
+  </div>
+  <div class="bar" id="bottom">
+    <div class="slide"><output id="slideText" data-no-i18n></output><input type="range" id="slide" min="0" max="1000" aria-label="阅读进度"></div>
+    <div class="keys">
+      <button data-key="toc"><span data-ic="menu"></span>目录</button>
+      <button data-key="ann"><span data-ic="pencil"></span>批注<i class="dot" id="annDot" hidden></i></button>
+      <button data-key="chat"><span data-ic="message-square"></span><span id="aiName" data-no-i18n>Claude</span><i class="dot" id="chatDot" hidden></i></button>
+      <button data-key="look"><span class="aa">Aa</span>显示</button>
+    </div>
+  </div>
+  <div id="sel" hidden></div>
+</main>
+<script type="module" src="/m/reader.js"></script>
+</body>
+</html>

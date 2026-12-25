@@ -46,11 +46,16 @@ const bookCSS = ({ fontSize, gloss = false, typo = TYPO_DEFAULT }) => {
 }
 
 // touch：手机版（web/m/reader.js）。选字按 selectionchange 报（长按选字没有 pointerup），点书页报 onTap，url 可以是已经下载好的 File
-export async function createEpubViewer({ stage, url, initial, onRelocate, onSelect, onAnnotationClick, getAnnotations, isNewAnnotation = () => false, isBatchFirst = () => false, saveCfi, onWordDblClick, onGlossClick, getGlosses = () => null, typeset = 'zh', onHotkey = () => false, keysBlocked = () => false , touch = false, onTap }) {
+export async function createEpubViewer({ stage, url, initial, onRelocate, onSelect, onAnnotationClick, getAnnotations, isNewAnnotation = () => false, isBatchFirst = () => false, saveCfi, onWordDblClick, onGlossClick, getGlosses = () => null, typeset = 'zh', onHotkey = () => false, keysBlocked = () => false , touch = false, onTap, onStep = () => {} }) {
   const view = document.createElement('foliate-view')
   view.className = 'epub-view'
   stage.append(view)
+  // 旧一些的浏览器（Chrome 117 以前）没有这两个，解析书的信息要用
+  Object.groupBy ??= (list, fn) => { const o = Object.create(null); let i = 0; for (const x of list) (o[fn(x, i++)] ??= []).push(x); return o }
+  Map.groupBy ??= (list, fn) => { const m = new Map(); let i = 0; for (const x of list) { const k = fn(x, i++); m.has(k) ? m.get(k).push(x) : m.set(k, [x]) } return m }
+  onStep(T('解析书'), 'parse')
   await view.open(url)
+  onStep(T('排版'), 'render')
 
   let fontSize = 100
   try { fontSize = Number(localStorage.getItem('moread.epubFont')) || 100 } catch {}

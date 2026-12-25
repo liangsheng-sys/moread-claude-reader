@@ -483,17 +483,33 @@ onServerEvent(async e => {
 
 // ---------- 打开书 ----------
 
+// 有的手机浏览器会在某一步一直没动静，也不报错：15 秒没进展就说清停在哪一步，并记到电脑的错误记录里
+let stepTimer
+function step(label, code) {
+  clearTimeout(stepTimer)
+  if (!label) return
+  stepTimer = setTimeout(() => {
+    const message = `phone open stalled at: ${code}`
+    fetch('/api/errors', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ message, page: '/m/reader.html', where: `${book.format} ${id}`, stack: navigator.userAgent }) }).catch(() => {})
+    say(T('等了一阵没有进展，停在「{step}」这一步。可以再等等，或者重试。', { step: label }), true)
+  }, 15000)
+}
+
 /** EPUB 要整本取回来才能翻。流量下、没下过的大书先问一句；下载时显示进度。PDF 只取看到的页，不走这里 */
 async function fetchBook() {
-  const head = await fetch(`${base}/file`, { method: 'HEAD' })
-  const size = Number(head.headers.get('content-length')) || 0
-  const key = `m.got.${id}`, tag = head.headers.get('etag') ?? String(size)
+  step(T('查看书的大小'), 'head')
+  // 问不到大小就不问了，直接下载
+  const head = await fetch(`${base}/file`, { method: 'HEAD', signal: AbortSignal.timeout?.(8000) }).catch(() => null)
+  const size = Number(head?.headers.get('content-length')) || 0
+  const key = `m.got.${id}`, tag = head?.headers.get('etag') ?? String(size)
   let got = null
   try { got = localStorage.getItem(key) } catch {}
   if (size > 5e6 && got !== tag && navigator.connection?.type !== 'wifi') {
+    step(null)
     wait.innerHTML = `<div>${T('这本书有 {size}，要先下载才能读。用流量的话会花掉这么多，在家里的 Wi-Fi 下打开更合适。', { size: mb(size) })}</div><button class="primary-m">${T('现在下载')}</button><button class="ghost-m">${T('返回书库')}</button>`
     await new Promise(res => { wait.querySelector('.primary-m').onclick = res; wait.querySelector('.ghost-m').onclick = () => { location.href = '/m/' } })
   }
+  step(T('下载'), 'download')
   const res = await fetch(`${base}/file`)
   if (!res.ok) throw new Error((await res.json().catch(() => null))?.error || res.status)
   wait.innerHTML = `<div></div><progress max="${size || 1}" value="0"></progress>`
@@ -503,12 +519,14 @@ async function fetchBook() {
     const { done, value } = await reader.read()
     if (done) break
     chunks.push(value); n += value.length
+    step(T('下载'), `download ${n}/${size}`)
     bar.value = n
     text.textContent = T('正在下载 {n} / {size}', { n: mb(n), size: mb(size) })
   }
   if (size && n !== size) throw new Error(T('下载中断了'))
   try { localStorage.setItem(key, tag) } catch {}
   say(T('正在打开…'))
+  step(T('载入阅读程序'), 'import')
   return new File(chunks, 'book.epub', { type: 'application/epub+zip' })
 }
 
@@ -525,10 +543,12 @@ try {
     viewer = await (await import('/pdf-view.js')).createPdfViewer({ ...common, url: `${base}/file`, getOcrPage: n => ocr[n] })
   } else {
     const url = await fetchBook()
-    viewer = await (await import('/epub-view.js')).createEpubViewer({ ...common, url })
+    viewer = await (await import('/epub-view.js')).createEpubViewer({ ...common, url, onStep: step })
   }
+  step(null)
   wait.hidden = true
 } catch (e) {
+  step(null)
   say(T('打开失败：{msg}', { msg: esc(e.message) }), true)
   throw e
 }

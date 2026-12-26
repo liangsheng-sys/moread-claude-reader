@@ -7,6 +7,7 @@ import { initTts } from './tts.js'
 import { onServerEvent } from './events.js'
 import { estimate, fmtMinutes } from './eta.js'
 import { attach, thumbsHtml } from './attach.js'
+import { batchFirsts, batchLabel, newMarks } from '/new-marks.js'
 
 const $ = s => document.querySelector(s)
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c])
@@ -636,38 +637,8 @@ function onMissed(m) {
 }
 
 // ---------- 「新」批注：Claude 新留的批注、在任何批注下新写的回复 ----------
-// 新不新由这几样算出来：Claude 最近一次动它的时间（留批注 / 回复）、看过的时间 seenAt（存在服务端批注上）、
-// 功能上线的时刻 newSince（之前的都当看过）。消失条件可叠加，满足任一就不算新：点开看过、下一批主动批注来了、过了 N 分钟。
-const claudeAt = a => {
-  let t = a.author === 'claude' ? a.createdAt : ''
-  for (const r of a.replies) if (r.author === 'claude' && r.at > t) t = r.at
-  return t
-}
-// 最近一批主动批注是什么时候派出的（add_annotation 带了 task_id 的才有 taskAt）
-const latestBatch = () => S.annotations.reduce((m, a) => a.taskAt && a.taskAt > m ? a.taskAt : m, '')
-function isNew(a, batch = latestBatch()) {
-  const nm = S.newMark
-  if (!nm.enabled) return false
-  const t = claudeAt(a)
-  if (!t || t <= S.newSince) return false
-  if (nm.clearOnOpen && a.seenAt && a.seenAt >= t) return false
-  // 这一条之后又派出了新的一批：之前的不算新了（这一批自己的批注、回复都在派出之后，不受影响）
-  if (nm.clearOnBatch && batch && t < batch) return false
-  if (nm.clearAfter && Date.now() - Date.parse(t) > nm.clearMinutes * 60000) return false
-  return true
-}
-const newIds = () => { const b = latestBatch(); return new Set(S.annotations.filter(a => isNew(a, b)).map(a => a.id)) }
-// 书页上那条线：PDF 的划线是 .mo-hl[data-id]，这里用一段样式加柔光（划线什么时候重画都跟得上）；EPUB 在 epub-view.js 画的时候问 isNewAnnotation
-const newStyle = document.head.appendChild(document.createElement('style'))
-let newKey = null
-function syncNewMarks() {
-  const ids = [...newIds()]
-  const key = ids.join(',')
-  if (key === newKey) return false
-  newKey = key
-  newStyle.textContent = ids.length ? `${ids.map(i => `.mo-hl[data-id="${i}"]`).join(',')} { box-shadow: 0 0 0 1.5px var(--new-ring), 0 0 10px 3px var(--new-glow); animation: mo-new-breathe 2.8s ease-in-out 3; }` : ''
-  return true
-}
+// 规则和手机版共用：/new-marks.js
+const { isNew, newIds, sync: syncNewMarks } = newMarks({ list: () => S.annotations, prefs: () => S.newMark, since: () => S.newSince })
 // 点开看过（条件 a）：记到服务端批注上，刷新、重开都还在
 function markSeen(a) {
   if (!a || !S.newMark.clearOnOpen || !isNew(a)) return
@@ -683,21 +654,7 @@ function refreshNewMarks() {
 // 「过 N 分钟消失」：每分钟看一眼
 setInterval(() => { if (S.newMark.enabled && S.newMark.clearAfter) refreshNewMarks() }, 60000)
 
-// 随读段评的「一批」= 同一个 taskId。每批的「第一条」= 按侧栏排序（章节顺序，同章按留下的先后）这一批最先出现的那条；没有 taskId 的旧批注不参与
-const BATCH_TYPE = { chapter_complete: T('读完一章'), chapter_entry: T('进入一章') }
-function batchFirsts() {
-  const out = new Map()
-  for (const a of [...S.annotations].sort((x, y) => x.section - y.section)) {
-    if (a.taskId && !out.has(a.taskId)) out.set(a.taskId, a)
-  }
-  return out
-}
-const batchLabel = a => {
-  const d = a.taskAt ? new Date(a.taskAt) : null
-  const when = d && !isNaN(d) ? ` · ${moreadLang.dateTime(d, { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false })}` : ''
-  return (BATCH_TYPE[a.taskType] ? TA('随读段评（{type}）', { type: BATCH_TYPE[a.taskType] }) : TA('Claude 随读')) + when
-}
-const isBatchFirst = a => !!a.taskId && S.batchPrefs.markOnPage && batchFirsts().get(a.taskId)?.id === a.id
+const isBatchFirst = a => !!a.taskId && S.batchPrefs.markOnPage && batchFirsts(S.annotations).get(a.taskId)?.id === a.id
 // 讨论里的一条回复（文字 + 附图缩略图）
 const replyRow = r => `<div class="reply">${avatar(r.author, r.model)}<div style="flex:1;min-width:0">${modelTag(r.author, r.model) ? `<div class="model-line">${modelTag(r.author, r.model)}</div>` : ''}${r.text ? `<div class="md">${mdp(r.text)}</div>` : ''}${thumbsHtml(r.images, base)}</div></div>`
 // 批注回复框的贴图：每个输入框一份，输入框重画后接回同一份
@@ -727,7 +684,7 @@ const expandBody = a => {
 function renderAnnotations() {
   const list = S.annotations.filter(a => S.annFilter === 'all' || a.author === S.annFilter).sort((a, b) => a.section - b.section)
   const fresh = newIds()
-  const firsts = S.batchPrefs.sidebarDivider !== false ? new Set([...batchFirsts().values()].map(a => a.id)) : new Set()
+  const firsts = S.batchPrefs.sidebarDivider !== false ? new Set([...batchFirsts(S.annotations).values()].map(a => a.id)) : new Set()
   // 重画前记下回复框的焦点和光标，画完放回去（Claude 回复了、别的批注变了都会重画）
   const focus = document.activeElement?.dataset?.replyfor
   const caret = focus ? document.activeElement.selectionStart : 0

@@ -31,12 +31,12 @@ const API = [
   rule('PATCH DELETE', `${B}/annotations/${ID}`),
   rule('POST', `${B}/annotations/${ID}/(seen|replies|restore)`),
   rule('DELETE', `${B}/bookmarks/${ID}`),
-  rule('GET', '/api/(status|events|m/prefs)'),
+  rule('GET', '/api/(status|events|lists|m/prefs)'),
   rule('POST', '/api/errors'),
   rule('POST', '/api/companion/launch'),   // 在电脑上打开伴读窗口；只能按设置里的默认来，见下面去掉请求体那句
   rule('GET', '/locales/[\\w-]+\\.js'),
 ]
-const SHARED = new Set(['theme.js', 'i18n.js', 'model-label.js', 'style.css', 'icons.js', 'anchor.js', 'events.js', 'epub-view.js', 'pdf-view.js', 'favicon.svg'])
+const SHARED = new Set(['theme.js', 'i18n.js', 'model-label.js', 'style.css', 'icons.js', 'anchor.js', 'events.js', 'new-marks.js', 'tag-color.js', 'epub-view.js', 'pdf-view.js', 'favicon.svg'])
 const MIME = { html: 'text/html; charset=utf-8', js: 'text/javascript; charset=utf-8', mjs: 'text/javascript; charset=utf-8', css: 'text/css; charset=utf-8', svg: 'image/svg+xml', json: 'application/json', webmanifest: 'application/manifest+json', png: 'image/png', apk: 'application/vnd.android.package-archive' }
 
 export const apiAllowed = (method, pathname) => API.some(([m, re]) => m.has(method === 'HEAD' ? 'GET' : method) && re.test(pathname))
@@ -110,7 +110,7 @@ const appVersion = () => { try { return ctx && fs.existsSync(path.join(ctx.root,
 /** 手机页面要用到的几项设置（完整的设置不给） */
 export function phonePrefs(newSince) {
   const s = getSettings()
-  return { colors: s.highlightColors ?? [], newMark: !!s.newMark?.enabled, newSince, app: appVersion() }
+  return { colors: s.highlightColors ?? [], newMark: s.newMark ?? { enabled: false }, newSince, batchDivider: s.annotationBatch?.sidebarDivider !== false, tags: s.tags ?? {}, app: appVersion() }
 }
 
 export function createGate({ app, root, mainPort, token }) {

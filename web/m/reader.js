@@ -4,7 +4,8 @@ import { marked } from '/vendor/marked/marked.esm.js'
 import { icon } from '/icons.js'
 import { fillColor, lineColor, swatches } from '/anchor.js'
 import { onServerEvent } from '/events.js'
-import { $, api, closeSheet, esc, fmtTime, mb, net, openSheet, sheetBody, sheetName, toast } from './lib.js'
+import { batchFirsts, batchLabel, newMarks } from '/new-marks.js'
+import { $, aboveLine, api, closeSheet, esc, fmtTime, mb, net, openSheet, sheetBody, sheetName, toast } from './lib.js'
 import { app, hideBars, keepForOffline, onApp, saveBook, savedBooks, unsaveBook } from './app.js'
 import { lately, localPosition, me, overlay, realId, tmpId, undoDelete, write, writePosition, writeTime } from './outbox.js'
 
@@ -244,11 +245,19 @@ function onSelect(s) {
   S.sel = s
   clearTimeout(selPost)
   selPost = setTimeout(() => post(`${base}/selection`, { section: s.section, text: s.text }).catch(() => {}), 600)
-  if (!selEl.hidden) return
+  if (!selEl.hidden) return placeSel(s.rect)
   menu(false)
   selEl.hidden = false
   selEl.innerHTML = `<div class="row1">${swatches(S.prefs.colors).slice(0, 7).map(c => `<button class="sw" data-color="${c.id}" aria-label="${esc(c.title)}"><i style="background:${lineColor(c.id)}"></i></button>`).join('')}</div>
-    <div class="row2"><button data-act="copy">${T('复制')}</button><button data-act="note">${T('写批注')}</button><button data-act="ask">${TA('问 Claude')}</button></div>`
+    <div class="row2"><button data-act="copy">${T('复制')}</button><button data-act="wavy">${TA('波浪线')}</button><button data-act="note">${T('写批注')}</button><button data-act="ask">${TA('问 Claude')}</button></div>`
+  placeSel(s.rect)
+}
+/** 工具条平时在屏幕底部；选的字就在那儿时，挪到字的上方，不盖住 */
+function placeSel(rect) {
+  selEl.style.top = selEl.style.bottom = ''
+  const top = selEl.offsetTop, above = (rect?.top ?? 0) - selEl.offsetHeight - 12
+  const handle = 28   // 系统的选字拖柄挂在最后一行字下面
+  if (rect && rect.bottom + handle > top && above > 8) { selEl.style.top = `${above}px`; selEl.style.bottom = 'auto' }
 }
 function hideSel(clear) {
   if (selEl.hidden) return
@@ -265,6 +274,7 @@ selEl.onclick = async e => {
   hideSel(true)
   if (color) return void addAnn(s, color)
   if (act === 'copy') return void copy(s.text)
+  if (act === 'wavy') return void addAnn(s, 'blue', '', 'wavy')
   if (act === 'ask') { S.cite = { section: s.section, quote: s.text }; return showChat(true) }
   composeNote(s)
 }
@@ -277,9 +287,9 @@ async function copy(text) {
   }
   toast(T('已复制'))
 }
-async function addAnn(s, color, note = '') {
+async function addAnn(s, color, note = '', style = 'highlight') {
   try {
-    const body = { section: s.section, quote: s.text, cfi: s.cfi, style: 'highlight', color, note }
+    const body = { section: s.section, quote: s.text, cfi: s.cfi, style, color, note }
     const item = await write('ann+', 'POST', `${base}/annotations`, body, { ...body, id: tmpId(), author: 'me', replies: [], createdAt: new Date().toISOString() })
     if (!S.annotations.some(a => a.id === item.id)) S.annotations.push(item)
     viewer.refreshAnnotations()
@@ -325,8 +335,14 @@ function drawToc() {
 }
 
 // ---------- 批注 ----------
-const claudeAt = a => [a.author === 'claude' ? a.createdAt : '', ...a.replies.filter(r => r.author === 'claude').map(r => r.at)].reduce((m, t) => t > m ? t : m, '')
-const isNew = a => { const t = claudeAt(a); return S.prefs.newMark && !!t && t > (S.prefs.newSince ?? '') && !(a.seenAt >= t) }
+// 哪些算新、怎么自动消失：和电脑版同一套规则、同一份设置（/new-marks.js）
+const { isNew, newIds, sync: syncNew } = newMarks({ list: () => S.annotations, prefs: () => S.prefs.newMark === true ? { enabled: true, clearOnOpen: true } : S.prefs.newMark, since: () => S.prefs.newSince })
+/** 新的少了或多了：书页上的柔光、菜单上的小点跟着变 */
+function refreshNew() {
+  if (syncNew() && !isPdf) viewer?.refreshAnnotations()
+  dots()
+}
+setInterval(() => { if (S.prefs.newMark?.clearAfter) refreshNew() }, 60000)
 const nameOf = (who, model) => who === 'claude' ? moreadModel.author(model) : TA('我')
 function showAnns() {
   openSheet({ name: 'ann', tall: true })
@@ -336,10 +352,14 @@ function showAnns() {
 }
 function drawAnns() {
   const el = document.querySelector('.sheet-title')
-  el.innerHTML = seg([['all', T('全部')], ['me', T('我的')], ['claude', esc(aiName())]], S.annFilter)
+  const fresh = newIds()
+  if (S.annFilter === 'new' && !fresh.size) S.annFilter = 'all'
+  el.innerHTML = seg([['all', T('全部')], ['me', T('我的')], ['claude', esc(aiName())], ...(fresh.size ? [['new', `${T('新')} ${fresh.size}`]] : [])], S.annFilter)
   el.onclick = e => { const v = e.target.closest('[data-seg]')?.dataset.seg; if (v) { S.annFilter = v; drawAnns(); sheetBody.scrollTop = 0 } }
-  const list = S.annotations.filter(a => S.annFilter === 'all' || a.author === S.annFilter).sort((a, b) => a.section - b.section)
-  sheetBody.innerHTML = list.map(a => `<button class="li" data-ann="${a.id}" data-s="${a.section}"><small>${esc(where(a.section))} · ${esc(nameOf(a.author, a.model))}${a.replies.length ? ` · ${T('{n} 条回复', { n: a.replies.length })}` : ''} ${isNew(a) ? `<span class="new">${T('新')}</span>` : ''}</small><div class="q" style="--c:${lineColor(a.color)}">${esc(a.quote)}</div>${a.note ? `<div style="margin-top:6px">${esc(a.note.slice(0, 120))}${a.note.length > 120 ? '…' : ''}</div>` : ''}</button>`).join('')
+  const list = S.annotations.filter(a => S.annFilter === 'all' || (S.annFilter === 'new' ? fresh.has(a.id) : a.author === S.annFilter)).sort((a, b) => a.section - b.section)
+  // 每一批随读段评的第一条前面写上是哪一批
+  const firsts = S.prefs.batchDivider === false ? new Set() : new Set([...batchFirsts(list).values()].map(a => a.id))
+  sheetBody.innerHTML = list.map(a => `${firsts.has(a.id) ? `<div class="batch-m"><span>${esc(batchLabel(a))}</span></div>` : ''}<button class="li" data-ann="${a.id}" data-s="${a.section}"><small>${esc(where(a.section))} · ${esc(nameOf(a.author, a.model))}${a.replies.length ? ` · ${T('{n} 条回复', { n: a.replies.length })}` : ''} ${fresh.has(a.id) ? `<span class="new">${T('新')}</span>` : ''}</small><div class="q" style="--c:${lineColor(a.color)}">${esc(a.quote)}</div>${a.note ? `<div style="margin-top:6px">${esc(a.note.slice(0, 120))}${a.note.length > 120 ? '…' : ''}</div>` : ''}</button>`).join('')
     || `<div class="empty-m">${T('还没有批注。长按正文选字，就能划线、写批注。')}</div>`
   sheetBody.onclick = e => {
     const a = S.annotations.find(a => a.id === e.target.closest('[data-ann]')?.dataset.ann)
@@ -348,7 +368,7 @@ function drawAnns() {
 }
 let annId = null
 const drafts = new Map()
-function showAnn(aid) {
+function showAnn(aid, rect) {
   const a = S.annotations.find(a => a.id === aid)
   if (!a) return
   hideSel(true); menu(false)
@@ -375,12 +395,13 @@ function showAnn(aid) {
     btn.disabled = false
   }
   drawAnn()
+  aboveLine(rect)
 }
 const put = item => { const i = S.annotations.findIndex(a => a.id === item.id); i >= 0 ? S.annotations[i] = item : S.annotations.push(item) }
 function drawAnn() {
   const a = S.annotations.find(a => a.id === annId)
   if (!a) return closeSheet()
-  if (isNew(a)) { a.seenAt = new Date().toISOString(); post(`${base}/annotations/${a.id}/seen`, {}).catch(() => {}); dots() }
+  if (S.prefs.newMark?.clearOnOpen !== false && isNew(a)) { a.seenAt = new Date().toISOString(); post(`${base}/annotations/${a.id}/seen`, {}).catch(() => {}); refreshNew() }
   document.querySelector('.sheet-title').innerHTML = `<span>${esc(where(a.section))}</span>`
   document.querySelector('.sheet-title').onclick = null
   sheetBody.innerHTML = `<div class="q" style="--c:${lineColor(a.color)}">${esc(a.quote)}</div>
@@ -556,7 +577,8 @@ themeColor()
 // ---------- 伴读的动静 ----------
 function dots() {
   $('#chatDot').hidden = !S.unread
-  $('#annDot').hidden = !S.annotations.some(isNew)
+  syncNew()
+  $('#annDot').hidden = !newIds().size
   $('#aiName').textContent = aiName()
 }
 function refresh() {
@@ -564,6 +586,7 @@ function refresh() {
   const n = sheetName()
   if (n === 'chat') { S.unread = false; dots(); drawChat() }
   else if (n === 'one') drawAnn()
+  else if (n === 'ann') { const y = sheetBody.scrollTop; drawAnns(); sheetBody.scrollTop = y }
 }
 let drawTimer
 onServerEvent(async e => {
@@ -674,7 +697,7 @@ async function fetchViaApp() {
 const common = {
   stage: $('#stage'), touch: true, initial: book.progress, typeset: S.foreign ? 'foreign' : 'zh',
   getAnnotations: () => S.annotations, isNewAnnotation: isNew, onRelocate: relocate, onSelect, onTap, onOffset,
-  onAnnotationClick: aid => { touched(); showAnn(aid) },
+  onAnnotationClick: (aid, rect) => { touched(); showAnn(aid, rect) },
   onHotkey: () => false, onWordDblClick: null, onGlossClick: null, getGlosses: () => null, keysBlocked: () => !!sheetName(),
   saveCfi: (aid, cfi) => post(`${base}/annotations/${aid}`, { cfi }, 'PATCH').catch(() => {}),
 }
@@ -698,5 +721,6 @@ showPos()
 dots()
 if (net.offline) toast(T('没连上电脑，先用手机里存的。进度和批注连上后会自动补上'), T('知道了'), () => {}, 6000)
 window.moreadViewer = () => viewer   // 自动化测试用
+window.moreadTestAnns = list => { list.forEach(put); refresh(); refreshNew() }   // 同上
 // 第一次用：说一下怎么操作
 try { if (!localStorage.getItem('m.tip')) { localStorage.setItem('m.tip', '1'); toast(T('点两侧翻页，点中间打开菜单，长按选字'), T('知道了'), () => {}, 9000) } } catch {}

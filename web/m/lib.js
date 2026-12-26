@@ -50,6 +50,7 @@ export function openSheet({ name, title = '', body = '', foot = '', tall = false
   was?.onClose?.()
   sheet.className = `sheet${tall ? ' tall' : ''}`
   sheet.style.transform = ''
+  wrap.classList.remove('above')
   sheet.dataset.name = name
   wrap.querySelector('.sheet-title').innerHTML = title
   bodyEl.innerHTML = body
@@ -58,6 +59,14 @@ export function openSheet({ name, title = '', body = '', foot = '', tall = false
   wrap.hidden = false
   if (!pushed && !backing) { history.pushState({ sheet: true }, ''); pushed = true }
   return sheet
+}
+/** 点的那一行在屏幕下半边、会被面板盖住：面板改从顶上出来，停在这一行上面 */
+export function aboveLine(rect) {
+  if (!rect || rect.bottom <= sheet.offsetTop) return
+  const room = rect.top - 12
+  if (room < innerHeight * 0.45) return
+  sheet.style.setProperty('--room', `${Math.round(room)}px`)
+  wrap.classList.add('above')
 }
 function hide() {
   const was = open
@@ -79,8 +88,8 @@ wrap.querySelector('.shade').addEventListener('click', closeSheet)
   const head = sheet.querySelector('header')
   let y0 = null, dy = 0
   head.addEventListener('pointerdown', e => { if (e.target.closest('button')) return; y0 = e.clientY; dy = 0; head.setPointerCapture(e.pointerId) })
-  head.addEventListener('pointermove', e => { if (y0 == null) return; dy = Math.max(0, e.clientY - y0); sheet.style.transform = `translateY(${dy}px)` })
-  const end = () => { if (y0 == null) return; y0 = null; sheet.style.transform = ''; if (dy > 80) closeSheet() }
+  head.addEventListener('pointermove', e => { if (y0 == null) return; dy = e.clientY - y0; dy = wrap.classList.contains('above') ? Math.min(0, dy) : Math.max(0, dy); sheet.style.transform = `translateY(${dy}px)` })
+  const end = () => { if (y0 == null) return; y0 = null; sheet.style.transform = ''; if (Math.abs(dy) > 80) closeSheet() }
   head.addEventListener('pointerup', end)
   head.addEventListener('pointercancel', end)
 }

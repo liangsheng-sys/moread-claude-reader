@@ -50,8 +50,8 @@ try {
 
   // ---------- 入口 ----------
   check('根地址转到手机页面', await code('GET', '/') === 302)
-  check('该放行的能打开', (await Promise.all(['/m/', '/m/reader.js', '/theme.js', '/vendor/foliate/view.js', '/vendor/pdfjs/build/pdf.mjs', '/vendor/pdfjs/web/pdf_viewer.css', '/vendor/marked/marked.esm.js', B, `${B}/lang`, '/api/m/prefs'].map(u => code('GET', u)))).every(c => c === 200))
-  const no = [['POST', '/mcp'], ['POST', '/api/shutdown'], ['POST', '/api/update/apply'], ['GET', '/api/companion/launch'], ['POST', '/api/companion/launch?backend=agy'.replace('?', '/')], ['GET', '/api/settings'], ['POST', '/api/settings'], ['GET', '/api/memories'], ['GET', '/settings.html'], ['GET', '/reader.html'], ['POST', '/api/rescan'], ['DELETE', B], ['GET', '/api/events?client=channel'], ['GET', '/api/remote'], ['POST', '/api/inbox/ack'],
+  check('该放行的能打开', (await Promise.all(['/m/', '/m/reader.js', '/theme.js', '/vendor/foliate/view.js', '/vendor/pdfjs/build/pdf.mjs', '/vendor/pdfjs/web/pdf_viewer.css', '/vendor/marked/marked.esm.js', B, `${B}/lang`, '/api/m/prefs', '/api/lists', '/new-marks.js', '/tag-color.js'].map(u => code('GET', u)))).every(c => c === 200))
+  const no = [['POST', '/mcp'], ['POST', '/api/shutdown'], ['POST', '/api/update/apply'], ['GET', '/api/companion/launch'], ['POST', '/api/companion/launch?backend=agy'.replace('?', '/')], ['POST', '/api/lists'], ['DELETE', '/api/lists/x'], ['GET', '/api/tags'], ['GET', '/api/settings'], ['POST', '/api/settings'], ['GET', '/api/memories'], ['GET', '/settings.html'], ['GET', '/reader.html'], ['POST', '/api/rescan'], ['DELETE', B], ['GET', '/api/events?client=channel'], ['GET', '/api/remote'], ['POST', '/api/inbox/ack'],
     ['POST', '//api/shutdown'], ['POST', '/API/SHUTDOWN'], ['POST', '/api/books/..%2f..%2fshutdown'], ['GET', '/m/../settings.html'], ['GET', '/m/%2e%2e/settings.html'], ['GET', '/vendor/pdfjs/build/..%2f..%2fpackage.json'], ['POST', `${B}/finished`]]
   const got = await Promise.all(no.map(([m, u]) => code(m, u)))
   check('不该放行的一律 404', got.every(c => c === 404), no.filter((_, i) => got[i] !== 404).map(([m, u], i) => `${m} ${u}`).join(', '))
@@ -87,6 +87,26 @@ try {
     await p.waitForSelector('.bk')
     check('书库页不横向溢出', await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
     await shot(p, '1-书库')
+    // 书单、标签：在电脑上建好，手机上能看、能筛
+    const mpost = (u, b, method = 'POST') => fetch(main + u, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) }).then(r => r.json())
+    await mpost(`${B}/tags`, { tags: ['K24 宋史', '通史'] }, 'PUT')
+    const list = await mpost('/api/lists', { name: '宋代入门' })
+    await mpost(`/api/lists/${list.id}/items`, { items: [{ title: '还没买的书', author: '某人' }, { bookId: id }] })
+    await p.reload(); await p.waitForSelector('#facets [data-open=lists]')
+    check('封面下能看到标签', await p.evaluate(() => document.querySelector('.bk .tl')?.textContent.includes('K24 宋史')))
+    await p.tap('#facets [data-open=tags]'); await p.waitForSelector('.sheet [data-tag]'); await sleep(400)
+    await shot(p, '1b-标签')
+    await p.tap('.sheet [data-tag="tag:通史"]')
+    check('按标签筛', !!(await until(() => p.evaluate(() => document.querySelector('#facets .on')?.textContent.includes('通史') && document.querySelectorAll('.bk').length === 1))))
+    await sleep(300); await p.tap('#facets [data-open=clear]')
+    await p.tap('#facets [data-open=lists]'); await p.waitForSelector('.sheet [data-list]'); await sleep(400)
+    await shot(p, '1c-书单')
+    await p.evaluate(() => document.querySelectorAll('.sheet [data-list]')[1].click())
+    check('书单按顺序列出，不在书库的也在', !!(await until(() => p.evaluate(() => { const c = [...document.querySelectorAll('.bk')]; return c.length === 2 && c[0].classList.contains('gone') && c[1].href.includes('reader.html') }))))
+    check('筛选后不横向溢出', await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+    await shot(p, '1d-书单里')
+    await p.reload()
+    check('从书里回来还在这个书单', !!(await until(() => p.evaluate(() => document.querySelectorAll('.bk').length === 2 && document.querySelector('#facets .on')?.textContent.includes('宋代入门')))))
     await p.goto(`${base}/m/reader.html?id=${id}`)
     const text = () => p.evaluate(() => window.moreadViewer?.() && document.querySelector('foliate-view')?.lastLocation?.range?.toString() || '')
     check('打开书能看到正文', !!(await until(async () => (await text()).includes('甲第000段'))))
@@ -147,6 +167,37 @@ try {
     await p.goBack()
     check('返回键只关面板，不离开这一页', await p.evaluate(() => document.querySelector('#sheetWrap').hidden && location.pathname === '/m/reader.html'))
 
+    // 波浪线；选的字在屏幕底部时工具条和批注面板都让到上面
+    await sleep(400)
+    // 选中这一屏最后一行开头的 6 个字
+    const low = await p.evaluate(() => {
+      const c = document.querySelector('foliate-view').renderer.getContents()[0], w = c.doc.createTreeWalker(c.doc.body, 4), f = c.doc.defaultView.frameElement.getBoundingClientRect()
+      let best = null
+      for (let n; (n = w.nextNode());) for (let i = 0; i + 6 <= n.nodeValue.length; i++) {
+        const r = c.doc.createRange(); r.setStart(n, i); r.setEnd(n, i + 6)
+        const b = r.getBoundingClientRect(), x = b.left + f.left, top = b.top + f.top
+        if (b.height && b.height < 40 && x >= 0 && x + b.width <= innerWidth && (!best || top > best.top + 2)) best = { r, x, w: b.width, top, bottom: b.bottom + f.top }
+      }
+      const s = c.doc.getSelection(); s.removeAllRanges(); s.addRange(best.r)
+      return { ...best, r: undefined, q: best.r.toString() }
+    })
+    await p.waitForSelector('#sel:not([hidden]) [data-act=wavy]')
+    const bar = () => p.evaluate(() => { const r = document.querySelector('#sel').getBoundingClientRect(); return { top: r.top, bottom: r.bottom } })
+    await shot(p, '6c-底部选字')
+    check('选的字在底部：工具条在字上方', low.top > 700 && (await bar()).bottom <= low.top && (await bar()).top >= 0, JSON.stringify([low, await bar()]))
+    await p.tap('#sel [data-act=wavy]')
+    check('手机上划波浪线', !!(await until(async () => (await anns()).some(a => a.style === 'wavy' && a.quote === low.q))))
+    await sleep(600)
+    await p.touchscreen.tap(low.x + low.w / 2, (low.top + low.bottom) / 2)
+    await p.waitForSelector('#sheetWrap:not([hidden]) .sheet[data-name=one]'); await sleep(400)
+    const sh = await p.evaluate(() => { const r = document.querySelector('.sheet').getBoundingClientRect(); return { top: r.top, bottom: r.bottom } })
+    await shot(p, '6d-底部划线的面板')
+    check('点底部的划线：面板不盖住它', sh.bottom <= low.top && sh.top >= 0, JSON.stringify([low.top, sh]))
+    await p.goBack(); await sleep(300)
+    check('选中间的字：工具条照旧在底部', await (async () => { await select('甲第000段开头'); await p.waitForSelector('#sel:not([hidden])'); return (await bar()).top > 600 })())
+    await p.evaluate(() => document.querySelector('foliate-view').renderer.getContents()[0].doc.getSelection().removeAllRanges())
+    await until(() => p.evaluate(() => document.querySelector('#sel').hidden)); await sleep(300)
+
     // 伴读没开：对话面板里能启动它
     await p.evaluate(() => document.querySelector('[data-key=chat]').click())
     await p.waitForSelector('.sheet[data-name=chat] .start-m')
@@ -173,6 +224,25 @@ try {
     await p.goBack(); await sleep(300)
     await mcp('add_annotation', { book_id: id, section: 0, quote: '甲第002段开头', note: '注意这里', include_unread: true })
     check('Claude 留批注有提示', !!(await until(() => p.evaluate(() => document.querySelector('.m-toast')?.textContent.includes('留了批注')), 4000)))
+
+    // 新批注：标出是新的、是哪一批；点开看过就不算新；下一批来了，上一批不再算新
+    const openAnns = async () => { await p.evaluate(() => document.querySelector('[data-key=ann]').click()); await p.waitForSelector('.sheet[data-name=ann] .li'); await sleep(300) }
+    const news = () => p.evaluate(() => [...document.querySelectorAll('.sheet .li')].filter(l => l.querySelector('.new')).map(l => l.querySelector('.q').textContent))
+    const glow = () => p.evaluate(() => { const o = document.querySelector('foliate-view').renderer.getContents()[0].overlayer; return [...o.element.children].filter(g => g.style.filter.includes('drop-shadow')).length })
+    check('Claude 新留的在书页上有柔光', !!(await until(async () => await glow() === 1, 3000)), String(await glow()))
+    await openAnns(); await shot(p, '7b-新批注')
+    check('列表里标「新」', (await news()).join() === '甲第002段开头', (await news()).join())
+    await p.evaluate(() => [...document.querySelectorAll('.sheet .li')].find(l => l.querySelector('.new')).click())
+    await p.waitForSelector('#sheetWrap:not([hidden]) .sheet[data-name=one]'); await sleep(300)
+    await p.goBack(); await sleep(300)
+    check('点开看过：柔光和小点都去掉', !!(await until(async () => await glow() === 0 && await p.evaluate(() => document.querySelector('#annDot').hidden), 3000)))
+    // 两批随读段评：从页面里塞进去（真的要等 Claude 派）
+    const batch = (taskId, taskAt, quote) => p.evaluate((x) => { window.moreadTestAnns?.(x) }, [{ id: taskId, section: 0, quote, note: '批', style: 'wavy', color: 'purple', author: 'claude', replies: [], createdAt: new Date(Date.parse(taskAt) + 1000).toISOString(), taskId, taskAt, taskType: 'chapter_complete' }])
+    const now = Date.now()
+    await batch('t1', new Date(now + 10000).toISOString(), '甲第003段开头')
+    await openAnns(); check('这一批标新，并写明是哪一批', (await news()).join() === '甲第003段开头' && await p.evaluate(() => document.querySelectorAll('.batch-m').length === 1)); await p.goBack(); await sleep(300)
+    await batch('t2', new Date(now + 60000).toISOString(), '甲第004段开头')
+    await openAnns(); await shot(p, '7c-两批'); check('下一批来了，上一批自动不算新', (await news()).join() === '甲第004段开头' && await p.evaluate(() => document.querySelectorAll('.batch-m').length === 2), (await news()).join()); await p.goBack(); await sleep(300)
 
     // 查找、显示
     await p.evaluate(() => document.querySelector('#search').click())

@@ -36,7 +36,7 @@ import org.json.JSONObject;
  */
 public class MainActivity extends Activity {
     private static final String DEFAULT_BASE = "http://ccreader";
-    static final int VERSION = 2;
+    static final int VERSION = 3;
 
     private WebView web;
     private Store store;
@@ -46,6 +46,7 @@ public class MainActivity extends Activity {
     private volatile boolean errorPage = false;
     private volatile String insets = "{}";
     private boolean full = false;
+    private boolean dropHistory = false;   // 书库打开后，把前面「正在连电脑」那一页从返回记录里去掉
     private long lastKey = 0;
 
     @Override
@@ -64,14 +65,14 @@ public class MainActivity extends Activity {
     private void openHome() {
         String to = base;
         errorPage = false;
-        if (store.hasHome(to)) { web.loadUrl(to + "/m/"); return; }
+        if (store.hasHome(to)) { dropHistory = true; web.loadUrl(to + "/m/"); return; }
         errorPage = true;   // 这一页也不是书库：返回键直接退到桌面
         note("<div>正在连电脑…<br><small>隔一阵没用时，第一次可能要半分钟</small></div>");
         store.knock(to, true, why -> runOnUiThread(() -> {
             if (!to.equals(base)) return;
             if (why != null) { showError(why); return; }
             errorPage = false;
-            web.clearHistory();
+            dropHistory = true;
             web.loadUrl(to + "/m/");
         }));
     }
@@ -208,6 +209,16 @@ public class MainActivity extends Activity {
         @Override
         public void onPageStarted(WebView v, String url, android.graphics.Bitmap icon) {
             volumeKeys = false;   // 每个页面自己决定要不要用音量键
+        }
+
+        @Override
+        public void doUpdateVisitedHistory(WebView v, String url, boolean reload) {
+            if (url.startsWith(base + "/")) {
+                // 换页真正生效之后才清得掉；在 loadUrl 之前清，会把当前那一页留下来
+                if (dropHistory) { dropHistory = false; v.post(v::clearHistory); }
+            } else if (!errorPage) {
+                v.post(MainActivity.this::openHome);   // 万一还是退回到外壳自己的那一页：它不会动，直接回书库
+            }
         }
 
         @Override

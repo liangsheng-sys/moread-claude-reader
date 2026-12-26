@@ -75,7 +75,7 @@ try {
       }
       if (offline) return await r.abort('internetdisconnected')
       if (lostReply && r.method() !== 'GET') { // 发到了，但回信丢了
-        await fetch(r.url(), { method: r.method(), headers: { 'Content-Type': 'application/json', 'X-Op-Id': r.headers()['x-op-id'] ?? '' }, body: r.postData() }); return await r.abort('connectionreset')
+        await fetch(r.url(), { method: r.method(), headers: { 'Content-Type': 'application/json', 'X-Op-Id': r.headers()['x-op-id'] ?? '', 'X-Op-Age': r.headers()['x-op-age'] ?? '' }, body: r.postData() }); return await r.abort('connectionreset')
       }
       await r.continue()
     } catch { /* 页面已经跳走 */ }
@@ -168,6 +168,7 @@ try {
   check('断网时的批注还在', (await anns()).length === 2); await sleep(400)
 
   // 连上了，但第一轮回信全丢：再补一次也不能重复
+  await p.evaluate(() => { const l = JSON.parse(localStorage.getItem('m.outbox')); for (const o of l) if (o.kind !== 'pos') o.at = new Date(Date.parse(o.at) - 3 * 3600000).toISOString(); localStorage.setItem('m.outbox', JSON.stringify(l)) })   // 当作三小时前写的
   offline = false; lostReply = true
   await p.evaluate(() => window.dispatchEvent(new Event('online'))); await sleep(2500)
   check('回信丢了：还留在手机里', (await box()).length > 0)
@@ -177,6 +178,8 @@ try {
   const A = await get('/annotations'), M = await get('/messages'), K = await get('/knowledge')
   check('批注不多不少，回复挂对了', A.length === 2 && A.find(a => a.quote === '甲第011段')?.replies.map(r => r.text).join() === '断网时的回复', JSON.stringify(A.map(a => [a.quote, a.replies.length])))
   check('留言、书签各一条', M.filter(m => m.text === '断网时的留言').length === 1 && K.bookmarks.length === 1, `${M.length} ${K.bookmarks.length}`)
+  const ago = t => Math.abs((Date.now() - Date.parse(t)) / 3600000 - 3) < 0.05
+  check('批注、回复、留言、书签都按写下的时间记', [...A.map(a => a.createdAt), ...A.flatMap(a => a.replies.map(r => r.at)), M.find(m => m.text === '断网时的留言').at, K.bookmarks[0].createdAt].every(ago), JSON.stringify([A.map(a => a.createdAt), K.bookmarks[0].createdAt]))
   check('电脑上的进度跟上了', Math.abs((await (await fetch(main + B)).json()).progress.fraction - far) < 0.03)
   await sleep(800)
   check('页面上换成了真的批注', await p.evaluate(() => { document.querySelector('[data-key=ann]').click(); const ids = [...document.querySelectorAll('.sheet [data-ann]')].map(e => e.dataset.ann); document.querySelector('.shade').click(); return ids.length === 2 && ids.every(i => !i.startsWith('tmp-')) }))

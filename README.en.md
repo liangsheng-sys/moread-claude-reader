@@ -125,6 +125,7 @@ You can also connect to the session with Remote Control in the Claude app and fo
 - **Finished:** reaching the end of the main text (no need to page through references and index) marks the book finished; you can also mark it by hand.
 - **Broken table of contents** (e.g. a scanned PDF with one bookmark per page): ask Claude to rebuild it from the contents pages printed in the book; the original is kept.
 - **Export** a book's summary, outline, terms, highlights, notes and chats as one Markdown file.
+- **On your phone**: turn on *Phone reading* in Settings and your phone reaches this computer through Tailscale, with the same progress, notes and chats. The Android app adds volume-key page turning and saving books for offline reading
 
 ### Fiction
 
@@ -237,7 +238,7 @@ Not a git install (downloaded zip)? Download the new version from GitHub and unz
 ## Data and privacy
 
 - Everything lives in `data/` (ignored by git): one folder per book (progress, notes, chats, outlines, terms, bookmarks, cached cover and OCR results) plus global journey, long-term memory and settings. **To back up, copy this folder.**
-- The local server only listens on `127.0.0.1`. The reader itself only goes online to download the search model once, to check GitHub for updates once a day (`git fetch`; can be turned off), and when you ask it to install OCR components, import a web page or update. Conversations with Claude go through your own Claude Code.
+- The local server only listens on `127.0.0.1`. With *Phone reading* turned on (off by default), devices on your own Tailscale account can also connect, through an entrance limited to reading, notes and chat. The reader itself only goes online to download the search model once, to check GitHub for updates once a day (`git fetch`; can be turned off), and when you ask it to install OCR components, import a web page or update. Conversations with Claude go through your own Claude Code.
 - Spoiler protection is on by default: tools only return what you've read unless you agree otherwise.
 
 ## Known limitations

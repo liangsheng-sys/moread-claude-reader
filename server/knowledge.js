@@ -39,9 +39,9 @@ export function deleteTerm(bookId, id) {
 
 export const listBookmarks = bookId => store.load(bookId, 'bookmarks', [])
 
-export function addBookmark(bookId, { section, cfi, label, excerpt }) {
+export function addBookmark(bookId, { section, cfi, label, excerpt }, createdAt = store.now()) {
   const list = listBookmarks(bookId)
-  const item = { id: store.newId(), section, cfi: cfi ?? null, label: label ?? '', excerpt: excerpt ?? '', createdAt: store.now() }
+  const item = { id: store.newId(), section, cfi: cfi ?? null, label: label ?? '', excerpt: excerpt ?? '', createdAt }
   list.push(item)
   store.save(bookId, 'bookmarks', list)
   store.events.emit('change', { type: 'bookmark', bookId })

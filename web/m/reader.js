@@ -476,7 +476,7 @@ function showSearch() {
 // ---------- 显示 ----------
 const THEMES = [['system', T('跟随系统'), 'linear-gradient(90deg,#fffdf8 50%,#242220 50%)'], ['light', T('浅色'), '#fffdf8'], ['sepia', T('米黄'), '#f1e7cf'], ['green', T('豆沙绿'), '#cde8d0'], ['dark', T('深色'), '#242220']]
 function showLook() {
-  openSheet({ name: 'look', title: T('显示') })
+  openSheet({ name: 'look', title: T('显示〔面板〕') })
   const draw = () => {
     const groups = viewer.displayGroups().filter(g => !g.hidden && !['cols', 'width', 'spread'].includes(g.key) && !(g.key === 'flip'))
     const names = { flow: T('翻页方式'), scale: T('页面大小') }

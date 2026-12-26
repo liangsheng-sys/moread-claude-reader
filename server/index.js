@@ -331,11 +331,13 @@ app.get('/api/books/:id/annotations', (req, res) => {
   const book = bookOr404(req, res)
   if (book) res.json(store.listAnnotations(book.id))
 })
+// 手机断网时写的，补发时按写下的时间记（req.writtenAt 只由 server/remote.js 设）
+const writtenAt = (req, key) => req.writtenAt ? { [key]: req.writtenAt } : {}
 app.post('/api/books/:id/annotations', (req, res) => {
   const book = bookOr404(req, res)
   if (!book) return
   const { section, quote, note, style, color, cfi } = req.body
-  res.json(store.addAnnotation(book.id, { section, quote, note: note ?? '', style, color, cfi, author: 'me' }))
+  res.json(store.addAnnotation(book.id, { section, quote, note: note ?? '', style, color, cfi, author: 'me', ...writtenAt(req, 'createdAt') }))
 })
 app.patch('/api/books/:id/annotations/:ann', (req, res) => {
   const book = bookOr404(req, res)
@@ -368,7 +370,7 @@ app.post('/api/books/:id/annotations/:ann/replies', (req, res) => {
   const text = req.body.text ?? ''
   const images = cleanImages(book.id, req.body.images)
   if (!text.trim() && !images.length) return res.status(400).json({ error: T('没有内容') })
-  const item = store.replyAnnotation(book.id, req.params.ann, 'me', text, { images })
+  const item = store.replyAnnotation(book.id, req.params.ann, 'me', text, { images, ...writtenAt(req, 'at') })
   if (!item) return res.status(404).end()
   store.pushInbox({ bookId: book.id, kind: 'reply', section: item.section, quote: item.quote, text, annotationId: item.id, ...(images.length && { images }) })
   store.logExchange({ role: 'user', kind: 'chat', source: 'reader', bookId: book.id, chars: chars(text), ...(images.length && { images: images.length }) })
@@ -394,7 +396,7 @@ app.post('/api/books/:id/ask', (req, res) => {
   if (!book) return
   const { section, quote, text } = req.body
   const images = cleanImages(book.id, req.body.images)
-  const msg = store.addMessage(book.id, 'user', text || (images.length ? '' : '（请看这段）'), { section, quote, ...(images.length && { images }) })
+  const msg = store.addMessage(book.id, 'user', text || (images.length ? '' : '（请看这段）'), { section, quote, ...(images.length && { images }), ...writtenAt(req, 'at') })
   store.pushInbox({ bookId: book.id, kind: quote ? 'ask' : 'message', section, quote, text, ...(images.length && { images }) })
   store.logExchange({ role: 'user', kind: 'chat', source: 'reader', bookId: book.id, chars: chars(text || quote), ...(images.length && { images: images.length }) })
   res.json(msg)
@@ -441,7 +443,7 @@ app.get('/api/books/:id/knowledge', (req, res) => {
 })
 app.post('/api/books/:id/bookmarks', (req, res) => {
   const book = bookOr404(req, res)
-  if (book) res.json(knowledge.addBookmark(book.id, req.body))
+  if (book) res.json(knowledge.addBookmark(book.id, req.body, req.writtenAt))
 })
 app.delete('/api/books/:id/bookmarks/:bm', (req, res) => {
   const book = bookOr404(req, res)

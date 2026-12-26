@@ -2,7 +2,7 @@
 // 每个操作带一个编号，电脑那边同一个编号只做一次（server/remote.js），所以「发到了但没收到回信」时重发不会重复。
 //  - 进度：每本书只留最新的位置；补发前先看电脑上的进度，电脑上更新就以电脑为准
 //  - 阅读时长：按「书 + 章节 + 小时」合并，带着当时的时间
-//  - 批注 / 书签 / 留言：断网时新建的先用临时编号（tmp-…），补发后换成真的
+//  - 批注 / 书签 / 留言：带着「多久以前写的」（X-Op-Age），电脑按当时的时间记；断网时新建的先用临时编号（tmp-…），补发后换成真的
 import { onApp } from './app.js'
 const KEY = 'm.outbox', IDS = 'm.outbox.ids'
 const read = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d } catch { return d } }
@@ -27,7 +27,7 @@ async function send(op, timeout = 10000) {
   const ac = new AbortController(), t = setTimeout(() => ac.abort(), timeout)
   let res
   try {
-    res = await fetch(mapUrl(op.url), { method: op.method, signal: ac.signal, headers: { 'Content-Type': 'application/json', 'X-Op-Id': op.id }, body: op.body && JSON.stringify(op.body) })
+    res = await fetch(mapUrl(op.url), { method: op.method, signal: ac.signal, headers: { 'Content-Type': 'application/json', 'X-Op-Id': op.id, ...(op.at && { 'X-Op-Age': String(Math.max(0, Date.now() - Date.parse(op.at))) }) }, body: op.body && JSON.stringify(op.body) })
     // 502 / 504：手机连到了电脑，但阅读器没开
     if ([502, 503, 504].includes(res.status)) throw new Offline()
     const data = await res.json().catch(e => { if (res.ok && e.name === 'AbortError') throw new Offline(); return null })

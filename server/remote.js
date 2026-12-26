@@ -125,6 +125,9 @@ export function createGate({ app, root, mainPort, token }) {
     delete req.headers['x-ccreader-remote']
     delete req.headers.origin
     req.headers.host = `127.0.0.1:${mainPort}`
+    // 断网时写的、现在才补发：换算成写下时的时间（用「多久以前」而不是手机上的钟点，两边的钟不准也没关系）
+    const age = Number(req.headers['x-op-age'])
+    if (age >= 1000 && age < 365 * 86400000) req.writtenAt = new Date(Date.now() - age).toISOString()
     const op = method !== 'GET' && method !== 'HEAD' && /^[\w-]{8,64}$/.test(req.headers['x-op-id'] ?? '') ? req.headers['x-op-id'] : null
     if (op) {
       const had = Object.hasOwn(opsDone(), op) ? opsDone()[op] : null

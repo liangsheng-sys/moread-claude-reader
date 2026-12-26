@@ -444,15 +444,37 @@ function showChat(focus = false) {
   drawChat()
   if (focus === true) ta.focus()
 }
+// 伴读没开时，从手机上让电脑打开它（电脑上会弹出伴读窗口）
+let startedAt = 0, startTimer
+const starting = () => !S.status.online && Date.now() - startedAt < 90000
+async function startCompanion() {
+  startedAt = Date.now()
+  if (sheetName() === 'chat') drawChat()
+  clearTimeout(startTimer)
+  try {
+    const r = await post('/api/companion/launch')
+    if (!r.ok) throw new Error(r.error || T('没能启动'))
+    // 连上时电脑会推送；一直没连上就说一声
+    startTimer = setTimeout(async () => {
+      S.status = await api('/api/status').catch(() => S.status)
+      if (!S.status.online) toast(T('伴读还没连上。可能电脑上有窗口在等你确认，也可以再试一次'), null, null, 8000)
+      if (sheetName() === 'chat') drawChat()
+    }, 91000)
+  } catch (e) {
+    startedAt = 0
+    e.status ? toast(e.message) : offline()
+    if (sheetName() === 'chat') drawChat()
+  }
+}
 function drawChat() {
   const away = net.offline || lately(), online = S.status.online && !away, { busy } = S.status
-  document.querySelector('.sheet-title').innerHTML = `<span>${esc(aiName())}</span><small>${online ? (busy ? `${esc(busy.label)}…` : T('在线')) : away ? T('没连上电脑') : T('离线')}</small>`
-  document.querySelector('.sheet-title').onclick = null
+  document.querySelector('.sheet-title').innerHTML = `<span>${esc(aiName())}</span><small>${online ? (busy ? `${esc(busy.label)}…` : T('在线')) : away ? T('没连上电脑') : starting() ? T('正在启动…') : T('离线')}</small>${!online && !away && S.status.canLaunch && !starting() ? `<button class="start-m">${TA('和Claude一起读')}</button>` : ''}`
+  document.querySelector('.sheet-title').onclick = e => { if (e.target.closest('.start-m')) startCompanion() }
   const list = S.messages.slice(-SHOW)
   const last = list.at(-1)
   sheetBody.innerHTML = list.map(m => `<div class="msg-m ${m.role === 'claude' ? '' : 'me'}"><div class="bub">${m.quote ? `<div class="q">${esc(m.quote)}</div>` : ''}${pics(m.images)}<div class="md">${md(m.text ?? '')}</div></div><time>${fmtTime(m.at)}${m.section != null ? ` · ${esc(where(m.section))}` : ''}</time></div>`).join('')
     || `<div class="empty-m">${TA('读到哪里想聊，就在下面说。长按正文选一段，可以带着原文问 Claude。')}</div>`
-  if (last?.role === 'user') sheetBody.insertAdjacentHTML('beforeend', `<div class="hint">${away ? T('没连上电脑，先存在手机里，连上后自动发') : online ? TA('Claude 收到了，写好就回') : TA('Claude 现在不在线，消息先留着，上线后会看到')}</div>`)
+  if (last?.role === 'user') sheetBody.insertAdjacentHTML('beforeend', `<div class="hint">${away ? T('没连上电脑，先存在手机里，连上后自动发') : online ? TA('Claude 收到了，写好就回') : starting() ? TA('正在电脑上启动，Claude 连上后就会看到') : TA('Claude 现在不在线，消息先留着，上线后会看到')}</div>`)
   sheetBody.onclick = null
   sheetBody.scrollTop = sheetBody.scrollHeight
 }

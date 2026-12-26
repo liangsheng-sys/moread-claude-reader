@@ -9,7 +9,7 @@ onApp(e => { if (e.type === 'online') net.offline = false })
 export const api = async (url, opts = {}) => {
   const res = await fetch(url, { ...opts, headers: { 'Content-Type': 'application/json' }, body: opts.body && JSON.stringify(opts.body) })
   net.offline = !!res.headers.get('x-cc-offline') || [502, 503, 504].includes(res.status)
-  if (!res.ok) throw new Error((await res.json().catch(() => null))?.error || `${res.status}`)
+  if (!res.ok) throw Object.assign(new Error((await res.json().catch(() => null))?.error || `${res.status}`), { status: res.status })
   return res.json()
 }
 export const fmtTime = iso => { const d = new Date(iso); return d.toDateString() === new Date().toDateString() ? moreadLang.time(d) : moreadLang.dateTime(d) }

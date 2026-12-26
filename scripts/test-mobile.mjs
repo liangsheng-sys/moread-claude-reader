@@ -35,7 +35,9 @@ const sleep = ms => new Promise(r => setTimeout(r, ms))
 const until = async (fn, ms = 10000) => { for (const t = Date.now(); Date.now() - t < ms;) { const v = await Promise.resolve().then(fn).catch(() => null); if (v) return v; await sleep(80) } return null }
 const code = async (method, url, headers = {}, b) => (await fetch(base + url, { method, headers, redirect: 'manual', body: b })).status
 
-const server = spawn(process.execPath, [path.join(root, 'server/index.js')], { cwd: root, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, MOREAD_DATA_DIR: data, MOREAD_LIBRARY_DIR: lib, MOREAD_PORT: String(port), MOREAD_REMOTE_DIR: path.join(tmp, 'remote'), MOREAD_TEST_REMOTE: path.join(root, 'scripts/fake-remote.mjs'), MOREAD_FAKE_REMOTE_PORT: String(rport) } })
+const bat = path.join(tmp, 'fake.bat'), ran = path.join(tmp, 'ran.txt')   // 假的伴读启动脚本：只留个记号
+fs.writeFileSync(bat, `@echo off\r\necho 1>"${ran}"\r\nexit\r\n`)
+const server = spawn(process.execPath, [path.join(root, 'server/index.js')], { cwd: root, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, MOREAD_DATA_DIR: data, MOREAD_LIBRARY_DIR: lib, MOREAD_PORT: String(port), MOREAD_REMOTE_DIR: path.join(tmp, 'remote'), MOREAD_TEST_REMOTE: path.join(root, 'scripts/fake-remote.mjs'), MOREAD_FAKE_REMOTE_PORT: String(rport), MOREAD_TEST_COMPANION_BAT: bat } })
 let log = ''
 for (const s of [server.stdout, server.stderr]) s.on('data', d => { log += d })
 let browser, page, errorsOf = () => ''
@@ -49,10 +51,11 @@ try {
   // ---------- 入口 ----------
   check('根地址转到手机页面', await code('GET', '/') === 302)
   check('该放行的能打开', (await Promise.all(['/m/', '/m/reader.js', '/theme.js', '/vendor/foliate/view.js', '/vendor/pdfjs/build/pdf.mjs', '/vendor/pdfjs/web/pdf_viewer.css', '/vendor/marked/marked.esm.js', B, `${B}/lang`, '/api/m/prefs'].map(u => code('GET', u)))).every(c => c === 200))
-  const no = [['POST', '/mcp'], ['POST', '/api/shutdown'], ['POST', '/api/update/apply'], ['POST', '/api/companion/launch'], ['GET', '/api/settings'], ['POST', '/api/settings'], ['GET', '/api/memories'], ['GET', '/settings.html'], ['GET', '/reader.html'], ['POST', '/api/rescan'], ['DELETE', B], ['GET', '/api/events?client=channel'], ['GET', '/api/remote'], ['POST', '/api/inbox/ack'],
+  const no = [['POST', '/mcp'], ['POST', '/api/shutdown'], ['POST', '/api/update/apply'], ['GET', '/api/companion/launch'], ['POST', '/api/companion/launch?backend=agy'.replace('?', '/')], ['GET', '/api/settings'], ['POST', '/api/settings'], ['GET', '/api/memories'], ['GET', '/settings.html'], ['GET', '/reader.html'], ['POST', '/api/rescan'], ['DELETE', B], ['GET', '/api/events?client=channel'], ['GET', '/api/remote'], ['POST', '/api/inbox/ack'],
     ['POST', '//api/shutdown'], ['POST', '/API/SHUTDOWN'], ['POST', '/api/books/..%2f..%2fshutdown'], ['GET', '/m/../settings.html'], ['GET', '/m/%2e%2e/settings.html'], ['GET', '/vendor/pdfjs/build/..%2f..%2fpackage.json'], ['POST', `${B}/finished`]]
   const got = await Promise.all(no.map(([m, u]) => code(m, u)))
   check('不该放行的一律 404', got.every(c => c === 404), no.filter((_, i) => got[i] !== 404).map(([m, u], i) => `${m} ${u}`).join(', '))
+  check('从手机启动伴读不接受参数', await code('POST', '/api/companion/launch', { 'Content-Type': 'application/json' }, '{"backend":"agy"}') === 400)
   check('别的网站发来的写请求被拒', await code('POST', `${B}/ask`, { Origin: 'http://evil.example', 'Content-Type': 'application/json' }, '{"text":"x"}') === 403)
   const gatePort = await (async () => { const r = await (await fetch(`${main}/api/remote`)).json(); check('电脑上能看到连接状态', r.state === 'ready' && r.enabled, r.state); return null })()
   const js = await fetch(`${base}/m/reader.js`)
@@ -143,6 +146,14 @@ try {
     await shot(p, '6-批注')
     await p.goBack()
     check('返回键只关面板，不离开这一页', await p.evaluate(() => document.querySelector('#sheetWrap').hidden && location.pathname === '/m/reader.html'))
+
+    // 伴读没开：对话面板里能启动它
+    await p.evaluate(() => document.querySelector('[data-key=chat]').click())
+    await p.waitForSelector('.sheet[data-name=chat] .start-m')
+    await sleep(400); await shot(p, '6b-启动伴读')
+    await p.tap('.start-m')
+    check('手机上启动伴读', !!(await until(() => fs.existsSync(ran), 15000)) && !!(await until(() => p.evaluate(() => !document.querySelector('.start-m') && document.querySelector('.sheet-title').textContent.includes('正在启动')))))
+    await p.goBack(); await sleep(400)
 
     // 问 Claude：带着原文；Claude 的回答实时出现
     await sleep(400)

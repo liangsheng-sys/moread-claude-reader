@@ -238,7 +238,7 @@ Not a git install (downloaded zip)? Download the new version from GitHub and unz
 ## Data and privacy
 
 - Everything lives in `data/` (ignored by git): one folder per book (progress, notes, chats, outlines, terms, bookmarks, cached cover and OCR results) plus global journey, long-term memory and settings. **To back up, copy this folder.**
-- The local server only listens on `127.0.0.1`. With *Phone reading* turned on (off by default), devices on your own Tailscale account can also connect, through an entrance limited to reading, notes and chat. The reader itself only goes online to download the search model once, to check GitHub for updates once a day (`git fetch`; can be turned off), and when you ask it to install OCR components, download the connection program for phone reading, import a web page or update. Conversations with Claude go through your own Claude Code.
+- The local server only listens on `127.0.0.1`. With *Phone reading* turned on (off by default), devices on your own Tailscale account can also connect, through an entrance limited to reading, notes, chat and starting the companion on this computer. The reader itself only goes online to download the search model once, to check GitHub for updates once a day (`git fetch`; can be turned off), and when you ask it to install OCR components, download the connection program for phone reading, import a web page or update. Conversations with Claude go through your own Claude Code.
 - Spoiler protection is on by default: tools only return what you've read unless you agree otherwise.
 
 ## Known limitations

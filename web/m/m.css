@@ -30,9 +30,13 @@ button { background: none; border: 0; padding: 0; touch-action: manipulation; }
 .bk .s { font-size: 12px; color: var(--ink-3); }
 
 /* 阅读页 */
-.rd { position: fixed; inset: 0; overflow: hidden; }
+/* clip 而不是 hidden：pdf.js 翻页时会去滚外层，hidden 会被它推上去一截 */
+.rd { position: fixed; inset: 0; overflow: hidden; overflow: clip; }
 #stage { position: absolute; inset: var(--safe-t) 0 var(--safe-b); }
 .pdf #stage { top: 0; bottom: 0; }
+/* 全屏：不显示页眉，正文上移，只让开摄像头那一条（书页自带 46px 上边距） */
+.fs:not(.pdf) #stage { top: calc(var(--safe-t) - 30px); }
+.fs #hd { display: none; }
 .edge { position: absolute; left: 22px; right: 22px; display: flex; justify-content: space-between; gap: 16px; font-size: 12px; color: var(--ink-3); pointer-events: none; z-index: 2; }
 .edge span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #hd { top: calc(14px + var(--safe-t)); }
@@ -131,6 +135,8 @@ button { background: none; border: 0; padding: 0; touch-action: manipulation; }
 
 /* PDF 页面与划线（和电脑版 reader.html 同一套） */
 .pdf-container { position: absolute; inset: 0; overflow: auto; background: var(--paper); }
+.paged .pdfViewer { min-height: 100%; display: flex; flex-direction: column; justify-content: center; }
+.pdf-container.paged .pdfViewer .page { margin-bottom: 0 !important; }
 .pdfViewer .page { border: 0 !important; margin: 0 auto 8px !important; padding: 0; }
 .mo-hl-layer { position: absolute; inset: 0; pointer-events: none; mix-blend-mode: multiply; }
 :root[data-mode="dark"] .mo-hl-layer { mix-blend-mode: screen; }

@@ -133,10 +133,30 @@ async function jump(fn) {
 }
 $('#back').onclick = () => { $('#back').hidden = true; if (origin) viewer.restore(origin) }
 
+// ---------- 全屏 ----------
+// 藏掉浏览器的顶栏。换页面时浏览器会自己退出全屏，所以记住选择，下次打开书点第一下时再进
+const root = document.documentElement
+const goFull = () => root.requestFullscreen({ navigationUI: 'hide' }).catch(() => {})
+let wantFull = false
+try { wantFull = localStorage.getItem('m.full') === '1' } catch {}
+$('#full').hidden = !root.requestFullscreen || !document.fullscreenEnabled
+$('#full').onclick = () => {
+  const on = !document.fullscreenElement
+  wantFull = false
+  try { localStorage.setItem('m.full', on ? '1' : '0') } catch {}
+  on ? goFull() : document.exitFullscreen()
+}
+const fullMode = matchMedia('(display-mode: fullscreen)')
+const onFull = () => { const on = !!document.fullscreenElement || fullMode.matches; rd.classList.toggle('fs', on); $('#full').classList.toggle('on', on) }
+document.addEventListener('fullscreenchange', onFull)
+fullMode.addEventListener?.('change', onFull)
+onFull()
+
 // ---------- 菜单与点按 ----------
 const menu = on => { rd.classList.toggle('menu', on); if (on) hideSel() }
 function onTap({ x }) {
   touched()
+  if (wantFull) { wantFull = false; if (!document.fullscreenElement) goFull() }
   if (!selEl.hidden) return hideSel(true)
   if (rd.classList.contains('menu')) return menu(false)
   const w = innerWidth

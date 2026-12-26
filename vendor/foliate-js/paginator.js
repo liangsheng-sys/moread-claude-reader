@@ -210,7 +210,10 @@ const setStylesImportant = (el, styles) => {
 // [CC伴读 local change] Some phones never fire the iframe's `load` event for a blob: chapter.
 // With the `load-fallback` attribute on the renderer, stop waiting after a while:
 // use the document if it is already parsed, otherwise put the chapter into a fresh blank iframe.
+// Remembered per browser version, so only the first chapter ever has to wait.
+const brokenKey = 'moread.frameLoadBroken'
 let frameLoadBroken = false
+try { frameLoadBroken = localStorage.getItem(brokenKey) === navigator.userAgent } catch {}
 const trace = (at, info) => globalThis.dispatchEvent(new CustomEvent('foliate-trace', { detail: { at, info } }))
 
 class View {
@@ -326,6 +329,7 @@ class View {
                     trace('no-load-event', `${doc?.URL === src ? 'chapter' : String(doc?.URL)} ${doc?.readyState} ${waited}ms`)
                     if (parsed) return ready()
                     frameLoadBroken = true
+                    try { localStorage.setItem(brokenKey, navigator.userAgent) } catch {}
                     inject().catch(reject)
                 }
                 setTimeout(check, 2000)

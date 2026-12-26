@@ -45,11 +45,17 @@ const bookCSS = ({ fontSize, gloss = false, typo = TYPO_DEFAULT }) => {
 `
 }
 
-export async function createEpubViewer({ stage, url, initial, onRelocate, onSelect, onAnnotationClick, getAnnotations, isNewAnnotation = () => false, isBatchFirst = () => false, saveCfi, onWordDblClick, onGlossClick, getGlosses = () => null, typeset = 'zh', onHotkey = () => false, keysBlocked = () => false }) {
+// touch：手机版（web/m/reader.js）。选字按 selectionchange 报（长按选字没有 pointerup），点书页报 onTap，url 可以是已经下载好的 File
+export async function createEpubViewer({ stage, url, initial, onRelocate, onSelect, onAnnotationClick, getAnnotations, isNewAnnotation = () => false, isBatchFirst = () => false, saveCfi, onWordDblClick, onGlossClick, getGlosses = () => null, typeset = 'zh', onHotkey = () => false, keysBlocked = () => false , touch = false, onTap, onStep = () => {} }) {
   const view = document.createElement('foliate-view')
   view.className = 'epub-view'
   stage.append(view)
+  // 旧一些的浏览器（Chrome 117 以前）没有这两个，解析书的信息要用
+  Object.groupBy ??= (list, fn) => { const o = Object.create(null); let i = 0; for (const x of list) (o[fn(x, i++)] ??= []).push(x); return o }
+  Map.groupBy ??= (list, fn) => { const m = new Map(); let i = 0; for (const x of list) { const k = fn(x, i++); m.has(k) ? m.get(k).push(x) : m.set(k, [x]) } return m }
+  onStep(T('解析书'), 'parse')
   await view.open(url)
+  onStep(T('排版'), 'render')
 
   let fontSize = 100
   try { fontSize = Number(localStorage.getItem('moread.epubFont')) || 100 } catch {}
@@ -60,7 +66,8 @@ export async function createEpubViewer({ stage, url, initial, onRelocate, onSele
   let cols = '2'  // 'auto'：窗口够宽时双栏；'1' 始终单栏
   try { cols = localStorage.getItem('moread.epubCols') === '1' ? '1' : '2' } catch {}
   r.setAttribute('max-column-count', cols)
-  r.setAttribute('gap', '6%')
+  r.setAttribute('gap', touch ? '11%' : '6%')
+  if (touch) { r.setAttribute('load-fallback', ''); r.setAttribute('margin', '46px'); r.setAttribute('animated', '') }
   // 排版设置按书的语言分两套记：中文书一套，外文书一套
   const typoKey = `moread.epubTypo.${typeset === 'foreign' ? 'foreign' : 'zh'}`
   let typo = { ...TYPO_DEFAULT }
@@ -116,6 +123,34 @@ export async function createEpubViewer({ stage, url, initial, onRelocate, onSele
     return { left: rect.left + frame.left, right: rect.right + frame.left, top: rect.top + frame.top, bottom: rect.bottom + frame.top, width: rect.width, height: rect.height }
   }
 
+  // 渲染器在每次松手时都会「对齐到最近一页」，点按翻页时两个动画会打架，页面被拉回去：
+  // 手指没真正滑动过，就不让它收到 touchmove / touchend
+  function tapGuard(target, blocked = () => false) {
+    let x = 0, y = 0, moved = false
+    const opt = { capture: true, passive: true }
+    target.addEventListener('touchstart', e => { const t = e.touches[0]; x = t.screenX; y = t.screenY; moved = false }, opt)
+    target.addEventListener('touchmove', e => {
+      const t = e.touches[0]
+      if (blocked()) return e.stopImmediatePropagation()
+      if (!moved && Math.hypot(t.screenX - x, t.screenY - y) < 10) return e.stopImmediatePropagation()
+      moved = true
+    }, opt)
+    target.addEventListener('touchend', e => { if (!moved) e.stopImmediatePropagation() }, opt)
+  }
+  if (touch) tapGuard(view)
+  // 有的书在章首写了「另起一页」，前面又垫了空标签：分栏后每章第一屏是空白。第一处有内容的地方之前，分页指令都去掉
+  function dropLeadingBreaks(doc) {
+    const win = doc.defaultView
+    const w = doc.createTreeWalker(doc.body ?? doc.documentElement, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT)
+    for (let n = w.nextNode(), i = 0; n && i < 60; n = w.nextNode(), i++) {
+      if (n.nodeType === 3) { if (n.nodeValue.trim()) return; continue }
+      if (/^(img|image|svg|video|audio|table|hr)$/i.test(n.localName)) return
+      const cs = win.getComputedStyle(n)
+      if (cs.breakBefore !== 'auto') n.style.setProperty('break-before', 'auto', 'important')
+      if (cs.breakAfter !== 'auto' && !n.textContent.trim() && !n.querySelector('img, svg')) n.style.setProperty('break-after', 'auto', 'important')
+    }
+  }
+  let annTapped = 0   // 点中划线时不算点书页
   view.addEventListener('load', ({ detail: { doc, index } }) => {
     const readSel = () => {
       const sel = doc.getSelection()
@@ -141,6 +176,21 @@ export async function createEpubViewer({ stage, url, initial, onRelocate, onSele
     // iframe 里的按键不冒泡到外层：阅读器级的快捷键（Alt+← 返回原处）也要在这里转一手
     doc.addEventListener('keydown', e => { if (!onHotkey(e)) onKey(e) })
     doc.addEventListener('wheel', onWheel, { passive: false })
+    if (!touch) return
+    dropLeadingBreaks(doc)
+    let selTimer
+    doc.addEventListener('selectionchange', () => { clearTimeout(selTimer); selTimer = setTimeout(() => onSelect(readSel()), 300) })
+    // 选着字的时候手指滑动是在调选区，不翻页
+    tapGuard(doc, () => !(doc.getSelection()?.isCollapsed ?? true))
+    doc.addEventListener('contextmenu', e => e.preventDefault())
+    let hadSel = false
+    doc.addEventListener('pointerdown', () => { hadSel = !(doc.getSelection()?.isCollapsed ?? true) }, true)
+    doc.addEventListener('click', e => {
+      if (hadSel || e.target.closest?.('a[href], audio, video, button, input')) return
+      const f = doc.defaultView.frameElement.getBoundingClientRect()
+      const x = e.clientX + f.left, y = e.clientY + f.top
+      setTimeout(() => { if (Date.now() - annTapped > 200) onTap?.({ x, y }) })   // 划线的点击在后面才判断出来
+    })
   })
 
   async function drawSection(index) {
@@ -214,6 +264,9 @@ export async function createEpubViewer({ stage, url, initial, onRelocate, onSele
     glossDrawn.set(index, now)
   }
 
+  // 手机版：正文四周的空白在 iframe 外面，点那里也算点书页
+  if (touch) view.addEventListener('click', e => onTap?.({ x: e.clientX, y: e.clientY }))
+
   view.addEventListener('create-overlay', ({ detail: { index } }) => { drawSection(index); drawGlosses(index) })
   view.addEventListener('draw-annotation', ({ detail: { draw, annotation } }) => {
     const gl = glossBy.get(annotation.value)
@@ -243,6 +296,7 @@ export async function createEpubViewer({ stage, url, initial, onRelocate, onSele
     draw(style, a.style === 'highlight' ? { color: fillColor(a.color).replace(/,\s*[\d.]+\)$/, ', 1)') } : { color: lineColor(a.color), width: a.style === 'wavy' ? 1.5 : 2 })
   })
   view.addEventListener('show-annotation', ({ detail: { value, range } }) => {
+    annTapped = Date.now()
     const gl = glossBy.get(value)
     if (gl) return onGlossClick?.(gl.word, toPage(range.getBoundingClientRect(), range.startContainer.ownerDocument), range.startContainer.parentElement?.closest('p, li, blockquote, div')?.textContent ?? '')
     const a = byValue.get(value)

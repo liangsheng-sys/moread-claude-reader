@@ -53,6 +53,7 @@ import { startReminders, reminderEngine, setLinks, addAwayMessage } from './remi
 import { syncScheduler, schedulerState } from './scheduler.js'
 import { notifySupported } from './notify.js'
 import { marked } from 'marked'
+import { syncRemote, retryRemote, pkgDir, remoteStatus, phonePrefs } from './remote.js'
 
 const config = loadConfig()
 // 调试：MOREAD_DATA_DIR 指向一份数据副本、MOREAD_PORT 换个端口，不碰真实的阅读记录。
@@ -109,7 +110,7 @@ app.use('/api', createLangRouter())
 
 const bookOr404 = (req, res) => {
   const book = getBook(req.params.id)
-  if (!book) res.status(404).json({ error: T('书籍不存在') })
+  if (!book) res.status(404).json({ error: T('书籍不存在'), code: 'book' })   // code：手机据此把没补发的留着
   return book
 }
 
@@ -177,14 +178,15 @@ app.post('/api/books/:id/progress', (req, res) => {
   let finished = false, partsDone = []
   // 开启 / 撤回第 n 遍之后，还开着的旧阅读页会把旧位置写回来（立刻又判读完）：位置不是这一遍的就丢掉，时长照记
   const stale = Number.isInteger(section) && staleReading(store.getState(book.id), req.body)
-  if (Number.isInteger(section) && !stale) {
+  const behind = Number.isInteger(section) && !stale ? behindOf(store.getState(book.id).progress, req.body, req.writtenAt) : null
+  if (Number.isInteger(section) && !stale && !behind) {
     const before = store.getState(book.id)
     const prev = before.progress?.section ?? null
     const prevPos = prev == null ? null : prev + (before.progress.inFrom ?? 0)
     const prevReach = reachOf(before)
     // offset：PDF 页内滚到的位置（0~1，页顶为 0），重开时回到页内同一处；老数据没有就停在页顶
     const off = typeof offset === 'number' && offset >= 0 && offset <= 1 ? Math.round(offset * 1000) / 1000 : undefined
-    store.updateProgress(book.id, { section, fraction, label, tocLabel, cfi, offset: off, inFrom, inTo })
+    store.updateProgress(book.id, { section, fraction, label, tocLabel, cfi, offset: off, inFrom, inTo, ...(typeof req.body.by === 'string' && { by: req.body.by.slice(0, 40) }) })
     // 搁置的书又翻页了，就回到「在读」
     if (before.shelved && prev != null && section !== prev) setShelved(book.id, false)
     // 主动陪读出错不能连累进度保存
@@ -197,7 +199,14 @@ app.post('/api/books/:id/progress', (req, res) => {
       try { proactive.onFinished(book.id) } catch (e) { recordError('proactive', e, { where: 'onFinished', bookId: book.id }) }
     }
   }
-  if (activeSeconds) {
+  // 手机断网时攒下的阅读时长，连上后补发：记到当时那一天、那个小时，不当作「现在正在读」
+  const away = activeSeconds && req.body.offlineAt ? offlineTime(req.body.offlineAt) : null
+  if (away) {
+    const secs = Math.max(0, Math.min(3600, Number(activeSeconds) || 0))
+    store.addPastReadingTime(book.id, secs, away, { current: !staleReading(store.getState(book.id), req.body) })
+    // 分册那边一次最多记 120 秒，拆开给
+    for (let left = secs; left > 0; left -= 120) try { partsDone.push(...shelf.notePartActive(book.id, req.body.activeSection, Math.min(120, left), req.body).map(p => ({ ...p, next: shelf.nextBookInLists(book.id, p.itemId) }))) } catch (e) { recordError('shelf', e, { where: 'notePartActive', bookId: book.id }) }
+  } else if (activeSeconds) {
     store.addReadingTime(book.id, activeSeconds)
     // 分册要在那一段里认真读够时间才算读完：心跳带着「这段时间在哪一节」和第几遍，只记到那一节所在的分册上（没带的老页面不记）
     try { partsDone.push(...shelf.notePartActive(book.id, req.body.activeSection, activeSeconds, req.body).map(p => ({ ...p, next: shelf.nextBookInLists(book.id, p.itemId) }))) } catch (e) { recordError('shelf', e, { where: 'notePartActive', bookId: book.id }) }
@@ -206,8 +215,26 @@ app.post('/api/books/:id/progress', (req, res) => {
   }
   // 书开着但没在读（切到别的窗口、标签页在后台、长时间没操作）：单独记，不算阅读时长
   if (idleSeconds) store.addIdleTime(book.id, idleSeconds)
-  res.json({ ok: true, finished, ...(partsDone.length && { partsDone }), ...(stale && { stale: true }) })
+  res.json({ ok: true, finished, ...(Number.isInteger(section) && !stale && !behind && { at: store.getState(book.id).progress.updatedAt }), ...(partsDone.length && { partsDone }), ...(stale && { stale: true }), ...(behind && { behind }) })
 })
+
+/**
+ * 手机报来的位置会不会盖掉别处读到的（只管带了 by 的，电脑版照旧）。返回要保住的那份进度，或 null（可以写）。
+ * 手机可能是拿着旧进度打开的：它看过最新的那份，或者上次就是它自己写的、而且翻过页，才直接收；
+ * 否则要同时满足「翻过页、比电脑上晚、读得更靠后」。
+ */
+function behindOf(there, body, writtenAt) {
+  if (typeof body.by !== 'string' || !there || there.updatedAt === (body.basedOn ?? null)) return null
+  if (there.by === body.by) return body.moved ? null : there   // 同一台手机：没翻过页，多半是拿旧资料打开的
+  const later = (writtenAt ?? store.now()) > there.updatedAt
+  return body.moved && later && (body.fraction ?? 0) > (there.fraction ?? 0) ? null : there
+}
+
+/** 补发的时长是什么时候读的：30 天以内、不在将来才认，不然按现在记 */
+function offlineTime(at) {
+  const t = Date.parse(at)
+  return Date.now() - t < 30 * 86400000 && t <= Date.now() + 60000 ? new Date(t) : null
+}
 
 /** 这次进度上报是不是来自别的一遍（旧标签页）。带了 reading / readingSince 就对照；没带（老页面）时只在第 2 遍及以后拒收，第 1 遍照旧。 */
 function staleReading(st, body) {
@@ -317,11 +344,13 @@ app.get('/api/books/:id/annotations', (req, res) => {
   const book = bookOr404(req, res)
   if (book) res.json(store.listAnnotations(book.id))
 })
+// 手机断网时写的，补发时按写下的时间记（req.writtenAt 只由 server/remote.js 设）
+const writtenAt = (req, key) => req.writtenAt ? { [key]: req.writtenAt } : {}
 app.post('/api/books/:id/annotations', (req, res) => {
   const book = bookOr404(req, res)
   if (!book) return
   const { section, quote, note, style, color, cfi } = req.body
-  res.json(store.addAnnotation(book.id, { section, quote, note: note ?? '', style, color, cfi, author: 'me' }))
+  res.json(store.addAnnotation(book.id, { section, quote, note: note ?? '', style, color, cfi, author: 'me', ...writtenAt(req, 'createdAt') }))
 })
 app.patch('/api/books/:id/annotations/:ann', (req, res) => {
   const book = bookOr404(req, res)
@@ -354,7 +383,7 @@ app.post('/api/books/:id/annotations/:ann/replies', (req, res) => {
   const text = req.body.text ?? ''
   const images = cleanImages(book.id, req.body.images)
   if (!text.trim() && !images.length) return res.status(400).json({ error: T('没有内容') })
-  const item = store.replyAnnotation(book.id, req.params.ann, 'me', text, { images })
+  const item = store.replyAnnotation(book.id, req.params.ann, 'me', text, { images, ...writtenAt(req, 'at') })
   if (!item) return res.status(404).end()
   store.pushInbox({ bookId: book.id, kind: 'reply', section: item.section, quote: item.quote, text, annotationId: item.id, ...(images.length && { images }) })
   store.logExchange({ role: 'user', kind: 'chat', source: 'reader', bookId: book.id, chars: chars(text), ...(images.length && { images: images.length }) })
@@ -380,7 +409,7 @@ app.post('/api/books/:id/ask', (req, res) => {
   if (!book) return
   const { section, quote, text } = req.body
   const images = cleanImages(book.id, req.body.images)
-  const msg = store.addMessage(book.id, 'user', text || (images.length ? '' : '（请看这段）'), { section, quote, ...(images.length && { images }) })
+  const msg = store.addMessage(book.id, 'user', text || (images.length ? '' : '（请看这段）'), { section, quote, ...(images.length && { images }), ...writtenAt(req, 'at') })
   store.pushInbox({ bookId: book.id, kind: quote ? 'ask' : 'message', section, quote, text, ...(images.length && { images }) })
   store.logExchange({ role: 'user', kind: 'chat', source: 'reader', bookId: book.id, chars: chars(text || quote), ...(images.length && { images: images.length }) })
   res.json(msg)
@@ -427,7 +456,7 @@ app.get('/api/books/:id/knowledge', (req, res) => {
 })
 app.post('/api/books/:id/bookmarks', (req, res) => {
   const book = bookOr404(req, res)
-  if (book) res.json(knowledge.addBookmark(book.id, req.body))
+  if (book) res.json(knowledge.addBookmark(book.id, req.body, req.writtenAt))
 })
 app.delete('/api/books/:id/bookmarks/:bm', (req, res) => {
   const book = bookOr404(req, res)
@@ -598,10 +627,14 @@ app.post('/api/settings', (req, res) => {
   const settings = updateSettings(req.body)
   if (req.body?.reminders && !!settings.reminders?.enabled !== wasOn) syncRemindTask()   // 开关提醒：注册 / 删掉计划任务和 ccreader:// 协议
   if (req.body?.companion) events.emit('change', { type: 'status' })
+  if (req.body?.remote) syncRemote()   // 手机阅读开关（server/remote.js）
   if (req.body?.tags && 'autoSuggest' in req.body.tags) pokeTagSuggest()
   if (req.body?.reminders) { try { reminderEngine()?.replan() } catch (e) { recordError('reminders', e, { where: 'replan' }) } }   // 显示 / 隐藏模型，打开着的阅读器跟着变
   res.json({ settings, quota: proactive.quotaStatus() })
 })
+app.get('/api/remote', (req, res) => res.json(remoteStatus()))
+app.post('/api/remote/retry', (req, res) => { retryRemote(); res.json(remoteStatus()) })
+app.get('/api/m/prefs', (req, res) => res.json(phonePrefs(newMarkSince)))
 mountPersonaRoutes(app)   // 伴读角色 / 阅读风格 / 世界书（server/persona-api.js）
 const statusNow = () => {
   const q = proactive.quotaStatus()
@@ -890,8 +923,9 @@ app.get('/api/events', (req, res) => {
 // ---------- 静态资源 ----------
 
 app.use('/vendor/foliate', express.static(path.join(root, 'vendor/foliate-js')))
-app.use('/vendor/pdfjs', express.static(path.join(root, 'node_modules/pdfjs-dist')))
-app.use('/vendor/marked', express.static(path.join(root, 'node_modules/marked/lib')))
+app.use('/vendor/uqr', express.static(path.join(root, 'vendor/uqr')))
+app.use('/vendor/pdfjs', express.static(pkgDir('pdfjs-dist')))
+app.use('/vendor/marked', express.static(path.join(pkgDir('marked'), 'lib')))
 app.use(express.static(path.join(root, 'web')))
 
 // 接口里没接住的错误：记下来，返回 500
@@ -925,5 +959,6 @@ updater.startAutoCheck(() => getSettings().update?.autoCheck !== false)
 app.listen(config.port, '127.0.0.1', () => {
   console.log(`CC伴读已启动：http://127.0.0.1:${config.port}`)
   console.log(`书库目录：${getLibraryDir()}（放入 PDF / EPUB / TXT / MOBI 等即可，30 秒自动扫描）`)
+  syncRemote({ app, root, mainPort: config.port })
   console.log(`MCP 接口：http://127.0.0.1:${config.port}/mcp`)
 })

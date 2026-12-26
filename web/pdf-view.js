@@ -3,7 +3,8 @@ import { findQuote, mergeRects, fillColor, lineColor } from './anchor.js'
 
 const wave = color => `url("data:image/svg+xml,${encodeURIComponent(`<svg xmlns='http://www.w3.org/2000/svg' width='8' height='4'><path d='M0 3 Q2 0 4 3 T8 3' fill='none' stroke='${color}' stroke-width='1.4'/></svg>`)}") repeat-x left bottom`
 
-export async function createPdfViewer({ stage, url, initial, onRelocate, onSelect, onAnnotationClick, getAnnotations, isBatchFirst = () => false, getOcrPage = () => null, onWordDblClick, onOffset, keysBlocked = () => false }) {
+// touch：手机版（web/m/reader.js）。只取看到的那几页（不在后台把整本拉完），双指缩放，点书页报 onTap
+export async function createPdfViewer({ stage, url, initial, onRelocate, onSelect, onAnnotationClick, getAnnotations, isBatchFirst = () => false, getOcrPage = () => null, onWordDblClick, onOffset, keysBlocked = () => false , touch = false, onTap }) {
   const pdfjsLib = await import('/vendor/pdfjs/build/pdf.mjs')
   pdfjsLib.GlobalWorkerOptions.workerSrc = '/vendor/pdfjs/build/pdf.worker.mjs'
   globalThis.pdfjsLib = pdfjsLib
@@ -18,11 +19,12 @@ export async function createPdfViewer({ stage, url, initial, onRelocate, onSelec
   const container = stage.firstElementChild
   const eventBus = new EventBus()
   const linkService = new PDFLinkService({ eventBus })
-  const viewer = new PDFViewer({ container, eventBus, linkService, textLayerMode: 1, removePageBorders: false })
+  const viewer = new PDFViewer({ container, eventBus, linkService, textLayerMode: 1, removePageBorders: touch, ...(touch && { maxCanvasPixels: 8388608 }) })
   linkService.setViewer(viewer)
 
   const pdf = await pdfjsLib.getDocument({
     url, cMapUrl: '/vendor/pdfjs/cmaps/', cMapPacked: true, standardFontDataUrl: '/vendor/pdfjs/standard_fonts/',
+    ...(touch && { disableAutoFetch: true, disableStream: true, rangeChunkSize: 262144 }),
   }).promise
   viewer.setDocument(pdf)
   linkService.setDocument(pdf)
@@ -31,6 +33,15 @@ export async function createPdfViewer({ stage, url, initial, onRelocate, onSelec
   const scaleKey = 'moread.pdfScale'
   const spreadKey = 'moread.pdfSpread'
   const flipKey = 'moread.pdfFlip' // 翻页键：screen＝按屏（页比一屏高时先滚一屏），page＝按页（0.8 及以前）
+  // 手机版：分页（默认，一屏一页，左右翻）/ 滚动。两种方式的缩放分开记
+  const flowKey = 'moread.pdfFlow'
+  const paged = () => viewer.scrollMode === 3   // pdf.js ScrollMode.PAGE
+  const scaleKeyNow = () => paged() ? 'moread.pdfScalePaged' : scaleKey
+  const scaleDefault = () => paged() || viewer.spreadMode ? 'page-fit' : 'page-width'
+  const setFlow = v => {
+    viewer.scrollMode = v === 'scroll' ? 0 : 3
+    container.classList.toggle('paged', paged())
+  }
   const darkKey = 'moread.pdfDark' // 深色主题下 PDF 页面：invert（默认）/ none / dim
   const SPREADS = { single: 0, odd: 1, even: 2 } // pdf.js SpreadMode：NONE / ODD（1-2 页并排）/ EVEN（封面单独，2-3 并排）
   const store = (k, v) => { try { localStorage.setItem(k, v) } catch {} }
@@ -41,8 +52,9 @@ export async function createPdfViewer({ stage, url, initial, onRelocate, onSelec
   eventBus.on('pagesinit', () => {
     const spread = stored(spreadKey) in SPREADS ? stored(spreadKey) : 'single'
     viewer.spreadMode = SPREADS[spread]
+    if (touch) setFlow(stored(flowKey))
     // 双页默认「适合页面」：两页并排后「适合宽度」会让一屏只看到页面上半截
-    viewer.currentScaleValue = stored(scaleKey) ?? (spread === 'single' ? 'page-width' : 'page-fit')
+    viewer.currentScaleValue = stored(scaleKeyNow()) ?? scaleDefault()
     restoreInitial()
     report(viewer.currentPageNumber)
   })
@@ -59,7 +71,8 @@ export async function createPdfViewer({ stage, url, initial, onRelocate, onSelec
     if (initial.offset > 0) requestAnimationFrame(() => scrollToOffset(viewer.currentPageNumber, initial.offset))
   }
   eventBus.on('scalechanging', ({ scale, presetValue }) => {
-    store(scaleKey, presetValue ?? String(scale))
+    store(scaleKeyNow(), presetValue ?? String(scale))
+    if (touch) setTimeout(panAxes)
   })
   const report = n => onRelocate({ section: n, fraction: total > 1 ? (n - 1) / (total - 1) : 1, label: T('第 {n} / {total} 页', { n, total }), offset: offsetIn(n) })
   eventBus.on('pagechanging', ({ pageNumber }) => report(pageNumber))
@@ -173,6 +186,7 @@ export async function createPdfViewer({ stage, url, initial, onRelocate, onSelec
   }
   container.addEventListener('mouseup', () => setTimeout(() => onSelect(readSel()), 10))
   container.addEventListener('dblclick', () => setTimeout(() => { const s = readSel(); if (s) onWordDblClick?.(s) }, 20))
+  let hadSel = false   // 手机版：按下时已经选着字，这一下是取消选择，不算点书页
   container.addEventListener('click', e => {
     if (!document.getSelection()?.isCollapsed) return
     const page = e.target.closest?.('.page')
@@ -182,7 +196,44 @@ export async function createPdfViewer({ stage, url, initial, onRelocate, onSelec
         return onAnnotationClick(el.dataset.id, r)
       }
     }
+    if (touch && !hadSel && !e.target.closest?.('a')) onTap?.({ x: e.clientX, y: e.clientY })
   })
+  if (touch) {
+    let selTimer
+    document.addEventListener('selectionchange', () => { clearTimeout(selTimer); selTimer = setTimeout(() => onSelect(readSel()), 300) })
+    container.addEventListener('pointerdown', () => { hadSel = !(document.getSelection()?.isCollapsed ?? true) }, true)
+    container.addEventListener('contextmenu', e => e.preventDefault())
+    // 双指缩放：交给 pdf.js 的 updateScale（先拉伸画布，停手后再重画清楚）
+    let pinch = 0
+    const gap = e => Math.hypot(e.touches[0].clientX - e.touches[1].clientX, e.touches[0].clientY - e.touches[1].clientY)
+    container.addEventListener('touchstart', e => { pinch = e.touches.length === 2 ? gap(e) : 0 }, { passive: true })
+    container.addEventListener('touchmove', e => {
+      if (e.touches.length !== 2 || !pinch) return
+      e.preventDefault()
+      const d = gap(e), f = d / pinch
+      if (Math.abs(f - 1) < 0.02) return
+      const next = viewer.currentScale * f
+      if (next > 0.2 && next < 6) viewer.updateScale({ drawingDelay: 400, scaleFactor: f, origin: [(e.touches[0].clientX + e.touches[1].clientX) / 2, (e.touches[0].clientY + e.touches[1].clientY) / 2] })
+      pinch = d
+    }, { passive: false })
+    // 分页时左右滑翻页；放大到比屏幕宽时，左右滑是挪动页面
+    let sx = 0, sy = 0, swipe = false
+    container.addEventListener('touchstart', e => {
+      swipe = e.touches.length === 1 && paged() && !wide() && (document.getSelection()?.isCollapsed ?? true)
+      sx = e.touches[0].clientX; sy = e.touches[0].clientY
+    }, { passive: true })
+    container.addEventListener('touchend', e => {
+      if (!swipe || e.touches.length) return
+      swipe = false
+      const dx = e.changedTouches[0].clientX - sx, dy = e.changedTouches[0].clientY - sy
+      if (Math.abs(dx) < 40 || Math.abs(dx) < Math.abs(dy) * 1.5 || !(document.getSelection()?.isCollapsed ?? true)) return
+      touched = true
+      dx < 0 ? viewer.nextPage() : viewer.previousPage()
+    }, { passive: true })
+    panAxes()
+  }
+  function wide() { return container.scrollWidth > container.clientWidth + 2 }
+  function panAxes() { container.style.touchAction = paged() && !wide() ? 'pan-y' : 'pan-x pan-y' }
 
   // ---- 翻页键 ----
   let flip = stored(flipKey) === 'page' ? 'page' : 'screen'
@@ -221,6 +272,7 @@ export async function createPdfViewer({ stage, url, initial, onRelocate, onSelec
       container.scrollTop += Math.min(view.height * (1 - OVERLAP), r.bottom - view.bottom)
       return
     }
+    if (paged()) return void viewer.nextPage()
     const next = rowStep(n, 1)
     if (next) viewer.scrollPageIntoView({ pageNumber: next })
   }
@@ -232,7 +284,7 @@ export async function createPdfViewer({ stage, url, initial, onRelocate, onSelec
       container.scrollTop -= Math.min(view.height * (1 - OVERLAP), view.top - r.top)
       return
     }
-    const prev = rowStep(n, -1)
+    const prev = paged() ? n - 1 : rowStep(n, -1)
     if (!prev) return
     viewer.scrollPageIntoView({ pageNumber: prev })
     // 上一页比一屏高：停在它的页底（和往下翻时对称），而不是页顶
@@ -466,6 +518,7 @@ export async function createPdfViewer({ stage, url, initial, onRelocate, onSelec
   return {
     // 阅读器「Aa」菜单里的显示选项
     displayGroups: () => [
+      { key: 'flow', value: paged() ? 'page' : 'scroll', options: [['page', T('分页')], ['scroll', T('滚动')]], hidden: !touch },
       { key: 'spread', value: spreadName(), options: [['single', T('单页')], ['odd', T('双页')], ['even', T('双页（封面单独）')]] },
       { key: 'scale', value: preset(viewer.currentScaleValue), options: [['page-width', T('适合宽度')], ['page-fit', T('适合整页')], ['page-actual', T('实际大小')]] },
       { key: 'pdfDark', title: T('深色主题下的页面'), value: darkMode(), options: [['invert', T('反色（默认）')], ['none', T('原样（带图的书）')], ['dim', T('调暗')]] },
@@ -475,6 +528,14 @@ export async function createPdfViewer({ stage, url, initial, onRelocate, onSelec
       touched = true
       if (key === 'pdfDark') { store(darkKey, value); applyDark() }
       else if (key === 'flip') { flip = value === 'page' ? 'page' : 'screen'; store(flipKey, flip) }
+      else if (key === 'flow') {
+        const { currentPageNumber: n } = viewer, offset = offsetIn(n)
+        setFlow(value); store(flowKey, value)
+        viewer.currentScaleValue = stored(scaleKeyNow()) ?? scaleDefault()
+        viewer.currentPageNumber = n
+        if (!paged()) scrollToOffset(n, offset)
+        panAxes()
+      }
       else if (key === 'scale') viewer.currentScaleValue = value
       else if (key === 'spread' && value in SPREADS) {
         const before = viewer.currentPageNumber
@@ -506,9 +567,11 @@ export async function createPdfViewer({ stage, url, initial, onRelocate, onSelec
       for (let i = 1; i <= total; i++) if (viewer.getPageView(i - 1)?.div?.querySelector('.textLayer')) { addOcrLayer(i); draw(i) }
     },
     zoom: delta => {
-      if (delta === 0) viewer.currentScaleValue = viewer.spreadMode ? 'page-fit' : 'page-width'
+      if (delta === 0) viewer.currentScaleValue = scaleDefault()
       else viewer.currentScale = Math.max(0.3, Math.min(5, viewer.currentScale * (delta > 0 ? 1.1 : 1 / 1.1)))
     },
+    // 手机版点两侧：按屏翻
+    screen: dir => { touched = true; dir > 0 ? screenDown() : screenUp() },
     next: () => viewer.nextPage(),
     prev: () => viewer.previousPage(),
     clearSelection: () => document.getSelection()?.removeAllRanges(),

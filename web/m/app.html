@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>CC伴读</title>
+<link rel="icon" href="/favicon.svg">
+<script src="/theme.js"></script>
+<script src="/i18n.js"></script>
+<link rel="stylesheet" href="/style.css">
+<link rel="stylesheet" href="/m/m.css">
+<style>
+  main { max-width: 420px; margin: 0 auto; padding: 12vh 28px 40px; text-align: center; line-height: 1.7; }
+  main img { width: 72px; } main p { color: var(--ink-3); font-size: 14px; }
+  main a.big { display: block; border-radius: 12px; padding: 14px; margin-top: 16px; text-decoration: none; background: #6b4fbb; color: #fff; }
+  main a.big.alt { background: none; border: 1px solid var(--line, #ddd); color: inherit; }
+</style>
+</head>
+<body>
+<main id="box"></main>
+<script type="module">
+// 扫码后打开的一页：下载安装包，装好后带着这台电脑的地址打开应用
+const ua = navigator.userAgent, box = document.querySelector('#box')
+const head = `<img src="/favicon.svg" alt=""><h2>${T('CC伴读')}</h2>`
+const read = `<a class="big alt" href="/m/">${T('不装应用，直接在浏览器里读')}</a>`
+if (/MicroMessenger|QQ\//.test(ua)) box.innerHTML = `${head}<p>${T('微信和 QQ 里不能下载安装包。点右上角的菜单，选「在浏览器打开」。')}</p>`
+else if (!/Android/.test(ua)) box.innerHTML = `${head}<p>${T('应用只有安卓版。这台设备可以直接在浏览器里读。')}</p>${read}`
+else {
+  const open = `intent://open?base=${encodeURIComponent(location.origin)}#Intent;scheme=ccreader-phone;package=app.ccreader.phone;end`
+  box.innerHTML = `${head}<a class="big" href="/app.apk">${T('下载应用')}</a><p>${T('下载完点开它安装。手机提示「未知来源」时选允许，这是因为应用来自你自己的电脑，不是应用商店。')}</p><a class="big alt" href="${open}">${T('装好了，打开应用')}</a>${read}`
+}
+</script>
+</body>
+</html>

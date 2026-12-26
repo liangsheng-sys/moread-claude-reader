@@ -207,6 +207,15 @@ const setStylesImportant = (el, styles) => {
     for (const [k, v] of Object.entries(styles)) style.setProperty(k, v, 'important')
 }
 
+// [CC伴读 local change] Some phones never fire the iframe's `load` event for a blob: chapter.
+// With the `load-fallback` attribute on the renderer, stop waiting after a while:
+// use the document if it is already parsed, otherwise put the chapter into a fresh blank iframe.
+// Remembered per browser version, so only the first chapter ever has to wait.
+const brokenKey = 'moread.frameLoadBroken'
+let frameLoadBroken = false
+try { frameLoadBroken = localStorage.getItem(brokenKey) === navigator.userAgent } catch {}
+const trace = (at, info) => globalThis.dispatchEvent(new CustomEvent('foliate-trace', { detail: { at, info } }))
+
 class View {
     #observer = new ResizeObserver(() => this.expand())
     #element = document.createElement('div')
@@ -252,8 +261,11 @@ class View {
     }
     async load(src, afterLoad, beforeRender) {
         if (typeof src !== 'string') throw new Error(`${src} is not string`)
-        return new Promise(resolve => {
-            this.#iframe.addEventListener('load', () => {
+        return new Promise((resolve, reject) => {
+            let done = false
+            const ready = () => {
+                if (done) return
+                done = true
                 const doc = this.document
                 afterLoad?.(doc)
 
@@ -278,7 +290,51 @@ class View {
                 doc.fonts.ready.then(() => this.expand())
 
                 resolve()
-            }, { once: true })
+            }
+            const inject = async () => {
+                const text = await (await fetch(src)).text()
+                if (done) return
+                let page = new DOMParser().parseFromString(text, 'application/xhtml+xml')
+                if (page.querySelector('parsererror') || !page.querySelector('body'))
+                    page = new DOMParser().parseFromString(text, 'text/html')
+                const fresh = this.#iframe.cloneNode(false)
+                fresh.removeAttribute('src')
+                this.#iframe.replaceWith(fresh)
+                this.#iframe = fresh
+                const doc = this.document
+                doc.open()
+                doc.write('<!doctype html><title></title>')
+                doc.close()
+                doc.replaceChild(doc.importNode(page.documentElement, true), doc.documentElement)
+                // stylesheets change the layout, so give them a moment
+                const links = Array.from(doc.querySelectorAll('link[rel~="stylesheet"]'))
+                await Promise.race([
+                    Promise.all(links.map(el => el.sheet || new Promise(r => {
+                        el.addEventListener('load', r)
+                        el.addEventListener('error', r)
+                    }))),
+                    new Promise(r => setTimeout(r, 1500)),
+                ])
+                ready()
+            }
+            if (this.container.hasAttribute('load-fallback')) {
+                if (frameLoadBroken) return void inject().catch(reject)
+                const start = Date.now()
+                const check = () => {
+                    if (done || !this.#iframe.isConnected) return
+                    const doc = this.document
+                    const parsed = doc?.URL === src && doc.body && doc.readyState !== 'loading'
+                    const waited = Date.now() - start
+                    if (!parsed && doc?.URL === src && waited < 8000) return void setTimeout(check, 500)
+                    trace('no-load-event', `${doc?.URL === src ? 'chapter' : String(doc?.URL)} ${doc?.readyState} ${waited}ms`)
+                    if (parsed) return ready()
+                    frameLoadBroken = true
+                    try { localStorage.setItem(brokenKey, navigator.userAgent) } catch {}
+                    inject().catch(reject)
+                }
+                setTimeout(check, 2000)
+            }
+            this.#iframe.addEventListener('load', ready, { once: true })
             this.#iframe.src = src
         })
     }
@@ -985,7 +1041,9 @@ export class Paginator extends HTMLElement {
                 onLoad?.({ doc, index })
             }
             const beforeRender = this.#beforeRender.bind(this)
+            trace('frame')
             await view.load(src, afterLoad, beforeRender)
+            trace('shown')
             this.dispatchEvent(new CustomEvent('create-overlayer', {
                 detail: {
                     doc: view.document, index,

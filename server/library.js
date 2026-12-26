@@ -390,6 +390,7 @@ export function summary(book) {
     author: m?.author ?? '',
     format: m?.sourceFormat ?? m?.format ?? (CONVERT_FORMATS[path.extname(book.rel).toLowerCase()] ?? path.extname(book.rel).slice(1).toLowerCase()),
     path: book.file,
+    size: fileSize(book),
     coverV: book.mtime,
     sectionCount: m?.sectionCount ?? null,
     sectionBase: m?.sectionBase ?? null,
@@ -421,6 +422,11 @@ export const getBook = id => books.get(id) ?? null
 
 /** 阅读器和 get_image 实际要读的文件：PDF / EPUB 是原文件，其他格式是导入时转出来的 converted.epub。 */
 export const convertedPath = id => path.join(bookDir(id), 'converted.epub')
+/** 阅读器要下载的那个文件有多大（TXT / MOBI 等是转换后的）；还没转换好就没有 */
+function fileSize(book) {
+  if (!needsConvert(book.file)) return book.size
+  try { return fs.statSync(convertedPath(book.id)).size } catch { return undefined }
+}
 export function readableFile(book) {
   return needsConvert(book.file) ? convertedPath(book.id) : book.file
 }

@@ -116,6 +116,7 @@ cd moread-claude-reader
 - **读完判定**：读到正文结尾（不用翻完参考文献、索引）自动标记读完，也可以手动标记
 - **目录坏了**（比如扫描版 PDF 每页一个页码书签）：一键请 Claude 根据书里印的目录页重建，原目录保留
 - **导出**：单本书的摘要、大纲、术语、划线、笔记、对话导出为一个 Markdown 文件
+- **手机上读**：在设置里打开「手机阅读」，按提示扫两个二维码装好；手机通过 Tailscale 连到这台电脑，进度、批注、对话和电脑上是同一份。安卓应用还能用音量键翻页、把书存到手机断网读
 
 ### 小说
 
@@ -228,7 +229,7 @@ Claude 怎么用这些工具（什么时候看图、批注写什么、语气）�
 ## 数据与隐私
 
 - 所有数据在 `data/`（已被 `.gitignore` 忽略）：每本书一个文件夹（进度、批注、笔记、对话、大纲、术语、书签），以及全局的足迹、长期记忆和设置。**备份就复制这个文件夹。**
-- 本地服务只监听 `127.0.0.1`。阅读器自己联网的只有：第一次下载检索模型；每天一次检查 GitHub 上有没有新版本（`git fetch`，设置里可以关）；你点了才会做的安装文字识别组件、导入网页、更新。和 Claude 的对话走你自己的 Claude Code。
+- 本地服务只监听 `127.0.0.1`。打开「手机阅读」后（默认关），会另外通过 Tailscale 连接你自己账号下的设备，这个入口只能读书、写批注、聊天。阅读器自己联网的只有：第一次下载检索模型；每天一次检查 GitHub 上有没有新版本（`git fetch`，设置里可以关）；你点了才会做的安装文字识别组件、下载手机阅读的连接程序、导入网页、更新。和 Claude 的对话走你自己的 Claude Code。
 - 封面、识别结果等缓存也在 `data/` 里，删掉会自动重新生成。
 - 防剧透默认开启：工具只返回你读过的范围，除非你同意。
 
@@ -255,6 +256,8 @@ Claude 怎么用这些工具（什么时候看图、批注写什么、语气）�
 
 | 项目 | 用途 | 许可 |
 | --- | --- | --- |
+| [Tailscale](https://github.com/tailscale/tailscale)（tsnet） | 手机阅读的连接程序（打开开关时才下载，许可证全文随 Release 附上） | BSD-3-Clause |
+| [uqr](https://github.com/unjs/uqr) | 设置页的二维码（随附在 `vendor/`） | MIT |
 | [foliate-js](https://github.com/johnfactotum/foliate-js) | EPUB 渲染（以源码形式随附在 `vendor/`） | MIT |
 | [PDF.js](https://github.com/mozilla/pdf.js) | PDF 渲染、文字提取、页面截图 | Apache-2.0 |
 | [Transformers.js](https://github.com/huggingface/transformers.js) | 本机运行向量模型 | Apache-2.0 |

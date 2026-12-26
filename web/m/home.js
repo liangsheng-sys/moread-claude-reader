@@ -1,6 +1,6 @@
 // 手机版书库：继续阅读 + 封面墙。加书、整理、设置在电脑上做
 import { $, api, esc, mb, net, openSheet, sheetBody, sheetName, toast } from './lib.js'
-import { app, hideBars, keepForOffline, onApp, saveBook, savedBooks, unsaveBook } from './app.js'
+import { app, appVersion, canUpdate, hideBars, keepForOffline, onApp, saveBook, savedBooks, unsaveBook, updateApp } from './app.js'
 import { localPosition, pending } from './outbox.js'
 
 let books = [], tab = 'all'
@@ -36,14 +36,14 @@ async function load() {
   try {
     books = (await api('/api/books')).books
     for (const b of books) {
-      b.progress = localPosition(b.id, b.progress)
+      b.progress = localPosition(b.id, b.progress, b.reading)
       // 电脑上的文件换过了：手机里存的是旧的，去掉（下次打开或再存时取新的）
       if (app && !net.offline && savedBooks[b.id] && b.size && savedBooks[b.id] !== b.size) unsaveBook(b.id)
     }
     render()
-    const n = pending().length
-    $('#net').hidden = !net.offline && !n
-    $('#net').textContent = net.offline ? T('没连上电脑：带绿点的书已存在手机，可以照常读') : T('正在把没联网时的进度和批注补到电脑上…')
+    const all = pending(), n = all.filter(o => !o.held).length, held = all.length - n
+    $('#net').hidden = !net.offline && !all.length
+    $('#net').textContent = net.offline ? T('没连上电脑：带绿点的书已存在手机，可以照常读') : n ? T('正在把没联网时的进度和批注补到电脑上…') : T('有 {n} 条进度或批注先留在手机里：那本书现在不在电脑的书库里，放回来就会补上', { n: held })
   } catch {
     if (books.length) return
     $('#grid').innerHTML = `<div class="empty-m" style="grid-column:1/-1">${T('连不上电脑。看看电脑是不是开着、手机上的 Tailscale 有没有连上。')}<br><button class="ghost-m" id="again">${T('重试')}</button></div>`
@@ -83,10 +83,31 @@ if (app) {
   }
   onApp(e => { if (e.type === 'save' && e.state === 'removed') { drawKeep(); render() } })
 }
+// ---------- 应用有新版（安装包随电脑上的阅读器更新） ----------
+let updating = false
+async function checkApp() {
+  if (!app || updating || net.offline) return
+  const { app: latest = 0 } = await api('/api/m/prefs').catch(() => ({}))
+  const el = $('#upd')
+  el.hidden = net.offline || latest <= appVersion
+  el.textContent = canUpdate ? T('应用有新版，点这里更新') : T('应用有新版：在电脑的「设置 → 手机阅读」里扫码安装')
+}
+$('#upd').onclick = () => {
+  if (!canUpdate || updating) return
+  updating = true
+  $('#upd').textContent = T('正在下载新版…')
+  updateApp()
+}
+onApp(e => {
+  if (e.type !== 'update') return
+  if (e.state === 'progress') $('#upd').textContent = T('正在下载新版… {n}%', { n: e.n })
+  else { updating = false; $('#upd').textContent = e.state === 'confirm' ? T('在弹出的窗口里点「更新」') : T('没更新成，点这里再试一次') }
+})
 addEventListener('outbox-sent', () => load())
 onApp(e => { if (e.type === 'online') load() })
 
 await load()
+checkApp()
 // 从阅读页返回、从后台切回来：进度重新取
 addEventListener('pageshow', e => { if (e.persisted) load() })
-document.addEventListener('visibilitychange', () => { if (!document.hidden) load() })
+document.addEventListener('visibilitychange', () => { if (!document.hidden) load().then(checkApp) })

@@ -185,6 +185,80 @@ try {
   check('页面上换成了真的批注', await p.evaluate(() => { document.querySelector('[data-key=ann]').click(); const ids = [...document.querySelectorAll('.sheet [data-ann]')].map(e => e.dataset.ann); document.querySelector('.shade').click(); return ids.length === 2 && ids.every(i => !i.startsWith('tmp-')) }))
   await sleep(400)
 
+  // 直接在页面里调补发模块：电脑出错、回信丢了之后又改又删
+  const box2 = await p.evaluate(async B => {
+    const { write, flush, pending, tmpId } = await import('/m/outbox.js'), real = window.fetch, wait = ms => new Promise(r => setTimeout(r, ms))
+    const add = q => { const id = tmpId(), body = { section: 1, quote: q, note: '', color: 'yellow' }; return write('ann+', 'POST', B + '/annotations', body, { ...body, id, author: 'me', replies: [] }).then(() => id) }
+    const isWrite = o => o?.method && o.method !== 'GET'
+    // 发到了，回信丢了
+    window.fetch = async (u, o) => { const r = await real(u, o); if (isWrite(o)) throw new TypeError('lost'); return r }
+    const a = await add('丢信改'), b = await add('丢信删')
+    window.fetch = async (u, o) => { if (isWrite(o)) throw new TypeError('off'); return real(u, o) }
+    await write('ann~', 'PATCH', B + '/annotations/' + a, { note: '改过' }, null)
+    await write('ann-', 'DELETE', B + '/annotations/' + b, undefined, null)
+    // 电脑出错：留着；它后面的照发
+    window.fetch = async (u, o) => isWrite(o) && o.body?.includes('出错') ? new Response('{}', { status: 500 }) : real(u, o)
+    const c = await add('出错的'); await write('reply', 'POST', B + '/annotations/' + c + '/replies', { text: '跟着的回复' }, null)
+    await flush(); const left = pending().map(o => o.kind)
+    window.fetch = real; await flush(); await wait(100)
+    return { left, end: pending().length }
+  }, B)
+  const A2 = await get('/annotations')
+  check('回信丢了之后再改、再删都生效', A2.filter(a => a.quote === '丢信改').length === 1 && A2.find(a => a.quote === '丢信改').note === '改过' && !A2.some(a => a.quote === '丢信删'), JSON.stringify(A2.map(a => [a.quote, a.note])))
+  check('电脑出错时不丢，恢复后补上', box2.left.join() === 'ann+,reply' && box2.end === 0 && A2.find(a => a.quote === '出错的')?.replies.length === 1, JSON.stringify(box2))
+
+  // 审查时复现过的几种丢数据（2026-12-26）
+  const more = await p.evaluate(async B => {
+    const { write, writePosition, flush, pending, tmpId, undoDelete } = await import('/m/outbox.js'), real = window.fetch, out = {}
+    const isWrite = o => o?.method && o.method !== 'GET', json = (s, o) => new Response(JSON.stringify(o), { status: s })
+    const off = async (u, o) => { if (isWrite(o)) throw new TypeError('off'); return real(u, o) }
+    const body = q => ({ section: 1, quote: q, note: '', color: 'yellow' })
+    const add = q => { const id = tmpId(); return write('ann+', 'POST', B + '/annotations', body(q), { ...body(q), id, author: 'me', replies: [] }).then(r => r.id) }
+    // 发送途中就已经存下来了
+    let during; window.fetch = async (u, o) => { if (isWrite(o)) during = pending().length; return real(u, o) }
+    const a = await add('撤销用'); out.during = during
+    // 删除到了、回信丢了，再撤销
+    window.fetch = async (u, o) => { const r = await real(u, o); if (isWrite(o)) throw new TypeError('lost'); return r }
+    const local = { ...body('撤销用'), id: a, author: 'me', replies: [] }
+    await write('ann-', 'DELETE', B + '/annotations/' + a, undefined, local)
+    window.fetch = real
+    if (!undoDelete(B + '/annotations/' + a)) await write('ann!', 'POST', B + '/annotations/' + a + '/restore', {}, local)
+    await flush()   // 刚模拟过断网，会先歇 15 秒：催一次
+    // 书暂时不在：留着，不挡别的书
+    window.fetch = async (u, o) => isWrite(o) ? json(404, { error: 'x', code: 'book' }) : real(u, o)
+    await add('书不在时写的'); await flush(); out.held = pending().map(o => o.held)
+    window.fetch = real; await flush(); out.back = pending().length
+    // 新建被拒：跟着它的一起处理，队列不能锁死
+    window.fetch = off
+    const t = tmpId(), l = { ...body('被拒的'), id: t, author: 'me', replies: [] }
+    await write('ann+', 'POST', B + '/annotations', body('被拒的'), l)
+    for (const x of ['一', '二']) await write('reply', 'POST', B + '/annotations/' + t + '/replies', { text: x }, l)
+    window.fetch = async (u, o) => isWrite(o) && String(o.body).includes('被拒的') ? json(400, {}) : real(u, o)
+    await flush(); out.stuck = pending().length
+    window.fetch = real
+    out.after = !(await add('之后写的')).startsWith('tmp-')
+    // 旧位置和新位置：只按先后到
+    const seen = []; window.fetch = async (u, o) => { if (isWrite(o)) { seen.push(JSON.parse(o.body).section); await new Promise(r => setTimeout(r, 150)) } return isWrite(o) ? json(200, { ok: true }) : real(u, o) }
+    const w1 = writePosition('zz', { section: 5 }), w2 = new Promise(r => setTimeout(r, 40)).then(() => writePosition('zz', { section: 6 }))
+    await Promise.all([w1, w2]); out.order = seen.join(); window.fetch = real
+    return out
+  }, B)
+  const A3 = (await get('/annotations')).map(a => a.quote)
+  check('发送途中退出也不丢：先存再发', more.during >= 1, more.during)
+  check('删除到了但没回信，撤销后电脑上也回来', A3.filter(q => q === '撤销用').length === 1)
+  check('书暂时不在书库：留着，回来后补上', more.held.join() === 'true' && more.back === 0 && A3.includes('书不在时写的'), JSON.stringify(more))
+  check('新建被拒不会锁死队列', more.stuck === 0 && more.after && A3.includes('之后写的'))
+  check('位置按先后到', more.order === '5,6', more.order)
+  const put = b => fetch(main + B + '/progress', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ label: 'x', ...b }) }).then(r => r.json())
+  const at = async () => (await (await fetch(main + B)).json()).progress
+  await put({ section: 2, fraction: 0.5 }); const base0 = (await at()).updatedAt; await sleep(5)
+  await put({ section: 3, fraction: 0.8 })
+  check('拿着旧进度打开、没翻页：不盖掉', !!(await put({ section: 1, fraction: 0.9, by: 'p1', basedOn: base0, moved: false })).behind && (await at()).fraction === 0.8)
+  check('翻过页但没电脑上读得远：不盖掉', !!(await put({ section: 2, fraction: 0.55, by: 'p1', basedOn: base0, moved: true })).behind && (await at()).fraction === 0.8)
+  check('翻过页、更晚、更靠后：收下', !(await put({ section: 3, fraction: 0.85, by: 'p1', basedOn: base0, moved: true })).behind && (await at()).fraction === 0.85)
+  check('自己写的可以往回翻', !(await put({ section: 1, fraction: 0.1, by: 'p1', basedOn: base0, moved: true })).behind && (await at()).fraction === 0.1)
+  check('电脑版不受影响', !(await put({ section: 1, fraction: 0.05 })).behind && (await at()).fraction === 0.05)
+
   // 断网翻了页，但电脑上后来又读过：以电脑为准
   offline = true
   await p.evaluate(() => { window.moreadViewer().goToFraction(0.2) }); await sleep(2200)

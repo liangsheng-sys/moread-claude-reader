@@ -2,6 +2,7 @@ package app.ccreader.phone;
 
 import android.annotation.SuppressLint;
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.ActivityNotFoundException;
 import android.content.Context;
 import android.content.Intent;
@@ -36,7 +37,7 @@ import org.json.JSONObject;
  */
 public class MainActivity extends Activity {
     private static final String DEFAULT_BASE = "http://ccreader";
-    static final int VERSION = 4;
+    static final int VERSION = 5;
 
     private WebView web;
     private Store store;
@@ -58,7 +59,40 @@ public class MainActivity extends Activity {
         store = new Store(this, this::emit);
         getWindow().setDecorFitsSystemWindows(false);
         createWeb();
+        takeAddress(getIntent());
         openHome();
+    }
+
+    @Override
+    protected void onNewIntent(Intent i) {
+        super.onNewIntent(i);
+        if (takeAddress(i)) openHome();
+    }
+
+    // 只收 Tailscale 里的地址：100.64.0.0/10、*.ts.net、不带点的设备名
+    private static final String TAILNET = "http://(?:100\\.(?:6[4-9]|[7-9]\\d|1[01]\\d|12[0-7])\\.\\d{1,3}\\.\\d{1,3}|[a-z0-9-]+(?:\\.[a-z0-9-]+\\.ts\\.net)?)";
+
+    /** 安装页带来的电脑地址。已经连过别的地址就先问：没补发完的批注是跟着地址存的，别的网页也能打开这种链接 */
+    private boolean takeAddress(Intent i) {
+        Uri u = i == null ? null : i.getData();
+        if (u == null || !"ccreader-phone".equals(u.getScheme()) ) return false;
+        String a = u.getQueryParameter("base");
+        if (a == null || !a.matches(TAILNET) || a.equals(base)) return false;
+        if (store.hasHome(base)) {
+            new AlertDialog.Builder(this)
+                .setMessage("改连这台电脑吗？\n" + a + "\n\n只在你自己刚换了电脑时选「改连」。没补到原来那台电脑上的批注会留着，连回去才会补上。")
+                .setPositiveButton("改连", (d, w) -> { useAddress(a); openHome(); })
+                .setNegativeButton("不改", null)
+                .show();
+            return false;
+        }
+        useAddress(a);
+        return true;
+    }
+
+    private void useAddress(String a) {
+        base = a;
+        prefs.edit().putString("base", a).apply();
     }
 
     /** 手机里存过书库页就直接打开；没有就先连上电脑 */
@@ -198,7 +232,8 @@ public class MainActivity extends Activity {
         @Override
         public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
             Uri u = r.getUrl();
-            if (u.toString().startsWith(base + "/")) return false;
+            // 安装包交给系统浏览器下载，这里面下不了
+            if (u.toString().startsWith(base + "/") && !"/app.apk".equals(u.getPath())) return false;
             String scheme = u.getScheme();
             if (r.isForMainFrame() && ("http".equals(scheme) || "https".equals(scheme) || "mailto".equals(scheme))) {
                 try { startActivity(new Intent(Intent.ACTION_VIEW, u)); } catch (ActivityNotFoundException ignored) { }
@@ -274,6 +309,10 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public void save(String id) { store.save(base, id); }
+
+        /** 下载并安装电脑上附带的新版。系统会核对签名，还会让用户确认 */
+        @JavascriptInterface
+        public void update() { Updater.run(MainActivity.this, base, MainActivity.this::emit); }
 
         @JavascriptInterface
         public void unsave(String id) { store.unsave(id); }

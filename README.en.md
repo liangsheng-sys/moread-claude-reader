@@ -125,7 +125,7 @@ You can also connect to the session with Remote Control in the Claude app and fo
 - **Finished:** reaching the end of the main text (no need to page through references and index) marks the book finished; you can also mark it by hand.
 - **Broken table of contents** (e.g. a scanned PDF with one bookmark per page): ask Claude to rebuild it from the contents pages printed in the book; the original is kept.
 - **Export** a book's summary, outline, terms, highlights, notes and chats as one Markdown file.
-- **On your phone**: turn on *Phone reading* in Settings and your phone reaches this computer through Tailscale, with the same progress, notes and chats. The Android app adds volume-key page turning and saving books for offline reading
+- **On your phone**: turn on *Phone reading* in Settings and scan two QR codes; your phone reaches this computer through Tailscale, with the same progress, notes and chats. The Android app adds volume-key page turning and saving books for offline reading
 
 ### Fiction
 
@@ -238,7 +238,7 @@ Not a git install (downloaded zip)? Download the new version from GitHub and unz
 ## Data and privacy
 
 - Everything lives in `data/` (ignored by git): one folder per book (progress, notes, chats, outlines, terms, bookmarks, cached cover and OCR results) plus global journey, long-term memory and settings. **To back up, copy this folder.**
-- The local server only listens on `127.0.0.1`. With *Phone reading* turned on (off by default), devices on your own Tailscale account can also connect, through an entrance limited to reading, notes and chat. The reader itself only goes online to download the search model once, to check GitHub for updates once a day (`git fetch`; can be turned off), and when you ask it to install OCR components, import a web page or update. Conversations with Claude go through your own Claude Code.
+- The local server only listens on `127.0.0.1`. With *Phone reading* turned on (off by default), devices on your own Tailscale account can also connect, through an entrance limited to reading, notes and chat. The reader itself only goes online to download the search model once, to check GitHub for updates once a day (`git fetch`; can be turned off), and when you ask it to install OCR components, download the connection program for phone reading, import a web page or update. Conversations with Claude go through your own Claude Code.
 - Spoiler protection is on by default: tools only return what you've read unless you agree otherwise.
 
 ## Known limitations
@@ -263,6 +263,8 @@ Not a git install (downloaded zip)? Download the new version from GitHub and unz
 
 | Project | Used for | License |
 | --- | --- | --- |
+| [Tailscale](https://github.com/tailscale/tailscale) (tsnet) | Connection program for phone reading (downloaded only when turned on; full licenses are in the release) | BSD-3-Clause |
+| [uqr](https://github.com/unjs/uqr) | QR codes in Settings (bundled in `vendor/`) | MIT |
 | [foliate-js](https://github.com/johnfactotum/foliate-js) | EPUB rendering (bundled as source in `vendor/`) | MIT |
 | [PDF.js](https://github.com/mozilla/pdf.js) | PDF rendering, text extraction, page images, covers | Apache-2.0 |
 | [Transformers.js](https://github.com/huggingface/transformers.js) | Running the embedding model locally | Apache-2.0 |

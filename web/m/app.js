@@ -26,6 +26,11 @@ window.onCCApp = e => {
 }
 export const onApp = f => { listeners.add(f); return () => listeners.delete(f) }
 
+/** 外壳是第几版；canUpdate：外壳会自己下载安装新版（第 5 版起） */
+export const appVersion = info.version ?? 0
+export const canUpdate = !!native?.update
+export const updateApp = () => native.update()
+
 let hidden = false
 const bars = () => native?.bars(hidden, root.dataset.mode === 'dark')
 /** 藏掉 / 显示状态栏和导航栏 */

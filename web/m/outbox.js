@@ -1,6 +1,6 @@
 // 断网时的写操作：先记在手机里（localStorage），页面照常显示，连上后按顺序补发。
 // 每个操作带一个编号，电脑那边同一个编号只做一次（server/remote.js），所以「发到了但没收到回信」时重发不会重复。
-//  - 进度：每本书只留最新的位置；补发前先看电脑上的进度，电脑上更新就以电脑为准
+//  - 进度：每本书只留最新的位置；能不能盖掉电脑上的，由电脑判断（server/index.js 的 behindOf）
 //  - 阅读时长：按「书 + 章节 + 小时」合并，带着当时的时间
 //  - 批注 / 书签 / 留言：带着「多久以前写的」（X-Op-Age），电脑按当时的时间记；断网时新建的先用临时编号（tmp-…），补发后换成真的
 import { onApp } from './app.js'
@@ -32,7 +32,7 @@ async function send(op, timeout = 10000) {
     if ([502, 503, 504].includes(res.status)) throw new Offline()
     const data = await res.json().catch(e => { if (res.ok && e.name === 'AbortError') throw new Offline(); return null })
     failedAt = 0
-    if (!res.ok) throw Object.assign(new Error(data?.error || String(res.status)), { status: res.status })
+    if (!res.ok) throw Object.assign(new Error(data?.error || String(res.status)), { status: res.status, code: data?.code })
     return data
   } catch (e) {
     if (e.status) throw e
@@ -41,88 +41,113 @@ async function send(op, timeout = 10000) {
   } finally { clearTimeout(t) }
 }
 
+/** 这台手机的编号：电脑据此分清「最后的进度是不是这台手机自己写的」 */
+export const me = (() => { let v = null; try { v = localStorage.getItem('m.device'); if (!v) localStorage.setItem('m.device', v = uid()) } catch {} return v ?? uid() })()
+
+const isNew = o => o.kind === 'ann+' || o.kind === 'ask' || o.kind === 'bm+'   // 带临时编号的新建
+const results = new Map()   // 刚发完的操作 → 电脑的回答 / 拒绝的原因，给正在等的 write 用
+/** 先存进手机再发：发送途中退出、断网都不会丢。发成了返回电脑的回答，没发成返回 undefined（留着补发） */
+async function submit(op) {
+  save([...pending(), op])
+  if (lately()) return
+  results.set(op.id, null)
+  try {
+    await flush()
+    const r = results.get(op.id)
+    if (r?.error) throw r.error
+    return r?.data
+  } finally { results.delete(op.id) }
+}
+
 /**
- * 写一个操作。连得上就直接发、返回电脑的回答；连不上就记下来，返回 local（页面先拿它显示）。
- * kind 给 overlay 用：ann+ ann~ ann- reply ask bm+ bm-
+ * 写一个操作。连得上就返回电脑的回答；连不上就留着，返回 local（页面先拿它显示）。
+ * kind 给 overlay 用：ann+ ann~ ann- ann!（撤销删除） reply ask bm+ bm-
  */
 export async function write(kind, method, url, body, local) {
-  if (flushing) await flushing   // 正在补发：等它把临时编号换成真的
   const list = pending()
   const tmp = /(tmp-[\w-]+)/.exec(mapUrl(url))?.[1]
-  const add = tmp && list.find(o => o.local?.id === tmp)
-  if (add) {
-    // 还没补发的新批注：直接改那条「新建」
+  const add = tmp && list.find(o => isNew(o) && o.local?.id === tmp)
+  if (add && !add.tried) {
+    // 从没发出去过的新批注：直接改那条「新建」。发过的（可能已经到了，只是没收到回信）不能这样，要照常排在后面
     if (kind === 'ann~') { Object.assign(add.body, body); Object.assign(add.local, body); save(list); return add.local }
     if (kind === 'ann-' || kind === 'bm-') { save(list.filter(o => o !== add && !o.url.includes(tmp))); return { ok: true } }
   }
-  const op = { id: uid(), kind, method, url: mapUrl(url), body, local, at: new Date().toISOString() }
-  if (!lately() && list.length) await flush()
-  if (lately() || pending().length) { save([...pending(), op]); return local ?? { ok: true } }
-  try { return await send(op) } catch (e) {
-    if (!(e instanceof Offline)) throw e
-    save([...pending(), op])
-    return local ?? { ok: true }
-  }
+  return await submit({ id: uid(), kind, method, url: mapUrl(url), body, local, at: new Date().toISOString() }) ?? local ?? { ok: true }
 }
-/** 撤销还没补发的删除，成功返回原来那条 */
+/** 撤销从没发出去过的删除，成功返回原来那条。发过的可能已经删了，得用 ann! 请电脑放回来 */
 export function undoDelete(url) {
-  const list = pending(), op = list.find(o => o.kind === 'ann-' && o.url === mapUrl(url))
-  if (!op || flushing) return null
+  const op = pending().find(o => o.kind === 'ann-' && mapUrl(o.url) === mapUrl(url))
+  if (!op || op.tried) return null
   drop(op.id)
   return op.local
 }
 
+/** 位置。body 里带 basedOn（这一页知道的、电脑上最后一次进度的时间）和 moved（翻过页没有），能不能盖掉由电脑判断 */
 export async function writePosition(bookId, body) {
-  const op = { id: uid(), kind: 'pos', method: 'POST', url: `/api/books/${bookId}/progress`, body, at: new Date().toISOString() }
   const old = pending().filter(o => o.kind === 'pos' && bookOf(o.url) === bookId)
-  if (!lately()) try {
-    const r = await send(op)
-    for (const o of old) drop(o.id)   // 更新的位置已经到了，之前攒的不用再发
-    return r
-  } catch (e) { if (!(e instanceof Offline)) throw e }
-  save([...pending().filter(o => !(o.kind === 'pos' && bookOf(o.url) === bookId && o.at <= op.at)), op])
-  return { ok: true, offline: true }
+  if (old.some(o => o.body.moved && o.body.basedOn === body.basedOn)) body = { ...body, moved: true }   // 上次断网时翻过页，这次只是重新打开
+  save(pending().filter(o => !old.some(x => x.id === o.id)))   // 只留最新的位置
+  return await submit({ id: uid(), kind: 'pos', method: 'POST', url: `/api/books/${bookId}/progress`, body: { ...body, by: me }, at: new Date().toISOString() }) ?? { ok: true, offline: true }
 }
 
 export async function writeTime(bookId, body, keepalive = false) {
-  const url = `/api/books/${bookId}/progress`, id = uid()
-  if (!lately()) {
-    // 离开页面时发的等不到回信：发出去就算，不记（最多少记半分钟）
-    if (keepalive) return void fetch(url, { method: 'POST', keepalive: true, headers: { 'Content-Type': 'application/json', 'X-Op-Id': id }, body: JSON.stringify(body) }).catch(() => queueTime(id, url, body, true))
-    try { return await send({ id, method: 'POST', url, body }) } catch (e) { return e instanceof Offline ? queueTime(id, url, body, true) : undefined }
-  }
-  queueTime(id, url, body, false)
-}
-function queueTime(id, url, body, tried) {
-  const list = pending(), at = new Date().toISOString()
+  const url = `/api/books/${bookId}/progress`, list = pending(), at = new Date().toISOString()
   // 发过一次的单独留着、编号不变（电脑可能已经收到了）；从没发过的才互相合并
-  const same = !tried && list.find(o => o.kind === 'time' && !o.tried && o.url === url && o.at.slice(0, 13) === at.slice(0, 13) && o.body.activeSection === body.activeSection && o.body.reading === body.reading && o.body.activeSeconds + body.activeSeconds <= 3600)
-  if (same) same.body.activeSeconds += body.activeSeconds
-  else list.push({ id, kind: 'time', method: 'POST', url, body: { ...body, offlineAt: at }, at, tried })
-  save(list)
+  const same = list.find(o => o.kind === 'time' && !o.tried && o.url === url && o.at.slice(0, 13) === at.slice(0, 13) && o.body.activeSection === body.activeSection && o.body.reading === body.reading && o.body.activeSeconds + body.activeSeconds <= 3600)
+  if (same) { same.body.activeSeconds += body.activeSeconds; save(list) }
+  else if (keepalive && !lately()) {
+    // 离开页面：等不到回信也没关系，下次打开会用同一个编号再发，电脑只记一次
+    const id = uid()
+    save([...list, { id, kind: 'time', method: 'POST', url, body, at, tried: true }])
+    return void fetch(url, { method: 'POST', keepalive: true, headers: { 'Content-Type': 'application/json', 'X-Op-Id': id }, body: JSON.stringify(body) }).then(r => { if (r.ok) drop(id) }, () => {})
+  } else save([...list, { id: uid(), kind: 'time', method: 'POST', url, body, at }])
+  if (!lately()) await flush()
 }
 
+// 电脑明确说「没有这个 / 不行」才算处理完；它自己出错（500 之类）时留着，下一轮再试
+const REFUSED = new Set([400, 404, 405, 409, 410, 413, 415, 422])
+const HOLD_MS = 90 * 86400000   // 书不在书库里（移走了、盘没挂上）：等这么久
 let flushing = null
-/** 补发。返回补发成功的条数；还是连不上就留着 */
+/** 按顺序补发。返回补发成功的条数；还是连不上就留着 */
 export function flush() {
   return flushing ??= (async () => {
+    await null   // 让 flushing 先赋上值：下面万一一步都不用等，finally 会先跑，锁就再也解不开
     let sent = 0
+    const skip = new Set(), noBook = new Set()   // 这一轮出过错的、书不在的，先做别的
     try {
-      for (let op; (op = pending()[0]);) {
+      for (let op; (op = pending().find(o => !skip.has(o.id) && !noBook.has(bookOf(o.url))));) {
+        const wait = /tmp-[\w-]+/.exec(mapUrl(op.url))?.[0]
+        if (wait) {
+          // 它要改的那条新批注还没发成就一起等；那条已经没了，它也没用了
+          if (pending().some(o => isNew(o) && o.local?.id === wait)) skip.add(op.id); else drop(op.id)
+          continue
+        }
         try {
-          if (op.kind === 'pos') {
-            const res = await fetch(`/api/books/${bookOf(op.url)}`, { signal: AbortSignal.timeout?.(10000) }).catch(() => null)
-            if (!res || res.status >= 500 || res.headers.get('x-cc-offline')) { failedAt = Date.now(); break }
-            const there = res.ok ? (await res.json()).progress?.updatedAt : null
-            if (!res.ok || there > op.at) { drop(op.id); continue }
-          }
           save(pending().map(o => o.id === op.id ? { ...o, tried: true } : o))
-          const r = await send(op)
-          if (op.local?.id?.startsWith?.('tmp-') && r?.id) put(IDS, Object.fromEntries([...Object.entries(read(IDS, {})), [op.local.id, r.id]].slice(-300)))
-          drop(op.id); sent++
+          // 隔了一阵才发的时长：记到当时，不当作现在正在读
+          const late = op.kind === 'time' && Date.now() - Date.parse(op.at) > 60000
+          const r = await send(late ? { ...op, body: { ...op.body, offlineAt: op.at } } : op)
+          if (isNew(op) && op.local?.id && r?.id) put(IDS, Object.fromEntries([...Object.entries(read(IDS, {})), [op.local.id, r.id]].slice(-300)))
+          if (results.has(op.id)) results.set(op.id, { data: r })
+          else sent++
+          drop(op.id)
+          if (r?.behind) dispatchEvent(new CustomEvent('outbox-behind', { detail: { bookId: bookOf(op.url), progress: r.behind } }))
         } catch (e) {
           if (e instanceof Offline) break
+          if (e.code === 'book' && Date.now() - Date.parse(op.at) < HOLD_MS) {
+            noBook.add(bookOf(op.url))
+            if (!op.held) save(pending().map(o => o.id === op.id ? { ...o, held: true } : o))
+            continue
+          }
+          if (!REFUSED.has(e.status)) { skip.add(op.id); continue }
+          if (op.kind === 'ann!' && e.status === 410) {
+            // 删除太久，电脑放不回来了：照原样重新加一条
+            const { section, quote, cfi, style, color, note } = op.local
+            save(pending().map(o => o.id === op.id ? { ...o, id: uid(), kind: 'ann+', url: `/api/books/${bookOf(op.url)}/annotations`, body: { section, quote, cfi, style, color, note }, local: { ...op.local, id: tmpId() }, tried: false } : o))
+            continue
+          }
           console.warn('outbox drop', op.kind, op.url, e.message)   // 电脑明确拒绝（比如那条批注在电脑上已经删了）
+          if (results.has(op.id)) results.set(op.id, { error: e })
           drop(op.id)
         }
       }
@@ -145,16 +170,20 @@ export function overlay(bookId, { annotations, messages, bookmarks }) {
     if (o.kind === 'ann+' && !annotations?.some(a => a.id === o.local.id)) annotations?.push({ ...o.local })
     else if (o.kind === 'ann~' && i >= 0) annotations[i] = { ...annotations[i], ...o.body }
     else if (o.kind === 'ann-' && i >= 0) annotations.splice(i, 1)
+    else if (o.kind === 'ann!' && !annotations?.some(a => a.id === annId)) annotations?.push({ ...o.local, id: annId })
     else if (o.kind === 'reply' && i >= 0) annotations[i] = { ...annotations[i], replies: [...annotations[i].replies, { author: 'me', text: o.body.text, at: o.at }] }
     else if (o.kind === 'ask' && !messages?.some(m => m.id === o.local.id)) messages?.push(o.local)
     else if (o.kind === 'bm+' && !bookmarks?.some(b => b.id === o.local.id)) bookmarks?.push(o.local)
     else if (o.kind === 'bm-' && bookmarks) { const j = bookmarks.findIndex(b => url.endsWith(`/${b.id}`)); if (j >= 0) bookmarks.splice(j, 1) }
   }
 }
-/** 还没补发的位置（比取回来的新才用） */
-export function localPosition(bookId, progress) {
+/** 还没补发的位置：电脑上没有别的进度、也没换一遍重读，才拿它显示 */
+export function localPosition(bookId, progress, reading) {
   const o = pending().filter(o => o.kind === 'pos' && bookOf(o.url) === bookId).at(-1)
-  return o && !(progress?.updatedAt > o.at) ? { ...o.body, updatedAt: o.at } : progress
+  if (!o || (progress && progress.by !== me && progress.updatedAt !== o.body.basedOn)) return progress
+  if (reading && ((reading.n ?? 1) !== o.body.reading || (reading.startedAt ?? null) !== o.body.readingSince)) return progress
+  if (!progress && o.body.basedOn) return progress   // 电脑上清掉了（比如开始新的一遍）
+  return { ...o.body, updatedAt: progress?.updatedAt ?? o.at }
 }
 export const tmpId = () => `tmp-${uid()}`
 kick()

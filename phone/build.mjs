@@ -2,7 +2,7 @@
 // 需要 JDK 17、安卓平台文件（android.jar）和 build-tools；位置用 CC_ANDROID_HOME（里面有 jdk/ 和 sdk/）指定。
 // 签名钥匙在 CC_ANDROID_HOME/ccreader.keystore：第一次自动生成。以后更新必须用同一把，丢了手机上就得先卸载再装。不要放进仓库。
 import { execFileSync } from 'node:child_process'
-import { randomBytes } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import fs from 'node:fs'
 import { createRequire } from 'node:module'
 import os from 'node:os'
@@ -16,7 +16,7 @@ const dirs = fs.readdirSync(path.join(home, 'sdk')).map(d => path.join(home, 'sd
 const androidJar = dirs.map(d => path.join(d, 'android.jar')).find(f => fs.existsSync(f))
 const bt = dirs.find(d => fs.existsSync(path.join(d, `aapt2${exe}`)))
 if (!androidJar || !bt) throw new Error(`${home}/sdk 里没有 android.jar 或 aapt2`)
-const run = (cmd, args) => execFileSync(cmd, args, { stdio: ['ignore', 'pipe', 'inherit'], timeout: 90000 })
+const run = (cmd, args) => execFileSync(cmd, args, { stdio: ['ignore', 'pipe', 'inherit'], timeout: 600000 })
 const java = (name, args) => run(path.join(home, 'jdk/bin', name + exe), args)
 const jar = (name, args) => java('java', ['-cp', path.join(bt, 'lib', `${name}.jar`), ...args])
 const tool = (name, args) => run(path.join(bt, name + exe), args)
@@ -50,5 +50,7 @@ try {
   jar('apksigner', ['com.android.apksigner.ApkSignerTool', 'sign', '--ks', ks, '--ks-pass', `file:${pw}`, '--ks-key-alias', 'ccreader', '--v4-signing-enabled', 'false', '--out', t('c.apk'), t('b.apk')])
   console.log(jar('apksigner', ['com.android.apksigner.ApkSignerTool', 'verify', '--verbose', t('c.apk')]).toString().split('\n').slice(0, 4).join('\n').trim())
   fs.copyFileSync(t('c.apk'), out)
+  // 随仓库分发：阅读器靠它知道附带的是第几版（server/remote.js）
+  if (!process.argv[2]) fs.writeFileSync(path.join(here, 'ccreader.json'), JSON.stringify({ version, sha256: createHash('sha256').update(fs.readFileSync(out)).digest('hex') }) + '\n')
   console.log(out, `${(fs.statSync(out).size / 1e6).toFixed(1)} MB`)
 } finally { fs.rmSync(tmp, { recursive: true, force: true }) }

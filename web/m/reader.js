@@ -6,7 +6,7 @@ import { fillColor, lineColor, swatches } from '/anchor.js'
 import { onServerEvent } from '/events.js'
 import { $, api, closeSheet, esc, fmtTime, mb, net, openSheet, sheetBody, sheetName, toast } from './lib.js'
 import { app, hideBars, keepForOffline, onApp, saveBook, savedBooks, unsaveBook } from './app.js'
-import { lately, localPosition, overlay, realId, tmpId, undoDelete, write, writePosition, writeTime } from './outbox.js'
+import { lately, localPosition, me, overlay, realId, tmpId, undoDelete, write, writePosition, writeTime } from './outbox.js'
 
 const id = new URLSearchParams(location.search).get('id')
 const base = `/api/books/${encodeURIComponent(id)}`
@@ -19,11 +19,12 @@ const say = (html, retry) => { wait.hidden = false; wait.innerHTML = `<div>${htm
 onApp(e => { if (e.type === 'online' && !wait.hidden && wait.querySelector('.primary-m')?.textContent === T('重试')) location.reload() })
 
 say(T('正在打开…'))
-let book, S, viewer
+let book, S, viewer, knownAt = null   // knownAt：这一页知道的、电脑上最后一次进度的时间
 try {
   const [b, annotations, messages, k, status, prefs, lang] = await Promise.all([api(base), api(`${base}/annotations`), api(`${base}/messages`), api(`${base}/knowledge`), api('/api/status'), api('/api/m/prefs'), api(`${base}/lang`).catch(() => null)])
   overlay(id, { annotations, messages, bookmarks: k.bookmarks })
-  b.progress = localPosition(id, b.progress)
+  knownAt = b.progress?.updatedAt ?? null
+  b.progress = localPosition(id, b.progress, b.reading)
   book = b
   S = { annotations, messages, k, status, prefs, foreign: !!lang?.effective, pos: b.progress, sel: null, cite: null, draft: '', annFilter: 'all', tocView: 'toc', unread: false }
 } catch (e) {
@@ -40,7 +41,7 @@ const aiName = () => moreadAi.name()
 // ---------- 位置、进度、阅读时长 ----------
 
 const stamp = () => ({ reading: book.reading?.n ?? 1, readingSince: book.reading?.startedAt ?? null })
-let saveTimer = null, stale = false, savedAt = book.progress?.updatedAt ?? ''
+let saveTimer = null, stale = false, moved = false, openedAt = null, used = false
 function showPos() {
   const p = S.pos
   if (!p) return
@@ -60,8 +61,7 @@ async function save() {
   if (stale || !S.pos) return
   const { updatedAt, ...p } = S.pos
   try {
-    const r = await writePosition(id, { ...p, ...stamp() })
-    savedAt = new Date().toISOString()
+    const r = await writePosition(id, { ...p, ...stamp(), basedOn: knownAt, moved })
     if (r.stale) { stale = true; return toast(T('电脑上换了一遍重读，这一页要重新打开'), T('重新打开'), () => location.reload(), 60000) }
     if (r.finished) { book.finished = { by: 'auto' }; toast(T('读完了这本书 🎉')) }
   } catch { /* 断网：下一次翻页再报最新的位置 */ }
@@ -69,6 +69,9 @@ async function save() {
 function relocate(p) {
   if (S.pos && p.section !== S.pos.section) beat(true)
   S.pos = { ...p }
+  const here = `${p.section}/${p.fraction}`
+  if (openedAt == null) openedAt = here
+  else if (used && here !== openedAt) moved = true   // 碰过屏幕才算翻页：字体载入后重新排版也会变
   showPos()
   hideSel()
   // 停 1.5 秒才算读到这里，和电脑版一致
@@ -85,7 +88,7 @@ function onOffset(section, offset) {
 }
 // 认真读：页面在前台、3 分钟内动过
 let lastTouch = Date.now(), at = Date.now(), active = 0
-const touched = () => { tick(); lastTouch = Date.now() }
+const touched = () => { tick(); used = true; lastTouch = Date.now() }
 function tick() {
   const now = Date.now()
   if (!document.hidden) active += Math.max(0, Math.min(now, lastTouch + 180000) - at)
@@ -110,12 +113,19 @@ document.addEventListener('visibilitychange', () => {
   } else { at = lastTouch = Date.now(); resync() }
 })
 
+/** 电脑上又读过：问要不要跟过去。问过之后，接着在手机上翻页就以手机为准 */
+function elsewhere(p) {
+  if (p.by === me || p.updatedAt === knownAt) return
+  knownAt = p.updatedAt
+  if (Math.abs((p.fraction ?? 0) - (S.pos?.fraction ?? 0)) > 0.002) toast(T('电脑上读到了{where}', { where: p.tocLabel || where(p.section) }), T('跳过去'), () => jump(() => viewer.restore(p)), 10000)
+}
+addEventListener('outbox-behind', e => { if (e.detail.bookId === id) elsewhere(e.detail.progress) })
+
 /** 从后台回来：推送这段时间是断的，补取新消息、批注；电脑上读到了别处就问要不要跟过去 */
 async function resync() {
   try {
     const [b, annotations, messages, k, status] = await Promise.all([api(base), api(`${base}/annotations`), api(`${base}/messages`), api(`${base}/knowledge`), api('/api/status')])
     overlay(id, { annotations, messages, bookmarks: k.bookmarks })
-    b.progress = localPosition(id, b.progress)
     if (annId) annId = realId(annId)
     const lastId = S.messages.at(-1)?.id
     if (messages.at(-1)?.id !== lastId && messages.at(-1)?.role === 'claude') S.unread = true
@@ -125,10 +135,7 @@ async function resync() {
     refresh()
     const p = b.progress
     if ((b.reading?.n ?? 1) !== (book.reading?.n ?? 1)) return location.reload()
-    if (p && p.updatedAt > savedAt && !saveTimer && Math.abs((p.fraction ?? 0) - (S.pos?.fraction ?? 0)) > 0.002) {
-      savedAt = p.updatedAt
-      toast(T('电脑上读到了{where}', { where: p.tocLabel || where(p.section) }), T('跳过去'), () => jump(() => viewer.restore(p)), 10000)
-    }
+    if (p && !saveTimer) elsewhere(p)
   } catch { /* 还没连上，推送恢复后再说 */ }
 }
 
@@ -390,7 +397,7 @@ function drawAnn() {
           try {
             const { id: _, ...body } = a
             // 还没发到电脑上的：重新加一条；删除还没补发的：取消删除就行
-            put(undoDelete(`${base}/annotations/${a.id}`) ?? (wasTmp ? await write('ann+', 'POST', `${base}/annotations`, { section: a.section, quote: a.quote, cfi: a.cfi, style: a.style, color: a.color, note: a.note }, { ...body, id: tmpId() }) : await post(`${base}/annotations/${a.id}/restore`, {})))
+            put(undoDelete(`${base}/annotations/${a.id}`) ?? (wasTmp && realId(a.id) === a.id ? await write('ann+', 'POST', `${base}/annotations`, { section: a.section, quote: a.quote, cfi: a.cfi, style: a.style, color: a.color, note: a.note }, { ...body, id: tmpId() }) : await write('ann!', 'POST', `${base}/annotations/${a.id}/restore`, {}, a)))
             viewer.refreshAnnotations()
           } catch { offline() }
         })

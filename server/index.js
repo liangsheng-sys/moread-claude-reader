@@ -53,7 +53,7 @@ import { startReminders, reminderEngine, setLinks, addAwayMessage } from './remi
 import { syncScheduler, schedulerState } from './scheduler.js'
 import { notifySupported } from './notify.js'
 import { marked } from 'marked'
-import { syncRemote, pkgDir, remoteStatus, phonePrefs } from './remote.js'
+import { syncRemote, retryRemote, pkgDir, remoteStatus, phonePrefs } from './remote.js'
 
 const config = loadConfig()
 // 调试：MOREAD_DATA_DIR 指向一份数据副本、MOREAD_PORT 换个端口，不碰真实的阅读记录。
@@ -110,7 +110,7 @@ app.use('/api', createLangRouter())
 
 const bookOr404 = (req, res) => {
   const book = getBook(req.params.id)
-  if (!book) res.status(404).json({ error: T('书籍不存在') })
+  if (!book) res.status(404).json({ error: T('书籍不存在'), code: 'book' })   // code：手机据此把没补发的留着
   return book
 }
 
@@ -178,14 +178,15 @@ app.post('/api/books/:id/progress', (req, res) => {
   let finished = false, partsDone = []
   // 开启 / 撤回第 n 遍之后，还开着的旧阅读页会把旧位置写回来（立刻又判读完）：位置不是这一遍的就丢掉，时长照记
   const stale = Number.isInteger(section) && staleReading(store.getState(book.id), req.body)
-  if (Number.isInteger(section) && !stale) {
+  const behind = Number.isInteger(section) && !stale ? behindOf(store.getState(book.id).progress, req.body, req.writtenAt) : null
+  if (Number.isInteger(section) && !stale && !behind) {
     const before = store.getState(book.id)
     const prev = before.progress?.section ?? null
     const prevPos = prev == null ? null : prev + (before.progress.inFrom ?? 0)
     const prevReach = reachOf(before)
     // offset：PDF 页内滚到的位置（0~1，页顶为 0），重开时回到页内同一处；老数据没有就停在页顶
     const off = typeof offset === 'number' && offset >= 0 && offset <= 1 ? Math.round(offset * 1000) / 1000 : undefined
-    store.updateProgress(book.id, { section, fraction, label, tocLabel, cfi, offset: off, inFrom, inTo })
+    store.updateProgress(book.id, { section, fraction, label, tocLabel, cfi, offset: off, inFrom, inTo, ...(typeof req.body.by === 'string' && { by: req.body.by.slice(0, 40) }) })
     // 搁置的书又翻页了，就回到「在读」
     if (before.shelved && prev != null && section !== prev) setShelved(book.id, false)
     // 主动陪读出错不能连累进度保存
@@ -214,8 +215,19 @@ app.post('/api/books/:id/progress', (req, res) => {
   }
   // 书开着但没在读（切到别的窗口、标签页在后台、长时间没操作）：单独记，不算阅读时长
   if (idleSeconds) store.addIdleTime(book.id, idleSeconds)
-  res.json({ ok: true, finished, ...(partsDone.length && { partsDone }), ...(stale && { stale: true }) })
+  res.json({ ok: true, finished, ...(partsDone.length && { partsDone }), ...(stale && { stale: true }), ...(behind && { behind }) })
 })
+
+/**
+ * 手机报来的位置会不会盖掉别处读到的（只管带了 by 的，电脑版照旧）。返回要保住的那份进度，或 null（可以写）。
+ * 手机可能是拿着旧进度打开的：上次的进度就是它自己写的、或者它看过最新的那份，才直接收；
+ * 否则要同时满足「翻过页、比电脑上晚、读得更靠后」。
+ */
+function behindOf(there, body, writtenAt) {
+  if (typeof body.by !== 'string' || !there || there.by === body.by || there.updatedAt === (body.basedOn ?? null)) return null
+  const later = (writtenAt ?? store.now()) > there.updatedAt
+  return body.moved && later && (body.fraction ?? 0) > (there.fraction ?? 0) ? null : there
+}
 
 /** 补发的时长是什么时候读的：30 天以内、不在将来才认，不然按现在记 */
 function offlineTime(at) {
@@ -620,6 +632,7 @@ app.post('/api/settings', (req, res) => {
   res.json({ settings, quota: proactive.quotaStatus() })
 })
 app.get('/api/remote', (req, res) => res.json(remoteStatus()))
+app.post('/api/remote/retry', (req, res) => { retryRemote(); res.json(remoteStatus()) })
 app.get('/api/m/prefs', (req, res) => res.json(phonePrefs(newMarkSince)))
 mountPersonaRoutes(app)   // 伴读角色 / 阅读风格 / 世界书（server/persona-api.js）
 const statusNow = () => {
@@ -909,6 +922,7 @@ app.get('/api/events', (req, res) => {
 // ---------- 静态资源 ----------
 
 app.use('/vendor/foliate', express.static(path.join(root, 'vendor/foliate-js')))
+app.use('/vendor/uqr', express.static(path.join(root, 'vendor/uqr')))
 app.use('/vendor/pdfjs', express.static(pkgDir('pdfjs-dist')))
 app.use('/vendor/marked', express.static(path.join(pkgDir('marked'), 'lib')))
 app.use(express.static(path.join(root, 'web')))

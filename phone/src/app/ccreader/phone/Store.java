@@ -188,10 +188,13 @@ class Store {
                         info.put("type", c.getContentType());
                         if (c.getHeaderField("ETag") != null) info.put("etag", c.getHeaderField("ETag"));
                     } catch (JSONException ignored) { }
-                    synchronized (this) {
-                        write(body, data);
-                        write(meta, info.toString().getBytes(StandardCharsets.UTF_8));
-                    }
+                    // 手机存不下了：这次照样给页面，只是没存
+                    try {
+                        synchronized (this) {
+                            write(body, data);
+                            write(meta, info.toString().getBytes(StandardCharsets.UTF_8));
+                        }
+                    } catch (IOException e) { Log.w(TAG, "keep " + path, e); }
                     return typed(200, "OK", info.optString("type"), new HashMap<>(), new ByteArrayInputStream(data));
                 }
                 // 电脑上的阅读器没开（502 之类）：当作没连上

@@ -7,6 +7,7 @@
 Read on your phone: the books on your computer, with the same progress, notes and conversations.
 
 - **Turn it on in Settings → Phone reading** (off by default). The phone reaches your computer through Tailscale, signed in to the same account on both, so only your own devices can connect. Nothing in this computer's network settings changes. The computer and the reader have to be running.
+- **Setup is two QR codes.** Turning it on downloads a small connection program (9 MB, once). Settings then shows one code to get Tailscale and one to install the app, which comes straight from your computer. Later app versions arrive with CC Reader updates: the app tells you, and one tap updates it.
 - **Made for a small screen.** Tap or swipe to turn pages, long-press to highlight, write notes or ask Claude, plus search, contents, bookmarks and themes. PDFs show one page per screen and load only the pages you read, so large ones don't use up your data.
 - **Phones can only read, write notes and chat.** Adding or deleting books, settings, updates and starting the companion stay on the computer.
 - **Android app** (Android 11 or later). It adds what a browser can't do: turning pages with the volume keys (off by default), hiding the system bars, and saving books on the phone.
@@ -17,6 +18,7 @@ Read on your phone: the books on your computer, with the same progress, notes an
 可以在手机上读了：读的是电脑里的书，进度、批注和对话都接着电脑上的来。
 
 - **在「设置 → 手机阅读」里打开**（默认关）：手机通过 Tailscale 连到电脑，两边登录同一个账号，只有你自己的设备连得上。不改这台电脑的网络设置。读的时候电脑和阅读器要开着。
+- **扫两个码就装好**：第一次打开开关时会自动下载一个连接程序（9 MB，只下一次）。然后设置页显示两个二维码，一个装 Tailscale，一个装应用，应用直接从你的电脑下载。以后应用的新版随 CC伴读 的更新一起来，应用里会提示，点一下就更新。
 - **按手机屏幕做的页面**：点或滑翻页，长按选字就能划线、写批注、问 Claude，也有查找、目录、书签和主题。PDF 一屏一页，只取你读到的那几页，大书也不会一下子用掉很多流量。
 - **手机上只能读书、写批注、聊天**：加书删书、改设置、更新、启动伴读都只能在电脑上做。
 - **安卓应用**（安卓 11 起）：补上浏览器做不到的事，包括音量键翻页（默认关）、隐藏系统栏、把书存到手机。

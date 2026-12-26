@@ -3,13 +3,15 @@
 // - 只放行下面白名单里的地址，其余一律 404：MCP、关机、更新、启动伴读、设置、加书删书都不在里面；
 // - 只认带口令的请求。口令每次启动随机生成，只交给连接程序，本机的网页和别的程序打不开它；
 // - 文字内容压缩后再发，省手机流量。
-import { spawn } from 'node:child_process'
-import { randomBytes, timingSafeEqual } from 'node:crypto'
+import { execFile, spawn } from 'node:child_process'
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 import fs from 'node:fs'
 import http from 'node:http'
 import { createRequire } from 'node:module'
 import os from 'node:os'
 import path from 'node:path'
+import { pipeline } from 'node:stream/promises'
+import { Readable, Transform } from 'node:stream'
 import zlib from 'node:zlib'
 import { recordError } from './errors.js'
 import { getSettings } from './settings.js'
@@ -34,7 +36,7 @@ const API = [
   rule('GET', '/locales/[\\w-]+\\.js'),
 ]
 const SHARED = new Set(['theme.js', 'i18n.js', 'model-label.js', 'style.css', 'icons.js', 'anchor.js', 'events.js', 'epub-view.js', 'pdf-view.js', 'favicon.svg'])
-const MIME = { html: 'text/html; charset=utf-8', js: 'text/javascript; charset=utf-8', mjs: 'text/javascript; charset=utf-8', css: 'text/css; charset=utf-8', svg: 'image/svg+xml', json: 'application/json', webmanifest: 'application/manifest+json', png: 'image/png' }
+const MIME = { html: 'text/html; charset=utf-8', js: 'text/javascript; charset=utf-8', mjs: 'text/javascript; charset=utf-8', css: 'text/css; charset=utf-8', svg: 'image/svg+xml', json: 'application/json', webmanifest: 'application/manifest+json', png: 'image/png', apk: 'application/vnd.android.package-archive' }
 
 export const apiAllowed = (method, pathname) => API.some(([m, re]) => m.has(method === 'HEAD' ? 'GET' : method) && re.test(pathname))
 
@@ -42,6 +44,8 @@ export const apiAllowed = (method, pathname) => API.some(([m, re]) => m.has(meth
 export function staticFile(root, pathname) {
   if (!/^\/[\w./-]*$/.test(pathname) || pathname.includes('..')) return null
   if (pathname === '/m/' || pathname === '/m/index.html') return path.join(root, 'web/m/index.html')
+  if (pathname === '/app') return path.join(root, 'web/m/app.html')   // 扫码装应用的那一页
+  if (pathname === '/app.apk') return path.join(root, 'phone/ccreader.apk')
   if (/^\/m\/[\w-]+\.(html|js|css|png|svg|webmanifest)$/.test(pathname)) return path.join(root, 'web', pathname)
   if (SHARED.has(pathname.slice(1))) return path.join(root, 'web', pathname)
   let m
@@ -60,7 +64,7 @@ async function sendStatic(req, res, file) {
   const text = /^(html|js|mjs|css|svg|json|webmanifest)$/.test(ext)
   const gz = text && /\bgzip\b/.test(req.headers['accept-encoding'] ?? '')
   const tag = `"${st.size.toString(36)}-${Math.round(st.mtimeMs).toString(36)}${gz ? '-z' : ''}"`
-  const head = { ETag: tag, 'Cache-Control': 'no-cache', 'Content-Type': MIME[ext] ?? 'application/octet-stream', 'X-Content-Type-Options': 'nosniff', ...(text && { Vary: 'Accept-Encoding' }) }
+  const head = { ETag: tag, 'Cache-Control': 'no-cache', 'Content-Type': MIME[ext] ?? 'application/octet-stream', 'X-Content-Type-Options': 'nosniff', ...(ext === 'apk' && { 'Content-Disposition': 'attachment; filename="ccreader.apk"' }), ...(text && { Vary: 'Accept-Encoding' }) }
   if (req.headers['if-none-match'] === tag) return void res.writeHead(304, head).end()
   let body
   if (gz) {
@@ -99,10 +103,13 @@ function wrapSend(req, res, proto, op) {
   }
 }
 
+/** 随阅读器附带的安装包是第几版（phone/build.mjs 打包时写下）；没有就是 0 */
+const appVersion = () => { try { return ctx && fs.existsSync(path.join(ctx.root, 'phone/ccreader.apk')) ? JSON.parse(fs.readFileSync(path.join(ctx.root, 'phone/ccreader.json'), 'utf8')).version : 0 } catch { return 0 } }
+
 /** 手机页面要用到的几项设置（完整的设置不给） */
 export function phonePrefs(newSince) {
   const s = getSettings()
-  return { colors: s.highlightColors ?? [], newMark: !!s.newMark?.enabled, newSince }
+  return { colors: s.highlightColors ?? [], newMark: !!s.newMark?.enabled, newSince, app: appVersion() }
 }
 
 export function createGate({ app, root, mainPort, token }) {
@@ -145,21 +152,68 @@ export function createGate({ app, root, mainPort, token }) {
 
 // ---------- 连接程序 ----------
 
-const EXE = process.platform === 'win32' ? 'ccreader-remote.exe' : 'ccreader-remote'
 const stateDir = () => process.env.MOREAD_REMOTE_DIR || path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), '.local/share'), 'ccreader-remote')
 // 测试环境默认不连：不然测试用的数据副本会顶着真的设备名连出去
 const testEnv = () => !!(process.env.MOREAD_DATA_DIR || process.env.MOREAD_PORT) && !process.env.MOREAD_REMOTE_DIR
 
-let ctx = null, gate = null, child = null, retry = null, fails = 0
-let state = { state: 'off' }   // off | missing | starting | login（url） | ready（url、ip） | error（message）
+let ctx = null, gate = null, child = null, retry = null, fails = 0, download = null
+let state = { state: 'off' }   // off | missing | download（n、size） | starting | login（url） | ready（url、ip） | error（message）
 const set = s => { state = s; events.emit('change', { type: 'remote' }) }
-// MOREAD_TEST_REMOTE：测试用，换成假的连接程序（.mjs，用当前 node 跑）
-const exePath = () => process.env.MOREAD_TEST_REMOTE || path.join(ctx.root, 'remote', EXE)
+// 连接程序不随仓库分发（压缩后 9 MB，会让所有人的更新变慢），打开开关时才按 remote/release.json 下载，核对指纹后放进状态目录。
+// 自己编译的（remote/build.mjs）也认：指纹对得上就拿来用，不用下载。
+// MOREAD_TEST_REMOTE：测试用，换成假的连接程序（.mjs，用当前 node 跑）；MOREAD_TEST_RELEASE：换掉 release.json
+const release = () => { try { return JSON.parse(fs.readFileSync(process.env.MOREAD_TEST_RELEASE || path.join(ctx.root, 'remote/release.json'), 'utf8')) } catch { return null } }
+const sha256 = file => createHash('sha256').update(fs.readFileSync(file)).digest('hex')
+const matches = (file, rel) => { try { return sha256(file) === rel.sha256 } catch { return false } }
+function findExe() {
+  if (process.env.MOREAD_TEST_REMOTE) return process.env.MOREAD_TEST_REMOTE
+  const rel = release()
+  if (!rel) return null
+  const mine = path.join(stateDir(), 'bin', rel.file)
+  if (matches(mine, rel)) return mine
+  const built = path.join(ctx.root, 'remote', rel.file)
+  return matches(built, rel) ? built : null
+}
 
-export const remoteStatus = () => ({ ...state, enabled: !!getSettings().remote?.enabled, installed: !!ctx && fs.existsSync(exePath()) })
+async function downloadExe(rel, signal) {
+  const dir = path.join(stateDir(), 'bin'), tmp = path.join(dir, `dl-${randomBytes(4).toString('hex')}`)
+  fs.mkdirSync(dir, { recursive: true })
+  try {
+    try {
+      // 一分钟没有新数据就算断了
+      const stall = new AbortController()
+      let timer = setTimeout(() => stall.abort(), 60000), n = 0, shown = 0
+      const alive = () => { clearTimeout(timer); timer = setTimeout(() => stall.abort(), 60000) }
+      try {
+        const both = AbortSignal.any([signal, stall.signal])
+        const res = await fetch(rel.url, { signal: both })
+        if (!res.ok) throw new Error(`HTTP ${res.status}`)
+        const count = new Transform({ transform(d, _, cb) { n += d.length; alive(); if (n - shown > 300000) { shown = n; state = { state: 'download', n, size: rel.size } } cb(null, d) } })
+        await pipeline(Readable.fromWeb(res.body), count, fs.createWriteStream(tmp), { signal: both })
+      } finally { clearTimeout(timer) }
+    } catch (e) {
+      if (signal.aborted || process.platform !== 'win32') throw e
+      // 直连不通：很多人的代理只设在系统里，Node 不认，PowerShell 认
+      await new Promise((resolve, reject) => execFile('powershell', ['-NoProfile', '-NonInteractive', '-Command', "$ProgressPreference='SilentlyContinue'; [Net.ServicePointManager]::SecurityProtocol='Tls12'; Invoke-WebRequest -UseBasicParsing -Uri $env:CCR_URL -OutFile $env:CCR_OUT"],
+        { signal, windowsHide: true, timeout: 20 * 60000, env: { ...process.env, CCR_URL: rel.url, CCR_OUT: tmp } }, err => err ? reject(e) : resolve()))
+    }
+    const body = zlib.gunzipSync(fs.readFileSync(tmp), { maxOutputLength: 200 << 20 })
+    if (createHash('sha256').update(body).digest('hex') !== rel.sha256) throw new Error('下载的文件不完整')
+    if (signal.aborted) return
+    fs.writeFileSync(tmp, body)
+    const to = path.join(dir, rel.file)
+    // 旧的可能还没退干净，删不掉就先挪开
+    try { fs.rmSync(to, { force: true }) } catch { fs.renameSync(to, path.join(dir, `old-${Date.now()}`)) }
+    fs.renameSync(tmp, to)
+    for (const f of fs.readdirSync(dir)) if (/^(old|dl)-/.test(f)) try { fs.rmSync(path.join(dir, f)) } catch {}
+  } finally { try { fs.rmSync(tmp, { force: true }) } catch {} }
+}
+
+export const remoteStatus = () => ({ ...state, enabled: !!getSettings().remote?.enabled, app: appVersion() })
 
 function stop() {
   clearTimeout(retry); retry = null
+  download?.abort(); download = null
   const c = child; child = null
   c?.stdin.end()
   gate?.close(); gate?.closeAllConnections?.(); gate = null
@@ -167,16 +221,35 @@ function stop() {
 
 function start() {
   stop()
-  if (!fs.existsSync(exePath())) return set({ state: 'missing' })
+  const exe = findExe()
+  if (!exe) {
+    const rel = release()
+    if (!rel || (process.platform !== 'win32' && !process.env.MOREAD_TEST_RELEASE)) return set({ state: 'missing' })
+    const mine = download = new AbortController()
+    set({ state: 'download', n: 0, size: rel.size })
+    return void downloadExe(rel, mine.signal).then(() => { if (download === mine) { download = null; if (findExe()) start(); else set({ state: 'error', message: '连接程序不见了，可能被杀毒软件拦下了', kind: 'download' }) } }, e => {
+      if (download !== mine) return
+      download = null
+      recordError('remote', e, { where: 'download' })
+      set({ state: 'error', kind: 'download', message: e.cause?.code || e.message })
+      retry = setTimeout(start, Math.min(30 * 60000, 60000 * 2 ** fails++))   // 人可能不在电脑前：隔一阵自己再试
+    })
+  }
   set({ state: 'starting' })
   const token = randomBytes(24).toString('hex')
   const g = gate = createGate({ ...ctx, token })
   g.on('error', e => { recordError('remote', e, { where: 'gate' }); if (gate === g) { stop(); set({ state: 'error', message: e.message }) } })
   g.listen(0, '127.0.0.1', () => {
     if (gate !== g) return
-    const exe = exePath(), args = ['-dir', stateDir(), '-target', `http://127.0.0.1:${g.address().port}`]
+    const args = ['-dir', stateDir(), '-target', `http://127.0.0.1:${g.address().port}`]
     const [cmd, argv] = exe.endsWith('.mjs') ? [process.execPath, [exe, ...args]] : [exe, args]
-    const c = child = spawn(cmd, argv, { stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true, env: { ...process.env, CCREADER_REMOTE_TOKEN: token } })
+    let c
+    try { c = child = spawn(cmd, argv, { stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true, env: { ...process.env, CCREADER_REMOTE_TOKEN: token } }) } catch (e) {
+      // 文件坏了、被系统或杀毒软件拦下时会直接抛错：不能连累整个阅读器
+      recordError('remote', e, { where: 'spawn' })
+      stop()
+      return set({ state: 'error', message: e.message })
+    }
     let buf = '', lastError = ''
     c.stdin.on('error', () => {})
     c.stdout.setEncoding('utf8').on('data', d => {
@@ -205,7 +278,9 @@ function start() {
 export function syncRemote(init) {
   if (init) ctx = init
   const on = !!getSettings().remote?.enabled && !testEnv()
-  if (on && !child && !gate) { fails = 0; start() }
-  else if (!on && (child || gate || retry || state.state !== 'off')) { stop(); set({ state: 'off' }) }
+  if (on && !child && !gate && !download) { fails = 0; start() }
+  else if (!on && (child || gate || download || retry || state.state !== 'off')) { stop(); set({ state: 'off' }) }
 }
+/** 设置页的「重试」 */
+export function retryRemote() { if (getSettings().remote?.enabled && !testEnv() && state.state === 'error') { fails = 0; start() } }
 process.on('exit', () => { try { child?.stdin.end() } catch {} })

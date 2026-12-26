@@ -2,7 +2,7 @@
 
 版本号规则：`主版本.功能版本.修复版本`。加了新功能升中间一位，只修 bug 升最后一位。
 
-## 1.9.0 · 未发布
+## 1.9.0 · 2026-12-26
 
 Read on your phone: the books on your computer, with the same progress, notes and conversations.
 

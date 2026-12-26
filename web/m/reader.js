@@ -4,7 +4,9 @@ import { marked } from '/vendor/marked/marked.esm.js'
 import { icon } from '/icons.js'
 import { fillColor, lineColor, swatches } from '/anchor.js'
 import { onServerEvent } from '/events.js'
-import { $, api, closeSheet, esc, fmtTime, mb, openSheet, sheetBody, sheetName, toast } from './lib.js'
+import { $, api, closeSheet, esc, fmtTime, mb, net, openSheet, sheetBody, sheetName, toast } from './lib.js'
+import { app, hideBars, keepForOffline, onApp, saveBook, savedBooks, unsaveBook } from './app.js'
+import { lately, localPosition, overlay, realId, tmpId, undoDelete, write, writePosition, writeTime } from './outbox.js'
 
 const id = new URLSearchParams(location.search).get('id')
 const base = `/api/books/${encodeURIComponent(id)}`
@@ -17,6 +19,8 @@ say(T('正在打开…'))
 let book, S, viewer
 try {
   const [b, annotations, messages, k, status, prefs, lang] = await Promise.all([api(base), api(`${base}/annotations`), api(`${base}/messages`), api(`${base}/knowledge`), api('/api/status'), api('/api/m/prefs'), api(`${base}/lang`).catch(() => null)])
+  overlay(id, { annotations, messages, bookmarks: k.bookmarks })
+  b.progress = localPosition(id, b.progress)
   book = b
   S = { annotations, messages, k, status, prefs, foreign: !!lang?.effective, pos: b.progress, sel: null, cite: null, draft: '', annFilter: 'all', tocView: 'toc', unread: false }
 } catch (e) {
@@ -53,7 +57,7 @@ async function save() {
   if (stale || !S.pos) return
   const { updatedAt, ...p } = S.pos
   try {
-    const r = await post(`${base}/progress`, { ...p, ...stamp() })
+    const r = await writePosition(id, { ...p, ...stamp() })
     savedAt = new Date().toISOString()
     if (r.stale) { stale = true; return toast(T('电脑上换了一遍重读，这一页要重新打开'), T('重新打开'), () => location.reload(), 60000) }
     if (r.finished) { book.finished = { by: 'auto' }; toast(T('读完了这本书 🎉')) }
@@ -89,7 +93,7 @@ function beat(settle = false, keepalive = false) {
   const s = Math.min(120, Math.floor(active / 1000))
   if (s < (settle ? 1 : 5) || stale) return
   active = Math.max(0, active - s * 1000)
-  fetch(`${base}/progress`, { method: 'POST', keepalive, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ activeSeconds: s, activeSection: S.pos?.section, ...stamp() }) }).catch(() => {})
+  writeTime(id, { activeSeconds: s, activeSection: S.pos?.section, ...stamp() }, keepalive)
 }
 setInterval(beat, 30000)
 document.addEventListener('pointerdown', touched, { passive: true, capture: true })
@@ -106,10 +110,14 @@ document.addEventListener('visibilitychange', () => {
 /** 从后台回来：推送这段时间是断的，补取新消息、批注；电脑上读到了别处就问要不要跟过去 */
 async function resync() {
   try {
-    const [b, annotations, messages, status] = await Promise.all([api(base), api(`${base}/annotations`), api(`${base}/messages`), api('/api/status')])
+    const [b, annotations, messages, k, status] = await Promise.all([api(base), api(`${base}/annotations`), api(`${base}/messages`), api(`${base}/knowledge`), api('/api/status')])
+    overlay(id, { annotations, messages, bookmarks: k.bookmarks })
+    b.progress = localPosition(id, b.progress)
+    if (annId) annId = realId(annId)
     const lastId = S.messages.at(-1)?.id
     if (messages.at(-1)?.id !== lastId && messages.at(-1)?.role === 'claude') S.unread = true
-    Object.assign(S, { annotations, messages, status })
+    Object.assign(S, { annotations, messages, k, status })
+    showPos()
     viewer?.refreshAnnotations()
     refresh()
     const p = b.progress
@@ -136,24 +144,42 @@ $('#back').onclick = () => { $('#back').hidden = true; if (origin) viewer.restor
 // ---------- 全屏 ----------
 // 藏掉浏览器的顶栏。换页面时浏览器会自己退出全屏，所以记住选择，下次打开书点第一下时再进
 const root = document.documentElement
+let barsHidden = true   // 手机应用：默认藏掉系统栏
 const goFull = () => root.requestFullscreen({ navigationUI: 'hide' }).catch(() => {})
 let wantFull = false
 try { wantFull = localStorage.getItem('m.full') === '1' } catch {}
-$('#full').hidden = !root.requestFullscreen || !document.fullscreenEnabled
+$('#full').hidden = !app && (!root.requestFullscreen || !document.fullscreenEnabled)
 $('#full').onclick = () => {
+  if (app) {
+    barsHidden = !barsHidden
+    try { localStorage.setItem('m.bars', barsHidden ? 'hide' : 'show') } catch {}
+    return onFull()
+  }
   const on = !document.fullscreenElement
   wantFull = false
   try { localStorage.setItem('m.full', on ? '1' : '0') } catch {}
   on ? goFull() : document.exitFullscreen()
 }
 const fullMode = matchMedia('(display-mode: fullscreen)')
-const onFull = () => { const on = !!document.fullscreenElement || fullMode.matches; rd.classList.toggle('fs', on); $('#full').classList.toggle('on', on) }
+const onFull = () => { if (app) hideBars(barsHidden); const on = app ? barsHidden : !!document.fullscreenElement || fullMode.matches; rd.classList.toggle('fs', on); $('#full').classList.toggle('on', on) }
 document.addEventListener('fullscreenchange', onFull)
 fullMode.addEventListener?.('change', onFull)
+if (app) { wantFull = false; try { barsHidden = localStorage.getItem('m.bars') !== 'show' } catch {} }
 onFull()
 
 // ---------- 菜单与点按 ----------
 const menu = on => { rd.classList.toggle('menu', on); if (on) hideSel() }
+/** 往后 / 往前翻：点两侧、音量键都走这里 */
+function turn(dir) { isPdf ? viewer.screen(dir) : dir > 0 ? viewer.next() : viewer.prev() }
+// 音量键（手机应用才收得到，默认关）
+let volumeKeys = false
+try { volumeKeys = localStorage.getItem('m.volume') === '1' } catch {}
+app?.volume(volumeKeys)
+window.moreadKey = dir => {
+  if (!viewer || sheetName()) return
+  touched(); hideSel(true); menu(false)
+  turn(dir)
+}
 function onTap({ x }) {
   touched()
   if (wantFull) { wantFull = false; if (!document.fullscreenElement) goFull() }
@@ -161,16 +187,20 @@ function onTap({ x }) {
   if (rd.classList.contains('menu')) return menu(false)
   const w = innerWidth
   if (x > w * 0.3 && x < w * 0.7) return menu(true)
-  const dir = x < w / 2 ? -1 : 1
-  isPdf ? viewer.screen(dir) : dir > 0 ? viewer.next() : viewer.prev()
+  turn(x < w / 2 ? -1 : 1)
 }
 $('#home').onclick = () => { save(); beat(true, true); location.href = '/m/' }
 $('#mark').onclick = async () => {
   const b = S.k.bookmarks.find(b => b.section === S.pos?.section)
   try {
-    if (b) await api(`${base}/bookmarks/${b.id}`, { method: 'DELETE' })
-    else await post(`${base}/bookmarks`, { section: S.pos.section, cfi: S.pos.cfi, label: [S.pos.tocLabel ?? tocAt(S.pos.section), S.pos.label].filter(Boolean).join(' · ') })
-    S.k = await api(`${base}/knowledge`)
+    if (b) {
+      await write('bm-', 'DELETE', `${base}/bookmarks/${b.id}`)
+      S.k.bookmarks = S.k.bookmarks.filter(x => x !== b)
+    } else {
+      const body = { section: S.pos.section, cfi: S.pos.cfi, label: [S.pos.tocLabel ?? tocAt(S.pos.section), S.pos.label].filter(Boolean).join(' · ') }
+      const item = await write('bm+', 'POST', `${base}/bookmarks`, body, { ...body, id: tmpId(), createdAt: new Date().toISOString() })
+      if (!S.k.bookmarks.some(x => x.id === item.id)) S.k.bookmarks.push(item)
+    }
     showPos()
     toast(b ? T('已移除书签') : T('已加书签'))
   } catch { offline() }
@@ -236,7 +266,8 @@ async function copy(text) {
 }
 async function addAnn(s, color, note = '') {
   try {
-    const item = await post(`${base}/annotations`, { section: s.section, quote: s.text, cfi: s.cfi, style: 'highlight', color, note })
+    const body = { section: s.section, quote: s.text, cfi: s.cfi, style: 'highlight', color, note }
+    const item = await write('ann+', 'POST', `${base}/annotations`, body, { ...body, id: tmpId(), author: 'me', replies: [], createdAt: new Date().toISOString() })
     if (!S.annotations.some(a => a.id === item.id)) S.annotations.push(item)
     viewer.refreshAnnotations()
     return item
@@ -322,9 +353,10 @@ function showAnn(aid) {
     if (!text) return
     btn.disabled = true
     try {
-      put(await post(`${base}/annotations/${aid}/replies`, { text }))
+      const cur = S.annotations.find(a => a.id === realId(aid))
+      put(await write('reply', 'POST', `${base}/annotations/${aid}/replies`, { text }, { ...cur, replies: [...cur.replies, { author: 'me', text, at: new Date().toISOString() }] }))
       ta.value = ''; drafts.delete(aid)
-      if (annId === aid) { drawAnn(); sheetBody.scrollTop = sheetBody.scrollHeight }
+      if (annId === realId(aid)) { drawAnn(); sheetBody.scrollTop = sheetBody.scrollHeight }
       if (!S.status.online) toast(TA('已经留言，Claude 上线后会看到'))
     } catch { offline() }
     btn.disabled = false
@@ -345,12 +377,20 @@ function drawAnn() {
   sheetBody.onclick = async e => {
     const color = e.target.closest('[data-color]')?.dataset.color
     try {
-      if (color) { put(await post(`${base}/annotations/${a.id}`, { color, style: 'highlight' }, 'PATCH')); drawAnn(); viewer.refreshAnnotations() }
+      if (color) { put(await write('ann~', 'PATCH', `${base}/annotations/${a.id}`, { color, style: 'highlight' }, { ...a, color, style: 'highlight' })); drawAnn(); viewer.refreshAnnotations() }
       else if (e.target.closest('[data-del]')) {
-        await api(`${base}/annotations/${a.id}`, { method: 'DELETE' })
+        const wasTmp = a.id.startsWith('tmp-')
+        await write('ann-', 'DELETE', `${base}/annotations/${a.id}`, undefined, a)
         S.annotations = S.annotations.filter(x => x.id !== a.id)
         closeSheet(); viewer.refreshAnnotations(); dots()
-        toast(T('已删除'), T('撤销'), async () => { try { put(await post(`${base}/annotations/${a.id}/restore`, {})); viewer.refreshAnnotations() } catch { offline() } })
+        toast(T('已删除'), T('撤销'), async () => {
+          try {
+            const { id: _, ...body } = a
+            // 还没发到电脑上的：重新加一条；删除还没补发的：取消删除就行
+            put(undoDelete(`${base}/annotations/${a.id}`) ?? (wasTmp ? await write('ann+', 'POST', `${base}/annotations`, { section: a.section, quote: a.quote, cfi: a.cfi, style: a.style, color: a.color, note: a.note }, { ...body, id: tmpId() }) : await post(`${base}/annotations/${a.id}/restore`, {})))
+            viewer.refreshAnnotations()
+          } catch { offline() }
+        })
       }
     } catch { offline() }
   }
@@ -380,7 +420,8 @@ function showChat(focus = false) {
     if (!text && !S.cite) return
     btn.disabled = true
     try {
-      const m = await post(`${base}/ask`, { text, section: S.cite?.section ?? S.pos?.section, ...(S.cite && { quote: S.cite.quote }) })
+      const body = { text, section: S.cite?.section ?? S.pos?.section, ...(S.cite && { quote: S.cite.quote }) }
+      const m = await write('ask', 'POST', `${base}/ask`, body, { ...body, id: tmpId(), role: 'user', at: new Date().toISOString() })
       if (!S.messages.some(x => x.id === m.id)) S.messages.push(m)
       ta.value = S.draft = ''; S.cite = null
       drawCite(); drawChat()
@@ -391,14 +432,14 @@ function showChat(focus = false) {
   if (focus === true) ta.focus()
 }
 function drawChat() {
-  const { online, busy } = S.status
-  document.querySelector('.sheet-title').innerHTML = `<span>${esc(aiName())}</span><small>${online ? (busy ? `${esc(busy.label)}…` : T('在线')) : T('离线')}</small>`
+  const away = net.offline || lately(), online = S.status.online && !away, { busy } = S.status
+  document.querySelector('.sheet-title').innerHTML = `<span>${esc(aiName())}</span><small>${online ? (busy ? `${esc(busy.label)}…` : T('在线')) : away ? T('没连上电脑') : T('离线')}</small>`
   document.querySelector('.sheet-title').onclick = null
   const list = S.messages.slice(-SHOW)
   const last = list.at(-1)
   sheetBody.innerHTML = list.map(m => `<div class="msg-m ${m.role === 'claude' ? '' : 'me'}"><div class="bub">${m.quote ? `<div class="q">${esc(m.quote)}</div>` : ''}${pics(m.images)}<div class="md">${md(m.text ?? '')}</div></div><time>${fmtTime(m.at)}${m.section != null ? ` · ${esc(where(m.section))}` : ''}</time></div>`).join('')
     || `<div class="empty-m">${TA('读到哪里想聊，就在下面说。长按正文选一段，可以带着原文问 Claude。')}</div>`
-  if (last?.role === 'user') sheetBody.insertAdjacentHTML('beforeend', `<div class="hint">${online ? TA('Claude 收到了，写好就回') : TA('Claude 现在不在线，消息先留着，上线后会看到')}</div>`)
+  if (last?.role === 'user') sheetBody.insertAdjacentHTML('beforeend', `<div class="hint">${away ? T('没连上电脑，先存在手机里，连上后自动发') : online ? TA('Claude 收到了，写好就回') : TA('Claude 现在不在线，消息先留着，上线后会看到')}</div>`)
   sheetBody.onclick = null
   sheetBody.scrollTop = sheetBody.scrollHeight
 }
@@ -438,7 +479,9 @@ function showLook() {
     const names = { flow: T('翻页方式'), scale: T('页面大小') }
     sheetBody.innerHTML = `<div class="opt"><div class="themes">${THEMES.map(([k, l, c]) => `<button data-theme="${k}" class="${moreadTheme.get() === k ? 'on' : ''}"><i style="background:${c}"></i>${l}</button>`).join('')}</div></div>
       <div class="opt"><label>${isPdf ? T('缩放') : T('字号')}</label><div class="seg"><button data-zoom="-1" aria-label="${T('缩小')}">${icon('a-arrow-down', { size: 20 })}</button><button data-zoom="0">${T('默认')}</button><button data-zoom="1" aria-label="${T('放大')}">${icon('a-arrow-up', { size: 20 })}</button></div></div>
-      ${groups.map(g => `<div class="opt"><label>${g.title ?? names[g.key] ?? ''}</label><div class="${g.options.length > 3 ? 'many' : 'seg'}">${g.options.map(([v, l]) => `<button data-set="${g.key}" data-v="${v}" class="${g.value === v ? 'on' : ''}">${l}</button>`).join('')}</div></div>`).join('')}`
+      ${groups.map(g => `<div class="opt"><label>${g.title ?? names[g.key] ?? ''}</label><div class="${g.options.length > 3 ? 'many' : 'seg'}">${g.options.map(([v, l]) => `<button data-set="${g.key}" data-v="${v}" class="${g.value === v ? 'on' : ''}">${l}</button>`).join('')}</div></div>`).join('')}
+      ${app ? `<div class="opt"><label>${T('音量键翻页')}</label><div class="seg">${[['0', T('关')], ['1', T('开')]].map(([v, l]) => `<button data-vol="${v}" class="${volumeKeys === (v === '1') ? 'on' : ''}">${l}</button>`).join('')}</div></div>
+      <div class="opt"><label>${T('没联网时也能读')}</label><div class="seg"><button data-keep id="keep">${keepText()}</button></div></div>` : ''}`
   }
   draw()
   sheetBody.onclick = e => {
@@ -447,11 +490,30 @@ function showLook() {
     if (b.dataset.theme) moreadTheme.set(b.dataset.theme)
     else if (b.dataset.zoom) viewer.zoom(Number(b.dataset.zoom))
     else if (b.dataset.set) viewer.setDisplay(b.dataset.set, b.dataset.v)
+    else if (b.dataset.vol) { volumeKeys = b.dataset.vol === '1'; app.volume(volumeKeys); try { localStorage.setItem('m.volume', volumeKeys ? '1' : '0') } catch {} }
+    else if ('keep' in b.dataset) return void toggleKeep()
     const top = sheetBody.scrollTop
     draw()
     sheetBody.scrollTop = top
   }
 }
+// 把这本书存到手机 / 从手机删掉（只删手机上的）
+let keeping = null
+const keepText = () => keeping ?? (savedBooks[id] ? T('已存到手机（{size}），点这里删掉', { size: mb(savedBooks[id]) }) : T('存到手机'))
+const drawKeep = () => { const el = $('#keep'); if (el) el.textContent = keepText() }
+async function toggleKeep() {
+  if (keeping) return
+  if (savedBooks[id]) { unsaveBook(id); return }
+  keeping = T('正在存…'); drawKeep()
+  try {
+    await saveBook(id, (n, size) => { keeping = T('正在存 {n} / {size}', { n: mb(n), size: mb(size) }); drawKeep() })
+    await keepForOffline(book)
+    toast(T('存好了，没联网也能读'))
+  } catch (e) { if (e.message !== 'removed') toast(T('没存成：{msg}', { msg: e.message })) }
+  keeping = null; drawKeep()
+}
+onApp(e => { if (e.type === 'save' && e.id === id && e.state === 'removed') drawKeep() })
+addEventListener('outbox-sent', () => { toast(T('没联网时的进度和批注已经补上')); resync() })
 const themeColor = () => { $('meta[name=theme-color]').content = getComputedStyle(document.body).backgroundColor }
 addEventListener('moread-theme', () => setTimeout(themeColor))
 themeColor()
@@ -522,6 +584,7 @@ function step(label, code) {
 
 /** EPUB 要整本取回来才能翻。流量下、没下过的大书先问一句；下载时显示进度。PDF 只取看到的页，不走这里 */
 async function fetchBook() {
+  if (app) return fetchViaApp()
   step(T('查看书的大小'), 'head')
   // 问不到大小就不问了，直接下载
   const head = await fetch(`${base}/file`, { method: 'HEAD', signal: AbortSignal.timeout?.(8000) }).catch(() => null)
@@ -555,6 +618,24 @@ async function fetchBook() {
   return new File(chunks, 'book.epub', { type: 'application/epub+zip' })
 }
 
+/** 手机应用：直接存进手机，下次打开不用再下 */
+async function fetchViaApp() {
+  if (!savedBooks[id]) {
+    if (net.offline) throw new Error(T('这本书还没存到手机，现在又连不上电脑'))
+    const ask = book.size > 5e6 && app.metered()
+    if (ask) {
+      wait.innerHTML = `<div>${T('这本书有 {size}，要先下载才能读。用流量的话会花掉这么多，在家里的 Wi-Fi 下打开更合适。', { size: mb(book.size) })}</div><button class="primary-m">${T('现在下载')}</button><button class="ghost-m">${T('返回书库')}</button>`
+      await new Promise(res => { wait.querySelector('.primary-m').onclick = res; wait.querySelector('.ghost-m').onclick = () => { location.href = '/m/' } })
+    }
+    wait.innerHTML = `<div>${T('正在打开…')}</div><progress max="1" value="0"></progress>`
+    await saveBook(id, (n, size) => { wait.querySelector('progress').value = n / (size || 1); wait.querySelector('div').textContent = T('正在下载 {n} / {size}', { n: mb(n), size: mb(size) }) })
+    say(T('正在打开…'))
+    keepForOffline(book).catch(() => {})
+  }
+  step(T('载入阅读程序'), 'import')
+  return new File([await (await fetch(`${base}/file`)).arrayBuffer()], 'book.epub', { type: 'application/epub+zip' })
+}
+
 const common = {
   stage: $('#stage'), touch: true, initial: book.progress, typeset: S.foreign ? 'foreign' : 'zh',
   getAnnotations: () => S.annotations, isNewAnnotation: isNew, onRelocate: relocate, onSelect, onTap, onOffset,
@@ -580,6 +661,7 @@ try {
 moreadAi.apply(S.status)
 showPos()
 dots()
+if (net.offline) toast(T('没连上电脑，先用手机里存的。进度和批注连上后会自动补上'), T('知道了'), () => {}, 6000)
 window.moreadViewer = () => viewer   // 自动化测试用
 // 第一次用：说一下怎么操作
 try { if (!localStorage.getItem('m.tip')) { localStorage.setItem('m.tip', '1'); toast(T('点两侧翻页，点中间打开菜单，长按选字'), T('知道了'), () => {}, 9000) } } catch {}

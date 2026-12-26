@@ -13,6 +13,7 @@ import path from 'node:path'
 import zlib from 'node:zlib'
 import { recordError } from './errors.js'
 import { getSettings } from './settings.js'
+import * as store from './store.js'
 import { events } from './store.js'
 
 export const pkgDir = name => path.dirname(createRequire(import.meta.url).resolve(`${name}/package.json`))
@@ -71,11 +72,26 @@ async function sendStatic(req, res, file) {
   res.end(req.method === 'HEAD' ? undefined : body)
 }
 
+// 手机断网重连后会补发写操作（web/m/outbox.js），可能有的其实已经收到过：同一个编号只做一次，再来就把上次的回答原样给它。
+// 记在数据目录的 phone-ops.json，只留最近 500 个
+const OPS_MAX = 500, doing = new Set()
+const opsDone = () => store.load(null, 'phone-ops', {})
+function rememberOp(op, body) {
+  const all = opsDone()
+  all[op] = body.length < 20000 ? body : '{"ok":true}'
+  const keys = Object.keys(all)
+  for (const k of keys.slice(0, Math.max(0, keys.length - OPS_MAX))) delete all[k]
+  store.save(null, 'phone-ops', all)
+}
+
 /** 接口返回的 JSON / 脚本：1KB 以上就压缩。书、封面走 sendFile，不经过这里 */
-function gzipSend(req, res, proto) {
-  if (!/\bgzip\b/.test(req.headers['accept-encoding'] ?? '')) return
+function wrapSend(req, res, proto, op) {
+  const gzip = /\bgzip\b/.test(req.headers['accept-encoding'] ?? '')
+  if (!gzip && !op) return
   res.send = function (body) {
     delete res.send
+    if (op && typeof body === 'string' && res.statusCode < 300) rememberOp(op, body)
+    if (!gzip) return proto.send.call(res, body)
     if (typeof body !== 'string' || body.length < 1024 || res.getHeader('Content-Encoding')) return proto.send.call(res, body)
     if (!res.getHeader('Content-Type')) res.type('html')
     res.set({ 'Content-Encoding': 'gzip', Vary: 'Accept-Encoding' })
@@ -109,7 +125,15 @@ export function createGate({ app, root, mainPort, token }) {
     delete req.headers['x-ccreader-remote']
     delete req.headers.origin
     req.headers.host = `127.0.0.1:${mainPort}`
-    gzipSend(req, res, app.response)
+    const op = method !== 'GET' && method !== 'HEAD' && /^[\w-]{8,64}$/.test(req.headers['x-op-id'] ?? '') ? req.headers['x-op-id'] : null
+    if (op) {
+      const had = Object.hasOwn(opsDone(), op) ? opsDone()[op] : null
+      if (had != null) { req.resume(); return void res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' }).end(had) }
+      if (doing.has(op)) return void res.writeHead(503).end()   // 上一次还没做完：让它过会儿再来
+      doing.add(op)
+      res.on('close', () => doing.delete(op))
+    }
+    wrapSend(req, res, app.response, op)
     app(req, res)
   })
   server.keepAliveTimeout = 125000   // 比连接程序那边的 90 秒长：空闲连接由它先关，不然它会往刚关掉的连接上发，变成 502

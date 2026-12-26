@@ -13,8 +13,9 @@
 </head>
 <body>
 <main class="lib">
-  <div class="lib-head"><h1>书库</h1><button class="ib" id="find" data-ic="search" aria-label="搜索书名或作者"></button></div>
+  <div class="lib-head"><h1>书库</h1><button class="ib" id="keep" data-ic="download" aria-label="存到手机" hidden></button><button class="ib" id="find" data-ic="search" aria-label="搜索书名或作者"></button></div>
   <input type="text" id="q" inputmode="search" placeholder="搜索书名或作者" hidden>
+  <div class="hint" id="net" data-no-i18n hidden></div>
   <div id="cont" data-no-i18n></div>
   <div class="tabs-m" id="tabs"></div>
   <div class="grid" id="grid" data-no-i18n></div>

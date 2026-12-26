@@ -198,7 +198,14 @@ app.post('/api/books/:id/progress', (req, res) => {
       try { proactive.onFinished(book.id) } catch (e) { recordError('proactive', e, { where: 'onFinished', bookId: book.id }) }
     }
   }
-  if (activeSeconds) {
+  // 手机断网时攒下的阅读时长，连上后补发：记到当时那一天、那个小时，不当作「现在正在读」
+  const away = activeSeconds && req.body.offlineAt ? offlineTime(req.body.offlineAt) : null
+  if (away) {
+    const secs = Math.max(0, Math.min(3600, Number(activeSeconds) || 0))
+    store.addPastReadingTime(book.id, secs, away, { current: !staleReading(store.getState(book.id), req.body) })
+    // 分册那边一次最多记 120 秒，拆开给
+    for (let left = secs; left > 0; left -= 120) try { partsDone.push(...shelf.notePartActive(book.id, req.body.activeSection, Math.min(120, left), req.body).map(p => ({ ...p, next: shelf.nextBookInLists(book.id, p.itemId) }))) } catch (e) { recordError('shelf', e, { where: 'notePartActive', bookId: book.id }) }
+  } else if (activeSeconds) {
     store.addReadingTime(book.id, activeSeconds)
     // 分册要在那一段里认真读够时间才算读完：心跳带着「这段时间在哪一节」和第几遍，只记到那一节所在的分册上（没带的老页面不记）
     try { partsDone.push(...shelf.notePartActive(book.id, req.body.activeSection, activeSeconds, req.body).map(p => ({ ...p, next: shelf.nextBookInLists(book.id, p.itemId) }))) } catch (e) { recordError('shelf', e, { where: 'notePartActive', bookId: book.id }) }
@@ -209,6 +216,12 @@ app.post('/api/books/:id/progress', (req, res) => {
   if (idleSeconds) store.addIdleTime(book.id, idleSeconds)
   res.json({ ok: true, finished, ...(partsDone.length && { partsDone }), ...(stale && { stale: true }) })
 })
+
+/** 补发的时长是什么时候读的：30 天以内、不在将来才认，不然按现在记 */
+function offlineTime(at) {
+  const t = Date.parse(at)
+  return Date.now() - t < 30 * 86400000 && t <= Date.now() + 60000 ? new Date(t) : null
+}
 
 /** 这次进度上报是不是来自别的一遍（旧标签页）。带了 reading / readingSince 就对照；没带（老页面）时只在第 2 遍及以后拒收，第 1 遍照旧。 */
 function staleReading(st, body) {

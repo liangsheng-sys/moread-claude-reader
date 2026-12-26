@@ -58,10 +58,10 @@ export function flushAll() {
 
 export const newId = () => randomUUID().slice(0, 8)
 export const now = () => new Date().toISOString()
-export const today = () => {
-  const d = new Date()
+const dayOf = d => {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
 }
+export const today = () => dayOf(new Date())
 
 // ---------- 阅读状态 ----------
 
@@ -202,6 +202,17 @@ export function addReadingTime(id, seconds) {
   touchRun(state, state.progress?.section ?? null, secs)
   if (state.reading) state.reading.active = (state.reading.active ?? 0) + secs
   pruneSaved(state)
+  save(id, 'state', state)
+}
+
+/** 手机断网时读的，事后补记：只记到当时的日子和小时，不动「最近一段阅读」（那一段是按现在的时间连着算的） */
+export function addPastReadingTime(id, seconds, when, { current = true } = {}) {
+  const state = getState(id)
+  const key = dayOf(when)
+  state.readingLog[key] = (state.readingLog[key] ?? 0) + seconds
+  const hours = (state.readingHours ??= {})[key] ??= {}
+  hours[when.getHours()] = (hours[when.getHours()] ?? 0) + seconds
+  if (current && state.reading) state.reading.active = (state.reading.active ?? 0) + seconds
   save(id, 'state', state)
 }
 

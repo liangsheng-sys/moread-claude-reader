@@ -29,6 +29,9 @@ button { background: none; border: 0; padding: 0; touch-action: manipulation; }
 .bk .t { font-size: 13px; line-height: 1.45; margin-top: 7px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
 .bk .s { font-size: 12px; color: var(--ink-3); }
 
+/* 已存到手机：封面右下角的绿点 */
+.kept { position: absolute; right: 6px; bottom: 6px; width: 12px; height: 12px; border-radius: 50%; background: #3f9d5a; border: 2px solid #fff; }
+
 /* 阅读页 */
 /* clip 而不是 hidden：pdf.js 翻页时会去滚外层，hidden 会被它推上去一截 */
 .rd { position: fixed; inset: 0; overflow: hidden; overflow: clip; }
@@ -124,6 +127,7 @@ button { background: none; border: 0; padding: 0; touch-action: manipulation; }
 .send:disabled { opacity: .4; }
 .cite { display: flex; gap: 8px; align-items: center; margin: 0 4px 8px; }
 .cite .q { flex: 1; font-size: 13px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+#net { padding: 8px 0 2px; }
 .hint { font-size: 12px; color: var(--ink-3); text-align: center; padding: 4px 0; }
 .acts { display: flex; align-items: center; gap: 6px; padding: 10px 0; }
 .acts .sw { width: 38px; height: 40px; display: grid; place-items: center; }

@@ -1,9 +1,13 @@
 // 手机版共用：接口、提示、从底部滑出的面板
 import { icon } from '/icons.js'
+import { app } from './app.js'
 export const $ = s => document.querySelector(s)
 export const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c])
+/** offline：最近一次取数据时没连上电脑（用的是手机里存的） */
+export const net = { offline: false }
 export const api = async (url, opts = {}) => {
   const res = await fetch(url, { ...opts, headers: { 'Content-Type': 'application/json' }, body: opts.body && JSON.stringify(opts.body) })
+  net.offline = !!res.headers.get('x-cc-offline') || [502, 503, 504].includes(res.status)
   if (!res.ok) throw new Error((await res.json().catch(() => null))?.error || `${res.status}`)
   return res.json()
 }
@@ -81,6 +85,6 @@ wrap.querySelector('.shade').addEventListener('click', closeSheet)
 }
 // 键盘弹出时把面板顶到键盘上面（正文不跟着重排）
 const vv = window.visualViewport
-const kb = () => document.documentElement.style.setProperty('--kb', `${Math.max(0, Math.round(innerHeight - vv.height - vv.offsetTop))}px`)
+const kb = () => app ? null : document.documentElement.style.setProperty('--kb', `${Math.max(0, Math.round(innerHeight - vv.height - vv.offsetTop))}px`)
 vv?.addEventListener('resize', kb)
 vv?.addEventListener('scroll', kb)

@@ -67,8 +67,8 @@ button { background: none; border: 0; padding: 0; touch-action: manipulation; }
 #sel .row1 { display: flex; justify-content: space-around; padding: 4px 0 6px; }
 #sel .sw { width: 44px; height: 40px; display: grid; place-items: center; }
 #sel .sw i { width: 26px; height: 26px; border-radius: 50%; }
-#sel .row2 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
-#sel .row2 button { height: 44px; border-radius: 10px; background: var(--paper); font-size: 14px; }
+#sel .row2 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+#sel .row2 button { min-height: 44px; padding: 0 4px; line-height: 1.25; border-radius: 10px; background: var(--paper); font-size: 14px; }
 .primary-m { background: var(--accent); color: #fff; border-radius: 12px; min-height: 44px; padding: 0 20px; font-size: 15px; }
 :root[data-mode="dark"] .primary-m, :root[data-mode="dark"] .me .bub { color: #1b1a18; }
 .ghost-m { min-height: 44px; padding: 0 16px; color: var(--ink-2); font-size: 15px; }
@@ -157,3 +157,37 @@ button { background: none; border: 0; padding: 0; touch-action: manipulation; }
 button#upd { display: block; width: 100%; border: 0; text-align: left; font: inherit; font-size: 13px; color: var(--accent, #6b4fbb); }
 button#upd[hidden] { display: none; }
 .start-m { margin-left: auto; border: 0; border-radius: 999px; padding: 8px 14px; font: inherit; font-size: 13px; background: #6b4fbb; color: #fff; }
+
+/* 书单、分类 / 标签 */
+.facets { display: flex; gap: 8px; padding: 0 0 12px; }
+.facets:empty { display: none; }
+.facets button { display: flex; align-items: center; gap: 6px; min-width: 0; min-height: 40px; padding: 0 12px; border-radius: 10px; background: var(--surface); border: 1px solid var(--line); font-size: 14px; color: var(--ink-2); }
+.facets button span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.facets button svg { flex: none; }
+.facets button.on { border-color: var(--accent); color: var(--accent); }
+.li .n { float: right; margin-left: 12px; color: var(--ink-3); font-weight: 400; font-size: 13px; line-height: 22px; font-variant-numeric: tabular-nums; }
+.tagset-m { display: flex; flex-wrap: wrap; gap: 10px; padding: 6px 0 14px; }
+.tagset-m .chip { min-height: 40px; padding: 0 14px; border-radius: 20px; font-size: 14px; display: inline-flex; align-items: center; gap: 6px; margin: 0; }
+.tagset-m .chip i { font-style: normal; opacity: .65; font-size: 12px; }
+.sub-m { font-size: 13px; color: var(--ink-3); padding: 8px 0 4px; }
+.bk .tl { font-size: 11px; line-height: 18px; color: var(--ink-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-top: 3px; }
+.bk .tl .tg { padding: 0 6px; }
+.bk.gone { opacity: .6; }
+.bk.gone .cv { background: none; border: 1.5px dashed var(--ink-3); box-shadow: none; color: var(--ink-2); }
+.bk .no { position: absolute; left: 0; top: 0; z-index: 1; min-width: 22px; padding: 1px 6px; border-radius: 6px 0 8px 0; background: rgba(20, 16, 10, .68); color: #fff; font: 600 12px/18px system-ui, sans-serif; text-align: center; }
+.bk.next .cv { outline: 2px solid var(--accent); outline-offset: 2px; }
+.bk.next .s { color: var(--accent); }
+.cont .cover .spine { padding: 0; height: 6px; bottom: 24%; }
+.cont .cover .spine > * { display: none; }
+
+/* 批注：一批一批地分开，新的带柔光（和电脑版 reader.html 一致） */
+.batch-m { display: flex; align-items: center; gap: 8px; margin: 16px 0 4px; font-size: 12px; color: var(--ink-3); }
+.batch-m::before, .batch-m::after { content: ''; flex: 1; border-top: 1px solid var(--line); }
+:root { --new-ring: color-mix(in srgb, var(--accent) 45%, transparent); --new-glow: color-mix(in srgb, var(--accent) 38%, transparent); }
+@keyframes mo-new-breathe { 50% { box-shadow: 0 0 0 1.5px var(--new-ring), 0 0 16px 5px var(--new-glow); } }
+
+/* 点的划线在屏幕下半边：面板从顶上出来 */
+.above .shade { background: rgba(20, 16, 10, .14); }
+.above .sheet { top: 0; bottom: auto; max-height: min(var(--room), calc(100% - var(--kb) - 8px)); padding-top: var(--safe-t); border-radius: 0 0 20px 20px; box-shadow: var(--shadow); animation-name: down; }
+.above .sheet footer { padding-bottom: 8px; }
+@keyframes down { from { transform: translateY(-40%); opacity: .4; } }

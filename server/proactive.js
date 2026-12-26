@@ -14,6 +14,7 @@ import { inGrace, channelConnected } from './companion-context.js'
 const EVENT_TTL_MS = 20 * 60000   // 事件 20 分钟内没送达就作废，过时的「你卡住了吗」没有意义
 const SUMMARY_TTL_MS = 12 * 3600000 // 整理学习摘要不怕晚：半天内送达都有用
 const IDLE_MS = 10 * 60000        // 10 分钟没有心跳视为一段阅读结束
+const WELCOME_WAIT_MS = 20 * 60000 // 隔了一阵回来时伴读还没开：等它多久
 const MIN = 60
 
 // ---------- Claude 在线状态（channel 桥接连着即在线） ----------
@@ -472,6 +473,18 @@ function maybeComplete(bookId, meta, ch, { fromDwell = false } = {}) {
   })
 }
 
+/** 隔了一阵回来：请 Claude 打个招呼。没派出去（伴读没开、今天次数用完）返回 false */
+function welcomeBack(bookId, meta, section, unit, hours) {
+  const summary = store.load(bookId, 'summary', null)
+  return emit('welcome_back', bookId, {
+    section,
+    content: [`[主动陪读·回来了] 用户隔了约 ${hours >= 48 ? Math.round(hours / 24) + ' 天' : hours + ' 小时'}，回来继续读《${meta.title}》，现在在第 ${section} ${unit}。`,
+      ...(isFiction(bookId) ? [summary ? `上次的陪读摘要：${summary.content}` : null, ...fictionWelcomeLines(bookId, meta, section)].filter(Boolean) : [
+        summary ? `上次的学习摘要：${summary.content}` : '可以用 recall_memory / list_notes 回忆一下上次读到哪、聊过什么。',
+        '用 say 简短打个招呼，一两句话帮用户接上上次的思路（比如上次停在哪个概念、留下的问题）。不要长。']), QUIET].join('\n'),
+  })
+}
+
 /** 阅读心跳：页面可见且最近有操作时每 30 秒一次。 */
 export function onHeartbeat(bookId, seconds) {
   const meta = getBook(bookId)?.meta
@@ -489,17 +502,11 @@ export function onHeartbeat(bookId, seconds) {
     else if (state.session) endSession(bookId, { session: state.session })   // 服务重启前没结束的那段
     const lastActive = state.lastActiveAt ? Date.parse(state.lastActiveAt) : null
     r.session = { start: now, active: 0, from: section ?? 0, to: section ?? 0, breakDone: false }
-    if (s.welcomeBack && lastActive && now - lastActive >= s.welcomeGapHours * 3600000 && section != null) {
-      const hours = Math.round((now - lastActive) / 3600000)
-      const summary = store.load(bookId, 'summary', null)
-      emit('welcome_back', bookId, {
-        section,
-        content: [`[主动陪读·回来了] 用户隔了约 ${hours >= 48 ? Math.round(hours / 24) + ' 天' : hours + ' 小时'}，回来继续读《${meta.title}》，现在在第 ${section} ${unit}。`,
-          ...(isFiction(bookId) ? [summary ? `上次的陪读摘要：${summary.content}` : null, ...fictionWelcomeLines(bookId, meta, section)].filter(Boolean) : [
-          summary ? `上次的学习摘要：${summary.content}` : '可以用 recall_memory / list_notes 回忆一下上次读到哪、聊过什么。',
-          '用 say 简短打个招呼，一两句话帮用户接上上次的思路（比如上次停在哪个概念、留下的问题）。不要长。']), QUIET].join('\n'),
-      })
-    }
+    if (s.welcomeBack && lastActive && now - lastActive >= s.welcomeGapHours * 3600000) r.session.welcome = Math.round((now - lastActive) / 3600000)
+  }
+  // 常常是先翻开书、过一会儿才启动伴读（在手机上几乎总是这样）：先记着，开始读的 20 分钟内伴读一上线就补上
+  if (r.session.welcome && section != null) {
+    if (now - r.session.start > WELCOME_WAIT_MS || welcomeBack(bookId, meta, section, unit, r.session.welcome)) delete r.session.welcome
   }
   r.lastBeat = now
   state.lastActiveAt = new Date(now).toISOString()

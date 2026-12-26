@@ -1989,5 +1989,7 @@
   "；": "; ",
   "；{notes}（改之前备份了批注）": "; {notes} (notes were backed up before the change)",
   "；可导入 SillyTavern 角色卡和世界书": "; you can import SillyTavern character cards and world info",
-  "；退回也失败了：{msg}": "; rolling back failed too: {msg}"
+  "；退回也失败了：{msg}": "; rolling back failed too: {msg}",
+  "接着读这本": "Read this next",
+  "分类": "Category"
 }

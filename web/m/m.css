@@ -156,3 +156,4 @@ button { background: none; border: 0; padding: 0; touch-action: manipulation; }
 .epub-view { position: absolute; inset: 0; }
 button#upd { display: block; width: 100%; border: 0; text-align: left; font: inherit; font-size: 13px; color: var(--accent, #6b4fbb); }
 button#upd[hidden] { display: none; }
+.start-m { margin-left: auto; border: 0; border-radius: 999px; padding: 8px 14px; font: inherit; font-size: 13px; background: #6b4fbb; color: #fff; }

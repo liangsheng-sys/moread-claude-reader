@@ -1,6 +1,6 @@
 // 手机阅读：另开一个只给手机用的入口，再由 remote/ 里的连接程序（内嵌 Tailscale）接进来。
 // 主服务（8848）照旧只给本机用。这个入口：
-// - 只放行下面白名单里的地址，其余一律 404：MCP、关机、更新、启动伴读、设置、加书删书都不在里面；
+// - 只放行下面白名单里的地址，其余一律 404：MCP、关机、更新、设置、加书删书都不在里面；
 // - 只认带口令的请求。口令每次启动随机生成，只交给连接程序，本机的网页和别的程序打不开它；
 // - 文字内容压缩后再发，省手机流量。
 import { execFile, spawn } from 'node:child_process'
@@ -33,6 +33,7 @@ const API = [
   rule('DELETE', `${B}/bookmarks/${ID}`),
   rule('GET', '/api/(status|events|m/prefs)'),
   rule('POST', '/api/errors'),
+  rule('POST', '/api/companion/launch'),   // 在电脑上打开伴读窗口；只能按设置里的默认来，见下面去掉请求体那句
   rule('GET', '/locales/[\\w-]+\\.js'),
 ]
 const SHARED = new Set(['theme.js', 'i18n.js', 'model-label.js', 'style.css', 'icons.js', 'anchor.js', 'events.js', 'epub-view.js', 'pdf-view.js', 'favicon.svg'])
@@ -129,6 +130,8 @@ export function createGate({ app, root, mainPort, token }) {
     }
     // client=channel 是伴读程序用的（会被当成 Claude 在线），手机不能带
     if (!apiAllowed(method, pathname) || (pathname === '/api/events' && query)) return res.writeHead(404).end()
+    // 启动伴读：不接受任何参数
+    if (pathname === '/api/companion/launch') { if (query || Number(req.headers['content-length'] ?? 0) > 2 || req.headers['transfer-encoding']) return res.writeHead(400).end() }
     delete req.headers['x-ccreader-remote']
     delete req.headers.origin
     req.headers.host = `127.0.0.1:${mainPort}`

@@ -67,7 +67,7 @@ export async function createEpubViewer({ stage, url, initial, onRelocate, onSele
   try { cols = localStorage.getItem('moread.epubCols') === '1' ? '1' : '2' } catch {}
   r.setAttribute('max-column-count', cols)
   r.setAttribute('gap', touch ? '11%' : '6%')
-  if (touch) { r.setAttribute('margin', '46px'); r.setAttribute('animated', '') }
+  if (touch) { r.setAttribute('load-fallback', ''); r.setAttribute('margin', '46px'); r.setAttribute('animated', '') }
   // 排版设置按书的语言分两套记：中文书一套，外文书一套
   const typoKey = `moread.epubTypo.${typeset === 'foreign' ? 'foreign' : 'zh'}`
   let typo = { ...TYPO_DEFAULT }

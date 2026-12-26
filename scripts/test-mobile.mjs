@@ -70,6 +70,8 @@ try {
       const p = await browser.newPage()
       await p.setViewport({ width: 393, height: 851, deviceScaleFactor: 2.75, isMobile: true, hasTouch: true })
       await p.evaluateOnNewDocument(() => { try { localStorage.setItem('m.tip', '1'); localStorage.setItem('moread.lang', 'zh-CN') } catch {} })
+      // MOREAD_TEST_NOLOAD=1：模拟有的手机，章节的 iframe 一直没有动静，走备用办法
+      if (process.env.MOREAD_TEST_NOLOAD) await p.evaluateOnNewDocument(() => { Object.defineProperty(HTMLIFrameElement.prototype, 'src', { set() {}, get() { return '' } }) })
       p.on('pageerror', e => errors.push(e.message))
       const c = await p.createCDPSession(); await c.send('Network.enable')
       p.bytes = 0; c.on('Network.loadingFinished', e => { p.bytes += e.encodedDataLength })

@@ -484,13 +484,18 @@ onServerEvent(async e => {
 // ---------- 打开书 ----------
 
 // 有的手机浏览器会在某一步一直没动静，也不报错：15 秒没进展就说清停在哪一步，并记到电脑的错误记录里
-let stepTimer
+let stepTimer, frameAt = ''
+const report = message => fetch('/api/errors', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ message, page: '/m/reader.html', where: `${book.format} ${id}`, stack: navigator.userAgent }) }).catch(() => {})
+let fellBack = false
+addEventListener('foliate-trace', ({ detail: { at, info } }) => {
+  frameAt = [at, info].filter(Boolean).join(' ')
+  if (at === 'no-load-event' && !fellBack) { fellBack = true; report(`phone chapter fallback: ${info}`) }
+})
 function step(label, code) {
   clearTimeout(stepTimer)
   if (!label) return
   stepTimer = setTimeout(() => {
-    const message = `phone open stalled at: ${code}`
-    fetch('/api/errors', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ message, page: '/m/reader.html', where: `${book.format} ${id}`, stack: navigator.userAgent }) }).catch(() => {})
+    report(`phone open stalled at: ${code} ${frameAt}`)
     say(T('等了一阵没有进展，停在「{step}」这一步。可以再等等，或者重试。', { step: label }), true)
   }, 15000)
 }

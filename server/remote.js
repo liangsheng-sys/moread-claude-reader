@@ -227,7 +227,7 @@ function start() {
     if (!rel || (process.platform !== 'win32' && !process.env.MOREAD_TEST_RELEASE)) return set({ state: 'missing' })
     const mine = download = new AbortController()
     set({ state: 'download', n: 0, size: rel.size })
-    return void downloadExe(rel, mine.signal).then(() => { if (download === mine) { download = null; if (findExe()) start(); else set({ state: 'error', message: '连接程序不见了，可能被杀毒软件拦下了', kind: 'download' }) } }, e => {
+    return void downloadExe(rel, mine.signal).then(() => { if (download === mine) { download = null; fails = 0; if (findExe()) start(); else set({ state: 'error', message: '连接程序不见了，可能被杀毒软件拦下了', kind: 'download' }) } }, e => {
       if (download !== mine) return
       download = null
       recordError('remote', e, { where: 'download' })

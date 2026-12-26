@@ -44,12 +44,16 @@ async function send(op, timeout = 10000) {
 /** 这台手机的编号：电脑据此分清「最后的进度是不是这台手机自己写的」 */
 export const me = (() => { let v = null; try { v = localStorage.getItem('m.device'); if (!v) localStorage.setItem('m.device', v = uid()) } catch {} return v ?? uid() })()
 
+// 每本书最后发成的位置（时间是电脑给的）：手机里存的那份书籍资料可能更旧，断网重开时不能倒回去
+const LAST = 'm.lastpos'
+export const lastSent = bookId => read(LAST, {})[bookId] ?? null
 const isNew = o => o.kind === 'ann+' || o.kind === 'ask' || o.kind === 'bm+'   // 带临时编号的新建
 const results = new Map()   // 刚发完的操作 → 电脑的回答 / 拒绝的原因，给正在等的 write 用
 /** 先存进手机再发：发送途中退出、断网都不会丢。发成了返回电脑的回答，没发成返回 undefined（留着补发） */
 async function submit(op) {
-  save([...pending(), op])
-  if (lately()) return
+  const queued = lately()
+  save([...pending(), queued ? { ...op, queued } : op])
+  if (queued) return
   results.set(op.id, null)
   try {
     await flush()
@@ -129,7 +133,8 @@ export function flush() {
           const r = await send(late ? { ...op, body: { ...op.body, offlineAt: op.at } } : op)
           if (isNew(op) && op.local?.id && r?.id) put(IDS, Object.fromEntries([...Object.entries(read(IDS, {})), [op.local.id, r.id]].slice(-300)))
           if (results.has(op.id)) results.set(op.id, { data: r })
-          else sent++
+          else if (op.kind !== 'time' && (op.tried || op.queued)) sent++   // 平时在线的心跳不算「补上了」
+          if (op.kind === 'pos' && r?.at) put(LAST, Object.fromEntries([...Object.entries(read(LAST, {})).filter(([k]) => k !== bookOf(op.url)), [bookOf(op.url), { ...op.body, updatedAt: r.at }]].slice(-300)))
           drop(op.id)
           if (r?.behind) dispatchEvent(new CustomEvent('outbox-behind', { detail: { bookId: bookOf(op.url), progress: r.behind } }))
         } catch (e) {
@@ -140,8 +145,8 @@ export function flush() {
             continue
           }
           if (!REFUSED.has(e.status)) { skip.add(op.id); continue }
-          if (op.kind === 'ann!' && e.status === 410) {
-            // 删除太久，电脑放不回来了：照原样重新加一条
+          if (op.kind === 'ann!' && e.status === 410 && op.local?.author === 'me' && !op.local.replies?.length) {
+            // 删除太久，电脑放不回来了：照原样重新加一条（带讨论的、Claude 写的没法照原样加，就算了）
             const { section, quote, cfi, style, color, note } = op.local
             save(pending().map(o => o.id === op.id ? { ...o, id: uid(), kind: 'ann+', url: `/api/books/${bookOf(op.url)}/annotations`, body: { section, quote, cfi, style, color, note }, local: { ...op.local, id: tmpId() }, tried: false } : o))
             continue
@@ -179,6 +184,8 @@ export function overlay(bookId, { annotations, messages, bookmarks }) {
 }
 /** 还没补发的位置：电脑上没有别的进度、也没换一遍重读，才拿它显示 */
 export function localPosition(bookId, progress, reading) {
+  const last = lastSent(bookId)
+  if (last && !(progress?.updatedAt >= last.updatedAt) && (progress || !last.basedOn) && (!reading || ((reading.n ?? 1) === last.reading && (reading.startedAt ?? null) === last.readingSince))) progress = last
   const o = pending().filter(o => o.kind === 'pos' && bookOf(o.url) === bookId).at(-1)
   if (!o || (progress && progress.by !== me && progress.updatedAt !== o.body.basedOn)) return progress
   if (reading && ((reading.n ?? 1) !== o.body.reading || (reading.startedAt ?? null) !== o.body.readingSince)) return progress

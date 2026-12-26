@@ -257,7 +257,24 @@ try {
   check('翻过页但没电脑上读得远：不盖掉', !!(await put({ section: 2, fraction: 0.55, by: 'p1', basedOn: base0, moved: true })).behind && (await at()).fraction === 0.8)
   check('翻过页、更晚、更靠后：收下', !(await put({ section: 3, fraction: 0.85, by: 'p1', basedOn: base0, moved: true })).behind && (await at()).fraction === 0.85)
   check('自己写的可以往回翻', !(await put({ section: 1, fraction: 0.1, by: 'p1', basedOn: base0, moved: true })).behind && (await at()).fraction === 0.1)
+  check('同一台手机拿旧资料打开、没翻页：不倒回去', !!(await put({ section: 3, fraction: 0.9, by: 'p1', basedOn: base0, moved: false })).behind && (await at()).fraction === 0.1)
   check('电脑版不受影响', !(await put({ section: 1, fraction: 0.05 })).behind && (await at()).fraction === 0.05)
+
+  const back = await p.evaluate(async B => {
+    const { writePosition, writeTime, localPosition, me } = await import('/m/outbox.js'), id = B.split('/').pop(), wait = ms => new Promise(r => setTimeout(r, ms)), out = {}
+    const now = async () => (await (await fetch(B + '?x=' + Math.random())).json()).progress
+    let toasts = 0; addEventListener('outbox-sent', () => toasts++)
+    const old = await now()
+    await writeTime(id, { activeSeconds: 6, activeSection: 1, reading: 1, readingSince: null }); await wait(50)
+    out.toasts = toasts
+    await writePosition(id, { section: 3, fraction: 0.95, reading: 1, readingSince: null, basedOn: old.updatedAt, moved: true })
+    out.reopen = localPosition(id, old, { n: 1, startedAt: null }).fraction   // 没网时重开，拿到的是存着的旧资料
+    await fetch(B + '/progress', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ section: 1, fraction: 0.05, label: 'x' }) })
+    out.newer = localPosition(id, await now(), { n: 1, startedAt: null }).fraction   // 电脑上后来又读过
+    return out
+  }, B)
+  check('在线心跳不提示「已经补上」', back.toasts === 0, back.toasts)
+  check('没网重开：回到自己最后读到的地方', back.reopen === 0.95 && back.newer === 0.05, JSON.stringify(back))
 
   // 断网翻了页，但电脑上后来又读过：以电脑为准
   offline = true

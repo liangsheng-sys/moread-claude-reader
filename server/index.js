@@ -215,16 +215,17 @@ app.post('/api/books/:id/progress', (req, res) => {
   }
   // 书开着但没在读（切到别的窗口、标签页在后台、长时间没操作）：单独记，不算阅读时长
   if (idleSeconds) store.addIdleTime(book.id, idleSeconds)
-  res.json({ ok: true, finished, ...(partsDone.length && { partsDone }), ...(stale && { stale: true }), ...(behind && { behind }) })
+  res.json({ ok: true, finished, ...(Number.isInteger(section) && !stale && !behind && { at: store.getState(book.id).progress.updatedAt }), ...(partsDone.length && { partsDone }), ...(stale && { stale: true }), ...(behind && { behind }) })
 })
 
 /**
  * 手机报来的位置会不会盖掉别处读到的（只管带了 by 的，电脑版照旧）。返回要保住的那份进度，或 null（可以写）。
- * 手机可能是拿着旧进度打开的：上次的进度就是它自己写的、或者它看过最新的那份，才直接收；
+ * 手机可能是拿着旧进度打开的：它看过最新的那份，或者上次就是它自己写的、而且翻过页，才直接收；
  * 否则要同时满足「翻过页、比电脑上晚、读得更靠后」。
  */
 function behindOf(there, body, writtenAt) {
-  if (typeof body.by !== 'string' || !there || there.by === body.by || there.updatedAt === (body.basedOn ?? null)) return null
+  if (typeof body.by !== 'string' || !there || there.updatedAt === (body.basedOn ?? null)) return null
+  if (there.by === body.by) return body.moved ? null : there   // 同一台手机：没翻过页，多半是拿旧资料打开的
   const later = (writtenAt ?? store.now()) > there.updatedAt
   return body.moved && later && (body.fraction ?? 0) > (there.fraction ?? 0) ? null : there
 }

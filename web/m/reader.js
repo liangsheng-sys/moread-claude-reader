@@ -23,8 +23,8 @@ let book, S, viewer, knownAt = null   // knownAt：这一页知道的、电脑�
 try {
   const [b, annotations, messages, k, status, prefs, lang] = await Promise.all([api(base), api(`${base}/annotations`), api(`${base}/messages`), api(`${base}/knowledge`), api('/api/status'), api('/api/m/prefs'), api(`${base}/lang`).catch(() => null)])
   overlay(id, { annotations, messages, bookmarks: k.bookmarks })
-  knownAt = b.progress?.updatedAt ?? null
   b.progress = localPosition(id, b.progress, b.reading)
+  knownAt = b.progress?.updatedAt ?? null
   book = b
   S = { annotations, messages, k, status, prefs, foreign: !!lang?.effective, pos: b.progress, sel: null, cite: null, draft: '', annFilter: 'all', tocView: 'toc', unread: false }
 } catch (e) {
@@ -62,6 +62,7 @@ async function save() {
   const { updatedAt, ...p } = S.pos
   try {
     const r = await writePosition(id, { ...p, ...stamp(), basedOn: knownAt, moved })
+    if (r.at) knownAt = r.at
     if (r.stale) { stale = true; return toast(T('电脑上换了一遍重读，这一页要重新打开'), T('重新打开'), () => location.reload(), 60000) }
     if (r.finished) { book.finished = { by: 'auto' }; toast(T('读完了这本书 🎉')) }
   } catch { /* 断网：下一次翻页再报最新的位置 */ }
@@ -115,8 +116,10 @@ document.addEventListener('visibilitychange', () => {
 
 /** 电脑上又读过：问要不要跟过去。问过之后，接着在手机上翻页就以手机为准 */
 function elsewhere(p) {
-  if (p.by === me || p.updatedAt === knownAt) return
+  if (p.updatedAt === knownAt) return
   knownAt = p.updatedAt
+  // 这台手机自己读到的，只是这一页拿的是旧资料：还没翻页就直接过去
+  if (p.by === me) return void (!moved && viewer?.restore(p))
   if (Math.abs((p.fraction ?? 0) - (S.pos?.fraction ?? 0)) > 0.002) toast(T('电脑上读到了{where}', { where: p.tocLabel || where(p.section) }), T('跳过去'), () => jump(() => viewer.restore(p)), 10000)
 }
 addEventListener('outbox-behind', e => { if (e.detail.bookId === id) elsewhere(e.detail.progress) })

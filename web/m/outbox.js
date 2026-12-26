@@ -3,6 +3,7 @@
 //  - 进度：每本书只留最新的位置；补发前先看电脑上的进度，电脑上更新就以电脑为准
 //  - 阅读时长：按「书 + 章节 + 小时」合并，带着当时的时间
 //  - 批注 / 书签 / 留言：断网时新建的先用临时编号（tmp-…），补发后换成真的
+import { onApp } from './app.js'
 const KEY = 'm.outbox', IDS = 'm.outbox.ids'
 const read = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d } catch { return d } }
 const put = (k, v) => localStorage.setItem(k, JSON.stringify(v))
@@ -15,6 +16,9 @@ const drop = id => save(pending().filter(o => o.id !== id))
 export const realId = id => read(IDS, {})[id] ?? id
 const mapUrl = url => url.replace(/tmp-[\w-]+/g, realId)
 const bookOf = url => /^\/api\/books\/([\w-]+)/.exec(url)?.[1]
+
+// 手机应用的外壳在后台重新连上了：马上补发，不等下一轮
+onApp(e => { if (e.type === 'online') { failedAt = 0; kick() } })
 
 class Offline extends Error {}
 let failedAt = 0

@@ -188,7 +188,8 @@ try {
   check('断网时的位置记下了', (await box()).includes('pos'))
   await fetch(`${main}${B}/progress`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ section: 1, fraction: 0.9, label: '90%' }) })
   offline = false
-  await p.evaluate(() => window.dispatchEvent(new Event('online'))); await sleep(1500)
+  await p.evaluate(() => window.onCCApp({ type: 'online' })); await sleep(1500)
+  // 上面这次是外壳说「连上了」（Tailscale 重新接上，系统的 online 事件不会有）
   check('电脑上读得更新：不被手机的旧位置盖掉', (await (await fetch(main + B)).json()).progress.fraction === 0.9 && !(await box()).includes('pos'))
   check('页面没有报错', !errors.filter(e => !/ResizeObserver/.test(e)).length, errors.join(' | '))
 } catch (e) { failed++; console.log('✗ 中断', e.stack, log.slice(-600)) }

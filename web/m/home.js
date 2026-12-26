@@ -83,6 +83,7 @@ if (app) {
   onApp(e => { if (e.type === 'save' && e.state === 'removed') { drawKeep(); render() } })
 }
 addEventListener('outbox-sent', () => load())
+onApp(e => { if (e.type === 'online') load() })
 
 await load()
 // 从阅读页返回、从后台切回来：进度重新取

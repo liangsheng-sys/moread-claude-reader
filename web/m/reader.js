@@ -15,6 +15,9 @@ const md = s => marked.parse(esc(s), { breaks: true })
 const post = (url, body, method = 'POST') => api(url, { method, body })
 const say = (html, retry) => { wait.hidden = false; wait.innerHTML = `<div>${html}</div>${retry ? `<button class="primary-m">${T('重试')}</button>` : ''}`; if (retry) wait.querySelector('button').onclick = () => location.reload() }
 
+// 停在「连不上」那一页时，外壳重新连上了就自己再试
+onApp(e => { if (e.type === 'online' && !wait.hidden && wait.querySelector('.primary-m')?.textContent === T('重试')) location.reload() })
+
 say(T('正在打开…'))
 let book, S, viewer
 try {

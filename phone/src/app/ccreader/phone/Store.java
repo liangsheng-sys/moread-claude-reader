@@ -1,6 +1,7 @@
 package app.ccreader.phone;
 
 import android.content.Context;
+import android.net.Uri;
 import android.os.SystemClock;
 import android.util.Log;
 import android.webkit.WebResourceRequest;
@@ -18,7 +19,9 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.Proxy;
+import java.net.SocketTimeoutException;
 import java.net.URL;
+import java.net.UnknownHostException;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.HashMap;
@@ -63,6 +66,59 @@ class Store {
 
     void retryNow() { offlineUntil = 0; }
 
+    /** 手机里有没有书库页（有就不用等连上，先打开） */
+    boolean hasHome(String base) { return new File(pages, sha(base + "/m/")).exists(); }
+
+    // Tailscale 隔一阵没联系后，第一次重新接上可能要二十几秒（2026-12-26 实测 21 秒）。每 5 秒重新敲一次门，
+    // 一次等很久反而不行：系统重发的间隔越拉越长，路通了还在傻等。
+    private static final int KNOCK_MS = 60000;
+    private Thread knocking = null;
+
+    /** 一直敲到连上或者超时。done 收到 null = 连上了，否则是原因（给人看的）。已经在敲就不重复，force 时换新的 */
+    synchronized void knock(String base, boolean force, Consumer<String> done) {
+        if (knocking != null && knocking.isAlive()) { if (!force) return; knocking.interrupt(); }
+        knocking = new Thread(() -> {
+            long end = SystemClock.elapsedRealtime() + KNOCK_MS;
+            String why;
+            do {
+                long t = SystemClock.elapsedRealtime();
+                why = tryOnce(base);
+                if (Thread.interrupted()) return;
+                if (why == null) { offlineUntil = 0; done.accept(null); return; }
+                try { Thread.sleep(Math.max(300, 2500 - (SystemClock.elapsedRealtime() - t))); } catch (InterruptedException e) { return; }
+            } while (SystemClock.elapsedRealtime() < end);
+            done.accept(why);
+        });
+        knocking.start();
+    }
+
+    private static String tryOnce(String base) {
+        HttpURLConnection c = null;
+        try {
+            c = open(base + "/m/");
+            c.setReadTimeout(8000);
+            c.setRequestMethod("HEAD");
+            int code = c.getResponseCode();
+            if (code == 200) return null;
+            return code >= 500 ? "电脑连上了，但阅读器没有回应（" + code + "）。" : "电脑拒绝了这次连接（" + code + "）。";
+        } catch (UnknownHostException e) {
+            return "手机找不到「" + Uri.parse(base).getHost() + "」：Tailscale 没连上，或者里面的 DNS 开关关着。";
+        } catch (SocketTimeoutException e) {
+            return "等了一分钟，电脑没有回应。";
+        } catch (IOException e) {
+            return String.valueOf(e.getMessage());
+        } finally { if (c != null) c.disconnect(); }
+    }
+
+    private void reconnect(String base) {
+        knock(base, false, why -> {
+            if (why != null) return;
+            JSONObject o = new JSONObject();
+            try { o.put("type", "online"); } catch (JSONException ignored) { }
+            emit.accept(o);
+        });
+    }
+
     // ---------- 拦下页面的读取请求 ----------
 
     WebResourceResponse intercept(String base, WebResourceRequest r) {
@@ -77,14 +133,14 @@ class Store {
                 return f.exists() ? serveFile(f, r, method.equals("HEAD")) : null;
             }
             if (!method.equals("GET") || !KEEP.matcher(path).matches()) return null;
-            return page(url, path);
+            return page(base, url, path);
         } catch (Exception e) {
             Log.w(TAG, "intercept " + path, e);
             return null;
         }
     }
 
-    private WebResourceResponse page(String url, String path) throws IOException {
+    private WebResourceResponse page(String base, String url, String path) throws IOException {
         // PDF 的字体、编码表随应用带着：没联网时打开从没看过的 PDF 也不缺
         if (path.startsWith("/vendor/pdfjs/cmaps/") || path.startsWith("/vendor/pdfjs/standard_fonts/")) {
             try { return reply(200, "OK", "application/octet-stream", null, new HashMap<>(), ctx.getAssets().open(path.substring(1))); } catch (IOException ignored) { }
@@ -122,6 +178,7 @@ class Store {
             } catch (IOException e) {
                 if (c != null) c.disconnect();
                 offlineUntil = SystemClock.elapsedRealtime() + 15000;
+                reconnect(base);   // 先用存着的，后台接着连，连上了告诉页面
             }
         }
         if (had != null) return stored(body, had, true);

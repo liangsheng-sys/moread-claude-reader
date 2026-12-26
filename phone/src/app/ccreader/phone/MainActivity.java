@@ -12,6 +12,7 @@ import android.net.ConnectivityManager;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.SystemClock;
+import android.text.TextUtils;
 import android.view.KeyEvent;
 import android.view.View;
 import android.view.WindowInsets;
@@ -35,7 +36,7 @@ import org.json.JSONObject;
  */
 public class MainActivity extends Activity {
     private static final String DEFAULT_BASE = "http://ccreader";
-    static final int VERSION = 1;
+    static final int VERSION = 2;
 
     private WebView web;
     private Store store;
@@ -56,7 +57,23 @@ public class MainActivity extends Activity {
         store = new Store(this, this::emit);
         getWindow().setDecorFitsSystemWindows(false);
         createWeb();
-        web.loadUrl(base + "/m/");
+        openHome();
+    }
+
+    /** 手机里存过书库页就直接打开；没有就先连上电脑 */
+    private void openHome() {
+        String to = base;
+        errorPage = false;
+        if (store.hasHome(to)) { web.loadUrl(to + "/m/"); return; }
+        errorPage = true;   // 这一页也不是书库：返回键直接退到桌面
+        note("<div>正在连电脑…<br><small>隔一阵没用时，第一次可能要半分钟</small></div>");
+        store.knock(to, true, why -> runOnUiThread(() -> {
+            if (!to.equals(base)) return;
+            if (why != null) { showError(why); return; }
+            errorPage = false;
+            web.clearHistory();
+            web.loadUrl(to + "/m/");
+        }));
     }
 
     @SuppressLint({"SetJavaScriptEnabled", "AddJavascriptInterface"})
@@ -154,16 +171,20 @@ public class MainActivity extends Activity {
         } else c.show(WindowInsets.Type.systemBars());
     }
 
-    private void showError() {
+    private void showError(String why) {
         errorPage = true;
         full = false;
         applyBars();
+        note("<div>连不上电脑。<br><small>" + TextUtils.htmlEncode(why) + "</small><br>看看电脑是不是开着、手机上的 Tailscale 有没有连上。</div><button onclick='CCApp.retry(\"\")'>重试</button>"
+            + "<details><summary>换一个地址</summary><input id=a value='" + base.replaceAll("[^\\w:/.\\-\\[\\]]", "") + "'><button onclick='CCApp.retry(a.value)'>用这个地址</button></details>");
+    }
+
+    /** 外壳自己的一页（没连上时书库页还拿不到） */
+    private void note(String body) {
         String html = "<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>"
             + "<style>body{font:16px/1.7 sans-serif;background:#f7f4ec;color:#2c2820;margin:0;padding:22vh 28px 0;text-align:center}"
             + "button{font-size:16px;border:0;border-radius:12px;background:#6b4fbb;color:#fff;padding:12px 28px;margin-top:18px}"
-            + "details{margin-top:48px;color:#777;font-size:14px}input{font-size:16px;padding:10px;width:90%;box-sizing:border-box;border:1px solid #ccc;border-radius:10px;margin-top:10px}</style>"
-            + "<div>连不上电脑。<br>看看电脑是不是开着、手机上的 Tailscale 有没有连上。</div><button onclick='CCApp.retry(\"\")'>重试</button>"
-            + "<details><summary>换一个地址</summary><input id=a value='" + base.replaceAll("[^\\w:/.\\-\\[\\]]", "") + "'><button onclick='CCApp.retry(a.value)'>用这个地址</button></details>";
+            + "details{margin-top:48px;color:#777;font-size:14px}input{font-size:16px;padding:10px;width:90%;box-sizing:border-box;border:1px solid #ccc;border-radius:10px;margin-top:10px}small{color:#777}</style>" + body;
         web.loadDataWithBaseURL("about:blank", html, "text/html", "utf-8", null);
     }
 
@@ -191,12 +212,12 @@ public class MainActivity extends Activity {
 
         @Override
         public void onReceivedError(WebView v, WebResourceRequest r, WebResourceError e) {
-            if (r.isForMainFrame()) showError();
+            if (r.isForMainFrame()) showError(String.valueOf(e.getDescription()));
         }
 
         @Override
         public void onReceivedHttpError(WebView v, WebResourceRequest r, WebResourceResponse res) {
-            if (r.isForMainFrame()) showError();
+            if (r.isForMainFrame()) showError("HTTP " + res.getStatusCode());
         }
 
         @Override
@@ -256,7 +277,7 @@ public class MainActivity extends Activity {
                 if (a.matches("https?://[\\w.\\-\\[\\]:]+")) { base = a; prefs.edit().putString("base", a).apply(); }
             }
             store.retryNow();
-            runOnUiThread(() -> { errorPage = false; web.clearHistory(); web.loadUrl(base + "/m/"); });
+            runOnUiThread(MainActivity.this::openHome);
         }
     }
 }

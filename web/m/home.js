@@ -8,7 +8,8 @@ try { tab = sessionStorage.getItem('m.tab') || 'all' } catch {}
 const TABS = [['all', T('全部')], ['reading', T('在读')], ['unread', T('未读')], ['finished', T('读完')], ['shelved', T('搁置')]]
 const link = b => `/m/reader.html?id=${encodeURIComponent(b.id)}`
 const pct = b => b.progress ? Math.round((b.progress.fraction ?? 0) * 100) : 0
-const cover = b => `<div class="cv">${esc(b.title)}<img loading="lazy" alt="" src="/api/books/${b.id}/cover?v=${Math.round(b.coverV ?? 0)}" onerror="this.remove()">${savedBooks[b.id] ? `<i class="kept" aria-label="${T('已存到手机')}"></i>` : ''}</div>`
+// 前几本一进来就看得见：不延后加载，免得先闪一下没封面的样子
+const cover = (b, i = 0) => `<div class="cv">${esc(b.title)}<img ${i < 12 ? 'decoding="sync"' : 'loading="lazy"'} alt="" src="/api/books/${b.id}/cover?v=${Math.round(b.coverV ?? 0)}" onerror="this.remove()">${savedBooks[b.id] ? `<i class="kept" aria-label="${T('已存到手机')}"></i>` : ''}</div>`
 
 function render() {
   const q = $('#q').value.trim().toLowerCase()
@@ -18,7 +19,7 @@ function render() {
     .map(([k, l, n]) => `<button data-t="${k}" class="${k === tab ? 'on' : ''}">${l} ${n}</button>`).join('')
   const list = books.filter(b => (tab === 'all' || b.readStatus === tab) && (!q || `${b.title} ${b.author}`.toLowerCase().includes(q)))
     .sort((a, b) => (b.lastOpened ?? b.addedAt ?? '') < (a.lastOpened ?? a.addedAt ?? '') ? -1 : 1)
-  $('#grid').innerHTML = list.map(b => `<a class="bk" href="${link(b)}">${cover(b)}<div class="t">${esc(b.title)}</div><div class="s">${b.finished ? T('已读完') : b.progress ? `${pct(b)}%` : ''}</div></a>`).join('')
+  $('#grid').innerHTML = list.map((b, i) => `<a class="bk" href="${link(b)}">${cover(b, i)}<div class="t">${esc(b.title)}</div><div class="s">${b.finished ? T('已读完') : b.progress ? `${pct(b)}%` : ''}</div></a>`).join('')
     || `<div class="empty-m" style="grid-column:1/-1">${q ? T('没有找到') : T('这里还没有书')}</div>`
 }
 $('#tabs').onclick = e => {

@@ -1,6 +1,9 @@
 package app.ccreader.phone;
 
 import android.content.Context;
+import android.net.ConnectivityManager;
+import android.net.Network;
+import android.net.NetworkCapabilities;
 import android.net.Uri;
 import android.os.SystemClock;
 import android.util.Log;
@@ -45,6 +48,7 @@ class Store {
     private static final Pattern KEEP = Pattern.compile(
         "/m/[\\w.-]*|/[\\w-]+\\.(?:js|css|svg)|/vendor/[\\w./-]+|/locales/[\\w-]+\\.js"
         + "|/api/books|/api/books/[\\w-]+(?:/(?:cover|annotations|messages|knowledge|lang|ocr|notes|attachments/[\\w.-]+))?|/api/status|/api/m/prefs");
+    private static final Pattern COVER = Pattern.compile("/cover\\?v=[1-9]\\d*$");
     private static final Pattern RANGE = Pattern.compile("bytes=(\\d+)-(\\d*)");
     private static final int CONNECT_MS = 5000, READ_MS = 25000;
 
@@ -62,6 +66,16 @@ class Store {
         books = new File(ctx.getFilesDir(), "books");
         pages.mkdirs();
         books.mkdirs();
+    }
+
+    /** 飞行模式之类：Tailscale 的虚拟网络还在，往里发只会白等，所以看除它之外还有没有网 */
+    private boolean noNetwork() {
+        ConnectivityManager m = (ConnectivityManager) ctx.getSystemService(Context.CONNECTIVITY_SERVICE);
+        for (Network n : m.getAllNetworks()) {
+            NetworkCapabilities c = m.getNetworkCapabilities(n);
+            if (c != null && c.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN) && c.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) return false;
+        }
+        return true;
     }
 
     void retryNow() { offlineUntil = 0; }
@@ -150,10 +164,19 @@ class Store {
         String key = sha(url);
         File body = new File(pages, key), meta = new File(pages, key + ".json");
         JSONObject had = body.exists() ? readJson(meta) : null;
-        if (SystemClock.elapsedRealtime() >= offlineUntil) {
+        // 封面地址带着版本号（?v=），换了封面地址就变：存过的直接用，不去问电脑
+        if (had != null && COVER.matcher(url).find()) {
+            WebResourceResponse r = stored(body, had, false);
+            Map<String, String> h = new HashMap<>(r.getResponseHeaders());
+            h.put("Cache-Control", "max-age=31536000, immutable");
+            r.setResponseHeaders(h);
+            return r;
+        }
+        if (SystemClock.elapsedRealtime() >= offlineUntil && !(had != null && noNetwork())) {
             HttpURLConnection c = null;
             try {
                 c = open(url);
+                if (had != null) c.setReadTimeout(8000);   // 有存着的可用，不必久等
                 if (had != null && had.has("etag")) c.setRequestProperty("If-None-Match", had.optString("etag"));
                 int code = c.getResponseCode();
                 offlineUntil = 0;
@@ -181,7 +204,7 @@ class Store {
                 reconnect(base);   // 先用存着的，后台接着连，连上了告诉页面
             }
         }
-        if (had != null) return stored(body, had, true);
+        if (had != null) { reconnect(base); return stored(body, had, true); }
         return reply(504, "Offline", "application/json", "utf-8", offlineHeader(), new ByteArrayInputStream("{\"error\":\"offline\"}".getBytes(StandardCharsets.UTF_8)));
     }
 

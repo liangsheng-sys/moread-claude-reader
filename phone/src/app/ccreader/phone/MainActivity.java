@@ -36,7 +36,7 @@ import org.json.JSONObject;
  */
 public class MainActivity extends Activity {
     private static final String DEFAULT_BASE = "http://ccreader";
-    static final int VERSION = 3;
+    static final int VERSION = 4;
 
     private WebView web;
     private Store store;

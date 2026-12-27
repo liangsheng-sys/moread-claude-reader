@@ -55,6 +55,17 @@
   --seq-0: #bddac1; --seq-1: #a6d3ae; --seq-2: #78bd8a; --seq-3: #479a62; --seq-4: #1f6a40;
   --ok: #2a7a46; --pdf-tint: #cde8d0;
 }
+/* 双伴读：两位各自的颜色。Claude 沿用主题的强调色（豆沙绿主题里压深一点，好认也好读），Gemini 用青 / 蓝。--who-on 是头像上的字 */
+:root { --who-claude: var(--accent); --who-agy: #0b6e66; --who-on: #fff; }
+:root[data-mode="dark"] { --who-agy: #4fc6b8; --who-on: #1b1a18; }
+:root[data-mode="sepia"] { --who-agy: #0d665e; }
+:root[data-mode="green"] { --who-claude: #1f603a; --who-agy: #1d529f; }
+html[data-duo] .avatar.by-claude { background: var(--who-claude); color: var(--who-on); }
+html[data-duo] .avatar.by-agy { background: var(--who-agy); color: var(--who-on); }
+.who-name { font-weight: 600; font-size: 12px; }
+.who-name.by-claude { color: var(--who-claude); }
+.who-name.by-agy { color: var(--who-agy); }
+.to-tag { font-size: 11px; color: var(--ink-3); font-weight: 400; margin-left: 6px; white-space: nowrap; }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 html, body { height: 100%; }

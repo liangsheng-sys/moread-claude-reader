@@ -109,9 +109,9 @@ moread 的工具都通过 \`call_mcp_tool\` 调用：ServerName 填 \`"moread"\`
 
 /**
  * 生成 agent 文件内容。
- * @param {{ mcpUrl: string, tools: object[], style?: {label:string, body:string}|null, personaText?: string, langLine?: string }} o
+ * @param {{ mcpUrl: string, tools: object[], style?: {label:string, body:string}|null, personaText?: string, langLine?: string, duo?: string }} o   duo：双伴读开着时的说明（server/mcp.js 的 duoGuide）
  */
-export function buildAgentMarkdown({ mcpUrl, tools, style = null, personaText = '', langLine = '' }) {
+export function buildAgentMarkdown({ mcpUrl, tools, style = null, personaText = '', langLine = '', duo = '' }) {
   const parts = [
     '---',
     `name: ${AGENT_NAME}`,
@@ -126,6 +126,7 @@ export function buildAgentMarkdown({ mcpUrl, tools, style = null, personaText = 
     '---',
     '',
     GUIDE,
+    ...(duo ? ['# 两位伴读', '', duo, ''] : []),
   ]
   // 阅读风格（可能是用户自己写的）、角色卡都是外来文字：包进资料区块，只决定语气
   const fence = (label, t) => `<<<资料：${label}\n${String(t).trim().replace(/<<<|>>>/g, '‹‹‹')}\n>>>`

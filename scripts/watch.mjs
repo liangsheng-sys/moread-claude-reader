@@ -7,7 +7,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms))
 const write = s => new Promise(r => process.stdout.write(s, r))
 
 async function deliverPending() {
-  const items = await (await fetch(`${base}/api/inbox/pending`)).json()
+  const items = await (await fetch(`${base}/api/inbox/pending?as=claude`)).json()
   if (!items.length) return
   for (const it of items) {
     const m = it.meta
@@ -15,7 +15,7 @@ async function deliverPending() {
     await write(`[墨知 ${attrs}]\n${it.content}\n\n`)
   }
   // 写进 stdout 之后才标记已读：监听挂了的话消息还留在收件箱里
-  await fetch(`${base}/api/inbox/ack`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ids: items.map(i => i.id) }) })
+  await fetch(`${base}/api/inbox/ack`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ids: items.map(i => i.id), as: 'claude' }) })
 }
 
 let chain = Promise.resolve()
@@ -26,7 +26,7 @@ for (;;) {
   try {
     await ensureServer()
     // client=channel：服务端据此显示「Claude 在线」并派发主动陪读任务
-    const res = await fetch(`${base}/api/events?client=channel`)
+    const res = await fetch(`${base}/api/events?client=channel&backend=claude`)
     if (!announced) { await write('[墨知] 已连接阅读器，开始伴读。\n'); announced = true }
     await deliver()
     const decoder = new TextDecoder()

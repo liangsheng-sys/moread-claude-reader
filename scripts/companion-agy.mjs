@@ -25,6 +25,7 @@ import { randomUUID } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 import { loadConfig, root } from '../server/config.js'
 import { DEFAULTS } from '../server/settings.js'
+import { duoGuide } from '../server/speakers.js'
 import { initPersonas, writeCompanionSession, clearCompanionSession } from '../server/persona.js'
 import { resolveStyle, personaSection } from '../server/companion-style.js'
 import { agyCommand, spawnAgy, isUntrusted, isAuthError } from '../server/agy.js'
@@ -115,11 +116,13 @@ export async function runAgyCompanion({ settings, dryRun = false } = {}) {
     if (!r.ok) throw new Error(`HTTP ${r.status}`)
     return r.json()
   }
+  // 双伴读（1.11）：和 Claude 同时陪读。请求都带 as=agy，关着时服务端不理它；开着时会话记在 companion-agy.json，中断的消息还给服务端排（不自己重投）
+  let duo = settings.companion?.duo?.enabled === true
   const report = body => api('/api/companion/status', { backend: 'agy', ...body }).catch(() => {})
 
   // ---------- agent 文件 ----------
   async function fetchTools() {
-    const r = await fetch(`${base}/mcp`, {
+    const r = await fetch(`${base}/mcp?as=agy`, {
       method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' },
       body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }), signal: AbortSignal.timeout(10000),
     })
@@ -137,7 +140,7 @@ export async function runAgyCompanion({ settings, dryRun = false } = {}) {
     try { langLine = (await api('/api/context?for=agy')).replyLangLine ?? '' } catch {}
     const personaText = style.persona ? personaSection(style.persona, { userName: settings.persona?.userName, greeting: settings.persona?.greeting !== false, host: 'agy' }) : ''
     fs.mkdirSync(path.dirname(agentPath), { recursive: true })
-    fs.writeFileSync(agentPath, buildAgentMarkdown({ mcpUrl: `${base}/mcp`, tools, style: style.base, personaText, langLine }))
+    fs.writeFileSync(agentPath, buildAgentMarkdown({ mcpUrl: `${base}/mcp?as=agy`, tools, style: style.base, personaText, langLine, duo: duo ? duoGuide('agy') : '' }))
     // 只放行本服务的 MCP 工具，不弹询问；只对这一次运行有效（agy --settings 不写回任何文件）
     // deny：读网页不许读本机地址（阅读器服务、别的本地服务）。agy 1.7 时实测：这几种写法都能解析（cli 日志里 Deny 列表照样载入）
     fs.writeFileSync(settingsFile, JSON.stringify({ permissions: { allow: ['mcp(moread/*)'], deny: LOCAL_URL_DENY } }))
@@ -167,21 +170,23 @@ export async function runAgyCompanion({ settings, dryRun = false } = {}) {
   let session = null        // { id, conv, fresh, reason, ctxTokens, startedAt }
   let rotateReason = null   // 下一条消息前要开新会话的原因
   let switching = false
+  let refreshAgent = false  // 双伴读开关变了：下一条消息前重起 agy，让它重读 agent 文件（接着原来的对话）
   let curModel = null
   const handled = new Set()   // 已经交给 agy（ack 过）的消息 id，这次运行里不再从收件箱取
   const unacked = new Set()   // 写进去了但 ack 没成功（服务一时连不上），稍后再 ack
   const retryQueue = []       // 交出去后中断了、要重投的消息
   const tries = new Map()
 
+  const sessionWho = () => duo ? 'agy' : undefined
   function saveSession() {
     writeCompanionSession({
       sessionId: session.id, backend: 'agy', conversationId: session.conv, model: curModel ?? model,
       personaId: style.persona?.id ?? null, personaName: style.persona?.card.name ?? null, style: style.base?.id ?? null,
       startedAt: session.startedAt,
-    })
+    }, sessionWho())
   }
   function newSession(reason) {
-    if (session) clearCompanionSession(session.id)
+    if (session) clearCompanionSession(session.id, sessionWho())
     session = { id: randomUUID(), conv: null, fresh: true, reason, ctxTokens: 0, startedAt: new Date().toISOString(), convFails: 0 }
     saveSession()
   }
@@ -410,6 +415,7 @@ export async function runAgyCompanion({ settings, dryRun = false } = {}) {
         newSession(rotateReason)
         rotateReason = null
       }
+      if (refreshAgent) { refreshAgent = false; if (proc) await stopProc(proc) }
       if (proc?.alive && proc.initDone) return true
       if (failures > 0) { goOffline(); await backoff() }   // 重启不顺：先让阅读器显示离线
       if (stopping) return false
@@ -524,12 +530,12 @@ export async function runAgyCompanion({ settings, dryRun = false } = {}) {
       // 驱动一次只交一轮（见 kick / deliver），这一轮开始后这本书上新出现的伴读消息只可能出自这一轮，
       // 所以 ask / message 有新的伴读消息就算已经回复过了。
       if ((m.kind === 'ask' || m.kind === 'message') && book) {
-        return (await api(`/api/books/${book}/messages`)).some(x => x.role === 'claude' && fresh(x.at))
+        return (await api(`/api/books/${book}/messages`)).some(x => x.role === 'claude' && (x.by ?? 'agy') === 'agy' && fresh(x.at))
       }
       // 回复批注：只认目标批注下的新回复（回到侧栏的 say 不算，用户在批注下等着）
       if (m.kind === 'reply' && book && m.annotation_id) {
         const a = (await api(`/api/books/${book}/annotations`)).find(x => x.id === m.annotation_id)
-        return a?.replies?.some(r => r.author === 'claude' && fresh(r.at)) ? true : null
+        return a?.replies?.some(r => r.author === 'claude' && (r.by ?? 'agy') === 'agy' && fresh(r.at)) ? true : null
       }
       // 主动任务（段评常要写好几条）：写了一条也看不出做没做完，一律当判断不了，带「上次中断」前缀重投，
       // 让它先 list_annotations 看自己写过什么再补（带 task_id 的批注有每日额度，重复也有上限）
@@ -537,14 +543,22 @@ export async function runAgyCompanion({ settings, dryRun = false } = {}) {
     return null
   }
 
+  const pendingItems = () => api('/api/inbox/pending?for=agy&as=agy')
+  /** 双伴读：这条中断了、确认没写回，还给服务端。返回会不会再排给我们一次 */
+  const release = async id => { try { return (await api('/api/inbox/release', { id, as: 'agy' })).again } catch { return false } }
   async function ack(id) {
-    try { await api('/api/inbox/ack', { ids: [id] }); unacked.delete(id) } catch { unacked.add(id) }
+    try { await api('/api/inbox/ack', { ids: [id], as: 'agy' }); unacked.delete(id) } catch { unacked.add(id) }
   }
 
   /** 交一条收件箱消息给 agy，等这一轮结束。 */
   async function deliver(it) {
     const attempt = tries.get(it.id) ?? 0
     if (!await ensureProc()) return
+    if (duo) {   // 起 agy 可能花了一阵子：这中间可能已经轮到 Claude 了，再核对一次还是不是这一条
+      const now = (await pendingItems())[0]
+      if (now?.id !== it.id) return
+      it = now
+    }
     const text = await compose(`[墨知 ${attrsOf(it.meta)}]\n${it.content}`, { retry: attempt > 0 })
     logStart(await describe(it))
     const limitMs = it.meta.kind === 'event' ? EVENT_TURN_MS : TURN_MS
@@ -573,7 +587,8 @@ export async function runAgyCompanion({ settings, dryRun = false } = {}) {
     if (!handled.has(it.id)) { handled.add(it.id); await ack(it.id) }
     if (session.fresh) session.fresh = false
     let o = await t.done
-    const expect = EXPECT[it.meta.kind]
+    const userKind = ['ask', 'message', 'reply'].includes(it.meta.kind)
+    const expect = duo && userKind ? [...EXPECT[it.meta.kind], 'pass_turn'] : EXPECT[it.meta.kind]
     // 一轮下来一次阅读器工具都没调：多半是这个 agy 进程启动时没挂上 moread MCP（之后每轮都会这样），
     // 提醒也没用。按中断处理：杀掉、--conversation 续接起新进程（MCP 重新挂），这条带「上次中断」重投
     // 只看用户在等回复的消息（EXPECT 里的 kind）：主动任务（event，比如额度用完的段评）和开场白可以合法地什么都不调
@@ -621,9 +636,8 @@ export async function runAgyCompanion({ settings, dryRun = false } = {}) {
     if (done) {
       tries.delete(it.id)
       logEnd(`${why[0]}（${o.detail}），不过中断前已经回到阅读器了，不再重投`, `${why[1]} (${o.detail}), but it had already replied in the reader; not resending`)
-    } else if (attempt + 1 < MAX_TRIES) {
-      tries.set(it.id, attempt + 1)
-      retryQueue.unshift(it)
+    } else if (duo ? await release(it.id) : attempt + 1 < MAX_TRIES) {
+      if (!duo) { tries.set(it.id, attempt + 1); retryQueue.unshift(it) }
       if (o.why === 'nomcp') logEnd(`${why[0]}，重启后再试（${o.secs} 秒）`, `${why[1]}; restarting and trying again (${o.secs}s)`)
       else logEnd(`${why[0]}（${o.detail}），重启 Gemini 后再试一次`, `${why[1]} (${o.detail}); restarting Gemini and trying once more`)
     } else {
@@ -668,7 +682,7 @@ export async function runAgyCompanion({ settings, dryRun = false } = {}) {
           let it = retryQueue.shift()
           if (!it) {
             let items
-            try { items = await api('/api/inbox/pending?for=agy') } catch { break }
+            try { items = await pendingItems() } catch { break }
             it = items.find(i => !handled.has(i.id))
           }
           if (!it) break
@@ -677,7 +691,8 @@ export async function runAgyCompanion({ settings, dryRun = false } = {}) {
             if (turn) finishTurn({ ok: false, why: 'error', detail: e.message })
             failures++
             log(`处理消息时出错：${e.message}，稍后再试`, `Error while handling a message: ${e.message}; will retry`)
-            if ((tries.get(it.id) ?? 0) > 0 || handled.has(it.id)) {
+            if (duo) await release(it.id)
+            else if ((tries.get(it.id) ?? 0) > 0 || handled.has(it.id)) {
               const n = (tries.get(it.id) ?? 0) + 1
               if (n < MAX_TRIES) { tries.set(it.id, n); retryQueue.unshift(it) } else tries.delete(it.id)
             }
@@ -695,19 +710,19 @@ export async function runAgyCompanion({ settings, dryRun = false } = {}) {
     switching = true
     let begun = false
     try {
-      const b = await api('/api/companion/context/begin', { sessionId: session.id })
+      const b = await api('/api/companion/context/begin', { sessionId: session.id, as: 'agy' })
       if (!b.ok) return
       begun = true
       log(`换书了（${b.toTitle ? `《${b.toTitle}》` : '另一本书'}），为这本书开一个新的伴读会话（会先接上这本书的前情）`, `Switched books (${b.toTitle ? `“${b.toTitle}”` : 'another book'}); starting a new conversation for it (it will catch up first)`)
       if (proc) await stopProc(proc)
       rotateReason = null
       newSession('book')
-      await api('/api/companion/context/end', { sessionId: session.id, book: b.to, connected: true })
+      await api('/api/companion/context/end', { sessionId: session.id, book: b.to, connected: true, as: 'agy' })
       begun = false
     } catch (e) {
       log(`换书时出错：${e.message}，照旧接着聊`, `Error while switching books: ${e.message}; carrying on`)
     } finally {
-      if (begun) await api('/api/companion/context/end', { ok: false }).catch(() => {})
+      if (begun) await api('/api/companion/context/end', { ok: false, as: 'agy' }).catch(() => {})
       switching = false
       kick()
     }
@@ -718,9 +733,15 @@ export async function runAgyCompanion({ settings, dryRun = false } = {}) {
       if (stopping) return
       if (!session) continue
       try {
-        const s = await api(`/api/companion/context?session=${session.id}`)
+        const s = await api(`/api/companion/context?session=${session.id}&as=agy`)
         if (s.quit) return quit()   // 在手机上关掉了伴读
         if (pumping || switching || interactive) continue
+        if (!!s.duo !== duo) {   // 用户开 / 关了双伴读
+          clearCompanionSession(session.id, sessionWho())
+          duo = !!s.duo
+          saveSession()
+          refreshAgent = true
+        }
         if (s.pending && s.ready && !s.restarting) await switchBook()
       } catch { /* 服务没开 / 重启中：下一轮再看 */ }
     }
@@ -734,7 +755,7 @@ export async function runAgyCompanion({ settings, dryRun = false } = {}) {
     stopping = true
     if (proc) killSync(proc)
     if (interactiveChild) killSync({ alive: true, child: interactiveChild })
-    if (session) clearCompanionSession(session.id)
+    if (session) clearCompanionSession(session.id, sessionWho())
     fs.rmSync(settingsFile, { force: true })
   }
   const quit = () => {

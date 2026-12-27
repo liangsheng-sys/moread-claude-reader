@@ -31,6 +31,22 @@ function lastModel(file) {
   return null
 }
 
+/** 这一轮如果是用户在终端里问的，返回答的文字（双伴读时 Gemini 才接得上，服务端只在双伴读开着时记）。阅读器送来的消息触发的一轮返回空 */
+function terminalReply(file) {
+  const lines = fs.readFileSync(file, 'utf8').trimEnd().split('\n')
+  const out = []
+  for (let i = lines.length - 1; i >= 0; i--) {
+    let e
+    try { e = JSON.parse(lines[i]) } catch { continue }
+    const c = e.message?.content
+    if (e.type === 'assistant' && Array.isArray(c)) out.unshift(...c.filter(x => x.type === 'text').map(x => x.text))
+    if (e.type !== 'user' || e.isMeta || (Array.isArray(c) && c.every(x => x.type === 'tool_result'))) continue
+    const text = (typeof c === 'string' ? c : (c ?? []).filter(x => x.type === 'text').map(x => x.text).join('\n')).trim()
+    return /^[</]/.test(text) ? '' : out.join('\n').trim().slice(0, 3000)
+  }
+  return ''
+}
+
 try {
   const input = JSON.parse(fs.readFileSync(0, 'utf8'))
   const body = {}
@@ -40,6 +56,7 @@ try {
   else if (event === 'Stop') {
     body.idle = true
     if (input.transcript_path) { const m = lastModel(input.transcript_path); if (m) body.model = m }
+    try { const r = input.transcript_path ? terminalReply(input.transcript_path) : ''; if (r) { body.reply = r; body.session_id = input.session_id } } catch { /* 读不了就不带 */ }
   }
   const base = `http://127.0.0.1:${configPort()}`
   const jobs = []

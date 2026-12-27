@@ -44,6 +44,15 @@ export function save(scope, name, value) {
   timers.set(file, setTimeout(() => flushFile(file), 300))
 }
 
+/** 马上写盘：双伴读的发言权（server/duo.js）用，服务被直接结束也不能忘了谁已经答过 */
+export function saveNow(scope, name, value) {
+  save(scope, name, value)
+  const file = fileFor(scope, name)
+  if (readOnly || !timers.has(file)) return
+  clearTimeout(timers.get(file))
+  flushFile(file)
+}
+
 function flushFile(file) {
   timers.delete(file)
   fs.mkdirSync(path.dirname(file), { recursive: true })
@@ -260,11 +269,11 @@ export function updateAnnotation(id, annId, patch, { quiet = false } = {}) {
   return item
 }
 
-export function replyAnnotation(id, annId, author, text, { images, model, at = now() } = {}) {
+export function replyAnnotation(id, annId, author, text, { images, model, by, to, at = now() } = {}) {
   const list = listAnnotations(id)
   const item = list.find(a => a.id === annId)
   if (!item) return null
-  item.replies.push({ author, text, at, ...(images?.length && { images }), ...(model && { model }) })
+  item.replies.push({ author, text, at, ...(images?.length && { images }), ...(model && { model }), ...(by && { by }), ...(to && { to }) })
   save(id, 'annotations', list)
   events.emit('change', { type: 'annotation', bookId: id, item })
   return item
@@ -304,12 +313,12 @@ export function restoreAnnotation(id, annId) {
 export const listNotes = id => load(id, 'notes', [])
 
 // model（1.7）：伴读写的笔记记下最后一次是哪个模型写的
-export function writeNote(id, { noteId, title, content, author, model }) {
+export function writeNote(id, { noteId, title, content, author, model, by }) {
   const list = listNotes(id)
   let item = noteId ? list.find(n => n.id === noteId) : null
-  if (item) Object.assign(item, { title: title ?? item.title, content, updatedAt: now() }, model && { model })
+  if (item) Object.assign(item, { title: title ?? item.title, content, updatedAt: now() }, model && { model }, by && { by })
   else {
-    item = { id: newId(), title: title ?? '', content, author, createdAt: now(), updatedAt: now(), ...(model && { model }) }
+    item = { id: newId(), title: title ?? '', content, author, createdAt: now(), updatedAt: now(), ...(model && { model }), ...(by && { by }) }
     list.push(item)
   }
   save(id, 'notes', list)

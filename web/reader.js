@@ -8,6 +8,7 @@ import { onServerEvent } from './events.js'
 import { estimate, fmtMinutes } from './eta.js'
 import { attach, thumbsHtml } from './attach.js'
 import { batchFirsts, batchLabel, newMarks } from '/new-marks.js'
+import '/m/mention.js'
 
 const $ = s => document.querySelector(s)
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c])
@@ -399,7 +400,26 @@ $('#bookmark').onclick = async () => {
 const waiting = new Set()   // 用户在 Claude 忙时发的消息 id（见 clearWaiting）
 // 模型名：web/model-label.js（claude-opus-5-5 → Opus 5.5；gemini-4-hydrogen-medium → Hydrogen (Medium)）
 const modelName = id => moreadModel.short(id)
+/** 双伴读：顶栏两位各一个点；面板下方写谁正在说、然后轮到谁 */
+function renderDuoStatus() {
+  const d = S.status.duo, list = d.companions ?? []
+  const nameOf = k => moreadAi.nameOf(k)
+  const speaking = c => d.speaking === c.backend
+  const doing = c => speaking(c) ? T('正在说') : c.busy?.label ?? (c.busy ? T('忙着') : T('在线'))
+  delete $('#presence').dataset.model
+  $('#presence').innerHTML = list.map(c => `<span class="who-pres by-${c.backend}${c.online ? '' : ' off'}" title="${esc(`${nameOf(c.backend)}${T('：')}${c.online ? doing(c) : T('离线')}${c.model && c.online && S.showModel ? ` · ${moreadModel.label(c.model)}` : ''}`)}"><span class="dot-status ${c.online ? (speaking(c) || c.busy ? 'busy' : 'on') : ''}"></span>${nameOf(c.backend)}</span>`).join('')
+  const online = list.filter(c => c.online)
+  if (!online.length || !(d.speaking || online.some(c => c.busy))) clearWaiting()
+  $('#presence').title = ''
+  const context = online.find(c => c.busy?.kind === 'context')
+  const next = d.next && d.next !== d.speaking ? T('然后是 {name}', { name: nameOf(d.next) }) : ''
+  $('#chatHint').textContent = d.speaking ? [T('{name} 正在说…', { name: nameOf(d.speaking) }), next].filter(Boolean).join(' · ')
+    : context ? T('换书了，{name} 正在整理上下文', { name: nameOf(context.backend) })
+    : online.length > 1 ? T('两位都在线，@ 可以点名')
+    : online.length ? T('只有 {name} 在线', { name: nameOf(online[0].backend) }) : T('两位都不在线：下次在终端说话时 Claude 才会看到')
+}
 function renderStatus() {
+  if (S.status.duo?.enabled) return renderDuoStatus()
   const online = S.status.online
   const busy = online && S.status.busy
   const label = !online ? TA('Claude 离线') : busy ? TA('Claude {label}…', { label: busy.label }) : S.status.model ? TA('Claude 在线 · {model}', { model: esc(modelName(S.status.model)) }) : TA('Claude 在线')
@@ -504,12 +524,15 @@ if (focusPref === 'on') {
 }
 
 const KIND = { insight: T('理解'), struggle: T('困惑'), interest: T('兴趣'), habit: T('习惯'), milestone: T('进展') }
-const avatar = (who, model) => who === 'claude' ? `<span class="avatar claude">${moreadModel.author(model)[0]}</span>` : `<span class="avatar me">${T('我')}</span>`
-const whoName = (who, model) => who === 'claude' ? moreadModel.author(model) : TA('我')
+// x：那一条批注 / 回复 / 消息（双伴读时按它的 by 上色、定名字）。双伴读时没有具体作者的（摘要、记忆）用中性的头像
+const avatar = (who, x) => who !== 'claude' ? `<span class="avatar me">${T('我')}</span>`
+  : moreadAi.duo() && !x ? '<span class="avatar claude">AI</span>'
+  : `<span class="avatar claude${moreadAi.cls(x)}"${moreadAi.duo() ? ` title="${moreadAi.who(x)}"` : ''}>${moreadAi.who(x)[0]}</span>`
+const whoName = (who, x) => who === 'claude' ? moreadAi.who(x) : TA('我')
 // 伴读写的东西上的模型名（小号灰字）；设置里关了「显示伴读使用的模型」、或旧数据没有 model 时不显示
-const modelTag = (who, model) => who === 'claude' && model && S.showModel ? `<span class="model-tag" title="${esc(model)}">${esc(moreadModel.label(model))}</span>` : ''
+const modelTag = (who, model) => who === 'claude' && model && S.showModel ? `<span class="model-tag" title="${esc(model)}">${esc(moreadAi.duo() ? moreadModel.short(model) : moreadModel.label(model))}</span>` : ''
 // 伴读角色说的话（say 时伴读会话选了角色卡）：显示角色头像和名字；没有头像就显示名字的第一个字
-const msgAvatar = m => m.persona ? `<span class="avatar claude persona" title="${esc(m.persona.name)}">${esc([...m.persona.name][0] ?? 'C')}<img src="/api/personas/${encodeURIComponent(m.persona.id)}/avatar" alt="" onerror="this.remove()"></span>` : avatar(m.role, m.model)
+const msgAvatar = m => m.persona ? `<span class="avatar claude persona${moreadAi.cls(m)}" title="${esc(m.persona.name)}">${esc([...m.persona.name][0] ?? 'C')}<img src="/api/personas/${encodeURIComponent(m.persona.id)}/avatar" alt="" onerror="this.remove()"></span>` : avatar(m.role, m)
 // 收藏星标：默认鼠标移到那条消息 / 卡片上才显示没收藏的（已收藏的一直在），设置里可选常驻
 document.documentElement.classList.toggle('star-hover', !S.sidebarPrefs.starAlways)
 const star = (on, attr) => `<button class="star${on ? ' on' : ''}" ${attr} title="${on ? T('取消收藏') : T('收藏')}">${icon('star', { size: 14, fill: on })}</button>`
@@ -656,7 +679,7 @@ setInterval(() => { if (S.newMark.enabled && S.newMark.clearAfter) refreshNewMar
 
 const isBatchFirst = a => !!a.taskId && S.batchPrefs.markOnPage && batchFirsts(S.annotations).get(a.taskId)?.id === a.id
 // 讨论里的一条回复（文字 + 附图缩略图）
-const replyRow = r => `<div class="reply">${avatar(r.author, r.model)}<div style="flex:1;min-width:0">${modelTag(r.author, r.model) ? `<div class="model-line">${modelTag(r.author, r.model)}</div>` : ''}${r.text ? `<div class="md">${mdp(r.text)}</div>` : ''}${thumbsHtml(r.images, base)}</div></div>`
+const replyRow = r => `<div class="reply">${avatar(r.author, r)}<div style="flex:1;min-width:0">${moreadAi.duo() && r.author === 'claude' ? `<div class="model-line">${moreadAi.nameTag(r)} ${modelTag(r.author, r.model)}${moreadAi.toTag(r)}</div>` : modelTag(r.author, r.model) ? `<div class="model-line">${modelTag(r.author, r.model)}</div>` : ''}${r.text ? `<div class="md">${mdp(r.text)}</div>` : ''}${thumbsHtml(r.images, base)}</div></div>`
 // 批注回复框的贴图：每个输入框一份，输入框重画后接回同一份
 const replyAtts = new Map()
 function replyAtt(key, ta, strip) {
@@ -676,13 +699,19 @@ const expandBody = a => {
   const more = `<button class="link-btn" data-cardmore="${a.id}" title="${esc(T('打开批注面板：改颜色、删除、存为想法'))}">${T('更多…')}</button>`
   const replies = a.replies.length ? `<div class="fav-replies">${a.replies.map(replyRow).join('')}</div>` : ''
   const foot = S.replyOpen.has(a.id)
-    ? `<div class="attach-strip" data-replystrip="${a.id}" hidden></div><textarea rows="2" data-replyfor="${a.id}" placeholder="${esc(mine ? TA('写点想法，或问问 Claude…（Ctrl+Enter 发送，可粘贴图片）') : TA('回复 Claude…（Ctrl+Enter 发送，可粘贴图片）'))}">${esc(S.drafts.get(a.id) ?? '')}</textarea><div class="card-actions">${more}<span style="flex:1"></span><button class="btn" data-cardcancel="${a.id}">${TA('取消')}</button><button class="btn primary" data-cardsend="${a.id}">${mine ? TA('问 Claude') : TA('回复')}</button></div>`
+    ? `<div class="attach-strip" data-replystrip="${a.id}" hidden></div><textarea rows="2" data-mention data-replyfor="${a.id}" placeholder="${esc(mine ? TA('写点想法，或问问 Claude…（Ctrl+Enter 发送，可粘贴图片）') : TA('回复 Claude…（Ctrl+Enter 发送，可粘贴图片）'))}">${esc(S.drafts.get(a.id) ?? '')}</textarea><div class="card-actions">${more}<span style="flex:1"></span><button class="btn" data-cardcancel="${a.id}">${TA('取消')}</button><button class="btn primary" data-cardsend="${a.id}">${mine ? TA('问 Claude') : TA('回复')}</button></div>`
     : `<div class="card-actions"><button class="link-btn" data-cardreply="${a.id}">${T('回复')}</button>${more}<span style="flex:1"></span><button class="link-btn" data-cardfold="${a.id}">${T('收起')}</button></div>`
   return `<div class="card-expand">${replies}${foot}</div>`
 }
 
+// 「批注」页的筛选。双伴读时伴读那一项分成 Claude、Gemini 两项
+const byFilter = a => S.annFilter === 'all' || (S.annFilter === 'me' || !moreadAi.duo() ? a.author === S.annFilter : a.author === 'claude' && moreadAi.speaker(a) === S.annFilter)
+const filterChips = () => [['all', TA('全部')], ['me', TA('我的')], ...(moreadAi.duo() ? [['claude', 'Claude'], ['agy', 'Gemini']] : [['claude', moreadAi.name()]])]
+/** 这条批注里伴读最后写的那一句（批注本身或回复） */
+const lastAi = a => a.replies.filter(r => r.author === 'claude').at(-1) ?? a
 function renderAnnotations() {
-  const list = S.annotations.filter(a => S.annFilter === 'all' || a.author === S.annFilter).sort((a, b) => a.section - b.section)
+  if (S.annFilter === 'agy' && !moreadAi.duo()) S.annFilter = 'all'
+  const list = S.annotations.filter(byFilter).sort((a, b) => a.section - b.section)
   const fresh = newIds()
   const firsts = S.batchPrefs.sidebarDivider !== false ? new Set([...batchFirsts(S.annotations).values()].map(a => a.id)) : new Set()
   // 重画前记下回复框的焦点和光标，画完放回去（Claude 回复了、别的批注变了都会重画）
@@ -691,13 +720,13 @@ function renderAnnotations() {
   const withReplies = list.filter(a => a.replies.length)
   const allOpen = withReplies.length > 0 && withReplies.every(a => S.expanded.has(a.id))
   const toggleAll = withReplies.length ? `<button class="link-btn" data-expandall="${allOpen ? 'fold' : 'open'}" title="${allOpen ? T('收起所有批注下的讨论') : T('展开所有批注下的讨论')}">${allOpen ? T('全部折叠') : T('全部展开')}</button>` : ''
-  panel.innerHTML = `<div class="chips">${[['all', TA('全部')], ['me', TA('我的')], ['claude', moreadAi.name()]].map(([k, l]) => `<button class="chip${S.annFilter === k ? ' on' : ''}" data-filter="${k}">${l}</button>`).join('')}<span style="flex:1"></span>${toggleAll}</div>` +
+  panel.innerHTML = `<div class="chips">${filterChips().map(([k, l]) => `<button class="chip${S.annFilter === k ? ' on' : ''}" data-filter="${k}">${l}</button>`).join('')}<span style="flex:1"></span>${toggleAll}</div>` +
     (list.length ? list.map(a => {
       const open = S.expanded.has(a.id)
       const isFresh = fresh.has(a.id)
-      const newTip = a.author === 'claude' && !a.replies.some(r => r.author === 'claude') ? TA('Claude 新留的批注') : TA('Claude 新写了回复')
-      const divider = firsts.has(a.id) ? `<div class="batch-divider" title="${esc(TA('这一批批注是 Claude 同一次随读写的'))}"><span>${esc(batchLabel(a))}</span></div>` : ''
-      return divider + `<div class="card${isFresh ? ' is-new' : ''}${open ? ' open' : ''}" data-ann="${a.id}" data-section="${a.section}"><div class="head">${avatar(a.author, a.model)}<span>${esc(where(a.section))}</span>${a.proactive ? `<span title="${esc(TA('Claude 主动留下的'))}">· ${TA('随读')}</span>` : ''}${readingTag(a)}${isFresh ? `<span class="new-tag" title="${esc(newTip)}">${TA('新')}</span>` : ''}<span style="flex:1"></span>${a.replies.length ? `${icon('message-square', { size: 13 })} ${a.replies.length}` : ''}${star(a.favoritedAt, `data-favann="${a.id}"`)}</div>${modelTag(a.author, a.model) ? `<div class="model-line">${modelTag(a.author, a.model)}</div>` : ''}<div class="quote${open || S.expandAll ? ' full' : ''}" style="border-color:${lineColor(a.color)}">${esc(a.quote)}</div>${a.ocrUnmatched ? `<div class="hint" title="${esc(a.ocrQuote ?? a.quote)}">${TA('这一页的文字顺序调整过，这条划线在页面上对不上了，内容都还在')}</div>` : ''}${a.note ? `<div class="md">${mdp(a.note)}</div>` : ''}${open ? expandBody(a) : ''}</div>`
+      const newTip = a.author === 'claude' && !a.replies.some(r => r.author === 'claude') ? TB('Claude 新留的批注', a) : TB('Claude 新写了回复', lastAi(a))
+      const divider = firsts.has(a.id) ? `<div class="batch-divider" title="${esc(TB('这一批批注是 Claude 同一次随读写的', a))}"><span>${esc(batchLabel(a))}</span></div>` : ''
+      return divider + `<div class="card${isFresh ? ' is-new' : ''}${open ? ' open' : ''}" data-ann="${a.id}" data-section="${a.section}"><div class="head">${avatar(a.author, a)}${a.author === 'claude' ? moreadAi.nameTag(a) : ''}<span>${esc(where(a.section))}</span>${a.proactive ? `<span title="${esc(TB('Claude 主动留下的', a))}">· ${TA('随读')}</span>` : ''}${readingTag(a)}${isFresh ? `<span class="new-tag" title="${esc(newTip)}">${TA('新')}</span>` : ''}<span style="flex:1"></span>${a.replies.length ? `${icon('message-square', { size: 13 })} ${a.replies.length}` : ''}${star(a.favoritedAt, `data-favann="${a.id}"`)}</div>${modelTag(a.author, a.model) || moreadAi.toTag(a) ? `<div class="model-line">${modelTag(a.author, a.model)}${moreadAi.toTag(a)}</div>` : ''}<div class="quote${open || S.expandAll ? ' full' : ''}" style="border-color:${lineColor(a.color)}">${esc(a.quote)}</div>${a.ocrUnmatched ? `<div class="hint" title="${esc(a.ocrQuote ?? a.quote)}">${TA('这一页的文字顺序调整过，这条划线在页面上对不上了，内容都还在')}</div>` : ''}${a.note ? `<div class="md">${mdp(a.note)}</div>` : ''}${open ? expandBody(a) : ''}</div>`
     }).join('')
       : `<div class="empty">${TA('还没有批注。<br>选中文字就能划线，或者让 Claude 在书上留言。')}</div>`)
   if (focus) {
@@ -740,10 +769,10 @@ function renderFavorites() {
   panel.innerHTML = sorts + (items.length ? items.map(({ kind, item: x, section }) => {
     const pos = section != null ? `<span>${esc(where(section))}</span>` : ''
     if (kind === 'ann') {
-      return `<div class="card" data-ann="${x.id}" data-section="${x.section}"><div class="head"><span class="fav-tag">${T('批注')}</span>${avatar(x.author)}${pos}<span style="flex:1"></span>${star(true, `data-favann="${x.id}"`)}</div><div class="quote" style="border-color:${lineColor(x.color)}">${esc(x.quote)}</div>${x.note ? `<div class="md">${mdp(x.note)}</div>` : ''}${x.replies.length ? `<div class="fav-replies">${x.replies.map(replyRow).join('')}</div>` : ''}</div>`
+      return `<div class="card" data-ann="${x.id}" data-section="${x.section}"><div class="head"><span class="fav-tag">${T('批注')}</span>${avatar(x.author, x)}${x.author === 'claude' ? moreadAi.nameTag(x) : ''}${pos}<span style="flex:1"></span>${star(true, `data-favann="${x.id}"`)}</div><div class="quote" style="border-color:${lineColor(x.color)}">${esc(x.quote)}</div>${x.note ? `<div class="md">${mdp(x.note)}</div>` : ''}${x.replies.length ? `<div class="fav-replies">${x.replies.map(replyRow).join('')}</div>` : ''}</div>`
     }
     const jump = section != null ? (x.quote ? `data-locate="${section}" data-quote="${esc(x.quote)}"` : `data-section="${section}"`) : 'style="cursor:default"'
-    return `<div class="card" ${jump}><div class="head"><span class="fav-tag">${T('对话')}</span>${msgAvatar(x)}${pos}<span style="flex:1"></span>${star(true, `data-favmsg="${x.id}"`)}</div>${x.quote ? `<div class="quote">${esc(x.quote)}</div>` : ''}${x.text ? `<div class="md">${mdp(x.text)}</div>` : ''}${thumbsHtml(x.images, base)}</div>`
+    return `<div class="card" ${jump}><div class="head"><span class="fav-tag">${T('对话')}</span>${msgAvatar(x)}${x.role === 'claude' ? moreadAi.nameTag(x) : ''}${pos}<span style="flex:1"></span>${star(true, `data-favmsg="${x.id}"`)}</div>${x.quote ? `<div class="quote">${esc(x.quote)}</div>` : ''}${x.text ? `<div class="md">${mdp(x.text)}</div>` : ''}${thumbsHtml(x.images, base)}</div>`
   }).join('') : `<div class="empty">${T('还没有收藏。<br>批注、伴读对话上的 ☆ 点一下，就会收在这里。')}</div>`)
 }
 
@@ -762,7 +791,7 @@ function renderNotes() {
   panel.innerHTML = `<div style="display:flex;gap:6px;margin-bottom:10px"><button class="btn" id="newNote" style="flex:1">${icon('plus', { size: 14 })} ${T('写笔记')}</button><a class="btn" href="${base}/export.md" download title="${esc(T('导出这本书的摘要、大纲、术语、划线、笔记和对话'))}">${T('导出 Markdown')}</a></div><div id="noteForm"></div>` +
     (sum ? `<div class="card summary" style="cursor:default"><div class="head">${avatar('claude')}<b style="color:var(--ink)">${T('学习进度摘要')}</b><span style="flex:1"></span>${S.k.summaryHistoryCount ? `<button class="chip${S.sumHistOpen ? ' on' : ''}" data-sumhist style="margin-right:6px">${T('历史 {n}', { n: S.k.summaryHistoryCount })}</button>` : ''}<time>${fmtTime(sum.updatedAt)}</time></div><div class="md">${mdp(sum.content)}</div>${S.sumHistOpen ? sumHistHtml() : ''}</div>` : '') +
     (mems.length ? `<details class="card" style="cursor:default"><summary class="head" style="cursor:pointer">${avatar('claude')}<b style="color:var(--ink)">${TA('Claude 记住的 {n} 件事', { n: mems.length })}</b></summary>${[...mems].reverse().map(m => `<div class="mem"><span class="tag">${esc(KIND[m.kind] ?? m.kind)}</span>${esc(m.content)}<time> · ${fmtTime(m.createdAt)}</time></div>`).join('')}</details>` : '') +
-    (S.notes.length ? [...S.notes].reverse().map(n => `<div class="card" style="cursor:default"><div class="head">${avatar(n.author)}<b style="color:var(--ink)">${esc(n.title || T('无题'))}</b><span style="flex:1"></span><time>${fmtTime(n.updatedAt)}</time></div><div class="md">${mdp(n.content)}</div></div>`).join('')
+    (S.notes.length ? [...S.notes].reverse().map(n => `<div class="card" style="cursor:default"><div class="head">${avatar(n.author, n)}<b style="color:var(--ink)">${esc(n.title || T('无题'))}</b><span style="flex:1"></span><time>${fmtTime(n.updatedAt)}</time></div><div class="md">${mdp(n.content)}</div></div>`).join('')
       : (sum ? '' : `<div class="empty">${TA('还没有笔记。<br>可以请 Claude 帮你做章节总结、知识点梳理或练习题。')}</div>`))
 }
 
@@ -774,7 +803,7 @@ function clearWaiting(rerender = true) {
 }
 function renderChat() {
   panel.innerHTML = S.messages.length
-    ? `<div class="chat">${S.messages.map(m => `<div class="msg ${m.role === 'claude' ? 'claude' : 'me'}">${msgAvatar(m)}<div class="body">${m.persona ? `<div class="who">${esc(m.persona.name)}</div>` : ''}${m.quote ? `<div class="quote" data-locate="${m.section}" data-quote="${esc(m.quote)}" style="cursor:pointer">${esc(m.quote)}</div>` : ''}${thumbsHtml(m.images, base)}${m.text ? `<div class="md">${mdp(m.text)}</div>` : ''}<time>${fmtTime(m.at)}${m.section != null ? ` · ${esc(where(m.section))}` : ''}</time>${modelTag(m.role, m.model)}${star(m.favoritedAt, `data-favmsg="${m.id}"`)}${waiting.has(m.id) ? `<div class="wait-hint">${TA('Claude 正在忙别的，写完就来')}</div>` : ''}</div></div>`).join('')}</div>`
+    ? `<div class="chat">${S.messages.map(m => `<div class="msg ${m.role === 'claude' ? 'claude' : 'me'}">${msgAvatar(m)}<div class="body">${moreadAi.duo() && m.role === 'claude' ? `<div class="who">${moreadAi.nameTag(m, m.persona ? `${esc(m.persona.name)} · ${moreadAi.who(m)}` : undefined)}${moreadAi.toTag(m)}</div>` : m.persona ? `<div class="who">${esc(m.persona.name)}</div>` : ''}${m.quote ? `<div class="quote" data-locate="${m.section}" data-quote="${esc(m.quote)}" style="cursor:pointer">${esc(m.quote)}</div>` : ''}${thumbsHtml(m.images, base)}${m.text ? `<div class="md">${mdp(m.text)}</div>` : ''}<time>${fmtTime(m.at)}${m.section != null ? ` · ${esc(where(m.section))}` : ''}</time>${modelTag(m.role, m.model)}${star(m.favoritedAt, `data-favmsg="${m.id}"`)}${waiting.has(m.id) ? `<div class="wait-hint">${TA('Claude 正在忙别的，写完就来')}</div>` : ''}</div></div>`).join('')}</div>`
     : `<div class="empty">${TA('这里是你和 Claude 的伴读对话。<br>选中文字点「问 Claude」，或在下面直接留言。')}</div>`
 }
 
@@ -1072,7 +1101,7 @@ selbar.addEventListener('click', async e => {
     await navigator.clipboard.writeText(sel.text).catch(() => {})
     toast(T('已复制')); hideSelbar()
   } else if (act === 'ask') {
-    selbar.insertAdjacentHTML('beforeend', `<div class="ask"><div class="attach-strip" id="askStrip" hidden></div><textarea id="askInput" rows="2" placeholder="${esc(TA('想问什么？留空就是「帮我讲讲这段」（可粘贴图片）'))}"></textarea><div style="display:flex;justify-content:flex-end;gap:6px"><button class="btn primary" id="askSend">${TA('发给 Claude')}</button></div></div>`)
+    selbar.insertAdjacentHTML('beforeend', `<div class="ask"><div class="attach-strip" id="askStrip" hidden></div><textarea id="askInput" data-mention rows="2" placeholder="${esc(TA('想问什么？留空就是「帮我讲讲这段」（可粘贴图片）'))}"></textarea><div style="display:flex;justify-content:flex-end;gap:6px"><button class="btn primary" id="askSend">${TA('发给 Claude')}</button></div></div>`)
     selbar.querySelector('[data-act=ask]').disabled = true
     place(selbar, sel.rect)
     $('#askInput').focus()
@@ -1111,11 +1140,11 @@ function showPopover(annId, rect, { compose } = {}) {
   const right = popCompose
     ? `<button class="btn" data-reply>${TA('问 Claude')}</button><button class="btn primary" data-savenote>${TA('保存')}</button>`
     : `${mine ? `<button class="btn" data-savenote>${TA('存为想法')}</button>` : ''}<button class="btn primary" data-reply>${mine ? TA('问 Claude') : TA('回复')}</button>`
-  pop.innerHTML = `<div class="head" style="display:flex;gap:8px;align-items:center;font-size:12px;color:var(--ink-3)">${avatar(a.author, a.model)}<span class="who">${whoName(a.author, a.model)}</span>${modelTag(a.author, a.model)}<span>${esc(where(a.section))} · ${fmtTime(a.createdAt)}</span>${readingTag(a)}<span style="flex:1"></span>${star(a.favoritedAt, 'data-favpop')}</div>
+  pop.innerHTML = `<div class="head" style="display:flex;gap:8px;align-items:center;font-size:12px;color:var(--ink-3)">${avatar(a.author, a)}<span class="who${a.author === 'claude' && moreadAi.duo() ? ` who-name${moreadAi.cls(a)}` : ''}">${whoName(a.author, a)}</span>${modelTag(a.author, a.model)}${moreadAi.toTag(a)}<span>${esc(where(a.section))} · ${fmtTime(a.createdAt)}</span>${readingTag(a)}<span style="flex:1"></span>${star(a.favoritedAt, 'data-favpop')}</div>
     <div class="quote full" style="border-color:${lineColor(a.color)}">${esc(a.quote)}</div>
     ${a.note ? `<div class="md">${mdp(a.note)}</div>` : ''}
     <div class="replies">${a.replies.map(replyRow).join('')}</div>
-    <div class="attach-strip" id="replyStrip" style="margin-top:10px" hidden></div><textarea id="replyInput" rows="${popCompose ? 3 : 2}" style="margin-top:10px" placeholder="${placeholder}"></textarea>
+    <div class="attach-strip" id="replyStrip" style="margin-top:10px" hidden></div><textarea id="replyInput" data-mention rows="${popCompose ? 3 : 2}" style="margin-top:10px" placeholder="${placeholder}"></textarea>
     <div class="actions">${mine ? `${swatches(S.colors).map(c => `<button class="sw" data-recolor="${c.id}" title="${esc(c.title)}" style="width:16px;height:16px;border-radius:50%;border:0;background:${fillColor(c.id).replace(/,\s*[\d.]+\)$/, ', .9)')}"></button>`).join('')}<button class="icon-btn" data-del>${T('删除')}</button>` : ''}<span style="flex:1"></span>${right}</div>`
   const input = $('#replyInput')
   input.value = draft
@@ -1247,25 +1276,25 @@ onServerEvent(async e => {
     clearTimeout(refreshTimer)
     refreshTimer = setTimeout(() => viewer.refreshAnnotations(), 100)
     if (e.type === 'annotation' && popId === e.item.id) showPopover(popId, pop.getBoundingClientRect())
-    if (e.item?.author === 'claude' && !e.item.replies.length && Date.now() - Date.parse(e.item.createdAt) < 5000) toast(TA('Claude 在{where}留了批注', { where: where(e.item.section) }))
+    if (e.item?.author === 'claude' && !e.item.replies.length && Date.now() - Date.parse(e.item.createdAt) < 5000) toast(TB('Claude 在{where}留了批注', e.item, { where: where(e.item.section) }))
     // 只提示刚写的回复：存 CFI、改颜色等也会推这条更新，那时最后一条回复早就看过提示了
     else if (e.item?.replies?.at(-1)?.author === 'claude' && popId !== e.item.id && Date.now() - Date.parse(e.item.replies.at(-1).at) < 30000) {
       // 用户没在看这条：可能是段评时 Claude 回在了用户的划线下，给个入口跳过去
       const it = e.item
-      toastAction(it.author === 'me' && !it.note ? TA('Claude 回复了你在{where}的划线', { where: where(it.section) }) : TA('Claude 回复了你在{where}的批注', { where: where(it.section) }), TA('看看'), () => {
+      toastAction(it.author === 'me' && !it.note ? TB('Claude 回复了你在{where}的划线', it.replies.at(-1), { where: where(it.section) }) : TB('Claude 回复了你在{where}的批注', it.replies.at(-1), { where: where(it.section) }), TA('看看'), () => {
         openAnn(it.id, { left: innerWidth / 2 - 160, right: innerWidth / 2 + 160, top: 120, bottom: 140, width: 320, height: 20 })
       })
     }
   } else if (e.type === 'note') {
     S.notes = await api(`${base}/notes`)
-    if (e.item.author === 'claude') toast(TA('Claude 写了笔记：{title}', { title: e.item.title }))
+    if (e.item.author === 'claude') toast(TB('Claude 写了笔记：{title}', e.item, { title: e.item.title }))
   } else if (e.type === 'message') {
     S.messages.push(e.item)
     if (e.item.role === 'user' && S.status.online && S.status.busy) waiting.add(e.item.id)
     else if (e.item.role === 'claude') waiting.clear()
     if (e.item.role === 'claude' && (S.tab !== 'chat' || $('#side').hidden)) {
       S.unread = true
-      toast(TA('{name}：{text}', { name: e.item.persona?.name ?? moreadAi.name(), text: `${e.item.text.slice(0, 40)}${e.item.text.length > 40 ? '…' : ''}` }))
+      toast(TA('{name}：{text}', { name: e.item.persona?.name ?? (moreadAi.duo() ? moreadAi.who(e.item) : moreadAi.name()), text: `${e.item.text.slice(0, 40)}${e.item.text.length > 40 ? '…' : ''}` }))
     }
   } else if (e.type === 'message-updated') {
     const i = S.messages.findIndex(m => m.id === e.item.id)
@@ -1702,6 +1731,7 @@ $('#zoomIn').onclick = () => viewer.zoom(1)
 $('#zoomOut').onclick = () => viewer.zoom(-1)
 $('#zoomFit').onclick = () => viewer.zoom(0)
 
+if (S.status.duo?.enabled || moreadAi.duo()) moreadAi.apply(S.status)   // 双伴读开关在别处变过：第一次画之前就要知道
 renderStatus()
 renderFinished()
 renderOcr()

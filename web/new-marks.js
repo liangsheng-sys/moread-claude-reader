@@ -48,5 +48,5 @@ export function batchFirsts(list) {
 export const batchLabel = a => {
   const d = a.taskAt ? new Date(a.taskAt) : null
   const when = d && !isNaN(d) ? ` · ${moreadLang.dateTime(d, { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false })}` : ''
-  return (BATCH_TYPE[a.taskType] ? TA('随读段评（{type}）', { type: BATCH_TYPE[a.taskType] }) : TA('Claude 随读')) + when
+  return (BATCH_TYPE[a.taskType] ? TA('随读段评（{type}）', { type: BATCH_TYPE[a.taskType] }) : TB('Claude 随读', a)) + when
 }

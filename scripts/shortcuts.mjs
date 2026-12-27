@@ -156,6 +156,18 @@ export async function setStartup({ enabled, open = false, lang = 'zh-CN' }) {
   return startupStatus()
 }
 
+// 手机阅读的看门程序（scripts/phone-door.mjs）：登录时静默运行，阅读器没开时手机能把它打开
+const DOOR = { 'zh-CN': ['CC伴读 手机唤醒', '阅读器没开时，让手机能打开它'], 'zh-TW': ['CC伴讀 手機喚醒', '閱讀器沒開時，讓手機能開啟它'], en: ['CC Reader phone wake-up', 'Lets your phone open the reader when it is closed'], ja: ['CC Reader スマホ起動', 'リーダーが閉じているとき、スマホから開けるようにします'], ko: ['CC Reader 휴대폰 깨우기', '리더가 닫혀 있을 때 휴대폰에서 열 수 있게 합니다'] }
+export async function setDoorStartup({ enabled, lang = 'zh-CN' }) {
+  // 测试环境不碰真的「启动」文件夹
+  if (process.platform !== 'win32' || (process.env.MOREAD_DATA_DIR && !process.env.MOREAD_SHORTCUT_DIR)) return
+  const f = await specialFolders()
+  for (const [n] of Object.values(DOOR)) { try { fs.rmSync(path.join(f.startup, `${n}.lnk`), { force: true }) } catch {} }
+  if (!enabled) return
+  const [name, desc] = DOOR[lang] ?? DOOR.en
+  await powershell(shortcutScript([{ lnk: path.join(f.startup, `${name}.lnk`), target: WSCRIPT, args: `"${path.join(root, 'scripts', 'hidden.vbs')}" "phone-door"`, workdir: root, desc, icon: iconLoc() }]))
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const args = process.argv.slice(2)
   const both = !args.includes('--desktop') && !args.includes('--startmenu')

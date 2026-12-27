@@ -346,8 +346,9 @@ function phoneSection() {
   </details>`
   return `<section id="s-phone">
     <h2>${T('手机阅读')}</h2>
-    <div class="desc">${T('在手机上读电脑里的书，进度、批注和对话都接着电脑上的来。电脑和手机用同一个 Tailscale 账号登录，只有你自己的设备连得上；不改这台电脑的网络设置。手机上能读书、写批注、聊天、启动伴读，不能加书删书、改设置。')}</div>
+    <div class="desc">${T('在手机上读电脑里的书，进度、批注和对话都接着电脑上的来。电脑和手机用同一个 Tailscale 账号登录，只有你自己的设备连得上；不改这台电脑的网络设置。手机上能读书、写批注、聊天、开关阅读器和伴读，不能加书删书、改设置。')}</div>
     ${row(T('允许手机连接'), T('要读的时候，电脑和阅读器得开着'), sw('remote.enabled', on))}
+    ${row(T('阅读器关着时，也能从手机打开'), T('电脑开着并登录 Windows 就行。阅读器关掉后会留一个小程序在后台等手机（约 {n} MB 内存），登录 Windows 时它也会自动启动。从手机上关阅读器也要先打开这一项', { n: 80 }), sw('remote.wake', !!settings.remote?.wake), { sub: true, off: !on })}
     ${now ? `<div class="foot">${now}</div>` : ''}
     ${steps}
   </section>`

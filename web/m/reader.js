@@ -6,6 +6,7 @@ import { fillColor, lineColor, swatches } from '/anchor.js'
 import { onServerEvent } from '/events.js'
 import { batchFirsts, batchLabel, newMarks } from '/new-marks.js'
 import { $, aboveLine, api, closeSheet, esc, fmtTime, mb, net, openSheet, sheetBody, sheetName, toast } from './lib.js'
+import { onHostChange, showHost } from './host.js'
 import { app, hideBars, keepForOffline, onApp, saveBook, savedBooks, unsaveBook } from './app.js'
 import { lately, localPosition, me, overlay, realId, tmpId, undoDelete, write, writePosition, writeTime } from './outbox.js'
 
@@ -487,10 +488,12 @@ async function startCompanion() {
     if (sheetName() === 'chat') drawChat()
   }
 }
+addEventListener('events-back', () => { startedAt = 0; resync() })   // 推送断过又接上：补取这段时间的
+onHostChange(s => { startedAt = 0; if (s?.reader) resync() })
 function drawChat() {
   const away = net.offline || lately(), online = S.status.online && !away, { busy } = S.status
-  document.querySelector('.sheet-title').innerHTML = `<span>${esc(aiName())}</span><small>${online ? (busy ? `${esc(busy.label)}…` : T('在线')) : away ? T('没连上电脑') : starting() ? T('正在启动…') : T('离线')}</small>${!online && !away && S.status.canLaunch && !starting() ? `<button class="start-m">${TA('和Claude一起读')}</button>` : ''}`
-  document.querySelector('.sheet-title').onclick = e => { if (e.target.closest('.start-m')) startCompanion() }
+  document.querySelector('.sheet-title').innerHTML = `<span>${esc(aiName())}</span><small>${online ? (busy ? `${esc(busy.label)}…` : T('在线')) : away ? T('没连上电脑') : starting() ? T('正在启动…') : T('离线')}</small>${!online && !away && S.status.canLaunch && !starting() ? `<button class="start-m">${TA('和Claude一起读')}</button>` : '<span class="sp"></span>'}<button class="ib host" aria-label="${T('电脑：开关阅读器和伴读')}">${icon('monitor', { size: 20 })}</button>`
+  document.querySelector('.sheet-title').onclick = e => { if (e.target.closest('.start-m')) startCompanion(); else if (e.target.closest('.host')) showHost() }
   const list = S.messages.slice(-SHOW)
   const last = list.at(-1)
   sheetBody.innerHTML = list.map(m => `<div class="msg-m ${m.role === 'claude' ? '' : 'me'}"><div class="bub">${m.quote ? `<div class="q">${esc(m.quote)}</div>` : ''}${pics(m.images)}<div class="md">${md(m.text ?? '')}</div></div><time>${fmtTime(m.at)}${m.section != null ? ` · ${esc(where(m.section))}` : ''}</time></div>`).join('')

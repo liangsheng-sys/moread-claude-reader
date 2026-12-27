@@ -1019,7 +1019,12 @@ async function sendChat() {
   if (!text && !images.length) return
   $('#chatInput').value = ''
   chatAtt.clear()
-  await api(`${base}/ask`, { method: 'POST', body: { text, images, section: S.pos?.section } })
+  try { await api(`${base}/ask`, { method: 'POST', body: { text, images, section: S.pos?.section } }) } catch {
+    // 没发出去（比如阅读器被关掉了）：写的字放回去
+    const ta = $('#chatInput')
+    ta.value = [text, ta.value].filter(Boolean).join('\n')
+    toast(T('没发出去，再试一次'))
+  }
 }
 $('#chatSend').onclick = sendChat
 $('#chatInput').addEventListener('keydown', e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) sendChat() })
@@ -1128,7 +1133,7 @@ function hidePopover() {
   if (popCompose) {
     const a = S.annotations.find(x => x.id === popId)
     const text = $('#replyInput')?.value.trim()
-    if (a && text) api(`${base}/annotations/${a.id}`, { method: 'PATCH', body: { note: a.note ? `${a.note}\n\n${text}` : text } }).catch(() => {})
+    if (a && text) api(`${base}/annotations/${a.id}`, { method: 'PATCH', body: { note: a.note ? `${a.note}\n\n${text}` : text } }).catch(() => { popDrafts.set(a.id, text); toast(T('没存上，写的字还留着，点开这条划线可以再存')) })
     else if (a && !a.note && !a.replies.length) api(`${base}/annotations/${a.id}`, { method: 'DELETE' }).catch(() => {})
   }
   else {
@@ -1137,6 +1142,11 @@ function hidePopover() {
   }
   popCompose = false
   pop.hidden = true; popId = null; popRect = null
+}
+/** 没存上（比如阅读器被关掉了）：写的字放回输入框；框已经关了就留作草稿 */
+function keepText(annId, text, compose = false) {
+  if (popId === annId && $('#replyInput')) { $('#replyInput').value = text; popCompose = compose } else popDrafts.set(annId, text)
+  toast(T('没发出去，再试一次'))
 }
 async function deleteAnnotation(a) {
   popCompose = false
@@ -1161,7 +1171,7 @@ pop.addEventListener('click', async e => {
     const compose = popCompose
     popCompose = false
     $('#replyInput').value = ''
-    await api(`${base}/annotations/${a.id}`, { method: 'PATCH', body: { note: a.note ? `${a.note}\n\n${text}` : text } })
+    try { await api(`${base}/annotations/${a.id}`, { method: 'PATCH', body: { note: a.note ? `${a.note}\n\n${text}` : text } }) } catch { return keepText(a.id, text, compose) }
     if (compose) hidePopover()
   }
   const patt = replyAtts.get('pop:' + a.id)
@@ -1169,8 +1179,8 @@ pop.addEventListener('click', async e => {
     popCompose = false
     $('#replyInput').value = ''
     const images = patt?.ready() ?? []
+    try { await api(`${base}/annotations/${a.id}/replies`, { method: 'POST', body: { text, images } }) } catch { return keepText(a.id, text) }
     patt?.clear(); replyAtts.delete('pop:' + a.id)
-    await api(`${base}/annotations/${a.id}/replies`, { method: 'POST', body: { text, images } })
     toast(S.status.online ? TA('已发给 Claude') : TA('已发给 Claude，回终端说一声就行'))
   }
 })

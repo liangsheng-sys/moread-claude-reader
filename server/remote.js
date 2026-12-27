@@ -13,6 +13,7 @@ import path from 'node:path'
 import { pipeline } from 'node:stream/promises'
 import { Readable, Transform } from 'node:stream'
 import zlib from 'node:zlib'
+import { dismissDoor } from './door.js'
 import { recordError } from './errors.js'
 import { getSettings } from './settings.js'
 import * as store from './store.js'
@@ -33,7 +34,8 @@ const API = [
   rule('DELETE', `${B}/bookmarks/${ID}`),
   rule('GET', '/api/(status|events|lists|m/prefs)'),
   rule('POST', '/api/errors'),
-  rule('POST', '/api/companion/launch'),   // 在电脑上打开伴读窗口；只能按设置里的默认来，见下面去掉请求体那句
+  rule('GET', '/api/host'),                // 阅读器、伴读开着没有
+  rule('POST', '/api/(host|companion)/(start|stop|launch)'),   // 开关阅读器、伴读：不接受任何参数，只能按电脑上的设置来
   rule('GET', '/locales/[\\w-]+\\.js'),
 ]
 const SHARED = new Set(['theme.js', 'i18n.js', 'model-label.js', 'style.css', 'icons.js', 'anchor.js', 'events.js', 'new-marks.js', 'tag-color.js', 'epub-view.js', 'pdf-view.js', 'favicon.svg'])
@@ -130,8 +132,7 @@ export function createGate({ app, root, mainPort, token }) {
     }
     // client=channel 是伴读程序用的（会被当成 Claude 在线），手机不能带
     if (!apiAllowed(method, pathname) || (pathname === '/api/events' && query)) return res.writeHead(404).end()
-    // 启动伴读：不接受任何参数
-    if (pathname === '/api/companion/launch') { if (query || Number(req.headers['content-length'] ?? 0) > 2 || req.headers['transfer-encoding']) return res.writeHead(400).end() }
+    if (/^\/api\/(host|companion)\//.test(pathname)) { if (query || Number(req.headers['content-length'] ?? 0) > 2 || req.headers['transfer-encoding']) return res.writeHead(400).end() }
     delete req.headers['x-ccreader-remote']
     delete req.headers.origin
     req.headers.host = `127.0.0.1:${mainPort}`
@@ -242,7 +243,8 @@ function start() {
   const token = randomBytes(24).toString('hex')
   const g = gate = createGate({ ...ctx, token })
   g.on('error', e => { recordError('remote', e, { where: 'gate' }); if (gate === g) { stop(); set({ state: 'error', message: e.message }) } })
-  g.listen(0, '127.0.0.1', () => {
+  g.listen(0, '127.0.0.1', async () => {
+    if (!ctx.door) await dismissDoor()   // 看门程序放开了连接程序才能接手
     if (gate !== g) return
     const args = ['-dir', stateDir(), '-target', `http://127.0.0.1:${g.address().port}`]
     const [cmd, argv] = exe.endsWith('.mjs') ? [process.execPath, [exe, ...args]] : [exe, args]
@@ -283,6 +285,13 @@ export function syncRemote(init) {
   const on = !!getSettings().remote?.enabled && !testEnv()
   if (on && !child && !gate && !download) { fails = 0; start() }
   else if (!on && (child || gate || download || retry || state.state !== 'off')) { stop(); set({ state: 'off' }) }
+}
+/** 看门程序离开前：放开连接程序，等它退干净 */
+export async function closeRemote() {
+  const c = child
+  const gone = c && c.exitCode == null ? new Promise(r => { c.once('exit', r); setTimeout(() => { c.kill(); r() }, 5000).unref() }) : null
+  stop()
+  await gone
 }
 /** 设置页的「重试」 */
 export function retryRemote() { if (getSettings().remote?.enabled && !testEnv() && state.state === 'error') { fails = 0; start() } }

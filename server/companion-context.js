@@ -72,9 +72,10 @@ export function noteIdle() {
   lastActivity = Date.now()
 }
 
+/** 手上有活：交给它的消息还没做完，或用户在它的终端里说了话还没答完 */
+export const working = () => companionStatus.isBusy() || !!(turnAt && Date.now() - turnAt < TURN_TIMEOUT)
 function ready() {
-  if (companionStatus.isBusy()) return false
-  if (turnAt && Date.now() - turnAt < TURN_TIMEOUT) return false
+  if (working()) return false
   return Date.now() - Math.max(lastActivity, companionStatus.lastChange()) >= QUIET_MS
 }
 

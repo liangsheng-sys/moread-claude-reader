@@ -2,6 +2,7 @@
 import { $, api, closeSheet, esc, mb, net, openSheet, sheetBody, sheetName, toast } from './lib.js'
 import { app, appVersion, canUpdate, hideBars, keepForOffline, onApp, saveBook, savedBooks, unsaveBook, updateApp } from './app.js'
 import { localPosition, pending } from './outbox.js'
+import { hostState, onHostChange, showHost } from './host.js'
 import { icon } from '/icons.js'
 import { marksDots, marksSpine, setTagPrefs, tagCls } from '/tag-color.js'
 
@@ -87,6 +88,11 @@ $('#q').oninput = render
 
 // 书单和标签颜色取不到不影响看书；没联网时用上次的
 const kept = (key, url) => api(url).then(v => { try { localStorage.setItem(key, JSON.stringify(v)) } catch {}; return v }, () => { try { return JSON.parse(localStorage.getItem(key)) } catch { return null } })
+// 连不上时看看是不是只有阅读器关着：那样能从这里打开
+/** 电脑开着、只是阅读器没开：显示「点这里打开」，返回 true */
+async function checkHost(off) { const s = off ? await hostState() : null, closed = s?.reader === false; $('#hostOff').hidden = !closed; return closed }
+$('#host').onclick = $('#hostOff').onclick = showHost
+onHostChange(() => load())
 async function load() {
   try {
     const extra = Promise.all([kept('m.lists', '/api/lists'), kept('m.prefs', '/api/m/prefs')])
@@ -104,8 +110,11 @@ async function load() {
     const all = pending(), n = all.filter(o => !o.held).length, held = all.length - n
     $('#net').hidden = !net.offline && !all.length
     $('#net').textContent = net.offline ? T('没连上电脑：带绿点的书已存在手机，可以照常读') : n ? T('正在把没联网时的进度和批注补到电脑上…') : T('有 {n} 条进度或批注先留在手机里：那本书现在不在电脑的书库里，放回来就会补上', { n: held })
+    checkHost(net.offline)
   } catch {
+    const closed = await checkHost(true)
     if (books.length) return
+    if (closed) { $('#grid').innerHTML = ''; return }
     $('#grid').innerHTML = `<div class="empty-m" style="grid-column:1/-1">${T('连不上电脑。看看电脑是不是开着、手机上的 Tailscale 有没有连上。')}<br><button class="ghost-m" id="again">${T('重试')}</button></div>`
     $('#again').onclick = load
   }

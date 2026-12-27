@@ -10,7 +10,7 @@ import zlib from 'node:zlib'
 import puppeteer from 'puppeteer-core'
 
 const root = path.resolve(import.meta.dirname, '..'), shots = process.argv[2]
-const port = Number(process.env.MOREAD_TEST_PORT || 18955), rport = port + 1, dport = port + 2
+const port = Number(process.env.MOREAD_TEST_PORT || 18965), rport = port + 1, dport = port + 2
 const main = `http://127.0.0.1:${port}`, gate = `http://127.0.0.1:${rport}`
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'moread-ps-')), data = path.join(tmp, 'data'), lib = path.join(tmp, 'library')
 fs.mkdirSync(data); fs.mkdirSync(lib)

@@ -191,3 +191,19 @@ button#upd[hidden] { display: none; }
 .above .sheet { top: 0; bottom: auto; max-height: min(var(--room), calc(100% - var(--kb) - 8px)); padding-top: var(--safe-t); border-radius: 0 0 20px 20px; box-shadow: var(--shadow); animation-name: down; }
 .above .sheet footer { padding-bottom: 8px; }
 @keyframes down { from { transform: translateY(-40%); opacity: .4; } }
+
+/* 「电脑」面板 */
+.host-row { display: flex; align-items: center; gap: 16px; width: 100%; text-align: left; padding: 16px 0; border-bottom: 1px solid var(--line); }
+.host-row:last-child { border-bottom: 0; }
+.host-row > span { flex: 1; min-width: 0; }
+.host-row b { display: block; font-weight: 600; font-size: 16px; }
+.host-row small { font-size: 13px; line-height: 1.5; color: var(--ink-3); }
+.tog { flex: none; width: 52px; height: 32px; border-radius: 16px; background: var(--line); position: relative; transition: background .15s; }
+.tog::after { content: ''; position: absolute; left: 3px; top: 3px; width: 26px; height: 26px; border-radius: 50%; background: var(--surface); box-shadow: 0 1px 3px rgba(0, 0, 0, .3); transition: transform .15s; }
+[aria-checked=true] .tog { background: var(--accent); }
+[aria-checked=true] .tog::after { transform: translateX(20px); }
+.host-row:disabled .tog { opacity: .45; }
+.tog.busy { animation: tog 1s ease-in-out infinite alternate; }
+@keyframes tog { to { opacity: .9; } }
+button.host-off { display: block; width: 100%; padding: 12px 14px; margin: 6px 0; border-radius: 12px; background: var(--accent-soft); color: var(--accent); font-size: 14px; text-align: left; }
+button.host-off[hidden] { display: none; }

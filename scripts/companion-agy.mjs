@@ -716,9 +716,11 @@ export async function runAgyCompanion({ settings, dryRun = false } = {}) {
     for (;;) {
       await sleep(POLL_MS)
       if (stopping) return
-      if (pumping || switching || interactive || !session) continue
+      if (!session) continue
       try {
         const s = await api(`/api/companion/context?session=${session.id}`)
+        if (s.quit) return quit()   // 在手机上关掉了伴读
+        if (pumping || switching || interactive) continue
         if (s.pending && s.ready && !s.restarting) await switchBook()
       } catch { /* 服务没开 / 重启中：下一轮再看 */ }
     }

@@ -1,5 +1,5 @@
 // PDF：pdf.js 官方 PDFViewer（连续滚动 + 文字层），划线画在 canvas 与文字层之间。
-import { findQuote, mergeRects, fillColor, lineColor } from './anchor.js'
+import { findQuote, mergeRects, fillColor, lineColor, fixOldGb } from './anchor.js'
 
 const wave = color => `url("data:image/svg+xml,${encodeURIComponent(`<svg xmlns='http://www.w3.org/2000/svg' width='8' height='4'><path d='M0 3 Q2 0 4 3 T8 3' fill='none' stroke='${color}' stroke-width='1.4'/></svg>`)}") repeat-x left bottom`
 
@@ -97,7 +97,7 @@ export async function createPdfViewer({ stage, url, initial, onRelocate, onSelec
     offsetTimer = setTimeout(() => onOffset?.(viewer.currentPageNumber, offsetIn(viewer.currentPageNumber)), 400)
   }, { passive: true })
   const renderHooks = new Set()
-  eventBus.on('textlayerrendered', ({ pageNumber }) => { addOcrLayer(pageNumber); draw(pageNumber); renderHooks.forEach(f => f(pageNumber)) })
+  eventBus.on('textlayerrendered', ({ pageNumber }) => { fixOldGb(viewer.getPageView(pageNumber - 1)?.div?.querySelector('.textLayer')); addOcrLayer(pageNumber); draw(pageNumber); renderHooks.forEach(f => f(pageNumber)) })
 
   // ---- 扫描页：把本机识别出的文字按行框叠成透明文字，和真文字层一样能选中、划线 ----
   function addOcrLayer(pageNumber) {

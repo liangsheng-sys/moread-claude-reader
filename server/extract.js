@@ -258,8 +258,13 @@ export async function readEpubCover(filePath) {
 
 // 只对 PDF 里常见的「长得像汉字」的字符做 NFKC：康熙部首（⼯ U+2F2F）、部首补充、兼容汉字、
 // 全角字母数字。中文全角标点保持原样。阅读器端 anchor.js 用同一规则，保证引文能对上。
+// 早年的国标字库里，80 个字没有正式编码，借用了 U+E815–E864 这段私有区（「刘䶮」的䶮、「奕䜣」的䜣）。不少老电子书还是这样存的，
+// 现在的字体在这些位置没有字形，显示成空白。换成后来的正式编码；都是一个换一个，字数和位置不变。
+// 其中 6 个是偏旁部件，正式编码占两个字符，换了会错位，保持原样。
+const OLD_GB = '⺁\ue816\ue817\ue818⺄㑳㑇⺈⺋龴㖞㘚㘎⺌⺗㥮㤘龵㧏㧟㩳㧐龶龷㭎㱮㳠⺧\ue831龸⺪䁖䅟⺮䌷⺳⺶⺷\ue83b䎱䎬⺻䏝䓖䙡䙌龹䜣䜩䝼䞍⻊䥇䥺䥽䦂䦃䦅䦆䦟䦛䦷䦶龺\ue855䲣䲟䲠䲡䱷䲢䴓䴔䴕䴖䴗䴘䴙䶮龻'
+export const oldGb = s => s.replace(/[\ue815-\ue864]/g, c => OLD_GB[c.charCodeAt(0) - 0xe815])
 const COMPAT = /[⺀-⿟豈-﫿０-９Ａ-Ｚａ-ｚ]/g
-export const normalizeChars = s => s.replace(COMPAT, c => c.normalize('NFKC'))
+export const normalizeChars = s => oldGb(s).replace(COMPAT, c => c.normalize('NFKC'))
 
 export function tidy(text) {
   return normalizeChars(text ?? '')

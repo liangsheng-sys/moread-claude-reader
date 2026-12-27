@@ -13,6 +13,7 @@ import { recordError } from './errors.js'
 import { bookEta } from './eta.js'
 import { loadOcr, loadOrders, manualFor, ocrPageText, ocrStatus, OCR_ENGINE } from './ocr.js'
 import { OCR_LAYOUT, remapQuote } from './ocr-layout.js'
+import { oldGb } from './extract.js'
 import { T } from './i18n.js'
 
 const EXTRACT_VERSION = 2
@@ -720,8 +721,10 @@ export function loadBook(id) {
   let entry = loaded.get(id)
   if (!entry) {
     const dir = bookDir(id)
-    const sections = JSON.parse(fs.readFileSync(path.join(dir, 'sections.json'), 'utf8'))
-    const chunks = JSON.parse(fs.readFileSync(path.join(dir, 'chunks.json'), 'utf8'))
+    // 1.9.1 以前解析的书，正文里还留着老编码的字（见 extract.js 的 OLD_GB）：读进来时换掉，不用重新解析
+    const read = f => JSON.parse(oldGb(fs.readFileSync(path.join(dir, f), 'utf8')))
+    const sections = read('sections.json')
+    const chunks = read('chunks.json')
     let vectors = null
     const vfile = path.join(dir, 'vectors.bin')
     if (book.meta.status.vectors && fs.existsSync(vfile)) {

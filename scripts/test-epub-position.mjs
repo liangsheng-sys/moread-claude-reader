@@ -23,7 +23,7 @@ const para = (tag, i) => `<p>${tag}第${String(i).padStart(3, '0')}段开头，$
 const body = t => `<?xml version="1.0" encoding="utf-8"?><html xmlns="http://www.w3.org/1999/xhtml" lang="zh-CN"><head><title>x</title></head><body>${t}</body></html>`
 const paras = (tag, n, mid = '') => Array.from({ length: n }, (_, i) => (i === Math.floor(n * 0.6) ? mid : '') + para(tag, i)).join('\n')
 const files = [
-  ['pre.html', body('<h1>前言</h1><p>短短一段。</p>')],
+  ['pre.html', body('<h1>前言</h1><p>短短一段。历刘隐、\ue863、玢，奕<span>\ue844</span>。</p><p style="font-family:MyIcons">\ue838</p>')],
   ['a.html', body('<h1 id="s0">第一章 甲</h1>' + paras('甲', 120, '<h2 id="s2">第二节 先南后北</h2>'))],
   ['b.html', body('<h1>第二章 乙</h1>' + paras('乙', 40))],
   ['c.html', body('<h1>第三章 丙</h1>' + paras('丙', 120))],
@@ -76,6 +76,7 @@ try {
   check('没读到处的批注列出时有标记', /甲第110段[^}]*/.test(await mcp('list_annotations', { book_id: id })) && /还没读到这里/.test(await mcp('list_annotations', { book_id: id })))
   check('读到的位置告诉 Claude', /on_screen/.test(await mcp('get_reading_progress', { book_id: id })))
 
+  check('老编码的字给 Claude 的是正式编码', (await mcp('read_book_section', { book_id: id, from: 0 })).includes('刘隐、䶮、玢，奕䜣'))
   for (let p = 0.1; p < mid; p += 0.05) { await at(1, p, Math.min(1, p + 0.05)); await read() }
   await at(1, mid + 0.01, mid + 0.06)
   let ts = await tasks()
@@ -109,6 +110,8 @@ try {
     await page.goto(`${base}/reader.html?id=${id}`)
     const visible = () => page.evaluate(() => document.querySelector('foliate-view')?.lastLocation?.range?.toString() ?? '')
     await until(visible)
+    await page.evaluate(() => document.querySelector('foliate-view').goTo(0))
+    check('老编码的字在页面上换成正式编码，图标字体不动', !!(await until(async () => /刘隐、䶮、玢，奕䜣。[^]*\ue838/.test(await visible()), 5000)))
     await page.evaluate(() => document.querySelector('foliate-view').goTo(1))
     await until(async () => (await visible()).includes('甲第002段'))
     const openTab = t => page.evaluate(t => document.querySelector(`#tabs [data-tab=${t}]`).click(), t)

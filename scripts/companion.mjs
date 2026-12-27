@@ -213,6 +213,13 @@ async function switchBook() {
     if (exiting) return
     try {
       const s = await api(`/api/companion/context?session=${sessionId}`)
+      if (s.quit) {   // 在手机上关掉了伴读
+        child.restarting = true
+        await killTree(child)
+        resetTerminal()
+        say('伴读已从手机上关掉。')
+        done(0)
+      }
       if (s.pending && s.ready && !s.restarting) await switchBook()
     } catch { /* 服务没开 / 重启中：下一轮再看 */ }
   }

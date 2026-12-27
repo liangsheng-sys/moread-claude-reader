@@ -41,18 +41,19 @@ import { ocrOrderRouter } from './ocr-order.js'
 import { ocrSetupRouter } from './ocr-setup.js'
 import { favoritesRouter } from './favorites.js'
 import { crossLinks, searchNotes, toClient as noteToClient } from './notes-index.js'
-import { initPersonas } from './persona.js'
+import { initPersonas, readCompanionSession } from './persona.js'
 import { mountPersonaRoutes, worldInfoFor, isCompanionSession } from './persona-api.js'
 import { sectionInfo } from './eta.js'
 import { readingContext } from './reading-context.js'
 import { listAgyModels } from './agy.js'
 import * as updater from './updater.js'
 import { i18nRouter, replyLangLine, T, uiLang } from './i18n.js'
-import { createShortcuts, shortcutStatus, setStartup, startupStatus } from '../scripts/shortcuts.mjs'
+import { createShortcuts, shortcutStatus, setStartup, setDoorStartup, startupStatus } from '../scripts/shortcuts.mjs'
 import { startReminders, reminderEngine, setLinks, addAwayMessage } from './reminders.js'
 import { syncScheduler, schedulerState } from './scheduler.js'
 import { notifySupported } from './notify.js'
 import { marked } from 'marked'
+import { spawnDoor, wantsDoor } from './door.js'
 import { syncRemote, retryRemote, pkgDir, remoteStatus, phonePrefs } from './remote.js'
 
 const config = loadConfig()
@@ -622,9 +623,14 @@ const newMarkSince = (() => {
   return g.newMarkSince
 })()
 app.get('/api/settings', (req, res) => res.json({ settings: getSettings(), quota: proactive.quotaStatus(), newMarkSince }))
-app.post('/api/settings', (req, res) => {
-  const wasOn = !!getSettings().reminders?.enabled
-  const settings = updateSettings(req.body)
+app.post('/api/settings', async (req, res) => {
+  const wasOn = !!getSettings().reminders?.enabled, hadDoor = wantsDoor(getSettings())
+  let settings = updateSettings(req.body)
+  // 「阅读器关着时，也能从手机打开」：登录 Windows 时也要有看门程序。建不成就把开关退回去
+  if (wantsDoor(settings) !== hadDoor) {
+    try { await setDoorStartup({ enabled: !hadDoor, lang: uiLang() }) }
+    catch (e) { recordError('remote', e, { where: 'doorStartup' }); if (!hadDoor) settings = updateSettings({ remote: { wake: false } }) }
+  }
   if (req.body?.reminders && !!settings.reminders?.enabled !== wasOn) syncRemindTask()   // 开关提醒：注册 / 删掉计划任务和 ccreader:// 协议
   if (req.body?.companion) events.emit('change', { type: 'status' })
   if (req.body?.remote) syncRemote()   // 手机阅读开关（server/remote.js）
@@ -674,7 +680,7 @@ app.post('/api/companion/launch', (req, res) => {
   try {
     const title = want === 'agy' ? 'CC伴读 · 和Gemini一起读' : 'CC伴读 · 和Claude一起读'
     const extra = asked ? ` --backend ${asked}` : ''
-    const child = spawn(process.env.ComSpec || 'cmd.exe', ['/d', '/c', `start "${title}" /d "${root}" "${bat}"${extra}`], { cwd: root, detached: true, stdio: 'ignore', windowsVerbatimArguments: true })
+    const child = spawn(process.env.ComSpec || 'cmd.exe', ['/d', '/c', `start "${title}" /d "${root}" cmd /d /c ""${bat}"${extra}"`], { cwd: root, detached: true, stdio: 'ignore', windowsVerbatimArguments: true })
     child.on('error', () => { lastLaunch = 0 })
     child.unref()
   } catch (e) { return res.status(500).json({ ok: false, error: e.message }) }
@@ -682,6 +688,36 @@ app.post('/api/companion/launch', (req, res) => {
   lastLaunchBackend = want
   events.emit('change', { type: 'status' })
   res.json({ ok: true, launching: true, backend: want })
+})
+// 关掉伴读：守着它的 scripts/companion.mjs / companion-agy.mjs 每几秒来问一次（/api/companion/context），告诉它收尾退出
+let quitting = null   // { sessionId, at }
+const wantsQuit = id => !!quitting && quitting.sessionId === id && Date.now() - quitting.at < 60000
+async function stopCompanion() {
+  if (!proactive.channelOnline()) return null
+  const sessionId = readCompanionSession()?.sessionId
+  // 用户自己在终端里开的 claude 没有守护脚本，这里关不了
+  if (!sessionId) return T('这个伴读是在电脑的终端里直接开的，要到电脑上关')
+  quitting = { sessionId, at: Date.now() }
+  for (let i = 0; i < 50 && proactive.channelOnline(); i++) await new Promise(r => setTimeout(r, 400))
+  quitting = null
+  if (proactive.channelOnline()) return T('伴读没有关掉，可能正在整理上下文，过一会儿再试')
+  lastLaunch = 0   // 刚关掉就想再开：不用等
+  return null
+}
+app.post('/api/companion/stop', async (req, res) => {
+  const error = await stopCompanion()
+  error ? res.status(409).json({ ok: false, error }) : res.json({ ok: true })
+})
+// 手机上的「电脑」面板。阅读器关着时，同样的地址由看门程序（scripts/phone-door.mjs）回答 reader: false
+app.get('/api/host', (req, res) => { const s = statusNow(); res.json({ reader: true, wake: wantsDoor(getSettings()), online: s.online, launching: s.launching, canLaunch: s.canLaunch }) })
+app.post('/api/host/start', (req, res) => res.json({ ok: true }))
+app.post('/api/host/stop', async (req, res) => {
+  if (!wantsDoor(getSettings())) return res.status(409).json({ ok: false, error: T('关掉以后手机就打不开它了。先在电脑的「设置 → 手机阅读」里打开「阅读器关着时，也能从手机打开」') })
+  // 伴读开着时会把阅读器重新拉起来，所以先关它
+  const error = await stopCompanion()
+  if (error) return res.status(409).json({ ok: false, error })
+  res.json({ ok: true })
+  setTimeout(() => { flushAll(); process.exit(0) }, 500)
 })
 app.get('/api/books/:id/next-in-list', (req, res) => { const next = shelf.nextBookInLists(req.params.id); res.json({ next, ...(!next && { listsDone: shelf.listsDoneWith(req.params.id) }) }) })
 // 伴读会话的 hooks 上报：{ model } 当前模型；{ idle: true } 这一轮结束。只有伴读会话（MOREAD_COMPANION=1）才会调用。
@@ -699,7 +735,7 @@ app.post('/api/companion/status', (req, res) => {
 // Gemini 伴读可选的模型（`agy models`，缓存几分钟）。没装 agy：{ installed: false }
 app.get('/api/agy/models', async (req, res) => res.json(await listAgyModels({ fresh: req.query.fresh === '1' })))
 // 换书时整理伴读上下文（server/companion-context.js）：scripts/companion.mjs 的守护循环轮询、动手前 begin、做完 end
-app.get('/api/companion/context', (req, res) => res.json(companionContext.status(String(req.query.session ?? ''))))
+app.get('/api/companion/context', (req, res) => { const id = String(req.query.session ?? ''); res.json({ ...companionContext.status(id), ...(wantsQuit(id) && { quit: true }) }) })
 app.post('/api/companion/context/begin', (req, res) => res.json(companionContext.begin(String(req.body?.sessionId ?? ''))))
 app.post('/api/companion/context/end', (req, res) => res.json(companionContext.end({ sessionId: req.body?.sessionId ? String(req.body.sessionId) : null, book: req.body?.book ? String(req.body.book) : null, ok: req.body?.ok !== false, connected: req.body?.connected === true })))
 
@@ -944,7 +980,8 @@ proactive.restoreSessions(listBooks().map(b => b.id))
 initOcr(config.ocr)
 setInterval(() => { try { scan() } catch (e) { console.error(e); recordError('library', e, { where: 'scan' }) } }, 30000)
 for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => { stopTagSuggest(); flushAll(); process.exit(0) })
-process.on('exit', () => { stopTagSuggest(); flushAll() })
+let listening = false
+process.on('exit', () => { stopTagSuggest(); flushAll(); if (listening && wantsDoor(getSettings())) spawnDoor() })   // 阅读器关了，手机还要能把它打开
 
 startReminders({ port: config.port, companionOnline: () => proactive.channelOnline() })
 // 读书提醒的计划任务和 ccreader:// 协议跟着开关走；从 1.1 升级上来、提醒开着的，在这里补注册
@@ -957,6 +994,7 @@ syncRemindTask()
 updater.startAutoCheck(() => getSettings().update?.autoCheck !== false)
 
 app.listen(config.port, '127.0.0.1', () => {
+  listening = true
   console.log(`CC伴读已启动：http://127.0.0.1:${config.port}`)
   console.log(`书库目录：${getLibraryDir()}（放入 PDF / EPUB / TXT / MOBI 等即可，30 秒自动扫描）`)
   syncRemote({ app, root, mainPort: config.port })

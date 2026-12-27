@@ -2,17 +2,17 @@
 
 版本号规则：`主版本.功能版本.修复版本`。加了新功能升中间一位，只修 bug 升最后一位。
 
-## 1.9.0 · 2026-12-26
+## 1.9.0 · 2026-12-27
 
 Read on your phone: the books on your computer, with the same progress, notes and conversations.
 
 - **Turn it on in Settings → Phone reading** (off by default). The phone reaches your computer through Tailscale, signed in to the same account on both, so only your own devices can connect. Nothing in this computer's network settings changes. The computer and the reader have to be running.
 - **Setup is two QR codes.** Turning it on downloads a small connection program (9 MB, once). Settings then shows one code to get Tailscale and one to install the app, which comes straight from your computer. Later app versions arrive with CC Reader updates: the app tells you, and one tap updates it.
 - **Made for a small screen.** Tap or swipe to turn pages, long-press to highlight, write notes or ask Claude, plus search, contents, bookmarks and themes. PDFs show one page per screen and load only the pages you read, so large ones don't use up your data.
-- **Start the companion from the phone.** When Claude isn't running, the chat panel has a button that opens the companion on your computer.
+- **Turn the reader and the companion on and off from the phone.** The computer icon in the library and the chat panel opens two switches. To open the reader while it's closed, first turn on "Let the phone open the reader when it's closed" in Settings → Phone reading (off by default): a small program then waits in the background (about 80 MB of memory). The computer has to be on and signed in to Windows.
 - **Reading lists, categories and tags in the phone library.** Browse a list in its order (books you don't own yet included) or filter by category or tag, with the same colours and cover labels as on the computer.
 - **New notes from Claude are marked, batch by batch**, with the same rules and settings as on the computer: opening one, or the next batch arriving, clears the mark.
-- **Phones can only read, write notes, chat and start the companion.** Adding or deleting books, settings and updates stay on the computer.
+- **Phones can only read, write notes, chat, and switch the reader and companion on or off.** Adding or deleting books, settings and updates stay on the computer.
 - **Android app** (Android 11 or later). It adds what a browser can't do: turning pages with the volume keys (off by default), hiding the system bars, and saving books on the phone.
 - **Reading without a connection.** Saved books open offline. Progress, reading time, notes, bookmarks and messages are kept on the phone and sent when the computer is reachable again: once each, and with the time you wrote them. If you have read on the computer since, the computer's position wins.
 - **Claude's welcome back no longer gets lost** when you open the book before starting the companion: it now waits up to 20 minutes for Claude to come online.
@@ -24,10 +24,10 @@ Read on your phone: the books on your computer, with the same progress, notes an
 - **在「设置 → 手机阅读」里打开**（默认关）：手机通过 Tailscale 连到电脑，两边登录同一个账号，只有你自己的设备连得上。不改这台电脑的网络设置。读的时候电脑和阅读器要开着。
 - **扫两个码就装好**：第一次打开开关时会自动下载一个连接程序（9 MB，只下一次）。然后设置页显示两个二维码，一个装 Tailscale，一个装应用，应用直接从你的电脑下载。以后应用的新版随 CC伴读 的更新一起来，应用里会提示，点一下就更新。
 - **按手机屏幕做的页面**：点或滑翻页，长按选字就能划线、写批注、问 Claude，也有查找、目录、书签和主题。PDF 一屏一页，只取你读到的那几页，大书也不会一下子用掉很多流量。
-- **手机上能启动伴读**：Claude 没开时，对话面板里有个按钮，点一下就在电脑上打开伴读。
+- **手机上能开关电脑上的阅读器和伴读**：书库和对话面板里的电脑图标，点开是两个开关。想在阅读器关着时也能打开它，先到「设置 → 手机阅读」打开「阅读器关着时，也能从手机打开」（默认关），之后会有一个小程序在后台等着（约 80 MB 内存）。电脑要开着，并且登录了 Windows。
 - **手机书库里能看书单、分类和标签**：书单按顺序列出（还没入库的也在），也能按分类、标签筛；标签颜色和封面书标跟着电脑上的设置。
 - **Claude 新写的批注会标出来，并分批显示**：规则和设置跟电脑上一样，点开看过、或者下一批来了，就不再标新。
-- **手机上只能读书、写批注、聊天、启动伴读**：加书删书、改设置、更新都只能在电脑上做。
+- **手机上只能读书、写批注、聊天、开关阅读器和伴读**：加书删书、改设置、更新都只能在电脑上做。
 - **安卓应用**（安卓 11 起）：补上浏览器做不到的事，包括音量键翻页（默认关）、隐藏系统栏、把书存到手机。
 - **没联网也能读**：存过的书断网照样打开。进度、阅读时长、批注、书签和留言先记在手机里，连上电脑后自动补上，不会重复，时间按你写下的时候算。如果之后在电脑上又读过，以电脑上的位置为准。
 - **隔了一阵回来，Claude 的招呼不会再丢**：以前先翻开书、后启动伴读就收不到；现在 20 分钟内伴读上线都会补上。

@@ -5,6 +5,7 @@ import { icon } from '/icons.js'
 import { fillColor, lineColor, swatches } from '/anchor.js'
 import { onServerEvent } from '/events.js'
 import { batchFirsts, batchLabel, newMarks } from '/new-marks.js'
+import '/m/mention.js'
 import { $, aboveLine, api, closeSheet, esc, fmtTime, mb, net, openSheet, sheetBody, sheetName, toast } from './lib.js'
 import { onHostChange, showHost } from './host.js'
 import { app, hideBars, keepForOffline, onApp, saveBook, savedBooks, unsaveBook } from './app.js'
@@ -38,7 +39,7 @@ rd.classList.toggle('pdf', isPdf)
 document.title = $('#name').textContent = book.title
 const tocAt = s => book.toc.filter(t => t.section != null && t.section <= s).pop()?.title
 const where = s => isPdf ? T('第{n}页', { n: s }) : (tocAt(s) ?? T('第{n}节', { n: s }))
-const aiName = () => moreadAi.name()
+const aiName = () => moreadAi.duo() ? T('伴读') : moreadAi.name()
 
 // ---------- 位置、进度、阅读时长 ----------
 
@@ -344,7 +345,9 @@ function refreshNew() {
   dots()
 }
 setInterval(() => { if (S.prefs.newMark?.clearAfter) refreshNew() }, 60000)
-const nameOf = (who, model) => who === 'claude' ? moreadModel.author(model) : TA('我')
+// x：那一条批注 / 回复（双伴读时按它的 by 上色、定名字）
+const nameOf = (who, x) => who === 'claude' ? moreadAi.who(x) : TA('我')
+const nameHtml = (who, x) => (who === 'claude' && moreadAi.nameTag(x)) || esc(nameOf(who, x))
 function showAnns() {
   openSheet({ name: 'ann', tall: true })
   drawAnns()
@@ -355,12 +358,14 @@ function drawAnns() {
   const el = document.querySelector('.sheet-title')
   const fresh = newIds()
   if (S.annFilter === 'new' && !fresh.size) S.annFilter = 'all'
-  el.innerHTML = seg([['all', T('全部')], ['me', T('我的')], ['claude', esc(aiName())], ...(fresh.size ? [['new', `${T('新')} ${fresh.size}`]] : [])], S.annFilter)
+  const duo = moreadAi.duo()
+  if (S.annFilter === 'agy' && !duo) S.annFilter = 'all'
+  el.innerHTML = seg([['all', T('全部')], ['me', T('我的')], ...(duo ? [['claude', 'Claude'], ['agy', 'Gemini']] : [['claude', esc(aiName())]]), ...(fresh.size ? [['new', `${T('新')} ${fresh.size}`]] : [])], S.annFilter)
   el.onclick = e => { const v = e.target.closest('[data-seg]')?.dataset.seg; if (v) { S.annFilter = v; drawAnns(); sheetBody.scrollTop = 0 } }
-  const list = S.annotations.filter(a => S.annFilter === 'all' || (S.annFilter === 'new' ? fresh.has(a.id) : a.author === S.annFilter)).sort((a, b) => a.section - b.section)
+  const list = S.annotations.filter(a => S.annFilter === 'all' || (S.annFilter === 'new' ? fresh.has(a.id) : S.annFilter === 'me' || !duo ? a.author === S.annFilter : a.author === 'claude' && moreadAi.speaker(a) === S.annFilter)).sort((a, b) => a.section - b.section)
   // 每一批随读段评的第一条前面写上是哪一批
   const firsts = S.prefs.batchDivider === false ? new Set() : new Set([...batchFirsts(list).values()].map(a => a.id))
-  sheetBody.innerHTML = list.map(a => `${firsts.has(a.id) ? `<div class="batch-m"><span>${esc(batchLabel(a))}</span></div>` : ''}<button class="li" data-ann="${a.id}" data-s="${a.section}"><small>${esc(where(a.section))} · ${esc(nameOf(a.author, a.model))}${a.replies.length ? ` · ${T('{n} 条回复', { n: a.replies.length })}` : ''} ${fresh.has(a.id) ? `<span class="new">${T('新')}</span>` : ''}</small><div class="q" style="--c:${lineColor(a.color)}">${esc(a.quote)}</div>${a.note ? `<div style="margin-top:6px">${esc(a.note.slice(0, 120))}${a.note.length > 120 ? '…' : ''}</div>` : ''}</button>`).join('')
+  sheetBody.innerHTML = list.map(a => `${firsts.has(a.id) ? `<div class="batch-m"><span>${esc(batchLabel(a))}</span></div>` : ''}<button class="li" data-ann="${a.id}" data-s="${a.section}"><small>${esc(where(a.section))} · ${nameHtml(a.author, a)}${a.replies.length ? ` · ${T('{n} 条回复', { n: a.replies.length })}` : ''} ${fresh.has(a.id) ? `<span class="new">${T('新')}</span>` : ''}</small><div class="q" style="--c:${lineColor(a.color)}">${esc(a.quote)}</div>${a.note ? `<div style="margin-top:6px">${esc(a.note.slice(0, 120))}${a.note.length > 120 ? '…' : ''}</div>` : ''}</button>`).join('')
     || `<div class="empty-m">${T('还没有批注。长按正文选字，就能划线、写批注。')}</div>`
   sheetBody.onclick = e => {
     const a = S.annotations.find(a => a.id === e.target.closest('[data-ann]')?.dataset.ann)
@@ -376,7 +381,7 @@ function showAnn(aid, rect) {
   annId = aid
   const el = openSheet({
     name: 'one', body: '',
-    foot: `<div class="ask"><textarea rows="1" placeholder="${TA('回复，Claude 会看到…')}"></textarea><button class="send" aria-label="${T('发送')}">${icon('arrow-right', { size: 20 })}</button></div>`,
+    foot: `<div class="ask"><textarea rows="1" data-mention placeholder="${TA('回复，Claude 会看到…')}"></textarea><button class="send" aria-label="${T('发送')}">${icon('arrow-right', { size: 20 })}</button></div>`,
     onClose: () => { annId = null },
   })
   const ta = el.querySelector('textarea'), btn = el.querySelector('.send')
@@ -406,8 +411,8 @@ function drawAnn() {
   document.querySelector('.sheet-title').innerHTML = `<span>${esc(where(a.section))}</span>`
   document.querySelector('.sheet-title').onclick = null
   sheetBody.innerHTML = `<div class="q" style="--c:${lineColor(a.color)}">${esc(a.quote)}</div>
-    ${a.note ? `<div class="talk"><div class="who">${esc(nameOf(a.author, a.model))} · ${fmtTime(a.createdAt)}</div><div class="md">${md(a.note)}</div></div>` : ''}
-    ${a.replies.map(r => `<div class="talk"><div class="who">${esc(nameOf(r.author, r.model))} · ${fmtTime(r.at)}</div>${pics(r.images)}<div class="md">${md(r.text)}</div></div>`).join('')}
+    ${a.note ? `<div class="talk"><div class="who">${nameHtml(a.author, a)}${moreadAi.toTag(a)} · ${fmtTime(a.createdAt)}</div><div class="md">${md(a.note)}</div></div>` : ''}
+    ${a.replies.map(r => `<div class="talk"><div class="who">${nameHtml(r.author, r)}${moreadAi.toTag(r)} · ${fmtTime(r.at)}</div>${pics(r.images)}<div class="md">${md(r.text)}</div></div>`).join('')}
     <div class="acts">${swatches(S.prefs.colors).slice(0, 5).map(c => `<button class="sw${a.color === c.id ? ' on' : ''}" data-color="${c.id}" aria-label="${esc(c.title)}"><i style="background:${lineColor(c.id)}"></i></button>`).join('')}<span style="flex:1"></span><button class="ib" data-del aria-label="${T('删除')}">${icon('trash-2', { size: 20 }) || T('删除')}</button></div>`
   sheetBody.onclick = async e => {
     const color = e.target.closest('[data-color]')?.dataset.color
@@ -438,7 +443,7 @@ function showChat(focus = false) {
   S.unread = false; dots()
   const el = openSheet({
     name: 'chat', tall: true,
-    foot: `<div class="cite" hidden></div><div class="ask"><textarea rows="1" placeholder="${TA('和 Claude 说点什么…')}"></textarea><button class="send" aria-label="${T('发送')}">${icon('arrow-right', { size: 20 })}</button></div>`,
+    foot: `<div class="cite" hidden></div><div class="ask"><textarea rows="1" data-mention placeholder="${TA('和 Claude 说点什么…')}"></textarea><button class="send" aria-label="${T('发送')}">${icon('arrow-right', { size: 20 })}</button></div>`,
     onClose: () => { S.cite = null },
   })
   const ta = el.querySelector('textarea'), btn = el.querySelector('.send'), cite = el.querySelector('.cite')
@@ -468,7 +473,7 @@ function showChat(focus = false) {
 }
 // 伴读没开时，从手机上让电脑打开它（电脑上会弹出伴读窗口）
 let startedAt = 0, startTimer
-const startMs = () => moreadAi.defKey() === 'agy' ? 150000 : 90000   // Gemini 起得慢一些
+const startMs = () => moreadAi.duo() || moreadAi.defKey() === 'agy' ? 150000 : 90000   // Gemini 起得慢一些
 const starting = () => !S.status.online && Date.now() - startedAt < startMs()
 async function startCompanion() {
   startedAt = Date.now()
@@ -491,15 +496,23 @@ async function startCompanion() {
 }
 addEventListener('events-back', () => { startedAt = 0; resync() })   // 推送断过又接上：补取这段时间的
 onHostChange(s => { startedAt = 0; if (s?.reader) resync() })
+/** 双伴读时面板标题下的小字：谁正在说，否则谁在线 */
+function duoState(busy) {
+  const d = S.status.duo
+  if (d.speaking) return T('{name} 正在说…', { name: moreadAi.nameOf(d.speaking) })
+  if (busy) return `${esc(busy.label)}…`
+  return T('{name} 在线', { name: (d.companions ?? []).filter(c => c.online).map(c => moreadAi.nameOf(c.backend)).join(T('、')) })
+}
 function drawChat() {
   const away = net.offline || lately(), online = S.status.online && !away, { busy } = S.status
-  document.querySelector('.sheet-title').innerHTML = `<span>${esc(aiName())}</span><small>${online ? (busy ? `${esc(busy.label)}…` : T('在线')) : away ? T('没连上电脑') : starting() ? T('正在启动…') : T('离线')}</small>${!online && !away && S.status.canLaunch && !starting() ? `<button class="start-m">${TA('和Claude一起读')}</button>` : '<span class="sp"></span>'}<button class="ib host" aria-label="${T('电脑：开关阅读器和伴读')}">${icon('monitor', { size: 20 })}</button>`
+  const duo = S.status.duo?.enabled ? S.status.duo : null
+  document.querySelector('.sheet-title').innerHTML = `<span>${esc(aiName())}</span><small>${online ? (duo ? duoState(busy) : busy ? `${esc(busy.label)}…` : T('在线')) : away ? T('没连上电脑') : starting() ? T('正在启动…') : T('离线')}</small>${!online && !away && S.status.canLaunch && !starting() ? `<button class="start-m">${duo || moreadAi.duo() ? T('和 Claude、Gemini 一起读〔手机按钮〕') : TA('和Claude一起读')}</button>` : '<span class="sp"></span>'}<button class="ib host" aria-label="${T('电脑：开关阅读器和伴读')}">${icon('monitor', { size: 20 })}</button>`
   document.querySelector('.sheet-title').onclick = e => { if (e.target.closest('.start-m')) startCompanion(); else if (e.target.closest('.host')) showHost() }
   const list = S.messages.slice(-SHOW)
   const last = list.at(-1)
-  sheetBody.innerHTML = list.map(m => `<div class="msg-m ${m.role === 'claude' ? '' : 'me'}"><div class="bub">${m.quote ? `<div class="q">${esc(m.quote)}</div>` : ''}${pics(m.images)}<div class="md">${md(m.text ?? '')}</div></div><time>${fmtTime(m.at)}${m.section != null ? ` · ${esc(where(m.section))}` : ''}</time></div>`).join('')
+  sheetBody.innerHTML = list.map(m => `<div class="msg-m ${m.role === 'claude' ? '' : 'me'}"><div class="bub">${m.role === 'claude' && duo ? `<div class="bub-who">${moreadAi.nameTag(m, m.persona ? `${esc(m.persona.name)} · ${moreadAi.who(m)}` : undefined)}${moreadAi.toTag(m)}</div>` : ''}${m.quote ? `<div class="q">${esc(m.quote)}</div>` : ''}${pics(m.images)}<div class="md">${md(m.text ?? '')}</div></div><time>${fmtTime(m.at)}${m.section != null ? ` · ${esc(where(m.section))}` : ''}</time></div>`).join('')
     || `<div class="empty-m">${TA('读到哪里想聊，就在下面说。长按正文选一段，可以带着原文问 Claude。')}</div>`
-  if (last?.role === 'user') sheetBody.insertAdjacentHTML('beforeend', `<div class="hint">${away ? T('没连上电脑，先存在手机里，连上后自动发') : online ? TA('Claude 收到了，写好就回') : starting() ? TA('正在电脑上启动，Claude 连上后就会看到') : TA('Claude 现在不在线，消息先留着，上线后会看到')}</div>`)
+  if (last?.role === 'user') sheetBody.insertAdjacentHTML('beforeend', `<div class="hint">${away ? T('没连上电脑，先存在手机里，连上后自动发') : online ? (duo?.speaking ? T('{name} 正在说…', { name: moreadAi.nameOf(duo.speaking) }) : TA('Claude 收到了，写好就回')) : starting() ? TA('正在电脑上启动，Claude 连上后就会看到') : TA('Claude 现在不在线，消息先留着，上线后会看到')}</div>`)
   sheetBody.onclick = null
   sheetBody.scrollTop = sheetBody.scrollHeight
 }
@@ -605,7 +618,7 @@ onServerEvent(async e => {
     if (e.item.role === 'claude' && sheetName() !== 'chat') {
       S.unread = true
       const t = e.item.text ?? ''
-      toast(`${e.item.persona?.name ?? aiName()}：${t.slice(0, 40)}${t.length > 40 ? '…' : ''}`, T('看看'), () => showChat(), 8000)
+      toast(`${e.item.persona?.name ?? (moreadAi.duo() ? moreadAi.who(e.item) : aiName())}：${t.slice(0, 40)}${t.length > 40 ? '…' : ''}`, T('看看'), () => showChat(), 8000)
     }
     refresh()
   } else if (e.type === 'message-updated') {
@@ -619,8 +632,8 @@ onServerEvent(async e => {
     refresh()
     if (e.quiet || e.type !== 'annotation' || annId === e.item.id) return
     const last = e.item.replies.at(-1), fresh = t => Date.now() - Date.parse(t) < 30000
-    if (last?.author === 'claude' && fresh(last.at)) toast(TA('Claude 回复了你在{where}的批注', { where: where(e.item.section) }), T('看看'), () => showAnn(e.item.id))
-    else if (e.item.author === 'claude' && !last && fresh(e.item.createdAt)) toast(TA('Claude 在{where}留了批注', { where: where(e.item.section) }), T('看看'), () => showAnn(e.item.id))
+    if (last?.author === 'claude' && fresh(last.at)) toast(TB('Claude 回复了你在{where}的批注', last, { where: where(e.item.section) }), T('看看'), () => showAnn(e.item.id))
+    else if (e.item.author === 'claude' && !last && fresh(e.item.createdAt)) toast(TB('Claude 在{where}留了批注', e.item, { where: where(e.item.section) }), T('看看'), () => showAnn(e.item.id))
   } else if (e.type === 'bookmark') { S.k = await api(`${base}/knowledge`); showPos() }
   else if (e.type === 'reading') location.reload()
 })

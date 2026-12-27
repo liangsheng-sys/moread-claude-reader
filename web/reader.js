@@ -1144,8 +1144,8 @@ function hidePopover() {
   pop.hidden = true; popId = null; popRect = null
 }
 /** 没存上（比如阅读器被关掉了）：写的字放回输入框；框已经关了就留作草稿 */
-function keepText(annId, text) {
-  if (popId === annId && $('#replyInput')) $('#replyInput').value = text; else popDrafts.set(annId, text)
+function keepText(annId, text, compose = false) {
+  if (popId === annId && $('#replyInput')) { $('#replyInput').value = text; popCompose = compose } else popDrafts.set(annId, text)
   toast(T('没发出去，再试一次'))
 }
 async function deleteAnnotation(a) {
@@ -1171,7 +1171,7 @@ pop.addEventListener('click', async e => {
     const compose = popCompose
     popCompose = false
     $('#replyInput').value = ''
-    try { await api(`${base}/annotations/${a.id}`, { method: 'PATCH', body: { note: a.note ? `${a.note}\n\n${text}` : text } }) } catch { return keepText(a.id, text) }
+    try { await api(`${base}/annotations/${a.id}`, { method: 'PATCH', body: { note: a.note ? `${a.note}\n\n${text}` : text } }) } catch { return keepText(a.id, text, compose) }
     if (compose) hidePopover()
   }
   const patt = replyAtts.get('pop:' + a.id)

@@ -207,7 +207,7 @@ function render() {
   let no = 0
   const nos = l.items.map(it => isMain(it) ? ++no : null)
   $('#main').innerHTML = head
-    + (l.reply ? `<div class="reply"><div class="who">${moreadAi.name()} · ${moreadLang.dateTime(l.reply.at)}</div><div data-no-i18n>${esc(l.reply.text)}</div></div>` : '')
+    + (l.reply ? `<div class="reply"><div class="who">${moreadAi.duo() ? moreadAi.nameTag(l.reply) : moreadAi.name()} · ${moreadLang.dateTime(l.reply.at)}</div><div data-no-i18n>${esc(l.reply.text)}</div></div>` : '')
     + `<form class="ask" id="ask"><input type="text" name="text" placeholder="${TA('请 Claude 调整这个书单，例如：再推荐 3 本交互设计入门书，排在合适的位置')}"><button class="btn">${TA('发给 Claude')}</button></form>
        <div class="ask-hint">${online ? TA('Claude 在线，会直接改这个书单，回复显示在上面。') : TA('Claude 现在不在线：用「和Claude一起读」启动伴读后，它会收到这条消息。')}</div>`
     + (l.items.length ? `<ol class="items">${l.items.map((it, i) => item(l, it, i, nos[i])).join('')}</ol>` : `<div class="empty" style="padding:30px">${T('书单是空的，在下面加第一本。')}</div>`)

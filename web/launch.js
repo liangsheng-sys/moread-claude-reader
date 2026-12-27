@@ -16,6 +16,8 @@ if (btn) {
 .launch-caret { border: 1px solid var(--accent, #c8860a); background: transparent; color: var(--accent, #c8860a); border-radius: 0 999px 999px 0; font-size: 10px; padding: 0 7px 0 5px; cursor: pointer; font-family: inherit; line-height: 1; border-left-color: color-mix(in srgb, var(--accent, #c8860a) 40%, transparent); }
 .launch-caret:hover:not(:disabled) { background: var(--accent-soft, rgba(200,134,10,.12)); }
 .launch-caret:disabled { opacity: .6; cursor: default; }
+.launch-caret[hidden] { display: none; }
+.launch-split .launch-btn:has(+ .launch-caret[hidden]) { border-radius: 999px; border-right-width: 1px; }
 .launch-menu { position: fixed; z-index: 1000; min-width: 190px; max-width: min(320px, calc(100vw - 16px)); background: var(--panel, var(--bg, #fff)); color: var(--ink, #222); border: 1px solid var(--line, rgba(128,128,128,.35)); border-radius: 10px; box-shadow: 0 6px 24px rgba(0,0,0,.18); padding: 4px; font-size: 13px; }
 .launch-menu button { display: block; width: 100%; text-align: left; border: 0; background: transparent; color: inherit; font: inherit; padding: 7px 10px; border-radius: 7px; cursor: pointer; }
 .launch-menu button:hover:not(:disabled) { background: var(--accent-soft, rgba(200,134,10,.12)); }
@@ -38,21 +40,31 @@ if (btn) {
   wrap.append(caret)
 
   let st = null, waiting = 0, tid, menu = null, agyOk = null
+  // 双伴读：还没在线的那几位。两位都没在线 = 一起启动；只缺一位 = 按钮变成叫 ta 来
+  const duo = () => !!st?.duo?.enabled
+  const missing = () => (st?.duo?.companions ?? []).filter(c => !c.online)
+  const lone = () => duo() && missing().length === 1 && (st.duo.companions.length > 1) ? moreadAi.nameOf(missing()[0].backend) : null
   const other = () => (moreadAi.defKey() === 'agy' ? 'claude' : 'agy')
   const show = () => {
     const launching = Date.now() < waiting || st?.launching
-    wrap.hidden = !st || !st.canLaunch || st.online
+    wrap.hidden = !st || !st.canLaunch || (duo() ? !missing().length : st.online)
+    caret.hidden = !!lone()
     btn.disabled = !!launching
     caret.disabled = !!launching
     btn.textContent = launching ? TA('正在启动…') : TA('和Claude一起读')
     btn.title = launching ? TA('已经在新窗口里启动了，等它连上就好') : TA('伴读还没启动：点一下会打开一个终端窗口，Claude 在里面陪你读')
     caret.title = launching ? btn.title : other() === 'agy' ? T('改用 Gemini 开始（这一次）') : T('改用 Claude 开始（这一次）')
     caret.setAttribute('aria-label', caret.title)
+    if (!launching && lone()) {
+      btn.textContent = T('叫 {name} 来', { name: lone() })
+      btn.title = T('{name} 还没在线：点一下会打开它的终端窗口', { name: lone() })
+    }
+    if (duo() && !launching) { caret.title = T('只叫一位来（这一次）'); caret.setAttribute('aria-label', caret.title) }
     if (wrap.hidden) closeMenu()
   }
   const refresh = async () => {
     try { st = await (await fetch('/api/status')).json() } catch { return }
-    if (st.online) waiting = 0
+    if (duo() ? !missing().length : st.online) waiting = 0
     moreadAi.apply(st)
     show()
   }
@@ -75,17 +87,23 @@ if (btn) {
     } catch { agyOk = true }
     return agyOk
   }
+  // 菜单里的项：[后端, 按钮上的字]。平时只有「换另一个」；双伴读时是「只开某一位」
+  const choices = () => duo() ? [['claude', T('只开 {name}（这一次）', { name: 'Claude' })], ['agy', T('只开 {name}（这一次）', { name: 'Gemini' })]]
+    : [[other(), other() === 'agy' ? T('改用 Gemini 开始（这一次）') : T('改用 Claude 开始（这一次）')]]
   const openMenu = async () => {
     if (menu) return closeMenu()
-    const o = other()
     menu = document.createElement('div')
     menu.className = 'launch-menu'
     menu.setAttribute('role', 'menu')
-    const item = document.createElement('button')
-    item.type = 'button'
-    item.setAttribute('role', 'menuitem')
-    item.textContent = o === 'agy' ? T('改用 Gemini 开始（这一次）') : T('改用 Claude 开始（这一次）')
-    menu.append(item)
+    const list = choices().map(([k, label]) => {
+      const item = document.createElement('button')
+      item.type = 'button'
+      item.setAttribute('role', 'menuitem')
+      item.textContent = label
+      item.addEventListener('click', () => { closeMenu(); launch(k) })
+      menu.append(item)
+      return [k, item]
+    })
     const hint = document.createElement('div')
     hint.className = 'hint'
     hint.textContent = T('只这一次，不改设置里的默认项')
@@ -94,8 +112,8 @@ if (btn) {
     const r = caret.getBoundingClientRect(), mr = menu.getBoundingClientRect()
     menu.style.top = r.bottom + 6 + 'px'
     menu.style.left = Math.max(8, Math.min(r.right - mr.width, innerWidth - mr.width - 8)) + 'px'
-    item.addEventListener('click', () => { closeMenu(); launch(o) })
-    if (o === 'agy' && !(await checkAgy())) {
+    const item = list.find(([k]) => k === 'agy')?.[1]
+    if (item && !(await checkAgy())) {
       item.disabled = true
       item.title = T('没找到 agy（Antigravity CLI）：请先安装，再在终端运行 agy login 登录。')
       hint.textContent = item.title
@@ -107,7 +125,7 @@ if (btn) {
   // 窗口大小变了（菜单是按按钮位置摆的）就收起；截图测试要保留菜单可设 window.__moreadKeepMenu
   window.addEventListener('resize', () => { if (!window.__moreadKeepMenu) closeMenu() })
   window.addEventListener('moread:ai', () => { closeMenu(); show() })
-  btn.addEventListener('click', () => launch())
+  btn.addEventListener('click', () => launch(lone() ? 'both' : undefined))
   refresh()
   onServerEvent(e => { if (e.type === 'status') refresh() })
 }

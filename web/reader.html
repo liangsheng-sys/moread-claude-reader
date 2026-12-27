@@ -131,6 +131,11 @@
   .model-line { margin-bottom: 1px; line-height: 1.2; }
   .msg .model-tag { margin-left: 6px; }
   .avatar.me { background: var(--me); }
+  .who-pres { display: inline-flex; align-items: center; gap: 4px; }
+  .who-pres + .who-pres { margin-left: 4px; }
+  .who-pres.off { opacity: .6; }
+  .who-pres.by-claude .dot-status.on, .who-pres.by-claude .dot-status.busy { background: var(--who-claude); }
+  .who-pres.by-agy .dot-status.on, .who-pres.by-agy .dot-status.busy { background: var(--who-agy); }
   .avatar.persona { position: relative; overflow: hidden; width: 28px; height: 28px; font-size: 13px; }
   .avatar.persona img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: top; }
   .msg .who { font-size: 11px; color: var(--ink-3); margin-bottom: 2px; }
@@ -287,7 +292,7 @@
   <div class="panel" id="panel" data-no-i18n></div>
   <div class="composer" id="composer" hidden>
     <div class="attach-strip" id="chatStrip" hidden></div>
-    <textarea id="chatInput" rows="2" data-ai placeholder="和 Claude 说点什么…（Ctrl+Enter 发送；可粘贴图片）"></textarea>
+    <textarea id="chatInput" rows="2" data-mention data-ai placeholder="和 Claude 说点什么…（Ctrl+Enter 发送；可粘贴图片）"></textarea>
     <div class="row"><span class="hint" id="chatHint"></span><span style="flex:1"></span><button class="btn primary" id="chatSend">发送</button></div>
   </div>
 </aside>

@@ -12,11 +12,15 @@ const sleep = ms => new Promise(r => setTimeout(r, ms))
 let now, doing = null   // now：最近一次问到的状态（undefined = 还没问到）；doing：{ what, on } 正在开 / 关哪一样
 let drawn = ''
 let changed = () => {}
+let pick = null   // 这一次让谁来陪读：'claude' | 'agy' | 'both'（双伴读开着时）；null = 跟电脑上的默认项（双伴读时是两位一起）
+const aiNameOf = k => k === 'both' ? T('两位一起') : k === 'agy' ? 'Gemini' : 'Claude'
+const duo = () => moreadAi.duo()
+const picked = () => now?.agy === false ? 'claude' : duo() ? pick ?? 'both' : pick && pick !== 'both' ? pick : now?.defaultBackend ?? moreadAi.defKey()
 /** 开关真的变了时调用 fn(状态)：书库、阅读页各自刷新 */
 export const onHostChange = fn => { changed = fn }
 
-async function call(path) {
-  const r = await fetch(path, { method: 'POST', signal: AbortSignal.timeout?.(45000) }).catch(e => { throw e.name === 'TimeoutError' ? Object.assign(new Error(T('电脑一直没有回话，看看开关现在的状态')), { told: true }) : e })
+async function call(path, body) {
+  const r = await fetch(path, { method: 'POST', ...(body && { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }), signal: AbortSignal.timeout?.(45000) }).catch(e => { throw e.name === 'TimeoutError' ? Object.assign(new Error(T('电脑一直没有回话，看看开关现在的状态')), { told: true }) : e })
   const j = await r.json().catch(() => null)
   if (!r.ok || j?.ok === false) throw Object.assign(new Error(j?.error || `HTTP ${r.status}`), { told: !!j?.error })
 }
@@ -42,9 +46,11 @@ async function flip(what, on) {
       if (on) await openReader()
       else { await call('/api/host/stop'); if (!await waitFor(s => !s.reader, 40)) throw Object.assign(new Error(T('阅读器又被电脑上的别的程序打开了，或者还没关好')), { told: true }) }
     } else if (on) {
+      const backend = picked()   // 先记下：打开阅读器的几十秒里面板会重画
       if (!now?.reader) { await openReader(); changed(now) }
-      await call('/api/companion/launch')
-      if (!await waitFor(s => s.online, 90)) throw Object.assign(new Error(T('伴读还没连上。可能电脑上有窗口在等你确认，也可以再试一次')), { told: true })
+      await call('/api/companion/launch', { backend })
+      // Gemini 启动慢一些（要先拿到工具说明、连上 Google）
+      if (!await waitFor(s => s.online, backend !== 'claude' ? 150 : 90)) throw Object.assign(new Error(T('伴读还没连上。可能电脑上有窗口在等你确认，也可以再试一次')), { told: true })
     } else {
       await call('/api/companion/stop')
       if (!await waitFor(s => !s.online, 10)) throw Object.assign(new Error(T('伴读没有关掉，可能正在整理上下文，过一会儿再试')), { told: true })
@@ -62,22 +68,31 @@ function draw() {
   const line = (what, name, on, text, off) => `<button class="host-row" role="switch" aria-checked="${on}" data-host="${what}"${off || doing ? ' disabled' : ''}><span><b>${name}</b><small>${text}</small></span><i class="tog${doing?.what === what ? ' busy' : ''}"></i></button>`
   const busy = (what, on, off) => doing?.what === what ? (doing.on ? T('正在打开…') : T('正在关掉…')) : null
   const readerOn = doing?.what === 'reader' ? doing.on : !!s?.reader, compOn = doing?.what === 'companion' ? doing.on : !!s?.online
+  // 开着 / 正在开时叫在陪读的那个的名字，关着时叫选中的那个
+  const who = doing?.what === 'companion' && doing.on ? picked() : s?.online || s?.launching ? s.ai ?? moreadAi.key() : picked()
+  const compName = duo() && (who === 'both' || s?.online || s?.launching) ? T('两位伴读') : who === 'agy' ? T('Gemini 伴读') : T('Claude 伴读')
+  const choose = s && !s.online && !s.launching && !doing && s.agy !== false && (s.reader ? s.canLaunch : true)
   const html = s === undefined ? `<div class="empty-m">${T('正在问电脑…')}</div>`
     : lost && !doing ? `<div class="empty-m">${T('连不上电脑。电脑要开着并且登录了 Windows，手机上的 Tailscale 也要连着。')}</div>`
     : line('reader', T('阅读器'), readerOn, busy('reader') ?? (s?.reader ? (s.wake ? T('开着') : T('开着。想从手机开关它，先在电脑的「设置 → 手机阅读」里打开「阅读器关着时，也能从手机打开」')) : T('关着。存在手机里的书照常能读')), s?.reader && !s.wake)
-      + line('companion', TA('Claude 伴读'), compOn, busy('companion') ?? (s?.online ? T('在线') : s?.launching ? T('正在打开…') : s?.reader ? T('没开') : T('没开。打开它会先打开阅读器')), s?.reader && !s.online && (s.launching || !s.canLaunch))
+      + line('companion', compName, compOn, busy('companion') ?? (s?.online ? T('在线') : s?.launching ? T('正在打开…') : s?.reader ? T('没开') : T('没开。打开它会先打开阅读器')), s?.reader && !s.online && (s.launching || !s.canLaunch))
+      + (choose ? `<div class="host-pick${duo() ? ' duo' : ''}"><small>${T('这一次让谁陪读')}</small><div class="seg">${(duo() ? ['claude', 'agy', 'both'] : ['claude', 'agy']).map(k => `<button data-pick="${k}" class="${k === picked() ? 'on' : ''}" aria-pressed="${k === picked()}">${aiNameOf(k)}</button>`).join('')}</div></div>` : '')
   if (html !== drawn || !sheetBody.querySelector('.host-row, .empty-m')) sheetBody.innerHTML = drawn = html   // 没变就不重画：手指正按着的时候换掉元素，那一下会丢
-  sheetBody.onclick = e => { const b = e.target.closest('[data-host]'); if (b && !b.disabled) flip(b.dataset.host, b.getAttribute('aria-checked') !== 'true') }
+  sheetBody.onclick = e => { const k = e.target.closest('[data-pick]')?.dataset.pick; if (k) { pick = k; return draw() } const b = e.target.closest('[data-host]'); if (b && !b.disabled) flip(b.dataset.host, b.getAttribute('aria-checked') !== 'true') }
 }
 let shown = 0
 export async function showHost() {
   const turn = ++shown   // 关了又开：上一次的轮询停下，晚到的回答也不算
-  if (!doing) now = undefined
+  if (!doing) { now = undefined; pick = null }
   drawn = ''
   openSheet({ name: 'host', title: `<span>${esc(T('电脑'))}</span>` })
   draw()
   while (sheetName() === 'host' && turn === shown) {
-    if (!doing) { const s = await hostState(); if (!doing && turn === shown) { now = s; draw() } }
+    if (!doing) {
+      const s = await hostState()
+      if (s?.reader) await moreadAi.sync()   // 双伴读开没开（/api/host 里没有这一项）
+      if (!doing && turn === shown) { now = s; draw() }
+    }
     await sleep(3000)
   }
 }

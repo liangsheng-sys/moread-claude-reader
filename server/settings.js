@@ -18,7 +18,9 @@ export const DEFAULTS = {
   // replyLang：Claude 对用户说话用的语言，'ui' = 跟界面语言（server/i18n.js）
   // backend（1.7）：伴读用哪个 CLI。'claude' = Claude Code（1.6 及以前）| 'agy' = Gemini（Antigravity CLI，scripts/companion-agy.mjs）
   // agyModel：backend=agy 时用的模型 id（`agy models` 列出的，GET /api/agy/models）
-  companion: { showModel: true, compactWindow: 200000, onBookSwitch: 'none', replyLang: 'ui', backend: 'claude', agyModel: 'gemini-4-hydrogen-medium' },
+  // duo（1.11）：Claude 和 Gemini 同时陪读（server/duo.js、room.js），默认关。tasks 自动任务 'alternate' 按章轮流 | 'both' 两位都写（额度各一半）；
+  //   crossTalk 两位都答过用户之后，最多再互相接几句（0~4）
+  companion: { showModel: true, compactWindow: 200000, onBookSwitch: 'none', replyLang: 'ui', backend: 'claude', agyModel: 'gemini-4-hydrogen-medium', duo: { enabled: false, tasks: 'alternate', crossTalk: 2 } },
   // 界面语言：由前端（web/i18n.js）解析后报上来，服务端的提示文字和 Claude 的回复语言用它
   ui: { lang: 'zh-CN' },
   // 手机阅读（server/remote.js）：开了才启动连接程序，默认关
@@ -146,6 +148,14 @@ export function updateSettings(patch) {
     if ('backend' in c && !BACKENDS.includes(c.backend)) c.backend = DEFAULTS.companion.backend
     // 模型 id 原样传给 agy 命令行：只收字母数字和 . _ -，别的（空格、引号）一律退回默认
     if ('agyModel' in c) c.agyModel = /^[\w.-]{1,80}$/.test(String(c.agyModel ?? '')) ? String(c.agyModel) : DEFAULTS.companion.agyModel
+    if ('duo' in c) {
+      const d = c.duo && typeof c.duo === 'object' ? c.duo : {}, dd = DEFAULTS.companion.duo
+      c.duo = {
+        ...('enabled' in d && { enabled: d.enabled === true }),
+        ...('tasks' in d && { tasks: ['alternate', 'both'].includes(d.tasks) ? d.tasks : dd.tasks }),
+        ...('crossTalk' in d && { crossTalk: clamp(d.crossTalk, 0, 4, dd.crossTalk) }),
+      }
+    }
   }
   if (next.reminders) {
     const r = next.reminders, d = DEFAULTS.reminders

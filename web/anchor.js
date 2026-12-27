@@ -1,6 +1,21 @@
 // 与服务端 extract.js 的 normalizeChars 相同：康熙部首、兼容汉字、全角字母数字 → 标准字符（一对一）
+// 早年的国标字库里，80 个字没有正式编码，借用了 U+E815–E864 这段私有区（「刘䶮」的䶮、「奕䜣」的䜣）。不少老电子书还是这样存的，
+// 现在的字体在这些位置没有字形，显示成空白。换成后来的正式编码；都是一个换一个，字数和位置不变。
+// 其中 6 个是偏旁部件，正式编码占两个字符，换了会错位，保持原样。
+const OLD_GB = '⺁\ue816\ue817\ue818⺄㑳㑇⺈⺋龴㖞㘚㘎⺌⺗㥮㤘龵㧏㧟㩳㧐龶龷㭎㱮㳠⺧\ue831龸⺪䁖䅟⺮䌷⺳⺶⺷\ue83b䎱䎬⺻䏝䓖䙡䙌龹䜣䜩䝼䞍⻊䥇䥺䥽䦂䦃䦅䦆䦟䦛䦷䦶龺\ue855䲣䲟䲠䲡䱷䲢䴓䴔䴕䴖䴗䴘䴙䶮龻'   // i18n-ignore
+const oldGb = s => s.replace(/[\ue815-\ue864]/g, c => OLD_GB[c.charCodeAt(0) - 0xe815])
+/** 把页面里的老编码换成正式编码，让它显示得出来。图标字体也爱用这段私有区，那种不动 */
+export function fixOldGb(root) {
+  if (!/[\ue815-\ue864]/.test(root?.textContent ?? '')) return
+  const w = root.ownerDocument.createTreeWalker(root, NodeFilter.SHOW_TEXT)
+  for (let n; (n = w.nextNode());) {
+    if (!/[\ue815-\ue864]/.test(n.nodeValue) || /^(script|style)$/i.test(n.parentNode.localName)) continue
+    if (/icon|symbol|awesome/i.test(n.parentNode.className + root.ownerDocument.defaultView.getComputedStyle(n.parentNode).fontFamily)) continue
+    n.nodeValue = oldGb(n.nodeValue)
+  }
+}
 const COMPAT = /[⺀-⿟豈-﫿０-９Ａ-Ｚａ-ｚ]/g   // i18n-ignore
-const norm = s => s.replace(COMPAT, c => c.normalize('NFKC'))
+const norm = s => oldGb(s).replace(COMPAT, c => c.normalize('NFKC'))
 
 // 在 DOM 里按「逐字原文」定位 Range：忽略所有空白，兼容 PDF 文字层的断行与 EPUB 的排版空格。
 // nth：查找命中在这一页 / 这一节里是第几处（从 0 数，书内查找逐处跳用）：此时和服务端查找一样不分大小写；

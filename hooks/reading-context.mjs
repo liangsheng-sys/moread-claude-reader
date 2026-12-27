@@ -40,7 +40,8 @@ function recentMessages(file, n = 6) {
 try {
   const res = await fetch(`http://127.0.0.1:${port}/api/context`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ promptChars, prompt: prompt.slice(0, 4000), session_id: input.session_id, recent: input.transcript_path ? recentMessages(input.transcript_path) : [] }),
+    // companion：伴读会话才带（开发会话的话绝不进双伴读的公共记录）
+    body: JSON.stringify({ promptChars, ...(process.env.MOREAD_COMPANION === '1' && { companion: true }), prompt: prompt.slice(0, 4000), session_id: input.session_id, recent: input.transcript_path ? recentMessages(input.transcript_path) : [] }),
     signal: AbortSignal.timeout(1500),
   })
   if (res.ok) process.stdout.write(await res.text())

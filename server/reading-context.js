@@ -9,6 +9,8 @@ import { worldInfoFor, isCompanionSession } from './persona-api.js'
 import { crossLinks } from './notes-index.js'
 import { replyLangLine } from './i18n.js'
 import { cleanLine, fenceText } from './inbox.js'
+import { duoOn } from './speakers.js'
+import { waitingFor } from './duo.js'
 
 const unitOf = b => b?.meta?.format === 'pdf' ? '页' : '节'
 const SELECTION_FRESH_MS = 30 * 60000
@@ -46,8 +48,8 @@ export function readingContext({ prompt = null, recent = [], sessionId = null, i
     if (selText) lines.push(fence ? `[墨知伴读] 选中的文字（第${sel.section}${unitOf(b)}）：\n${fenceText('选中的文字', sel.text.slice(0, 300))}` : `[墨知伴读] 选中的文字（第${sel.section}${unitOf(b)}）：「${sel.text.slice(0, 300)}」`)
   }
   if (inboxHint) {
-    const pending = store.pendingInbox({ questionsOnly: true })
-    if (pending.length) lines.push(`[墨知伴读] 阅读器里有 ${pending.length} 条发给你的消息，调用 get_questions 查看。`)
+    const n = duoOn() ? waitingFor('claude') : store.pendingInbox({ questionsOnly: true }).length
+    if (n) lines.push(`[墨知伴读] 阅读器里有 ${n} 条发给你的消息，调用 get_questions 查看。`)
   }
   // 世界书：扫描这句话 + 选中的文字 + 最近几条对话（hook 从会话记录里取）
   if (prompt) {

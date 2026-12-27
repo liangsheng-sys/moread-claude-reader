@@ -67,6 +67,7 @@
       "mcp__moread__list_notes",
       "mcp__moread__get_questions",
       "mcp__moread__say",
+      "mcp__moread__pass_turn",
       "mcp__moread__add_annotation",
       "mcp__moread__reply_annotation",
       "mcp__moread__write_note",

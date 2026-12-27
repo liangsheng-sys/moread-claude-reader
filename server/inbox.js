@@ -9,8 +9,8 @@ import { formatLangItem } from './lang-ai.js'
 import { attachmentFile } from './attachments.js'
 import { replyLangLine } from './i18n.js'
 import { fenceText, cleanLine } from './fence.js'
+import { callFor } from './speakers.js'
 
-const who = a => a === 'claude' ? '你' : '用户'
 
 // 数据边界见 server/fence.js（只在 for=agy 时加）
 export { fenceText, cleanLine }
@@ -39,16 +39,18 @@ function pushImages(lines, i) {
 }
 
 // 界面不是简体中文时，末尾附一行「回复语言」（词条 / 注释 / 翻译另有「译文目标语言」，不附）
-export function formatInboxItem(i, { fence = false } = {}) {
+// viewer：给哪位看（双伴读时「你」和另一位的名字按他算）
+export function formatInboxItem(i, { fence = false, viewer } = {}) {
   if (i.kind === 'dict' || i.kind === 'gloss' || i.kind === 'translate') return formatLangItem(i, { fence })
-  const text = i.kind === 'list' ? formatListItem(i, { fence }) : formatReaderItem(i, { fence })
+  const text = i.kind === 'list' ? formatListItem(i, { fence }) : formatReaderItem(i, { fence, viewer })
   const line = replyLangLine()
   return line ? `${text}
 
 ${line}` : text
 }
 
-function formatReaderItem(i, { fence = false } = {}) {
+function formatReaderItem(i, { fence = false, viewer } = {}) {
+  const who = callFor(viewer)
   // fence：引文、用户的话、批注内容包进资料区块（见 fenceText）
   const quoted = (label, t) => fence ? fenceText(label, t) : `> ${String(t ?? '').replace(/\n/g, '\n> ')}`
   const said = (label, t) => fence ? fenceText(label, t) : t
@@ -61,12 +63,12 @@ function formatReaderItem(i, { fence = false } = {}) {
 
   if (i.kind === 'reply') {
     const a = annotations.find(x => x.id === i.annotationId)
-    lines.push(`在${where}回复了${a ? (a.author === 'claude' ? '你留的' : '他自己的') : ''}批注：`)
+    lines.push(`在${where}回复了${a ? (a.author === 'claude' ? `${who(a)}留的` : '他自己的') : ''}批注：`)
     lines.push(quoted('批注划的原文', a?.quote ?? i.quote ?? ''))
-    if (a?.note) lines.push(fence ? `批注内容（${who(a.author)}写的）：\n${fenceText('批注内容', a.note)}` : `批注内容（${who(a.author)}写的）：${indent(a.note)}`)
+    if (a?.note) lines.push(fence ? `批注内容（${who(a)}写的）：\n${fenceText('批注内容', a.note)}` : `批注内容（${who(a)}写的）：${indent(a.note)}`)
     // 之前的讨论（最后一条就是这次的回复，单独列出）
     const earlier = (a?.replies ?? []).slice(0, -1).slice(-6)
-    if (earlier.length) lines.push('之前的讨论：', ...earlier.map(r => `- ${who(r.author)}：${fence ? fenceText('讨论', r.text) : indent(r.text)}${r.images?.length ? `（附了 ${r.images.length} 张图，attachment_id：${r.images.map(im => im.id).join(' / ')}）` : ''}`))
+    if (earlier.length) lines.push('之前的讨论：', ...earlier.map(r => `- ${who(r)}：${fence ? fenceText('讨论', r.text) : indent(r.text)}${r.images?.length ? `（附了 ${r.images.length} 张图，attachment_id：${r.images.map(im => im.id).join(' / ')}）` : ''}`))
     lines.push(i.text ? (fence ? `这次的回复：\n${said('用户的回复', i.text)}` : `这次的回复：${i.text}`) : `这次的回复：${i.images?.length ? '（只发了图，没写字）' : ''}`)
     pushImages(lines, i)
   } else {

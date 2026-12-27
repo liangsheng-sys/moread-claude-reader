@@ -55,7 +55,7 @@ try {
     ['POST', '//api/shutdown'], ['POST', '/API/SHUTDOWN'], ['POST', '/api/books/..%2f..%2fshutdown'], ['GET', '/m/../settings.html'], ['GET', '/m/%2e%2e/settings.html'], ['GET', '/vendor/pdfjs/build/..%2f..%2fpackage.json'], ['POST', `${B}/finished`]]
   const got = await Promise.all(no.map(([m, u]) => code(m, u)))
   check('不该放行的一律 404', got.every(c => c === 404), no.filter((_, i) => got[i] !== 404).map(([m, u], i) => `${m} ${u}`).join(', '))
-  check('从手机启动伴读不接受参数', await code('POST', '/api/companion/launch', { 'Content-Type': 'application/json' }, '{"backend":"agy"}') === 400)
+  check('从手机启动伴读只能选 Claude / Gemini', await code('POST', '/api/companion/launch', { 'Content-Type': 'application/json' }, '{"backend":"x&calc"}') === 400 && await code('POST', '/api/companion/launch', { 'Content-Type': 'application/json' }, JSON.stringify({ backend: 'agy', more: 'x'.repeat(40) })) === 400)
   check('别的网站发来的写请求被拒', await code('POST', `${B}/ask`, { Origin: 'http://evil.example', 'Content-Type': 'application/json' }, '{"text":"x"}') === 403)
   const gatePort = await (async () => { const r = await (await fetch(`${main}/api/remote`)).json(); check('电脑上能看到连接状态', r.state === 'ready' && r.enabled, r.state); return null })()
   const js = await fetch(`${base}/m/reader.js`)

@@ -119,6 +119,7 @@ button { background: none; border: 0; padding: 0; touch-action: manipulation; }
 .bub .q { font-size: 13px; margin-bottom: 6px; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .me .bub .q { color: inherit; opacity: .85; border-color: currentColor; }
 .bub img.att { max-width: 100%; border-radius: 8px; display: block; margin-bottom: 6px; }
+.bub-who { margin-bottom: 2px; }
 .msg-m time { font-size: 11px; color: var(--ink-3); margin: 3px 4px 0; }
 .ask { display: flex; gap: 8px; align-items: flex-end; }
 .ask textarea { flex: 1; resize: none; font-size: 16px; line-height: 1.5; padding: 10px 14px; border-radius: 22px; max-height: 132px; background: var(--paper); min-height: 44px; field-sizing: content; }
@@ -198,6 +199,12 @@ button#upd[hidden] { display: none; }
 .host-row > span { flex: 1; min-width: 0; }
 .host-row b { display: block; font-weight: 600; font-size: 16px; }
 .host-row small { font-size: 13px; line-height: 1.5; color: var(--ink-3); }
+.host-pick { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 12px 0; }
+.host-pick small { font-size: 13px; color: var(--ink-3); }
+.host-pick .seg { width: 190px; flex: none; }
+.host-pick.duo { flex-direction: column; align-items: stretch; gap: 8px; }
+.host-pick.duo .seg { width: auto; }
+.host-pick.duo button { white-space: nowrap; flex: 1 1 auto; }
 .tog { flex: none; width: 52px; height: 32px; border-radius: 16px; background: var(--line); position: relative; transition: background .15s; }
 .tog::after { content: ''; position: absolute; left: 3px; top: 3px; width: 26px; height: 26px; border-radius: 50%; background: var(--surface); box-shadow: 0 1px 3px rgba(0, 0, 0, .3); transition: transform .15s; }
 [aria-checked=true] .tog { background: var(--accent); }

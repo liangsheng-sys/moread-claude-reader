@@ -15,9 +15,12 @@ fs.writeFileSync(path.join(data, 'settings.json'), JSON.stringify({ remote: { en
 fs.writeFileSync(path.join(lib, '测试书.txt'), `第一章 甲\n\n${'一段文字。'.repeat(200)}`)
 const fake = path.join(tmp, 'claude.mjs')
 fs.writeFileSync(fake, `const r = await fetch('${main}/api/events?client=channel'); for await (const _ of r.body); await new Promise(() => setInterval(() => {}, 1000))`)
+// Gemini：带 --backend agy 启动时换成只连监听的假驱动，agy.stop 出现就退出
+const fakeAgy = path.join(tmp, 'agy.mjs'), agyStop = path.join(tmp, 'agy.stop')
+fs.writeFileSync(fakeAgy, `import fs from 'node:fs'; setInterval(() => { if (fs.existsSync(${JSON.stringify(agyStop)})) process.exit(0) }, 200); const r = await fetch('${main}/api/events?client=channel&backend=agy'); for await (const _ of r.body);`)
 const bat = path.join(tmp, 'companion.bat')
-fs.writeFileSync(bat, `@echo off\r\nchcp 65001 >nul\r\n"${process.execPath}" "${path.join(root, 'scripts', 'companion.mjs')}"\r\nexit /b\r\n`)
-const env = { ...process.env, MOREAD_DATA_DIR: data, MOREAD_LIBRARY_DIR: lib, MOREAD_PORT: String(port), MOREAD_REMOTE_DIR: path.join(tmp, 'r'), MOREAD_TEST_REMOTE: path.join(root, 'scripts/fake-remote.mjs'), MOREAD_FAKE_REMOTE_PORT: String(rport), MOREAD_SHORTCUT_DIR: links, MOREAD_TEST_COMPANION_BAT: bat, MOREAD_TEST_CLAUDE: `"${process.execPath}" "${fake}"`, MOREAD_IN_WT: '1', MOREAD_CTX_POLL_MS: '1000' }
+fs.writeFileSync(bat, `@echo off\r\nchcp 65001 >nul\r\nif "%~2"=="agy" ("${process.execPath}" "${fakeAgy}" & exit /b)\r\n"${process.execPath}" "${path.join(root, 'scripts', 'companion.mjs')}"\r\nexit /b\r\n`)
+const env = { ...process.env, MOREAD_TEST_AGY: fakeAgy, MOREAD_DATA_DIR: data, MOREAD_LIBRARY_DIR: lib, MOREAD_PORT: String(port), MOREAD_REMOTE_DIR: path.join(tmp, 'r'), MOREAD_TEST_REMOTE: path.join(root, 'scripts/fake-remote.mjs'), MOREAD_FAKE_REMOTE_PORT: String(rport), MOREAD_SHORTCUT_DIR: links, MOREAD_TEST_COMPANION_BAT: bat, MOREAD_TEST_CLAUDE: `"${process.execPath}" "${fake}"`, MOREAD_IN_WT: '1', MOREAD_CTX_POLL_MS: '1000' }
 let failed = 0, browser
 const check = (name, ok, extra = '') => { console.log(`${ok ? '✓' : '✗'} ${name}${!ok && extra !== '' ? '  ' + extra : ''}`); if (!ok) failed++ }
 const sleep = ms => new Promise(r => setTimeout(r, ms))
@@ -38,7 +41,7 @@ const finish = async () => {
   fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 })
   console.log(failed ? `${failed} 项没过` : '全部通过'); process.exit(failed ? 1 : 0)
 }
-const watchdog = setTimeout(() => { failed++; console.log('✗ 超时'); finish() }, 140000)
+const watchdog = setTimeout(() => { failed++; console.log('✗ 超时'); finish() }, 200000)
 try {
   spawn(process.execPath, [path.join(root, 'server/index.js')], { cwd: root, stdio: 'ignore', detached: true, env }).unref()
   check('阅读器开着', !!(await until(async () => (await host()).reader === true)))
@@ -59,6 +62,14 @@ try {
   await p.goto(`${gate}/m/`); await p.waitForSelector('.bk')
   await p.tap('#host'); await p.waitForSelector('[data-host=reader]'); await sleep(600)
   check('面板：阅读器开着，伴读没开', (await sw('reader')).on && !(await sw('companion')).on); await shot('h1')
+  await p.tap('[data-pick=agy]')
+  check('可以选 Gemini 陪读', (await sw('companion')).text.includes('Gemini 伴读')); await shot('h1b')
+  await p.tap('[data-host=companion]')
+  check('选了 Gemini 就由 Gemini 陪读', !!(await settled('companion', true, 25000)) && (await host()).ai === 'agy' && (await sw('companion')).text.includes('Gemini 伴读') && !(await p.$('[data-pick]')))
+  fs.writeFileSync(agyStop, '')
+  await until(async () => !(await host()).online && !(await host()).launching, 30000)
+  check('只这一次：默认项没变', (await host()).defaultBackend === 'claude')
+  await until(() => p.$('[data-pick=claude]'), 8000); await p.tap('[data-pick=claude]')
   await p.tap('[data-host=companion]')
   check('打开伴读', !!(await settled('companion', true, 25000)) && (await host()).online)
   const session = JSON.parse(fs.readFileSync(path.join(data, 'companion.json'), 'utf8')).sessionId

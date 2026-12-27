@@ -10,6 +10,8 @@ import { crossLinks } from './notes-index.js'
 import * as store from './store.js'
 import { CHARS_PER_PAGE, cutsOf, endOf, EPS, grantRead, isPartial, offsetAt, quoteFrac, reachOf, round4 } from './read-pos.js'
 import { inGrace, channelConnected } from './companion-context.js'
+import { duoOn, NAMES, speakerOf } from './speakers.js'
+import { targets } from './duo.js'
 
 const EVENT_TTL_MS = 20 * 60000   // 事件 20 分钟内没送达就作废，过时的「你卡住了吗」没有意义
 const SUMMARY_TTL_MS = 12 * 3600000 // 整理学习摘要不怕晚：半天内送达都有用
@@ -20,10 +22,10 @@ const MIN = 60
 // ---------- Claude 在线状态（channel 桥接连着即在线） ----------
 
 let channelClients = 0
-export function setChannelClient(delta) {
+export function setChannelClient(delta, who) {
   const was = channelClients > 0
   channelClients = Math.max(0, channelClients + delta)
-  if (delta > 0) channelConnected()
+  if (delta > 0) channelConnected(who)
   store.events.emit('change', { type: 'status', channel: channelClients > 0 })
   // Claude 重新上线：补做离线期间攒下的学习摘要
   if (!was && channelClients > 0) setTimeout(() => { flushPendingSummaries(); flushResends() }, 3000)
@@ -131,6 +133,9 @@ export function unitsOf(bookId, meta) {
 /** pos：节号 + 节内比例（PDF 就是页码）。 */
 const unitAt = (bookId, meta, pos) => unitsOf(bookId, meta).filter(c => c.start <= pos + EPS).pop() ?? null
 
+/** 这一段属于哪一章（双伴读按章轮流：同一章的几段归同一位） */
+const chapterKey = (bookId, meta, u) => `${bookId}:${chapterAt(meta, Math.floor(u.start))?.start ?? u.start}`
+
 const sectionOf = (bookId, index) => sectionsOf(bookId)?.find(x => x.index === index) ?? null
 /** 批注在不在这个单元里：整节的单元看节号，切开的再看原文在这一节的哪个位置（找不到就算在节首）。 */
 function inUnit(bookId, u, a) {
@@ -217,24 +222,41 @@ const runtime = id => {
 
 // ---------- 事件派发 ----------
 
-function emit(type, bookId, { section, content, task, ttl = EVENT_TTL_MS }) {
+/**
+ * spec：{ section, content, task, ttl }；章节任务是函数 part → spec（双伴读「两位都写」时各写一份，part = { i, name }：第几位、另一位叫什么）。
+ * key：双伴读按章轮流时，这是哪一章
+ */
+function emit(type, bookId, spec, key) {
+  const make = typeof spec === 'function' ? spec : () => spec
+  const single = duoOn() ? null : make()
   const s = getSettings().proactive
   const p = ledger()
   if (!channelOnline()) return false
   if (p.events >= s.dailyEventMax) return false
-  let taskId
-  if (task) {
-    taskId = store.newId()
-    p.tasks[taskId] = { ...task, bookId, type, used: 0, createdAt: store.now() }
-  }
   p.events++
   commit(p)
-  store.pushInbox({
-    kind: 'event', event: type, bookId, section, taskId,
-    text: content + (taskId ? `\n\n（task_id: ${taskId}，调用 add_annotation 时带上）` : ''),
-    expiresAt: new Date(Date.now() + ttl).toISOString(),
-  })
-  console.log(`[陪读] ${type} 《${getBook(bookId)?.meta?.title}》第${section}`)
+  const send = ({ section, content, task, ttl = EVENT_TTL_MS }, extra) => {
+    let taskId
+    if (task) {
+      taskId = store.newId()
+      p.tasks[taskId] = { ...task, bookId, type, used: 0, createdAt: store.now() }
+      commit(p)
+    }
+    const item = store.pushInbox({
+      kind: 'event', event: type, bookId, section, taskId,
+      text: content + (taskId ? `\n\n（task_id: ${taskId}，调用 add_annotation 时带上）` : ''),
+      expiresAt: new Date(Date.now() + ttl).toISOString(), ...extra,
+    })
+    console.log(`[陪读] ${type} 《${getBook(bookId)?.meta?.title}》第${section}`)
+    return item
+  }
+  if (single) { send(single); return true }
+  // 双伴读：派给一位；「两位都写」时一前一后，额度各一半，后一位没有额度就只派前一位
+  const who = targets(type, key)
+  if (who.length < 2) { send(make(), { pref: who[0] }); return true }
+  const specs = who.map((w, i) => make({ i, name: NAMES[who[1 - i]] }))
+  const first = send(specs[0], { pref: who[0] })
+  if (specs[1].task) send(specs[1], { pref: who[1], after: first.id })
   return true
 }
 
@@ -294,18 +316,25 @@ function rereadLines(bookId, ch, unit) {
   const old = store.listAnnotations(bookId).filter(a => inUnit(bookId, ch, a) && !store.inCurrentReading(st, a.createdAt))
   const theirs = old.filter(a => a.author === 'claude'), mine = old.filter(a => a.author === 'me')
   const lines = [`这是用户第 ${n} 遍读这本书。以前几遍的批注都还显示在书上。`]
-  if (theirs.length) lines.push(`以前你在这里留过 ${theirs.length} 条批注${theirs.length > 6 ? '（下面是其中 6 条）' : ''}：`, ...theirs.slice(0, 6).map(a => `- 第 ${a.section} ${unit}（第 ${store.readingAt(st, a.createdAt)} 遍）：「${cut(a.quote ?? '', 30)}」${a.note ? `：${cut(a.note, 50)}` : ''}`))
+  const two = duoOn()   // 双伴读：可能是另一位写的，一律写名字
+  if (theirs.length) lines.push(`以前${two ? [...new Set(theirs.map(a => NAMES[speakerOf(a)]))].join('、') : '你'}在这里留过 ${theirs.length} 条批注${theirs.length > 6 ? '（下面是其中 6 条）' : ''}：`, ...theirs.slice(0, 6).map(a => `- 第 ${a.section} ${unit}（第 ${store.readingAt(st, a.createdAt)} 遍${two ? `，${NAMES[speakerOf(a)]} 写的` : ''}）：「${cut(a.quote ?? '', 30)}」${a.note ? `：${cut(a.note, 50)}` : ''}`))
   if (mine.length) lines.push(`用户以前在这里划过 ${mine.length} 处线${mine.some(a => a.note) ? '，写过的想法比如：' + mine.filter(a => a.note).slice(0, 3).map(a => `「${cut(a.note, 40)}」`).join('、') : ''}。`)
   lines.push('请写新的体会：换个角度、联系后面读到的内容（用户以前读到过的范围都可以联系）、或者对照用户上一遍的想法说说现在怎么看；不要重复上面已经写过的话，也不要在同一句原文上再留一条。没有新的可说就少写。')
   return lines
 }
 
-function chapterTask(type, bookId, meta, ch, extra = '') {
+/** part：双伴读「两位都写」时是第几位（见 emit）；其余情况不传 */
+function chapterTask(type, bookId, meta, ch, extra = '', part2 = null) {
   const s = getSettings().proactive
   const p = ledger()
   const unit = meta.format === 'pdf' ? '页' : '节'
   const left = Math.max(0, s.dailyMax - p.annotations)
   const want = annotationRange(bookId, meta, ch)
+  if (part2) {   // 额度各一半，单数时前一位多一条
+    const half = part2.i ? Math.floor : Math.ceil
+    want.max = half(Math.min(want.max, left) / 2)
+    want.min = Math.min(want.max, half(want.min / 2))
+  }
   const n = Math.min(want.max, left)
   const part = charRange(bookId, ch)
   const range = part ? `第 ${part.from} ${unit}第 ${part.start}–${part.end} 字` : `第 ${ch.start}–${ch.end} ${unit}`
@@ -314,15 +343,18 @@ function chapterTask(type, bookId, meta, ch, extra = '') {
     ? `[主动陪读·读完${what}] 用户刚读完《${meta.title}》「${ch.title}」（${range}${extra}）。`
     : `[主动陪读·进入新章] 用户刚开始读《${meta.title}》「${ch.title}」（${range}）。这${what}已临时对你开放，可以先读完。`]
   if (part) lines.push(`这一节很长，这次只看其中一段：用 read_book_section（from: ${part.from}, start_char: ${part.start}, end_char: ${part.end}）读。批注、${isFiction(bookId) ? '人物、伏笔、剧情摘要' : '术语、大纲'}和 say 都只写到这一段为止，后面的内容用户还没读到。`)
+  if (part2) lines.push(part2.i
+    ? `这次两位伴读都写，${part2.name} 已经先写过了：先用 list_annotations 看看他在这${what}批了哪几处，避开同一处（可以就同一个问题在别处给出不同看法）。${isFiction(bookId) ? '人物、伏笔、剧情摘要' : '术语、大纲'}他已经整理过，你不用做，也不用 say。`
+    : `这次两位伴读都写，你先写，${part2.name} 随后会看着你的批注再补几处。`)
   // 小说：批注聊人物和情节，读完一章整理人物 / 伏笔 / 剧情摘要，不整理术语、不写大纲（fiction-tasks.js）
-  if (isFiction(bookId)) lines.push(...fictionChapterLines({ type, bookId, meta, ch, n, want, what }))
+  if (isFiction(bookId)) lines.push(...fictionChapterLines({ type, bookId, meta, ch, n, want, what, annotateOnly: part2?.i === 1 }))
   else {
   if (n > 0) {
     lines.push(`请先 read_book_section 读这${what}（有图就看图），挑 ${Math.min(want.min, n)}–${n} 处真正值得的地方用 add_annotation 留批注${want.basis ? `（${want.basis}；值得写的多就往上限写，少就少写）` : ''}；不要凑数。${STYLE_GUIDE}${VOICE}`)
   }
-  if (s.termsOnChapter) lines.push('如果这一章引入了新的重要术语 / 概念，用 save_term 记进术语表（先 list_terms 避免重复）。')
-  if (s.outlineOnChapter && type === 'chapter_complete') lines.push('用 save_chapter_outline 写这一章的大纲（3~6 个要点，每点附一句逐字原文作为依据）。')
-  if (type === 'chapter_complete') lines.push('最后可以用 say 说一句简短的话（可选，比如一个值得想想的问题）。')
+  if (s.termsOnChapter && part2?.i !== 1) lines.push('如果这一章引入了新的重要术语 / 概念，用 save_term 记进术语表（先 list_terms 避免重复）。')
+  if (s.outlineOnChapter && part2?.i !== 1 && type === 'chapter_complete') lines.push('用 save_chapter_outline 写这一章的大纲（3~6 个要点，每点附一句逐字原文作为依据）。')
+  if (type === 'chapter_complete' && part2?.i !== 1) lines.push('最后可以用 say 说一句简短的话（可选，比如一个值得想想的问题）。')
   }
   lines.push(...rereadLines(bookId, ch, unit))
   lines.push(...highlightLines(bookId, ch, unit))
@@ -373,8 +405,7 @@ export function onProgress(bookId, prevPos, pos) {
   if (oldCh && newCh && newCh.start > oldCh.start) maybeComplete(bookId, meta, oldCh)
   if (s.chapterAnnotations && timingOf(bookId) === 'entry' && newCh && newCh.start !== oldCh?.start && pos > prevPos && !store.getState(bookId).finished && !isTinyUnit(bookId, meta, newCh)) {
     once(`${rk(bookId)}:entry:${newCh.start}`, () => {
-      const t = chapterTask('chapter_entry', bookId, meta, newCh)
-      const ok = emit('chapter_entry', bookId, t)
+      const ok = emit('chapter_entry', bookId, part => chapterTask('chapter_entry', bookId, meta, newCh, '', part), chapterKey(bookId, meta, newCh))
       if (ok) grantRead(bookId, endOf(newCh))
       return ok
     })
@@ -466,7 +497,7 @@ function maybeComplete(bookId, meta, ch, { fromDwell = false } = {}) {
     if (thisReading(bookId, store.listAnnotations(bookId)).some(a => a.author === 'claude' && a.proactive && inUnit(bookId, ch, a))) { clearMissed(bookId, ch); return true }
     const offline = !channelOnline()
     const capped = ledger().events >= s.dailyEventMax
-    const ok = emit('chapter_complete', bookId, chapterTask('chapter_complete', bookId, meta, ch, `，认真读了约 ${Math.max(1, Math.round(active / MIN))} 分钟`))
+    const ok = emit('chapter_complete', bookId, part => chapterTask('chapter_complete', bookId, meta, ch, `，认真读了约 ${Math.max(1, Math.round(active / MIN))} 分钟`, part), chapterKey(bookId, meta, ch))
     if (ok) clearMissed(bookId, ch)
     else noteMissed(bookId, ch, offline ? 'offline' : capped ? 'quota' : 'unknown')
     return ok
@@ -753,8 +784,7 @@ export function resendUnit(bookId, start) {
     noteMissed(bookId, ch, 'quota')
     return { ok: false, reason: 'quota' }
   }
-  const t = chapterTask('chapter_complete', bookId, meta, ch, '，这一段之前没派出去，用户刚点了补发')
-  if (!emit('chapter_complete', bookId, t)) return { ok: false, reason: channelOnline() ? 'quota' : 'offline' }
+  if (!emit('chapter_complete', bookId, part => chapterTask('chapter_complete', bookId, meta, ch, '，这一段之前没派出去，用户刚点了补发', part), chapterKey(bookId, meta, ch))) return { ok: false, reason: channelOnline() ? 'quota' : 'offline' }
   const p2 = ledger()
   p2.done[`${rk(bookId)}:complete:${start}`] = store.now()
   if (p2.resend) delete p2.resend[key]

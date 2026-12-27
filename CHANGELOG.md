@@ -2,6 +2,40 @@
 
 版本号规则：`主版本.功能版本.修复版本`。加了新功能升中间一位，只修 bug 升最后一位。
 
+## 1.11.0 · 2026-12-27
+
+Read with Claude and Gemini together.
+
+- **Both can keep you company at once.** Turn it on in Settings (off by default); it needs both Claude Code and agy on the computer. They take turns: one answers, then the other adds to it, disagrees, or stays quiet if there is nothing to add. Every message and note shows who wrote it.
+- **They share one record of the conversation**, so each sees what you and the other one said before speaking.
+- **You decide who goes first.** Type @Claude or @Gemini to ask one of them. Replying to a note goes to whoever wrote it first. Otherwise whoever spoke last time starts.
+- **They can talk to each other**, but only after both have answered you, and for two rounds at most (0 to 4 in Settings).
+- **Automatic notes alternate by chapter**, or both can write on every chapter.
+- **Expect roughly 1.7 to 2 times the usage of one companion**, split between your Claude and Google plans. If one of them gets stuck, for example when its quota runs out, the other takes over after about 90 seconds.
+- **Works on the phone too**: start both, or either one, from the computer panel.
+
+---
+
+可以让 Claude 和 Gemini 一起陪你读了。
+
+- **两位同时在场**：在设置里打开（默认关），电脑上要装好 Claude Code 和 agy。他们一个说完另一个再说，后说的那位可以补充、反对，没什么要补的就不出声。每句话、每条批注都标着是谁写的。
+- **共用一份对话记录**：每位开口前，都看得到你和另一位刚才说了什么。
+- **谁先说由你定**：打 @Claude 或 @Gemini 就是点名问那一位；回复批注时，写批注的那位先答；其余时候，上次后说的那位先说。
+- **他们也会互相聊**：要等两位都答完你，最多聊两轮（设置里可调 0～4）。
+- **自动写的段评按章轮流**，也可以改成每章两位都写。
+- **总用量大约是只开一位时的 1.7～2 倍**，分别算在 Claude 和 Google 的额度里。其中一位卡住时（比如额度用完），大约 90 秒后换另一位接着答。
+- **手机上也能用**：「电脑」面板里可以两位一起打开，也可以只开一位。
+
+## 1.10.0 · 2026-12-27
+
+- **Start either companion from the phone.** The computer panel now lets you pick Claude or Gemini each time you turn the companion on. It applies to that one start and leaves the default in Settings alone. The choice only shows if agy is installed on the computer.
+- **Rare characters in older Chinese e-books no longer show up blank**, such as 䶮 in 刘䶮 and 䜣 in 奕䜣. These books store them under an old encoding that today's fonts don't cover. Pages, search and the text Claude reads now all use the standard characters. Books you already have don't need to be added again, and existing notes stay in place.
+
+---
+
+- **手机上也能选让谁陪读**：「电脑」面板里打开伴读前，可以选 Claude 或 Gemini。只管这一次，不改设置里的默认项。电脑上装了 agy 才会出现这个选择。
+- **老电子书里的生僻字不再是空白**，比如「刘䶮」的䶮、「奕䜣」的䜣。这些书用的是早年的编码，现在的字体不认。页面、查找和 Claude 读到的原文现在都换成了正式的字。已经在书库里的书不用重新加，原来的批注位置不变。
+
 ## 1.9.0 · 2026-12-27
 
 Read on your phone: the books on your computer, with the same progress, notes and conversations.

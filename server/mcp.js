@@ -9,6 +9,8 @@ import { getSettings } from './settings.js'
 import { chapterAt, chaptersOf, channelOnline, quotaStatus, useAnnotationQuota } from './proactive.js'
 import { EPS, offsetAt, quoteFrac, readPermit } from './read-pos.js'
 import { currentModel } from './companion-status.js'
+import * as duo from './duo.js'
+import { callFor, duoGuide, duoOn, NAMES, speakerOf } from './speakers.js'
 import { recordUse } from './memory-usage.js'
 import { CORE_MAX, coreMemories, deleteMemory, getBookSummary, getMemory, MEMORY_KINDS, recallMemories, saveBookSummary, saveMemory, updateMemory } from './memory.js'
 import { listOutlines, listTerms, saveOutline, saveTerm } from './knowledge.js'
@@ -26,7 +28,13 @@ import { registerLangTools } from './lang-mcp.js'
 import { personaTag } from './persona-api.js'
 
 // 1.7：伴读写下的东西记一个 model（原始模型 id，伴读当前上报的那个；没在线 / 没上报就不写）。只加字段，不动旧数据
-const modelTag = () => { const m = channelOnline() ? currentModel() : null; return m ? { model: m } : {} }
+// 双伴读（1.11）开着时另记 by：是哪一位写的
+const modelTag = as => {
+  // 刚被请走的那位（开关关掉时他还在说）：共用的模型已经是留下那位的了，只记是谁
+  if (duo.isDismissed(as)) return { by: as }
+  const on = duoOn(), m = (on ? duo.online(as) : channelOnline()) ? currentModel(as) : null
+  return { ...(m && { model: m }), ...(on && { by: as }) }
+}
 import { formatResults as formatNoteResults, getNote, headLine as noteHeadLine, searchNotes, SOURCES as NOTE_SOURCES } from './notes-index.js'
 
 // 防剧透上限：全局关掉防剧透或这本书「我不怕剧透」时不限（null），否则是用户读到过的最远处
@@ -102,10 +110,13 @@ export function readingLines(meta, state) {
   return out
 }
 
-export function createMcpServer() {
+// as：连上来的是哪一位（/mcp = claude，/mcp?as=agy = Gemini）；双伴读关着时不影响任何输出
+export function createMcpServer(as = 'claude') {
+  const two = duoOn(), called = callFor(as), partner = NAMES[as === 'agy' ? 'claude' : 'agy']
   const server = new McpServer({ name: 'moread-desk', version: '0.2.0' }, {
-    instructions: 'CC伴读：读取用户在本地阅读器里的进度、正文、划线，并能在书页上留下批注、在侧栏说话。默认只读取用户已读范围。',
+    instructions: 'CC伴读：读取用户在本地阅读器里的进度、正文、划线，并能在书页上留下批注、在侧栏说话。默认只读取用户已读范围。' + (two ? `\n\n${duoGuide(as)}` : ''),
   })
+  const toArg = two ? { to: z.enum(['user', 'claude', 'gemini']).optional().describe(`这句话对谁说，默认 user；想让 ${partner} 接话就写 ${partner === 'Gemini' ? 'gemini' : 'claude'}（用户也看得到）`) } : {}
   // 工具执行出错（不是参数不对那种预料中的失败）记进报错记录，再照常交给 SDK 返回给 Claude
   const register = server.registerTool.bind(server)
   server.registerTool = (name, config, handler) => register(name, config, async (...args) => {
@@ -176,7 +187,7 @@ export function createMcpServer() {
     note: z.string().optional().describe('什么情况下换读它，如「若读起来太像教材，改读这本作主通史」'),
     book_id: z.string().optional().describe('书库里已有的书传它的 id'),
   })
-  const listLine = (it, n, nextId) => `${n + 1}. ${it.role !== 'main' ? `［${shelf.ROLES[it.role]}，不计入进度］` : ''}${it.part ? `《${it.part.bookTitle}》里的「${it.title}」（分册：${it.part.fromTitle === it.part.toTitle ? it.part.fromTitle : `${it.part.fromTitle} 至 ${it.part.toTitle}`}，只按这一部分算进度）` : `《${it.title}》`}${it.author ? ` ${it.author}` : ''} · ${it.inLibrary ? `${READ_STATUS[it.status]}${it.status === 'reading' ? ` ${Math.round(it.fraction * 100)}%` : ''} · book_id=${it.openId}` : '不在书库'}${it.id === nextId ? ' ← 下一本' : ''}${it.addedBy === 'claude' ? '（你推荐的）' : ''}  [item_id=${it.id}]`
+  const listLine = (it, n, nextId) => `${n + 1}. ${it.role !== 'main' ? `［${shelf.ROLES[it.role]}，不计入进度］` : ''}${it.part ? `《${it.part.bookTitle}》里的「${it.title}」（分册：${it.part.fromTitle === it.part.toTitle ? it.part.fromTitle : `${it.part.fromTitle} 至 ${it.part.toTitle}`}，只按这一部分算进度）` : `《${it.title}》`}${it.author ? ` ${it.author}` : ''} · ${it.inLibrary ? `${READ_STATUS[it.status]}${it.status === 'reading' ? ` ${Math.round(it.fraction * 100)}%` : ''} · book_id=${it.openId}` : '不在书库'}${it.id === nextId ? ' ← 下一本' : ''}${it.addedBy === 'claude' ? (two ? '（伴读推荐的）' : '（你推荐的）') : ''}  [item_id=${it.id}]`
     + (it.alts?.length ? `\n   替换版本：${it.alts.map(a => `《${a.title}》${a.inLibrary ? `（${READ_STATUS[a.status]}${a.status === 'reading' ? ` ${Math.round(a.fraction * 100)}%` : ''}，book_id=${a.bookId}）` : '（不在书库）'}`).join('、')}${it.openId && it.openId !== it.bookId ? `；用户在读的是 book_id=${it.openId}` : ''}` : '')
     + (it.note ? `\n   ${it.note}` : '')
     + (it.backups?.length ? it.backups.map(b => `\n   备选：《${b.title}》${b.author ? ` ${b.author}` : ''}${b.inLibrary ? `（${READ_STATUS[b.status]}，book_id=${b.bookId ?? b.openId}）` : '（不在书库）'}${b.note ? ` — ${b.note}` : ''}  [backup_id=${b.id}]`).join('') : '')
@@ -278,7 +289,7 @@ export function createMcpServer() {
       }
     }
     for (const m of move) shelf.updateItem(l.id, m.item_id, { position: m.position - 1 })
-    if (message != null) shelf.updateList(l.id, { reply: message })
+    if (message != null) shelf.updateList(l.id, { reply: message, ...(duoOn() && { by: as }) })
     const v = shelf.getList(l.id)
     return text([
       `书单「${v.name}」（list_id=${v.id}）已保存${r.added.length ? `，新加 ${r.added.length} 本` : ''}${r.skipped.length ? `，${r.skipped.map(t => `《${t}》`).join('')}已经在书单里，跳过` : ''}。${errors.length ? `\n没做成的：${errors.join('；')}\n` : ''}现在的顺序：`,
@@ -312,7 +323,7 @@ export function createMcpServer() {
       selection: selection ? { section: selection.section, text: selection.text, at: selection.at } : null,
       reading_minutes_today: Math.round((state.readingLog[store.today()] ?? 0) / 60),
       reading_days: days.length,
-      pending_questions: store.pendingInbox({ questionsOnly: true }).length,
+      pending_questions: two ? duo.waitingFor(as) : store.pendingInbox({ questionsOnly: true }).length,
       proactive_quota_today: (({ annotations, annotationMax }) => `主动批注 ${annotations}/${annotationMax}`)(quotaStatus()),
       scanned_pdf: meta.scanned || undefined,
       ...fictionProgress(id, meta, scopeOf(id, meta, false).max),
@@ -323,7 +334,7 @@ export function createMcpServer() {
   // 接上前情：伴读刚开始（尤其是换书后自动开的新会话）时一次拿到这本书的学习摘要、最近的批注和最近几条伴读对话，
   // 不用把整本书的批注全列出来
   server.registerTool('get_recent_context', {
-    description: '接上前情：核心记忆（对用户长期有用的事）、这本书的学习摘要、最近的划线和批注（用户的和你的，含讨论）、伴读面板里最近几条对话。伴读开始时、换书后重新开始时先调用它，心里有数就好，不必向用户复述。',
+    description: `接上前情：核心记忆（对用户长期有用的事）、这本书的学习摘要、最近的划线和批注（用户的和${two ? '你们俩的' : '你的'}，含讨论）、伴读面板里最近几条对话。伴读开始时、换书后重新开始时先调用它，心里有数就好，不必向用户复述。`,
     inputSchema: { ...bookArg, annotations: z.number().int().min(0).max(30).optional().describe('最近几条批注，默认 8'), messages: z.number().int().min(0).max(30).optional().describe('最近几条对话，默认 10') },
   }, async ({ book_id, annotations = 8, messages = 10 }) => {
     const r = resolve(book_id)
@@ -336,12 +347,12 @@ export function createMcpServer() {
     const anns = store.listAnnotations(id).filter(a => upto == null || a.section <= upto)
       .map(a => ({ a, at: Math.max(Date.parse(a.createdAt) || 0, ...a.replies.map(x => Date.parse(x.at ?? x.createdAt) || 0)) }))
       .sort((x, y) => y.at - x.at).slice(0, annotations).map(({ a }) => ({
-        id: a.id, where: sectionName(meta, a.section), by: a.author === 'claude' ? '你' : '用户', quote: clip(a.quote, 120), note: a.note ? clip(a.note, 300) : undefined,
-        replies: a.replies.length ? a.replies.slice(-4).map(x => `${x.author === 'claude' ? '你' : '用户'}：${clip(x.text, 300)}`) : undefined,
+        id: a.id, where: sectionName(meta, a.section), by: called(a), quote: clip(a.quote, 120), note: a.note ? clip(a.note, 300) : undefined,
+        replies: a.replies.length ? a.replies.slice(-4).map(x => `${called(x)}：${clip(x.text, 300)}`) : undefined,
       }))
     // 对话也只给读到过的地方的（和批注一样防剧透）
     const msgs = store.listMessages(id).filter(m => upto == null || m.section == null || m.section <= upto).slice(-messages).map(m => ({
-      by: m.role === 'claude' ? '你' : m.role === 'user' ? '用户' : m.role, at: m.at, where: m.section != null ? sectionName(meta, m.section) : undefined, text: clip(m.text, 600),
+      by: m.role === 'claude' || m.role === 'user' ? called(m) : m.role, ...(two && m.to && { to: m.to === as ? '你' : NAMES[m.to] }), at: m.at, where: m.section != null ? sectionName(meta, m.section) : undefined, text: clip(m.text, 600),
     }))
     const cores = coreMemories(id)
     recordUse(cores.map(c => c.id), 'boot')
@@ -550,10 +561,10 @@ export function createMcpServer() {
   })
 
   server.registerTool('list_annotations', {
-    description: '列出书中的划线和批注（用户的和你的），含讨论回复。带 favorite 的是用户收藏的，说明他特别珍视。用户自己的批注里常写着他的想法和练习答案：对答案、复习、用户提到「我之前写过」时先查这里。',
+    description: `列出书中的划线和批注（用户的和${two ? '你们俩的' : '你的'}），含讨论回复。带 favorite 的是用户收藏的，说明他特别珍视。用户自己的批注里常写着他的想法和练习答案：对答案、复习、用户提到「我之前写过」时先查这里。`,
     inputSchema: {
       ...bookArg, from: z.number().int().optional(), to: z.number().int().optional(),
-      author: z.enum(['me', 'claude']).optional().describe('me=用户, claude=你'),
+      author: two ? z.enum(['me', 'claude', 'gemini']).optional().describe(`me=用户, claude=Claude, gemini=Gemini（你是 ${NAMES[as]}）`) : z.enum(['me', 'claude']).optional().describe('me=用户, claude=你'),
       query: z.string().optional().describe('只看原文、批注或讨论里含这个词的'),
     },
   }, async ({ book_id, from, to, author, query }) => {
@@ -561,7 +572,7 @@ export function createMcpServer() {
     if (r.error) return fail(r.error)
     const q = query?.trim().toLowerCase()
     const list = store.listAnnotations(r.id)
-      .filter(a => (from == null || a.section >= from) && (to == null || a.section <= to) && (!author || a.author === author))
+      .filter(a => (from == null || a.section >= from) && (to == null || a.section <= to) && (!author || (two ? speakerOf(a) === (author === 'gemini' ? 'agy' : author) : a.author === author)))
       .filter(a => !q || [a.quote, a.note, ...a.replies.map(x => x.text)].some(s => s?.toLowerCase().includes(q)))
       .sort((a, b) => a.section - b.section)
     // 以前提前留下的批注可能在用户还没读到的地方：标出来，免得聊天时说漏
@@ -569,10 +580,10 @@ export function createMcpServer() {
     const ahead = a => reach != null && (a.section >= reach || (a.section + 1 > reach + EPS && a.section + (quoteFrac(loadBook(r.id).sections.find(x => x.index === a.section), a.quote) ?? 0) >= reach))
     if (!list.length) return text(q ? `没有含「${query}」的划线或批注。` : '还没有划线或批注。')
     return text(list.map(a => ({
-      id: a.id, where: sectionName(r.meta, a.section), by: a.author === 'claude' ? '你' : '用户',
+      id: a.id, where: sectionName(r.meta, a.section), by: called(a),
       unread: ahead(a) ? '用户还没读到这里，不要跟他提这条的内容' : undefined,
       quote: a.quote, note: a.note || undefined, style: a.style, favorite: a.favoritedAt ? true : undefined,
-      replies: a.replies.length ? a.replies.map(x => `${x.author === 'claude' ? '你' : '用户'}：${x.text}${x.images?.length ? `（附了 ${x.images.length} 张图，用 get_attachment 看，attachment_id：${x.images.map(im => im.id).join(' / ')}）` : ''}`) : undefined,
+      replies: a.replies.length ? a.replies.map(x => `${called(x)}：${x.text}${x.images?.length ? `（附了 ${x.images.length} 张图，用 get_attachment 看，attachment_id：${x.images.map(im => im.id).join(' / ')}）` : ''}`) : undefined,
     })))
   })
 
@@ -597,7 +608,8 @@ export function createMcpServer() {
     if (pos != null && reach != null && section + pos > reach + EPS) return fail(`这句原文（或它的后半句）在${sectionName(r.meta, section)}里用户还没读到的地方，不能在那里留批注。`)
     const squash = t => normalizeChars(t).replace(/\s+/g, '')
     if (!squash(s.text).includes(squash(quote))) return fail(`${sectionName(r.meta, section)}里找不到这段原文，请用 read_book_section 核对后逐字引用。`)
-    if (store.listAnnotations(r.id).some(a => a.author === 'claude' && a.section === section && squash(a.quote) === squash(quote))) return fail('你已经在这段原文上留过批注了。')
+    const dup = store.listAnnotations(r.id).find(a => a.author === 'claude' && a.section === section && squash(a.quote) === squash(quote))
+    if (dup) return fail(called(dup) === '你' ? '你已经在这段原文上留过批注了。' : `${called(dup)} 已经在这段原文上留过批注了。换一处；想接着那条说，就用 reply_annotation 回在它下面（annotation_id: ${dup.id}）。`)
     // taskId / taskAt（任务派出的时间）：阅读器据此判断「同一批」主动批注，下一批来了之前的「新」标记就消失
     let batch = {}
     if (task_id) {
@@ -605,30 +617,34 @@ export function createMcpServer() {
       if (!q.ok) return fail(q.reason)
       batch = { taskId: task_id, taskAt: q.taskAt, ...(q.taskType && { taskType: q.taskType }) }
     }
-    const item = store.addAnnotation(r.id, { section, quote, note, style, color, author: 'claude', proactive: !!task_id, ...batch, ...modelTag() })
+    const item = store.addAnnotation(r.id, { section, quote, note, style, color, author: 'claude', proactive: !!task_id, ...batch, ...modelTag(as) })
+    if (two) duo.annotated(as, { bookId: r.id, section, annotationId: item.id })
     store.logExchange({ role: 'claude', kind: 'annotation', bookId: r.id, section, chars: chars(note), proactive: !!task_id })
     return text(`已在${sectionName(r.meta, section)}留下批注（id: ${item.id}）。`)
   })
 
   server.registerTool('reply_annotation', {
     description: '回复某条批注下的讨论（用户在阅读器里回复了你的批注、或在自己的划线下问你时用）。',
-    inputSchema: { ...bookArg, annotation_id: z.string(), text: z.string() },
-  }, async ({ book_id, annotation_id, text: body }) => {
+    inputSchema: { ...bookArg, annotation_id: z.string(), text: z.string(), ...toArg },
+  }, async ({ book_id, annotation_id, text: body, to }) => {
     const r = resolve(book_id)
     if (r.error) return fail(r.error)
-    if (!store.replyAnnotation(r.id, annotation_id, 'claude', body, modelTag())) return fail('找不到这条批注。')
+    const at = store.now(), toWhom = two ? duo.toWho(to, as) : null
+    const item = store.replyAnnotation(r.id, annotation_id, 'claude', body, { ...modelTag(as), at, ...(toWhom && { to: toWhom }) })
+    if (!item) return fail('找不到这条批注。')
+    if (two) duo.said(as, { kind: 'reply', to: toWhom, bookId: r.id, section: item.section, annotationId: item.id, replyAt: at })
     store.logExchange({ role: 'claude', kind: 'chat', source: 'reader', bookId: r.id, chars: chars(body) })
     return text('已回复。')
   })
 
   server.registerTool('list_notes', {
-    description: '列出这本书的读书笔记（用户和你写的）。',
+    description: two ? '列出这本书的读书笔记（用户和你们俩写的）。' : '列出这本书的读书笔记（用户和你写的）。',
     inputSchema: { ...bookArg },
   }, async ({ book_id }) => {
     const r = resolve(book_id)
     if (r.error) return fail(r.error)
     const list = store.listNotes(r.id)
-    return text(list.length ? list : '还没有笔记。')
+    return text(list.length ? (two ? list.map(n => ({ ...n, by: undefined, author: called(n) })) : list) : '还没有笔记。')
   })
 
   server.registerTool('write_note', {
@@ -637,19 +653,21 @@ export function createMcpServer() {
   }, async ({ book_id, title, content, note_id }) => {
     const r = resolve(book_id)
     if (r.error) return fail(r.error)
-    const item = store.writeNote(r.id, { noteId: note_id, title, content, author: 'claude', ...modelTag() })
+    const item = store.writeNote(r.id, { noteId: note_id, title, content, author: 'claude', ...modelTag(as) })
     if (!note_id) store.logExchange({ role: 'claude', kind: 'note', bookId: r.id, chars: chars(content) })
     return text(`笔记已保存（id: ${item.id}）。`)
   })
 
   server.registerTool('say', {
     description: '在阅读器侧栏的「伴读」面板里对用户说话（用户正在看书、不看终端时用；简短为宜）。',
-    inputSchema: { ...bookArg, message: z.string() },
-  }, async ({ book_id, message }) => {
+    inputSchema: { ...bookArg, message: z.string(), ...toArg },
+  }, async ({ book_id, message, to }) => {
     const r = resolve(book_id)
     if (r.error) return fail(r.error)
     const p = store.getState(r.id).progress
-    store.addMessage(r.id, 'claude', message, { section: p?.section, ...personaTag(), ...modelTag() })
+    const toWhom = two ? duo.toWho(to, as) : null
+    const said = store.addMessage(r.id, 'claude', message, { section: p?.section, ...personaTag(two ? as : undefined), ...modelTag(as), ...(toWhom && { to: toWhom }) })
+    if (two) duo.said(as, { kind: 'message', to: toWhom, bookId: r.id, section: p?.section, messageId: said.id })
     store.logExchange({ role: 'claude', kind: 'chat', source: 'reader', bookId: r.id, chars: chars(message) })
     return text('已发送到阅读器。')
   })
@@ -658,12 +676,27 @@ export function createMcpServer() {
     description: '取出用户在阅读器里发给你的内容（选中文字后的「问 Claude」、伴读面板留言、对批注的回复），取出后标记为已读。',
     inputSchema: {},
   }, async () => {
+    // 双伴读：和监听走同一个发言权，没轮到就没有
+    if (two) {
+      const its = duo.take(as)
+      if (!its.length) return text('没有新的提问（两位伴读轮流说，还没轮到你的话，轮到时会送来）。')
+      return text(its.map(i => `[${Object.entries(i.meta).filter(([, v]) => v != null && v !== '').map(([k, v]) => `${k}=${v}`).join(' ')}]\n${i.content}`).join('\n\n'))
+    }
     const items = store.takeInbox()
     if (!items.length) return text('没有新的提问。')
     return text(items.map(i => [
       `[${{ ask: '选段提问', message: '面板留言', reply: '回复批注', list: '书单留言' }[i.kind] ?? i.kind} ${i.listId ? `list_id=${i.listId}` : `book_id=${i.bookId}`}${i.annotationId ? ` annotation_id=${i.annotationId}` : ''}]`,
       formatInboxItem(i),
     ].join('\n')).join('\n\n'))
+  })
+
+  if (two) server.registerTool('pass_turn', {
+    description: `轮到你说、但 ${partner} 已经说清楚了，你没有要补充的：调它把话头交出去（界面上不显示）。还没有人回答过用户时不能用。`,
+    inputSchema: {},
+  }, async () => {
+    const r = duo.pass(as)
+    return r === 'ok' ? text('好，这次不说。不要再 say，终端里一句话收尾就行。')
+      : fail(r === 'unanswered' ? '还没有人回答过用户，这次得由你来答。' : '现在没有轮到你说的消息，不用跳过。')
   })
 
   // ---------- 记忆（对应 MoRead 的滚动剧情摘要 + 长期记忆） ----------
@@ -758,7 +791,7 @@ export function createMcpServer() {
       book_id: z.string().optional().describe('只搜这本书'),
       exclude_book: z.string().optional().describe('不搜这本书（比如只想看别的书里的）'),
       sources: z.array(z.enum(Object.keys(NOTE_SOURCES))).optional().describe(`只搜这几类：${Object.entries(NOTE_SOURCES).map(([k, v]) => `${k}=${v}`).join('，')}`),
-      author: z.enum(['user', 'claude']).optional().describe('user=用户写的 / 参与的，claude=你写的'),
+      author: z.enum(['user', 'claude']).optional().describe(two ? 'user=用户写的 / 参与的，claude=伴读写的（不分是哪位，看结果里的署名）' : 'user=用户写的 / 参与的，claude=你写的'),
       top_k: z.number().int().min(1).max(30).optional().describe('最多几条，默认 8'),
       expand: z.string().optional().describe('传一条结果的 id，返回这一条的完整内容（这时不用 query）'),
     },

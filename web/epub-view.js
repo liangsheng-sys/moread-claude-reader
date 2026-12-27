@@ -1,7 +1,7 @@
 // EPUB：foliate-js 渲染。Claude 的批注只给「节号 + 逐字原文」，这里首次显示时解析成 CFI 并回存。
 import '/vendor/foliate/view.js'
 import { Overlayer } from '/vendor/foliate/overlayer.js'
-import { findQuote, fillColor, lineColor } from './anchor.js'
+import { findQuote, fillColor, lineColor, fixOldGb } from './anchor.js'
 
 const DRAW = { highlight: Overlayer.highlight, underline: Overlayer.underline, wavy: Overlayer.squiggly }
 
@@ -152,6 +152,7 @@ export async function createEpubViewer({ stage, url, initial, onRelocate, onSele
   }
   let annTapped = 0   // 点中划线时不算点书页
   view.addEventListener('load', ({ detail: { doc, index } }) => {
+    fixOldGb(doc.body)
     const readSel = () => {
       const sel = doc.getSelection()
       if (!sel || sel.isCollapsed) return null

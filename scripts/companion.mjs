@@ -46,7 +46,25 @@ async function loadSettings() {
 }
 
 const settings = await loadSettings()
-const backend = argBackend ?? (settings.companion?.backend === 'agy' ? 'agy' : 'claude')
+let backend = argBackend ?? (settings.companion?.backend === 'agy' ? 'agy' : 'claude')
+
+// 双伴读（1.11）：双击 .bat（没指定后端）时两位都要。这个窗口给 Claude，另开一个给 Gemini（已经在线、没装 agy 就不开）
+if (!argBackend && !dryRun && settings.companion?.duo?.enabled === true && process.platform === 'win32') {
+  const { hasAgy } = await import('../server/agy.js')
+  const there = await fetch(`http://127.0.0.1:${port}/api/status`, { signal: AbortSignal.timeout(1500) }).then(r => r.json()).then(s => s.duo?.companions ?? [], () => [])
+  const on = w => there.some(c => c.backend === w && c.online)
+  if (hasAgy()) {
+    backend = on('claude') && !on('agy') ? 'agy' : 'claude'
+    if (backend === 'claude' && !on('agy')) {
+      const bat = process.env.MOREAD_TEST_COMPANION_BAT || path.join(root, '和Claude一起读.bat')
+      const env = { ...process.env }
+      delete env.MOREAD_IN_WT   // 那个窗口自己决定用哪种终端
+      delete env.WT_SESSION
+      spawn(process.env.ComSpec || 'cmd.exe', ['/d', '/c', `start "CC伴读 · 和Gemini一起读" /d "${root}" cmd /d /c ""${bat}" --backend agy"`], { cwd: root, detached: true, stdio: 'ignore', windowsVerbatimArguments: true, env }).on('error', () => {}).unref()
+    }
+  } else { backend = 'claude'; console.log('[墨知] 双伴读开着，但没找到 agy（Antigravity CLI），这次只有 Claude') }
+  process.argv.push('--backend', backend)   // 换到 Windows Terminal 里重跑时照这个来，不再开第二个
+}
 
 // 1.7：这次用 Gemini（Antigravity CLI）伴读（参数指定，或设置里的默认），交给 scripts/companion-agy.mjs（它自己管窗口、守护和退出，不会返回）
 if (backend === 'agy') {

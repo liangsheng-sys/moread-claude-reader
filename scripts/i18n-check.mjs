@@ -17,7 +17,7 @@ const CJK = /[㐀-鿿]/
 const rel = f => path.relative(root, f).replace(/\\/g, '/')
 const list = (d, re) => fs.readdirSync(path.join(root, d)).filter(f => re.test(f)).map(f => path.join(root, d, f))
 const webFiles = [...list('web', /\.(js|html)$/), ...list('web/m', /\.(js|html)$/)]
-const serverFiles = list('server', /\.js$/)
+const serverFiles = [...list('server', /\.js$/), path.join(root, 'scripts', 'phone-door.mjs')]
 
 // T('…') 调用：返回 { key, bad } 列表（bad = 模板字符串里有 ${}，提取不到）
 const CALL = /(?<![\w$.])T[AD]?\(\s*(['"`])((?:\\[\s\S]|(?!\1)[^\\])*)\1/g

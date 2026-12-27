@@ -1468,6 +1468,7 @@
   "电脑": "Computer",
   "电脑一直没有回话，看看开关现在的状态": "The computer didn't answer. Check what the switches show now",
   "电脑上换了一遍重读，这一页要重新打开": "A re-read was started or undone on the computer. This page needs to be reopened",
+  "电脑上正在更新 CC伴读，更新完再打开": "CC Reader is updating on the computer. Open it when the update is done",
   "电脑上读到了{where}": "On the computer you’re at {where}",
   "电脑开着并登录 Windows 就行。阅读器关掉后会留一个小程序在后台等手机（约 {n} MB 内存），登录 Windows 时它也会自动启动。从手机上关阅读器也要先打开这一项": "The computer only has to be on and signed in to Windows. When the reader closes, a small program stays in the background waiting for your phone (about {n} MB of memory); it also starts when you sign in to Windows. Closing the reader from the phone needs this turned on too",
   "电脑开着，阅读器没开。点这里打开": "The computer is on but the reader is closed. Tap to open it",

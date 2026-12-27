@@ -16,7 +16,7 @@ let changed = () => {}
 export const onHostChange = fn => { changed = fn }
 
 async function call(path) {
-  const r = await fetch(path, { method: 'POST' })
+  const r = await fetch(path, { method: 'POST', signal: AbortSignal.timeout?.(45000) }).catch(e => { throw e.name === 'TimeoutError' ? Object.assign(new Error(T('电脑一直没有回话，看看开关现在的状态')), { told: true }) : e })
   const j = await r.json().catch(() => null)
   if (!r.ok || j?.ok === false) throw Object.assign(new Error(j?.error || `HTTP ${r.status}`), { told: !!j?.error })
 }
@@ -47,7 +47,7 @@ async function flip(what, on) {
       if (!await waitFor(s => s.online, 90)) throw Object.assign(new Error(T('伴读还没连上。可能电脑上有窗口在等你确认，也可以再试一次')), { told: true })
     } else {
       await call('/api/companion/stop')
-      await waitFor(s => !s.online, 10)
+      if (!await waitFor(s => !s.online, 10)) throw Object.assign(new Error(T('伴读没有关掉，可能正在整理上下文，过一会儿再试')), { told: true })
     }
   } catch (e) { toast(e.told ? e.message : T('没有发出去，连上电脑后再试'), null, null, 6000) }
   doing = null
@@ -65,17 +65,19 @@ function draw() {
   const html = s === undefined ? `<div class="empty-m">${T('正在问电脑…')}</div>`
     : lost && !doing ? `<div class="empty-m">${T('连不上电脑。电脑要开着并且登录了 Windows，手机上的 Tailscale 也要连着。')}</div>`
     : line('reader', T('阅读器'), readerOn, busy('reader') ?? (s?.reader ? (s.wake ? T('开着') : T('开着。想从手机开关它，先在电脑的「设置 → 手机阅读」里打开「阅读器关着时，也能从手机打开」')) : T('关着。存在手机里的书照常能读')), s?.reader && !s.wake)
-      + line('companion', TA('Claude 伴读'), compOn, busy('companion') ?? (s?.online ? T('在线') : s?.reader ? T('没开') : T('没开。打开它会先打开阅读器')), s?.reader && !s.online && !s.canLaunch)
+      + line('companion', TA('Claude 伴读'), compOn, busy('companion') ?? (s?.online ? T('在线') : s?.launching ? T('正在打开…') : s?.reader ? T('没开') : T('没开。打开它会先打开阅读器')), s?.reader && !s.online && (s.launching || !s.canLaunch))
   if (html !== drawn || !sheetBody.querySelector('.host-row, .empty-m')) sheetBody.innerHTML = drawn = html   // 没变就不重画：手指正按着的时候换掉元素，那一下会丢
   sheetBody.onclick = e => { const b = e.target.closest('[data-host]'); if (b && !b.disabled) flip(b.dataset.host, b.getAttribute('aria-checked') !== 'true') }
 }
+let shown = 0
 export async function showHost() {
+  const turn = ++shown   // 关了又开：上一次的轮询停下，晚到的回答也不算
   if (!doing) now = undefined
   drawn = ''
   openSheet({ name: 'host', title: `<span>${esc(T('电脑'))}</span>` })
   draw()
-  while (sheetName() === 'host') {
-    if (!doing) { const s = await hostState(); if (!doing) { now = s; draw() } }
+  while (sheetName() === 'host' && turn === shown) {
+    if (!doing) { const s = await hostState(); if (!doing && turn === shown) { now = s; draw() } }
     await sleep(3000)
   }
 }

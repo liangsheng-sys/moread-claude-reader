@@ -690,17 +690,33 @@ app.post('/api/companion/launch', (req, res) => {
   res.json({ ok: true, launching: true, backend: want })
 })
 // 关掉伴读：守着它的 scripts/companion.mjs / companion-agy.mjs 每几秒来问一次（/api/companion/context），告诉它收尾退出
-let quitting = null   // { sessionId, at }
-const wantsQuit = id => !!quitting && quitting.sessionId === id && Date.now() - quitting.at < 60000
+let quitting = null   // { id, at, sent }
+let guard = null      // 最近一次来问的守护脚本 { id, at }：伴读还没连上、等人登录时监听不在线，但它在
+const guardLive = () => !!guard && Date.now() - guard.at < 12000
+/** 告诉守护脚本退出了没有：正忙着就先不说，免得话说到一半被掐断（已经交给它的问题不会再投递一次） */
+function quitNow(id) {
+  if (!quitting || quitting.id !== id || (!quitting.sent && companionContext.working())) return false
+  return quitting.sent = true
+}
 async function stopCompanion() {
-  if (!proactive.channelOnline()) return null
-  const sessionId = readCompanionSession()?.sessionId
+  const wait = async (ok, ms) => { for (const end = Date.now() + ms; !ok() && Date.now() < end;) await new Promise(r => setTimeout(r, 300)); return ok() }
+  if (quitting) return T('正在关掉…')
+  if (!proactive.channelOnline() && !guardLive()) return Date.now() - lastLaunch < LAUNCH_LOCK_MS ? T('伴读正在打开，等它连上再关') : null
+  if (companionContext.holding()) return T('伴读正在整理上下文，过一会儿再关')
+  if (companionContext.working()) return T('伴读正忙着，等它忙完再关')
+  // 阅读器刚重启时，守护脚本要过几秒才来问第一次
+  if (readCompanionSession()) await wait(guardLive, 7000)
   // 用户自己在终端里开的 claude 没有守护脚本，这里关不了
-  if (!sessionId) return T('这个伴读是在电脑的终端里直接开的，要到电脑上关')
-  quitting = { sessionId, at: Date.now() }
-  for (let i = 0; i < 50 && proactive.channelOnline(); i++) await new Promise(r => setTimeout(r, 400))
-  quitting = null
-  if (proactive.channelOnline()) return T('伴读没有关掉，可能正在整理上下文，过一会儿再试')
+  if (!guardLive()) return proactive.channelOnline() ? T('这个伴读是在电脑的终端里直接开的，要到电脑上关') : null
+  const { id } = guard
+  quitting = { id, at: Date.now(), sent: false }
+  try {
+    // 它收尾的最后一步是删掉会话记录
+    if (!await wait(() => readCompanionSession()?.sessionId !== id || !guardLive(), 20000)) return companionContext.working() ? T('伴读正忙着，等它忙完再关') : T('伴读没有关掉，可能正在整理上下文，过一会儿再试')
+    guard = null
+    companionContext.channelConnected()   // 刚换过书的「仍算在线」宽限不用再等
+    if (!await wait(() => !proactive.channelOnline(), 3000)) return T('这个伴读是在电脑的终端里直接开的，要到电脑上关')
+  } finally { quitting = null }
   lastLaunch = 0   // 刚关掉就想再开：不用等
   return null
 }
@@ -713,6 +729,7 @@ app.get('/api/host', (req, res) => { const s = statusNow(); res.json({ reader: t
 app.post('/api/host/start', (req, res) => res.json({ ok: true }))
 app.post('/api/host/stop', async (req, res) => {
   if (!wantsDoor(getSettings())) return res.status(409).json({ ok: false, error: T('关掉以后手机就打不开它了。先在电脑的「设置 → 手机阅读」里打开「阅读器关着时，也能从手机打开」') })
+  if (addActive()) return res.status(409).json({ ok: false, error: T('正在加书，等加完（或取消）再关') })
   // 伴读开着时会把阅读器重新拉起来，所以先关它
   const error = await stopCompanion()
   if (error) return res.status(409).json({ ok: false, error })
@@ -735,7 +752,7 @@ app.post('/api/companion/status', (req, res) => {
 // Gemini 伴读可选的模型（`agy models`，缓存几分钟）。没装 agy：{ installed: false }
 app.get('/api/agy/models', async (req, res) => res.json(await listAgyModels({ fresh: req.query.fresh === '1' })))
 // 换书时整理伴读上下文（server/companion-context.js）：scripts/companion.mjs 的守护循环轮询、动手前 begin、做完 end
-app.get('/api/companion/context', (req, res) => { const id = String(req.query.session ?? ''); res.json({ ...companionContext.status(id), ...(wantsQuit(id) && { quit: true }) }) })
+app.get('/api/companion/context', (req, res) => { const id = String(req.query.session ?? ''); if (id) guard = { id, at: Date.now() }; res.json({ ...companionContext.status(id), ...(quitNow(id) && { quit: true }) }) })
 app.post('/api/companion/context/begin', (req, res) => res.json(companionContext.begin(String(req.body?.sessionId ?? ''))))
 app.post('/api/companion/context/end', (req, res) => res.json(companionContext.end({ sessionId: req.body?.sessionId ? String(req.body.sessionId) : null, book: req.body?.book ? String(req.body.book) : null, ok: req.body?.ok !== false, connected: req.body?.connected === true })))
 

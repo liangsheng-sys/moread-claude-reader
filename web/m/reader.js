@@ -488,6 +488,7 @@ async function startCompanion() {
     if (sheetName() === 'chat') drawChat()
   }
 }
+addEventListener('events-back', () => { startedAt = 0; resync() })   // 推送断过又接上：补取这段时间的
 onHostChange(s => { startedAt = 0; if (s?.reader) resync() })
 function drawChat() {
   const away = net.offline || lately(), online = S.status.online && !away, { busy } = S.status

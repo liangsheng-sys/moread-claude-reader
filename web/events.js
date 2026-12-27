@@ -5,13 +5,17 @@ let es = null
 /** 订阅服务端事件：fn(解析好的事件对象)。返回取消订阅的函数。 */
 export function onServerEvent(fn) {
   listeners.add(fn)
-  if (!es) {
-    es = new EventSource('/api/events')
-    es.onmessage = ev => {
-      let e
-      try { e = JSON.parse(ev.data) } catch { return }
-      for (const f of listeners) { try { const r = f(e); if (r?.catch) r.catch(err => console.error(err)) } catch (err) { console.error(err) } }
-    }
-  }
+  if (!es) connect()
   return () => listeners.delete(fn)
+}
+function connect(again) {
+  es = new EventSource('/api/events')
+  if (again) es.onopen = () => dispatchEvent(new Event('events-back'))
+  // 断线浏览器会自己重连；收到错误回应（手机上：电脑开着、阅读器没开）就不再试了，得自己重开
+  es.onerror = () => { if (es.readyState === EventSource.CLOSED) setTimeout(connect, 3000, true) }
+  es.onmessage = ev => {
+    let e
+    try { e = JSON.parse(ev.data) } catch { return }
+    for (const f of listeners) { try { const r = f(e); if (r?.catch) r.catch(err => console.error(err)) } catch (err) { console.error(err) } }
+  }
 }

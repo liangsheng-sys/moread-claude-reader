@@ -16,7 +16,7 @@ const wanted = () => { try { return wantsDoor(JSON.parse(fs.readFileSync(path.jo
 const readerUp = () => new Promise(r => { const c = net.connect(Number(new URL(base).port), '127.0.0.1'); const end = v => { c.destroy(); r(v) }; c.once('connect', () => end(true)).once('error', () => end(false)).setTimeout(2000, () => end(true)) })
 if (!wanted() || await doorRunning()) process.exit(0)
 
-let remote = null, starting = 0, failed = false, leaving = false
+let T = s => s, remote = null, starting = 0, failed = false, leaving = false
 const secret = randomBytes(24).toString('hex')
 async function leave() {
   if (leaving) return
@@ -43,6 +43,7 @@ function answer(req, res) {
   req.resume()
   if (p === '/api/host' && req.method === 'GET') return json(res, 200, { reader: false, starting: !!starting, failed })
   if (p === '/api/host/start' && req.method === 'POST') {
+    if (readUpdateLock()) return json(res, 409, { ok: false, error: T('电脑上正在更新 CC伴读，更新完再打开') })
     if (!starting) {
       failed = false
       starting = Date.now()
@@ -67,9 +68,10 @@ for (;;) {
   if (down >= 3 && !remote && !leaving) {
     const store = await import('../server/store.js')
     store.initStore(dataDir); store.setReadOnly(true)
-    const [r, { default: express }, { i18nRouter }] = await Promise.all([import('../server/remote.js'), import('express'), import('../server/i18n.js')])
+    const [r, { default: express }, i18n] = await Promise.all([import('../server/remote.js'), import('express'), import('../server/i18n.js')])
     const app = express()
-    app.use(i18nRouter, answer)   // 界面语言的词典也要给，不然页面都是中文
+    T = i18n.T
+    app.use(i18n.i18nRouter, answer)   // 界面语言的词典也要给，不然页面都是中文
     if (!leaving) { remote = r; r.syncRemote({ app, root, mainPort: 0, door: true }) }
   }
   await sleep(2000)

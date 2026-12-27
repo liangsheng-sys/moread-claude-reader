@@ -286,6 +286,10 @@ If this one isn't what you need, one of these might be:
 - [idleprocesscc/co-reading-mcp](https://github.com/idleprocesscc/co-reading-mcp): a co-reading MCP with reading progress and margin notes
 - [cynicalight/NeoRead](https://github.com/cynicalight/NeoRead): local EPUB / PDF reader with Claude Code / Codex / Kimi CLI reading assistants
 
+## Links
+
+- [LINUX DO](https://linux.do): a friendly Chinese tech community
+
 ## License
 
 [MIT](LICENSE) © 2026 mangosagocreamwithpomelo

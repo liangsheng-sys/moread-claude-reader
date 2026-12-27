@@ -279,6 +279,10 @@ Claude 怎么用这些工具（什么时候看图、批注写什么、语气）�
 - [idleprocesscc/co-reading-mcp](https://github.com/idleprocesscc/co-reading-mcp)：共读 MCP，带阅读进度和页边批注
 - [cynicalight/NeoRead](https://github.com/cynicalight/NeoRead)：本地 EPUB / PDF 阅读器，支持 Claude Code / Codex / Kimi CLI 助读
 
+## 友情链接
+
+- [LINUX DO](https://linux.do)：真诚、友善、团结、专业的中文技术社区
+
 ## 许可证
 
 [MIT](LICENSE) © 2026 mangosagocreamwithpomelo

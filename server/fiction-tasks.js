@@ -22,11 +22,12 @@ function notesLines(bookId, meta, upto) {
 }
 
 /** 读完一章 / 进入新章时，小说版的任务正文（接在第一行「用户刚读完……」后面）。n 是可留的批注条数。 */
-export function fictionChapterLines({ type, bookId, meta, ch, n, want, what }) {
+export function fictionChapterLines({ type, bookId, meta, ch, n, want, what, annotateOnly = false }) {
   const s = getSettings()
   const lines = []
   if (n > 0) lines.push(`请先 read_book_section 读这${what}，挑 ${Math.min(want.min, n)}–${n} 处真正值得的地方用 add_annotation 留批注${want.basis ? `（${want.basis}；值得写的多就往上限写，少就少写）` : ''}；不要凑数。${VOICE}${STYLE}`)
   lines.push(NO_SPOILER)
+  if (annotateOnly) return lines   // 双伴读「两位都写」的后一位：只留批注
   if (s.fiction?.chapterNotes !== false) {
     if (type === 'chapter_complete') lines.push(...notesLines(bookId, meta, ch.end))
     // 进入新章时这一章用户还没读：只整理到上一章为止

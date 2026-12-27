@@ -7,6 +7,7 @@ import { isFiction, partsDoneSince } from './shelf.js'
 import { listCharacters } from './fiction.js'
 import { listVocab } from './vocab.js'
 import * as store from './store.js'
+import { duoOn, speakerOf } from './speakers.js'
 
 const MIN_DAY = 60
 const dayOf = t => {
@@ -210,9 +211,11 @@ export function keepsake(id) {
   const anns = store.listAnnotations(id)
   const mine = anns.filter(a => a.author === 'me')
   const msgs = store.listMessages(id)
+  // by 是「我 / AI」；双伴读开着时另给 speaker：是哪位 AI
+  const whose = x => { const w = duoOn() ? speakerOf(x) : 'me'; return w === 'me' ? {} : { speaker: w } }
   const fav = [
-    ...anns.filter(a => a.favoritedAt).map(a => ({ type: 'annotation', id: a.id, by: a.author, quote: a.quote ?? '', text: a.note ?? '', section: a.section, quoteForJump: a.quote ?? '', favoritedAt: a.favoritedAt, images: a.replies.flatMap(r => r.images ?? []).slice(0, 4) })),
-    ...msgs.filter(m => m.favoritedAt).map(m => ({ type: 'message', id: m.id, by: m.role === 'claude' ? 'claude' : 'me', quote: m.quote ?? '', text: m.text ?? '', section: m.section ?? null, quoteForJump: m.quote ?? '', favoritedAt: m.favoritedAt, images: m.images ?? [] })),
+    ...anns.filter(a => a.favoritedAt).map(a => ({ type: 'annotation', id: a.id, by: a.author, ...whose(a), quote: a.quote ?? '', text: a.note ?? '', section: a.section, quoteForJump: a.quote ?? '', favoritedAt: a.favoritedAt, images: a.replies.flatMap(r => r.images ?? []).slice(0, 4) })),
+    ...msgs.filter(m => m.favoritedAt).map(m => ({ type: 'message', id: m.id, by: m.role === 'claude' ? 'claude' : 'me', ...whose(m), quote: m.quote ?? '', text: m.text ?? '', section: m.section ?? null, quoteForJump: m.quote ?? '', favoritedAt: m.favoritedAt, images: m.images ?? [] })),
   ].sort((a, b) => b.favoritedAt.localeCompare(a.favoritedAt))
 
   const lang = (() => { try { return listVocab({ bookId: id }).length } catch { return 0 } })()

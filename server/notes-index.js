@@ -19,6 +19,7 @@ import { recordTrigger, recordUse } from './memory-usage.js'
 import { spoilerOk } from './shelf.js'
 import { getSettings } from './settings.js'
 import { T } from './i18n.js'
+import { duoOn, NAMES, speakerOf } from './speakers.js'
 
 export const SOURCES = { annotation: '批注', chat: '对话', note: '笔记', summary: '学习摘要', term: '术语', memory: '记忆' }
 
@@ -29,6 +30,9 @@ const RETRY_MS = 10 * 60000    // 补向量出错后多久再试
 const VEC_FILE = 'notes-vectors.json'
 
 const who = a => a === 'claude' ? 'Claude' : '用户'
+// 双伴读开着时分得清是 Claude 还是 Gemini 写的（开关变了，重建索引时跟着变）
+const aiName = x => duoOn() ? NAMES[speakerOf(x)] : 'Claude'
+const whoWrote = x => (x.author ?? x.role) === 'claude' ? aiName(x) : '用户'
 const normAuthor = a => a === 'claude' ? 'claude' : 'user'
 const hash = s => createHash('sha1').update(s).digest('hex').slice(0, 16)
 const oneLine = s => String(s ?? '').replace(/\s+/g, ' ').trim()
@@ -48,11 +52,11 @@ function bookEntries(bookId) {
   for (const a of store.listAnnotations(bookId)) {
     const replies = a.replies ?? []
     const lines = [`「${a.quote ?? ''}」`]
-    if (a.note) lines.push(`${who(a.author)}批注：${a.note}`)
-    for (const r of replies) if (r.text) lines.push(`${who(r.author)}：${r.text}`)
+    if (a.note) lines.push(`${whoWrote(a)}批注：${a.note}`)
+    for (const r of replies) if (r.text) lines.push(`${whoWrote(r)}：${r.text}`)
     const authors = new Set([normAuthor(a.author), ...replies.filter(r => r.text).map(r => normAuthor(r.author))])
     const at = [a.createdAt, ...replies.map(r => r.at)].filter(Boolean).sort().at(-1) ?? a.createdAt
-    out.push(entry({ id: `ann:${bookId}:${a.id}`, source: 'annotation', bookId, section: a.section ?? null, author: normAuthor(a.author), authors, at, text: lines.join('\n'), ref: { ann: a.id, quote: a.quote ?? '' } }))
+    out.push(entry({ id: `ann:${bookId}:${a.id}`, source: 'annotation', bookId, section: a.section ?? null, author: normAuthor(a.author), by: a.author === 'claude' ? aiName(a) : undefined, authors, at, text: lines.join('\n'), ref: { ann: a.id, quote: a.quote ?? '' } }))
     // 跨书联想的证据：用户参与过的批注串（用户自己划的线 / 写的批注 / 在讨论里说过话）
     const mine = a.author === 'me'
     const userReplies = replies.filter(r => r.author !== 'claude' && r.text).map(r => r.text)
@@ -68,7 +72,7 @@ function bookEntries(bookId) {
       cur = { id: `chat:${bookId}:${m.id}`, source: 'chat', bookId, section: m.section ?? null, author: 'user', authors: new Set(['user']), at: m.at, text: `用户：${m.quote ? `（选中「${m.quote}」）` : ''}${m.text}`, ref: { msg: m.id, quote: m.quote ?? '' } }
     } else if (m.role === 'claude') {
       if (!cur) cur = { id: `chat:${bookId}:${m.id}`, source: 'chat', bookId, section: m.section ?? null, author: 'claude', authors: new Set(), at: m.at, text: '', ref: { msg: m.id, quote: '' } }
-      cur.text += `${cur.text ? '\n' : ''}Claude：${m.text}`
+      cur.text += `${cur.text ? '\n' : ''}${aiName(m)}：${m.text}`
       cur.authors.add('claude')
       if (cur.section == null) cur.section = m.section ?? null
     }
@@ -76,7 +80,7 @@ function bookEntries(bookId) {
   flush()
   for (const n of store.listNotes(bookId)) {
     if (!n.content && !n.title) continue
-    out.push(entry({ id: `note:${bookId}:${n.id}`, source: 'note', bookId, section: null, author: normAuthor(n.author), authors: new Set([normAuthor(n.author)]), at: n.updatedAt ?? n.createdAt, text: `${n.title ? `${n.title}\n` : ''}${n.content ?? ''}`, ref: {} }))
+    out.push(entry({ id: `note:${bookId}:${n.id}`, source: 'note', bookId, section: null, author: normAuthor(n.author), by: n.author === 'claude' ? aiName(n) : undefined, authors: new Set([normAuthor(n.author)]), at: n.updatedAt ?? n.createdAt, text: `${n.title ? `${n.title}\n` : ''}${n.content ?? ''}`, ref: {} }))
   }
   const sum = getBookSummary(bookId)
   if (sum?.content) out.push(entry({ id: `sum:${bookId}`, source: 'summary', bookId, section: sum.upto ?? null, author: 'claude', authors: new Set(['claude']), at: sum.updatedAt, text: sum.content, ref: {} }))
@@ -115,6 +119,7 @@ store.events.on('change', e => {
   if (e?.type === 'memory') mem.fp = null
 })
 
+let duoBuilt = false
 function ensure() {
   const t0 = Date.now()
   let changed = false
@@ -129,6 +134,7 @@ function ensure() {
     vocabCache = null
     changed = true
   }
+  if (duoOn() !== duoBuilt) { duoBuilt = duoOn(); for (const id of ids) dirty.add(id) }   // 署名变了，全部重建
   for (const id of dirty) {
     if (ids.includes(id)) books.set(id, bookEntries(id))
     changed = true
@@ -332,7 +338,11 @@ export function snippet(text, query, maxLen = 130) {
   return `${start > 0 ? '…' : ''}${flat.slice(start, start + maxLen)}${start + maxLen < flat.length ? '…' : ''}`
 }
 
-const authorLabel = e => e.source === 'chat' ? (e.authors.has('user') ? '用户和Claude' : 'Claude') : who(e.author === 'claude' ? 'claude' : 'me')
+const authorLabel = e => duoOn() ? duoLabel(e) : e.source === 'chat' ? (e.authors.has('user') ? '用户和Claude' : 'Claude') : who(e.author === 'claude' ? 'claude' : 'me')
+
+// 学习摘要、术语、记忆不分是哪位写的
+const duoLabel = e => e.source === 'chat' ? [e.authors.has('user') && '用户', ...Object.values(NAMES).filter(n => new RegExp(`(^|\\n)${n}：`).test(e.text))].filter(Boolean).join('和')
+  : e.author !== 'claude' ? '用户' : e.by ?? '伴读'
 
 /** 给 Claude 看的一条的标题行：书名 + 位置 + 来源 + 作者 + 日期 + id。 */
 export function headLine(e) {
@@ -355,7 +365,7 @@ export function formatResults(results, query, { budget = 3000 } = {}) {
 
 /** 给阅读器（复习页）的一条。 */
 // 索引正文里给 Claude 看的「用户批注：」「Claude：」这类标签，显示给用户时换成界面语言（中文界面不变）
-const displayLabels = t => T('我') === '我' ? t : t.replace(/(^|\n|…)(用户|Claude)(批注)?：/g, (_, pre, who, ann) => `${pre}${who === '用户' ? T('我') : 'Claude'}${ann ? ` · ${T('批注')}` : ''}${T('：')}`)
+const displayLabels = t => T('我') === '我' ? t : t.replace(duoOn() ? /(^|\n|…)(用户|Claude|Gemini)(批注)?：/g : /(^|\n|…)(用户|Claude)(批注)?：/g, (_, pre, who, ann) => `${pre}${who === '用户' ? T('我') : who}${ann ? ` · ${T('批注')}` : ''}${T('：')}`)
 
 export function toClient(e, query) {
   return {

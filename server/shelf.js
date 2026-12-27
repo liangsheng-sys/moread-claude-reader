@@ -279,7 +279,7 @@ export function updateList(id, patch) {
   if (!l) return null
   if (patch.name != null) l.name = String(patch.name).trim().slice(0, 40) || l.name
   if (patch.description != null) l.description = String(patch.description).slice(0, 2000)
-  if (patch.reply !== undefined) l.reply = patch.reply ? { text: String(patch.reply).slice(0, 2000), at: now() } : null
+  if (patch.reply !== undefined) l.reply = patch.reply ? { text: String(patch.reply).slice(0, 2000), at: now(), ...(patch.by && { by: patch.by }) } : null
   l.updatedAt = now()
   commit(d, { listId: id })
   return l

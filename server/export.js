@@ -3,8 +3,9 @@ import * as store from './store.js'
 import * as knowledge from './knowledge.js'
 import { getBookSummary } from './memory.js'
 import { T } from './i18n.js'
+import { duoOn, NAMES, speakerOf } from './speakers.js'
 
-const who = a => a === 'claude' ? 'Claude' : T('我')
+const who = x => (x.author ?? x.role) !== 'claude' ? T('我') : duoOn() ? NAMES[speakerOf(x)] : 'Claude'
 const quote = s => s.split('\n').map(l => `> ${l}`).join('\n')
 const date = iso => iso?.slice(0, 16).replace('T', ' ') ?? ''
 
@@ -39,9 +40,9 @@ export function exportBookMarkdown(book) {
   if (anns.length) {
     out.push('## ' + T('划线与批注'), '')
     for (const a of anns) {
-      out.push(`**${where(a.section)}** · ${who(a.author)}`, '', quote(a.quote), '')
+      out.push(`**${where(a.section)}** · ${who(a)}`, '', quote(a.quote), '')
       if (a.note) out.push(a.note, '')
-      for (const r of a.replies) out.push(`- ${who(r.author)}${T('：')}${r.text.replace(/\n/g, ' ')}${r.images?.length ? T('（附 {n} 张图）', { n: r.images.length }) : ''}`)
+      for (const r of a.replies) out.push(`- ${who(r)}${T('：')}${r.text.replace(/\n/g, ' ')}${r.images?.length ? T('（附 {n} 张图）', { n: r.images.length }) : ''}`)
       if (a.replies.length) out.push('')
     }
   }
@@ -49,14 +50,14 @@ export function exportBookMarkdown(book) {
   const notes = store.listNotes(book.id)
   if (notes.length) {
     out.push('## ' + T('读书笔记'), '')
-    for (const n of notes) out.push(`### ${n.title || T('无题')}`, `*${who(n.author)} · ${date(n.updatedAt)}*`, '', n.content, '')
+    for (const n of notes) out.push(`### ${n.title || T('无题')}`, `*${who(n)} · ${date(n.updatedAt)}*`, '', n.content, '')
   }
 
   const msgs = store.listMessages(book.id)
   if (msgs.length) {
     out.push('## ' + T('伴读对话'), '')
     for (const m of msgs) {
-      out.push(`**${who(m.role)}** · ${date(m.at)}${m.section != null ? ` · ${where(m.section)}` : ''}`, '')
+      out.push(`**${who(m)}** · ${date(m.at)}${m.section != null ? ` · ${where(m.section)}` : ''}`, '')
       if (m.quote) out.push(quote(m.quote), '')
       out.push(m.text, '')
     }

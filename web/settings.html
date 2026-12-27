@@ -220,7 +220,7 @@ const duoRows = () => {
   const duo = settings.companion?.duo
   if (!duo) return ''
   const opt = (v, cur, label) => `<option value="${v}"${v === cur ? ' selected' : ''}>${label}</option>`
-  const hint = T('Claude 和 Gemini 同时在场，轮流开口，也看得到对方写的。两边各用各的额度：Claude 占 Claude 订阅，Gemini 占 Google 的额度，用量大约翻倍。改了之后下次启动伴读生效')
+  const hint = T('Claude 和 Gemini 同时在场，轮流开口，也看得到对方写的。两边各用各的额度：Claude 占 Claude 订阅，Gemini 占 Google 的额度，总用量大约是只开一位时的 1.7～2 倍。改了之后下次启动伴读生效')
   return row(T('两位一起陪读'), agy.installed ? hint : `${hint}<br>${T('没找到 agy（Antigravity CLI）：请先安装，再在终端运行 agy login 登录。')}`,
     `<label class="switch"><input type="checkbox" data-path="companion.duo.enabled"${duo.enabled ? ' checked' : ''}${!agy.installed && !duo.enabled ? ' disabled' : ''}><span></span></label>`) +
     (duo.enabled ? row(T('段评由谁写'), T('「按章轮流」一章归一位；「两位都写」两边先后各写，当天的次数各算一半'),

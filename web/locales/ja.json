@@ -39,7 +39,7 @@
   "Claude 写好了词条": "Claude が語句の解説を書きました",
   "Claude 写的笔记": "Claude が書いたノート",
   "Claude 出错了：{detail}": "Claude でエラーが発生しました：{detail}",
-  "Claude 和 Gemini 同时在场，轮流开口，也看得到对方写的。两边各用各的额度：Claude 占 Claude 订阅，Gemini 占 Google 的额度，用量大约翻倍。改了之后下次启动伴读生效": "Claude と Gemini が同席し、順番に話し、相手の書いたものも読めます。利用枠は別々です。Claude は Claude のサブスクリプション、Gemini は Google の枠を使うため、使用量はおよそ二倍になります。次に伴読を起動したときから有効です",
+  "Claude 和 Gemini 同时在场，轮流开口，也看得到对方写的。两边各用各的额度：Claude 占 Claude 订阅，Gemini 占 Google 的额度，总用量大约是只开一位时的 1.7～2 倍。改了之后下次启动伴读生效": "Claude と Gemini が同席し、順番に話し、相手の書いたものも読めます。利用枠は別々です。Claude は Claude のサブスクリプション、Gemini は Google の枠を使うため、合計の使用量は一人のときのおよそ1.7〜2倍になります。次に伴読を起動したときから有効です",
   "Claude 和你说话用的语言": "Claude の返信言語",
   "Claude 回复了你在{where}的划线": "Claude が{where}のハイライトに返信しました",
   "Claude 回复了你在{where}的批注": "Claude が{where}のメモに返信しました",

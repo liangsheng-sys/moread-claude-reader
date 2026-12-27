@@ -39,7 +39,7 @@
   "Claude 写好了词条": "Claude가 항목을 작성했어요",
   "Claude 写的笔记": "Claude가 쓴 노트",
   "Claude 出错了：{detail}": "Claude에 오류가 생겼어요: {detail}",
-  "Claude 和 Gemini 同时在场，轮流开口，也看得到对方写的。两边各用各的额度：Claude 占 Claude 订阅，Gemini 占 Google 的额度，用量大约翻倍。改了之后下次启动伴读生效": "Claude와 Gemini가 함께 있으면서 번갈아 말하고 서로 쓴 것도 봐요. 사용량은 각자예요. Claude는 Claude 구독, Gemini는 Google 할당량을 써서 총사용량이 약 두 배가 돼요. 다음에 시작할 때부터 적용돼요",
+  "Claude 和 Gemini 同时在场，轮流开口，也看得到对方写的。两边各用各的额度：Claude 占 Claude 订阅，Gemini 占 Google 的额度，总用量大约是只开一位时的 1.7～2 倍。改了之后下次启动伴读生效": "Claude와 Gemini가 함께 있으면서 번갈아 말하고 서로 쓴 것도 봐요. 사용량은 각자예요. Claude는 Claude 구독, Gemini는 Google 할당량을 써서 총사용량이 한 명일 때의 약 1.7~2배가 돼요. 다음에 시작할 때부터 적용돼요",
   "Claude 和你说话用的语言": "Claude가 나에게 쓰는 언어",
   "Claude 回复了你在{where}的划线": "Claude가 {where}의 하이라이트에 답했어요",
   "Claude 回复了你在{where}的批注": "Claude가 {where}의 메모에 답했어요",

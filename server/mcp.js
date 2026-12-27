@@ -30,6 +30,8 @@ import { personaTag } from './persona-api.js'
 // 1.7：伴读写下的东西记一个 model（原始模型 id，伴读当前上报的那个；没在线 / 没上报就不写）。只加字段，不动旧数据
 // 双伴读（1.11）开着时另记 by：是哪一位写的
 const modelTag = as => {
+  // 刚被请走的那位（开关关掉时他还在说）：共用的模型已经是留下那位的了，只记是谁
+  if (duo.isDismissed(as)) return { by: as }
   const on = duoOn(), m = (on ? duo.online(as) : channelOnline()) ? currentModel(as) : null
   return { ...(m && { model: m }), ...(on && { by: as }) }
 }

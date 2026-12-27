@@ -11,8 +11,12 @@
 export const WHO = ['claude', 'agy']
 export const other = w => w === 'claude' ? 'agy' : 'claude'
 export const TIMES = {
-  silent: 20000,          // 报了空闲却没写回：可能是 Claude 终端里别的一轮结束，等这么久
+  silent: 60000,          // 报了空闲却没写回：可能是 Claude 终端里别的一轮结束，等这么久（实测三成提问，Claude 20 秒后才第一次动工具）
+  stuck: 90000,           // 拿到消息后一直没动静（额度用完、按了 Esc、停在权限确认，都不会报空闲）而另一位正等着：这么久就换人
+  mute: 10 * 60000,       // 上面这种之后，多久之内先不排他（他一有动静就恢复）
+  fresh: 2 * 60000,       // 新会话的开场白只在这段时间里认
   quiet: 45000,           // 写回了但没等到空闲上报（没带钩子的会话）：这么久没动静就算说完
+  quietHook: 150000,      // 这个会话报过空闲，说明钩子是好的：多等一会儿，他可能先说一句「我查查」再去查
   quietTask: 3 * 60000,   // 自动任务同上
   user: 6 * 60000, task: 15 * 60000,
   recover: 90000,         // 服务重启时正说到一半的那位，最多再等这么久
@@ -46,11 +50,15 @@ export function unread(s, who, upto = s.seq) {
   return s.log.filter(e => e.seq > (s.seen[who] ?? 0) && e.seq <= upto && e.by !== who && !hide.has(e.item) && !(e.kind === 'terminal' && who === 'claude'))
 }
 
-/** 新会话会先调 get_recent_context 接前情：之前的记录不用再补 */
-export function newSession(s, who, sessionId) {
+/** 新会话会先调 get_recent_context 接前情：之前的记录不用再补。greets：有角色，会先说开场白 */
+export function newSession(s, who, sessionId, env, greets = false) {
   if (!sessionId || s.sessions[who] === sessionId) return false
+  if (s.turns[who] && s.sessions[who]) end(s, who, s.turns[who].ackedAt ? 'lost' : 'offline', env)   // 旧窗口已经没了，它手里那一轮不会再有下文
   s.sessions[who] = sessionId
   s.seen[who] = s.seq
+  s.fresh = { ...s.fresh, [who]: greets ? env.now : null }
+  s.hooked = { ...s.hooked, [who]: false }
+  unmute(s, who)
   return true
 }
 
@@ -80,15 +88,21 @@ const waiting = (it, w) => it.debt[w] === 'wait'
 const open = (it, w) => it.debt[w] === 'wait' || it.debt[w] === 'given'
 const userItems = s => s.items.filter(i => i.lane === 'user')
 const find = (s, id) => s.items.find(i => i.id === id)
-const usable = (s, w, env) => env.on[w] && !s.turns[w] && !((s.cold?.[w] ?? 0) > env.now)
+const muted = (s, w, env) => (s.mute?.[w] ?? 0) > env.now
+const unmute = (s, w) => { if (s.mute) delete s.mute[w] }
+/** 排不排他：在桌上，而且不是「刚卡住过、另一位又好好的」 */
+const seated = (s, w, env) => env.here[w] && !(muted(s, w, env) && env.here[other(w)] && !muted(s, other(w), env))
+/** 桌上只有他、正在做自动任务：用户的话照样马上送到（和一位陪读时一样）。Gemini 驱动一次只做一件，等它做完 */
+const yields = (s, w, env) => s.turns[w]?.lane === 'task' && !!s.turns[w].ackedAt && !env.here[other(w)] && !env.exactIdle[w]
+const usable = (s, w, env) => env.on[w] && (!s.turns[w] || yields(s, w, env)) && !((s.cold?.[w] ?? 0) > env.now)
 
 function orderOf(s, it, env) {
-  const present = WHO.filter(w => env.here[w])
+  const present = WHO.filter(w => seated(s, w, env))
   if (!present.length) return null
-  const named = it.mention.filter(w => env.here[w])
+  const named = it.mention.filter(w => seated(s, w, env))
   if (named.length) return named
-  const first = it.author && env.here[it.author] ? it.author : s.lastLast ?? env.first
-  return [first, other(first)].filter(w => env.here[w])
+  const first = it.author && seated(s, it.author, env) ? it.author : s.lastLast ?? env.first
+  return [first, other(first)].filter(w => seated(s, w, env))
 }
 
 function close(s, it) {
@@ -106,9 +120,9 @@ function settle(s, env) {
         if (!it.order) continue
         for (const w of it.order) it.debt[w] = 'wait'
       }
-      const live = WHO.filter(w => it.debt[w] === 'given' || (waiting(it, w) && env.here[w]))
+      const live = WHO.filter(w => it.debt[w] === 'given' || (waiting(it, w) && seated(s, w, env)))
       if (live.length) continue
-      const spare = WHO.find(w => env.here[w] && !it.debt[w])
+      const spare = WHO.find(w => seated(s, w, env) && !it.debt[w])
       if (!it.answered && spare) { it.debt[spare] = 'wait'; it.order.push(spare); continue }
       if (!it.answered && WHO.some(w => waiting(it, w))) continue   // 一个人都不在：留着等
       for (const w of WHO) if (waiting(it, w)) it.debt[w] = 'skip'
@@ -118,8 +132,8 @@ function settle(s, env) {
       if (it.expiresAt && Date.parse(it.expiresAt) <= env.now && !s.turns[it.to]?.items.includes(it.id)) { close(s, it); continue }
       if (s.turns[it.to]?.items.includes(it.id)) continue
       const p = it.pref, o = other(p)
-      if (it.after && !env.here[p]) { close(s, it); continue }
-      let to = env.here[p] ? p : env.here[o] ? o : null
+      if (it.after && !seated(s, p, env)) { close(s, it); continue }
+      let to = seated(s, p, env) ? p : seated(s, o, env) ? o : null
       // 查词这类用户在等着：首选的那位正忙就给另一位
       if (it.lane === 'quick' && to === p && s.turns[p] && usable(s, o, env)) to = o
       if (to !== it.to) { it.to = to; it.debt = to ? { [to]: 'wait' } : {} }
@@ -150,7 +164,8 @@ const talkReady = (s, env) => s.talk && !userItems(s).some(i => WHO.some(w => wa
 /** 现在能交给这位什么。没有返回 null。只看不改 */
 export function peek(s, who, env) {
   const t = s.turns[who]
-  if (t) return t.ackedAt ? null : t
+  if (t && !t.ackedAt) return t
+  if (t && !yields(s, who, env)) return null
   if (!env.on[who]) return null
   if (!holder(s)) {
     const w = nextUser(s, env)
@@ -161,7 +176,7 @@ export function peek(s, who, env) {
   const quick = mine('quick')
   if (quick) return { lane: 'quick', items: [quick.id] }
   // 自动任务可能要写好几分钟：还欠用户回答时先不开始
-  if (userItems(s).some(i => waiting(i, who)) || s.talk?.to === who) return null
+  if (t || userItems(s).some(i => waiting(i, who)) || s.talk?.to === who) return null
   const task = mine('task')
   return task ? { lane: 'task', items: [task.id] } : null
 }
@@ -172,6 +187,7 @@ export function offer(s, who, env, { tasks = true } = {}) {
   settle(s, env)
   const p = peek(s, who, env)
   if (!p || (!tasks && p.lane === 'task')) return null
+  if (!p.id && s.turns[who]) end(s, who, 'ok', env)   // 任务做到一半来了用户的话
   const t = p.id ? p : (s.turns[who] = { id: `t${++s.turnNo}-${env.now.toString(36)}`, at: env.now, ...p })
   if (t.extra && s.talk?.to === who) s.talk = null
   if (s.want?.who === who) s.want = null
@@ -195,11 +211,23 @@ export function ack(s, who, id, env) {
   if (!r) return []
   s.released.splice(s.released.indexOf(r), 1)
   if (r.upto != null) s.seen[who] = Math.max(s.seen[who] ?? 0, r.upto)
-  return r.items.filter(i => { const it = find(s, i); if (!it || !waiting(it, who)) return false; it.debt[who] = 'late'; return true })
+  return r.items.filter(i => {
+    const it = find(s, i)
+    if (!it) return false
+    if (it.lane !== 'user') {   // 只派给一位的事：另一位还没拿走就算他的，收掉
+      if (WHO.some(w => it.debt[w] === 'given' || s.turns[w]?.items.includes(i))) return false
+      close(s, it)
+      return true
+    }
+    if (!waiting(it, who)) return false
+    it.debt[who] = 'late'
+    return true
+  })
 }
 
 /** 他调了阅读器的工具：还在干活 */
 export function activity(s, who, env) {
+  unmute(s, who)
   const t = s.turns[who]
   if (!t?.ackedAt) return
   t.actAt = env.now
@@ -209,6 +237,10 @@ export function activity(s, who, env) {
 
 /** 写回了（say / reply_annotation）。to：对谁说的 */
 export function wrote(s, who, { to = null, ref = null } = {}, env) {
+  // 新会话里第一句是开场白，不是在答刚送到的那条
+  const hello = s.fresh?.[who] && env.now - s.fresh[who] < env.times.fresh && !ref?.annotationId && !to
+  if (s.fresh) s.fresh[who] = null
+  if (hello) return activity(s, who, env)
   const early = s.turns[who]
   if (early && !early.ackedAt && env.exactIdle[who]) ack(s, who, early.id, env)   // 写回比确认先到：东西显然已经在他手里了
   activity(s, who, env)
@@ -236,6 +268,9 @@ export function pass(s, who, env) {
 
 /** 报告空闲：这一轮的模型调用结束了 */
 export function idle(s, who, env) {
+  unmute(s, who)
+  s.hooked = { ...s.hooked, [who]: true }
+  if (s.fresh) s.fresh[who] = null   // 开场那一轮结束了
   const t = s.turns[who]
   if (t?.ackedAt) t.idleAt = env.now
 }
@@ -278,6 +313,12 @@ function end(s, who, why, env) {
   if (t.lane === 'user' && t.wrote && t.to && !owed && (t.extra ?? 0) < env.crossTalk) s.talk = { to: t.to, from: who, n: (t.extra ?? 0) + 1, ref: t.ref, at: env.now }
 }
 
+/** 卡住了：收回，过一阵再排他 */
+function stall(s, w, env) {
+  end(s, w, 'timeout', env)
+  s.mute = { ...s.mute, [w]: env.now + env.times.mute }
+}
+
 /** 时间到了该做的事：收掉说完的、超时的、断线的，重新排。每次有动静之后、以及每秒调一次 */
 export function tick(s, env) {
   const T = env.times
@@ -292,8 +333,10 @@ export function tick(s, env) {
     const said = t.lane === 'user' ? t.wrote || t.passed : t.acted
     if (t.idleAt && (said || env.exactIdle[w])) end(s, w, 'ok', env)
     else if (t.idleAt && env.now - t.idleAt >= T.silent) end(s, w, 'silent', env)
-    else if (said && env.now - t.actAt >= (t.lane === 'user' ? T.quiet : T.quietTask)) end(s, w, 'ok', env)
-    else if (env.now >= t.deadline) end(s, w, 'timeout', env)
+    else if (said && env.now - t.actAt >= (t.lane === 'user' ? s.hooked?.[w] ? T.quietHook : T.quiet : T.quietTask)) end(s, w, 'ok', env)
+    else if (t.lane === 'user' && !said && !env.exactIdle[w] && env.now - t.actAt >= T.stuck && env.on[other(w)] && !muted(s, other(w), env)
+      && userItems(s).some(i => !i.debt[other(w)] || waiting(i, other(w)))) stall(s, w, env)
+    else if (env.now >= t.deadline) t.acted || t.wrote ? end(s, w, 'timeout', env) : stall(s, w, env)
     else if (env.gone[w]) end(s, w, 'lost', env)
   }
   if (s.talk && env.now - s.talk.at > T.talk && !env.on[s.talk.to]) s.talk = null

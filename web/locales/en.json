@@ -39,7 +39,7 @@
   "Claude 写好了词条": "Claude wrote the entry",
   "Claude 写的笔记": "Notes by Claude",
   "Claude 出错了：{detail}": "Claude ran into an error: {detail}",
-  "Claude 和 Gemini 同时在场，轮流开口，也看得到对方写的。两边各用各的额度：Claude 占 Claude 订阅，Gemini 占 Google 的额度，用量大约翻倍。改了之后下次启动伴读生效": "Claude and Gemini are both present, take turns, and can see what the other wrote. Each uses its own quota: Claude your Claude subscription, Gemini your Google quota, so total usage roughly doubles. Takes effect the next time you start the companion",
+  "Claude 和 Gemini 同时在场，轮流开口，也看得到对方写的。两边各用各的额度：Claude 占 Claude 订阅，Gemini 占 Google 的额度，总用量大约是只开一位时的 1.7～2 倍。改了之后下次启动伴读生效": "Claude and Gemini are both present, take turns, and can see what the other wrote. Each uses its own quota: Claude your Claude subscription, Gemini your Google quota, so total usage is roughly 1.7–2 times that of one companion. Takes effect the next time you start the companion",
   "Claude 和你说话用的语言": "Language Claude uses with you",
   "Claude 回复了你在{where}的划线": "Claude replied to your highlight on {where}",
   "Claude 回复了你在{where}的批注": "Claude replied to your note on {where}",

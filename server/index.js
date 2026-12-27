@@ -678,7 +678,7 @@ function duoStatus() {
 }
 app.get('/api/status', (req, res) => res.json(statusNow()))
 // 双伴读的公共记录：谁在哪说了什么（正文展开）。?book=<id> 只看这本，?limit 最多几条（最新的）
-app.get('/api/room', (req, res) => res.json({ entries: duo.view({ book: req.query.book ? String(req.query.book) : null, limit: Math.max(1, Math.min(500, Number(req.query.limit) || 100)) }), ...(duoOn() && (({ speaking, next }) => ({ speaking, next }))(duo.status())) }))
+app.get('/api/room', (req, res) => res.json({ entries: !duoOn() ? [] : duo.view({ book: req.query.book ? String(req.query.book) : null, limit: Math.max(1, Math.min(500, Number(req.query.limit) || 100)) }), ...(duoOn() && (({ speaking, next }) => ({ speaking, next }))(duo.status())) }))
 // 从阅读器启动「和Claude一起读」：在新的可见终端窗口里运行 .bat（它自己按 config.terminal 决定用不用 Windows Terminal）。
 // 不传 windowsHide：0.12.1 修过，隐藏标志会让新窗口整个不可见。已在线或刚点过（LAUNCH_LOCK_MS 内）就不再开。
 // 1.7：body 可带 { backend: 'claude' | 'agy' } 只这一次用指定的后端（快捷切换，不改设置），经 .bat 传给 companion.mjs 的 --backend；
@@ -810,6 +810,11 @@ app.get('/api/books/:id/next-in-list', (req, res) => { const next = shelf.nextBo
 // 伴读会话的 hooks 上报：{ model } 当前模型；{ idle: true } 这一轮结束。只有伴读会话（MOREAD_COMPANION=1）才会调用。
 app.post('/api/companion/status', (req, res) => {
   const as = asWho(req.body?.backend), who = duoWho(as)
+  // 双伴读刚关掉、他还没退出：别动留下那位的忙闲和模型
+  if (duo.isDismissed(as)) {
+    if (req.body?.idle) duo.dismissedIdle(as)
+    return res.json({ ok: true, ignored: true })
+  }
   // 双伴读：Claude 伴读终端里用户问了一句、答完了，答的话进公共记录（只有伴读会话的钩子会带 reply）
   if (who === 'claude' && req.body?.reply && isCompanionSession(req.body.session_id)) duo.terminal('claude', req.body.reply, currentBookId())
   // 这一轮结束：离线时也清掉忙（Gemini 驱动在 agy 退出后会先断开监听再报 idle，不清的话重连后一直显示忙、换书也等不到空闲）

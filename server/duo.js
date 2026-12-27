@@ -109,7 +109,7 @@ function run(fn, fetching) {
   room()
   if (fetching) lastOn[fetching] = Date.now()
   const e = env(fetching)
-  for (const w of WHO) R.newSession(s, w, readCompanionSession(w)?.sessionId)
+  for (const w of WHO) { const c = readCompanionSession(w); R.newSession(s, w, c?.sessionId, e, !!c?.personaId && !e.exactIdle[w]) }
   ingest(e)
   R.tick(s, e)
   const r = fn?.(s, e)

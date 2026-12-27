@@ -139,8 +139,8 @@ ok('点名：不分大小写、按出现先后；邮箱和别的词不算')
 }
 {
   const t = table()
-  t.user('a'); t.get('claude'); t.wait(R.TIMES.user - 1000); assert.equal(t.offer('agy'), null)
-  t.wait(2000); assert.deepEqual(t.get('agy').items, ['a'], '超时 6 分钟就换人')
+  t.user('a'); t.get('claude'); t.wait(R.TIMES.stuck - 1000); assert.equal(t.offer('agy'), null)
+  t.wait(2000); assert.deepEqual(t.get('agy').items, ['a'], '拿到后 90 秒没动静就换人')
   t.say('claude'); t.done('agy'); t.empty()   // Claude 晚到的话照样收
   t.user('b'); assert.ok(R.WHO.map(w => t.offer(w)).some(Boolean))
   // 轮到了却一直不来取
@@ -168,8 +168,43 @@ ok('点名：不分大小写、按出现先后；邮箱和别的词不算')
   assert.ok(t.get('agy')); t.idle('agy'); t.empty()   // 驱动报的空闲是准的，不用等
   t.user('b'); t.get('claude'); t.idle('claude'); t.wait(R.TIMES.silent - 1000); assert.equal(t.offer('agy'), null)
   t.wait(2000); assert.ok(t.get('agy')); t.done('agy'); t.empty()
-  t.user('c'); t.get('agy'); t.done('agy'); t.get('claude'); t.say('claude'); t.wait(R.TIMES.quiet + 1000); t.empty()
-  ok('误报空闲：等 20 秒，期间有动静就接着等；写回了没报空闲也会收')
+  t.user('c'); t.get('agy'); t.done('agy'); t.get('claude'); t.say('claude'); t.wait(R.TIMES.quiet + 1000); assert.ok(t.s.turns.claude, '钩子是好的就多等，可能先说一句再去查'); t.wait(R.TIMES.quietHook); t.empty()
+  ok('误报空闲：等一分钟，期间有动静就接着等；写回了没报空闲也会收')
+}
+{
+  // Claude 卡住（额度用完、按了 Esc）：不会报空闲
+  const t = table()
+  t.user('a', '@gemini @claude'); t.get('agy'); t.done('agy'); t.get('claude'); t.user('b')
+  t.wait(R.TIMES.stuck + 2000); assert.deepEqual(t.get('agy').items, ['b'], '换 Gemini 答'); t.done('agy'); t.empty()
+  t.user('c', '@claude'); assert.deepEqual(t.get('agy').items, ['c'], '刚卡住过，先不排他'); t.done('agy'); t.empty()
+  t.idle('claude'); t.user('d', '@claude'); assert.ok(t.get('claude'), '有动静就恢复'); t.done('claude'); t.empty()
+  t.user('e', '@claude'); t.get('claude'); t.user('f'); t.wait(R.TIMES.stuck + 2000); t.get('agy'); t.done('agy')
+  t.leave('agy'); t.user('g'); assert.ok(t.get('claude'), '另一位不在就还是排他'); t.done('claude'); t.empty(); t.join('agy')
+  t.user('h', '@claude'); t.get('claude'); t.user('i'); t.wait(R.TIMES.stuck + 2000); t.get('agy'); t.done('agy'); t.wait(R.TIMES.mute)
+  t.user('j', '@claude'); assert.ok(t.get('claude'), '过一阵再试'); t.done('claude'); t.empty()
+  const g = table(); g.user('a', '@gemini @claude'); g.get('agy'); g.wait(R.TIMES.stuck + 2000); assert.equal(g.offer('claude'), null, 'Gemini 驱动报得准，不提前收')
+  ok('卡住：90 秒没动静、另一位等着就换人，之后先不排他，一有动静就恢复')
+}
+{
+  // 重开窗口、开场白
+  const t = table({ on: ['claude'] })
+  R.newSession(t.s, 'claude', 's1', t.env()); t.user('a'); t.get('claude'); t.user('b')
+  R.newSession(t.s, 'claude', 's2', t.env(), true); R.tick(t.s, t.env())
+  assert.deepEqual(t.get('claude').items, ['a', 'b'], '旧窗口没答的和新来的一起给新窗口')
+  t.say('claude'); assert.equal(t.s.items[0].answered, null, '开场白不算回答'); t.idle('claude'); assert.ok(t.s.turns.claude)
+  t.done('claude'); t.empty()
+  ok('重开窗口：旧的一轮马上收掉；开场白不算回答')
+}
+{
+  // 只有 Claude 在：写段评时用户的话马上送到
+  const t = table({ on: ['claude'] })
+  t.task('e', { pref: 'claude' }); t.task('e2', { pref: 'claude' }); assert.deepEqual(t.get('claude').items, ['e']); assert.equal(t.offer('claude'), null, '任务一次一件')
+  t.user('a'); assert.deepEqual(t.get('claude').items, ['a']); t.done('claude'); assert.deepEqual(t.get('claude').items, ['e2']); R.activity(t.s, 'claude', t.env()); t.idle('claude'); t.empty()
+  const g = table({ on: ['agy'] }); g.task('e', { pref: 'agy' }); g.get('agy'); g.user('a'); assert.equal(g.offer('agy'), null); g.idle('agy'); assert.ok(g.get('agy'))
+  // 查词取走后断线、迟到才确认：收掉
+  const q = table({ on: ['agy'] }); q.task('d', { lane: 'quick', pref: 'agy' }); const x = q.offer('agy'); q.leave('agy'); q.wait(R.TIMES.handoff + 1000)
+  assert.deepEqual(R.ack(q.s, 'agy', x.id, q.env()), ['d']); q.empty()
+  ok('一位在线：写段评时也能马上问；查词迟到的确认会收掉')
 }
 {
   // 重启：从存盘的状态接着来
@@ -278,7 +313,7 @@ const env = {
   ...process.env, MOREAD_DATA_DIR: dataDir, MOREAD_LIBRARY_DIR: libDir, MOREAD_PORT: String(port), MOREAD_CLI_LANG: 'zh', MOREAD_COMPANION: '0', MOREAD_IN_WT: '1',
   MOREAD_TEST_CLAUDE: `"${process.execPath}" -e 0`, MOREAD_TEST_AGY: fakeAgy, MOREAD_AGY_WORKSPACE: ws, MOREAD_TEST_COMPANION_BAT: bat, MOREAD_TEST_LAUNCH_LOCK_MS: '2000',
   MOREAD_AGY_BACKOFF_MS: '300', MOREAD_CTX_POLL_MS: '300',
-  MOREAD_TEST_DUO_MS: JSON.stringify({ here: 800, hereGuard: 800, beat: 100, silent: 1500, quiet: 6000, user: 8000, recover: 3000, fetch: 3000, handoff: 300, ack: 5000, cold: 3000 }),
+  MOREAD_TEST_DUO_MS: JSON.stringify({ here: 800, hereGuard: 800, beat: 100, silent: 1500, quiet: 6000, user: 8000, recover: 3000, fetch: 3000, handoff: 300, ack: 5000, cold: 3000, stuck: 5000, quietHook: 6000 }),
 }
 const api = async (p, body, method) => {
   const r = await fetch(base + p, body ? { method: method ?? 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {})
@@ -447,7 +482,7 @@ try {
   // ---- 误报空闲、超时、掉线 ----
   await ask('@claude @gemini Q5'); await C.next(); await C.idle(); await G.none(600); await C.say(B, '慢慢答 Q5'); await C.idle(); await G.next(); await G.say(B, 'ok'); await G.idle()
   await ask('@claude @gemini Q6'); await C.next(); C.off(); m = await G.next('掉线后接手'); assert.match(m.content, /Q6/); await G.say(B, '答 Q6'); await G.idle(); await C.on(); await C.none()
-  await ask('@claude @gemini Q7'); await C.next(); m = await G.next('超时后接手', 12000); await G.say(B, '答 Q7'); await G.idle()
+  await ask('@claude @gemini Q7'); await C.next(); m = await G.next('超时后接手', 12000); await G.say(B, '答 Q7'); await G.idle(); await C.idle()   // 卡住过的先不排他，报一次空闲就恢复
   ok('误报空闲不抢话；掉线、超时换另一位，回来不补')
 
   // ---- 重启 ----
@@ -523,7 +558,12 @@ try {
   // ---- 关掉 ----
   await ask('@claude Q9'); await C.next()
   await api('/api/settings', { companion: { duo: { enabled: false } } })
-  assert.ok(!('duo' in await api('/api/status')))
+  // 他还没退出时说的话仍记在他名下，上报也不影响留下的那位
+  await tool('agy', 'say', { book_id: B, message: '关掉时正在说的话' })
+  m = (await messages()).at(-1); assert.deepEqual([m.text, m.by], ['关掉时正在说的话', 'agy'])
+  await api('/api/companion/status', { backend: 'agy', model: 'gemini-x', idle: true })
+  const after = await api('/api/status'); assert.ok(!('duo' in after)); assert.equal(after.backend, 'claude'); assert.notEqual(after.model, 'gemini-x')
+  assert.deepEqual((await api('/api/room')).entries, [])
   await C.none(); await until(() => driver.exitCode != null, 10000, `两位都在时关掉：不是默认的那位自己退出 ${dlog}`)
   await ask('Q10'); m = await C.next(); assert.match(m.content, /Q10/); assert.ok(!m.content.includes('伴读]')); await C.none()
   assert.ok(!(await rpc('claude', 'tools/list')).tools.some(t => t.name === 'pass_turn'))

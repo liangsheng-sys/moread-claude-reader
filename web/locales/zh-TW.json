@@ -39,7 +39,7 @@
   "Claude 写好了词条": "Claude 寫好了詞條",
   "Claude 写的笔记": "Claude 寫的筆記",
   "Claude 出错了：{detail}": "Claude 出錯了：{detail}",
-  "Claude 和 Gemini 同时在场，轮流开口，也看得到对方写的。两边各用各的额度：Claude 占 Claude 订阅，Gemini 占 Google 的额度，用量大约翻倍。改了之后下次启动伴读生效": "Claude 和 Gemini 同時在場，輪流開口，也看得到對方寫的。兩邊各用各的額度：Claude 占 Claude 訂閱，Gemini 占 Google 的額度，用量大約翻倍。改了之後下次啟動伴讀生效",
+  "Claude 和 Gemini 同时在场，轮流开口，也看得到对方写的。两边各用各的额度：Claude 占 Claude 订阅，Gemini 占 Google 的额度，总用量大约是只开一位时的 1.7～2 倍。改了之后下次启动伴读生效": "Claude 和 Gemini 同時在場，輪流開口，也看得到對方寫的。兩邊各用各的額度：Claude 占 Claude 訂閱，Gemini 占 Google 的額度，總用量大約是只開一位時的 1.7～2 倍。改了之後下次啟動伴讀生效",
   "Claude 和你说话用的语言": "Claude 和你說話用的語言",
   "Claude 回复了你在{where}的划线": "Claude 回覆了你在{where}的劃線",
   "Claude 回复了你在{where}的批注": "Claude 回覆了你在{where}的註記",

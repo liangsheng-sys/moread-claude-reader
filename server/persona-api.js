@@ -8,14 +8,18 @@ import { listStyles, allStyles, createUserStyle, updateUserStyle, deleteUserStyl
 import { matchWorldInfo, formatWorldInfo } from './worldinfo.js'
 import * as persona from './persona.js'
 import { T } from './i18n.js'
+import { duoOn } from './speakers.js'
 
 // ---------- 世界书注入 ----------
+
+// 双伴读开着时可能只有 Gemini 在（两位用的是同一套角色设置，看哪位的都一样）
+const anySession = () => persona.readCompanionSession() ?? (duoOn() ? persona.readCompanionSession('agy') : null)
 
 /** 这次要参与匹配的条目：启用的单独世界书 +（伴读会话里）伴读角色卡内嵌的世界书。 */
 function activeEntries({ companion }) {
   const out = []
   if (companion) {
-    const s = persona.readCompanionSession()
+    const s = anySession()
     const p = s?.personaId ? persona.getPersona(s.personaId) : null
     if (p?.card.book) out.push(...p.card.book.entries.map(e => ({ ...e, book: p.card.name })))
   }
@@ -41,8 +45,8 @@ export function worldInfoFor(messages, { companion = false } = {}) {
 export const isCompanionSession = sessionId => !!sessionId && persona.readCompanionSession()?.sessionId === sessionId
 
 /** 伴读会话在线时，say 的消息署上伴读角色的名字（阅读器据此显示头像）。 */
-export function personaTag() {
-  const s = persona.readCompanionSession()
+export function personaTag(who) {
+  const s = persona.readCompanionSession(who)
   if (!s?.personaId || !channelOnline()) return {}
   const p = persona.getPersona(s.personaId)
   return p ? { persona: { id: p.id, name: p.card.nickname || p.card.name } } : {}
@@ -86,7 +90,7 @@ export function mountPersonaRoutes(app) {
 
   app.get('/api/personas', (req, res) => {
     const s = getSettings()
-    res.json({ current: s.persona?.current ?? null, session: persona.readCompanionSession(), online: channelOnline(), personas: persona.listPersonas().map(brief) })
+    res.json({ current: s.persona?.current ?? null, session: anySession(), online: channelOnline(), personas: persona.listPersonas().map(brief) })
   })
   // 上传原始文件（PNG / JSON），?name=文件名
   app.post('/api/personas/import', raw, (req, res) => {

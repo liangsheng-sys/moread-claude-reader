@@ -217,10 +217,17 @@ export function deleteWorldBook(id) {
 // scripts/companion.mjs 启动伴读时写 data/companion.json：{ sessionId, personaId, personaName, style, startedAt }。
 // 服务端据此判断终端里说话的是不是伴读会话（hook 带 session_id），以及 say 的消息该署哪个角色的名。
 
-const sessionFile = () => path.join(dataDir, 'companion.json')
-export const readCompanionSession = () => readJson(sessionFile())
-export const writeCompanionSession = s => writeJson(sessionFile(), s)
-export function clearCompanionSession(sessionId) {
-  const s = readCompanionSession()
-  if (s && (!sessionId || s.sessionId === sessionId)) fs.rmSync(sessionFile(), { force: true })
+// 双伴读（1.11）开着时两位各写各的：Claude 沿用 companion.json，Gemini 用 companion-agy.json（who = 'agy'）。
+
+const sessionFile = who => path.join(dataDir, who === 'agy' ? 'companion-agy.json' : 'companion.json')
+/** Gemini 在打开双伴读之前就起来了的话，它的会话还记在 companion.json 里，几秒后自己挪过去 */
+export function readCompanionSession(who) {
+  const s = readJson(sessionFile(who))
+  if (who === 'agy') return s ?? (o => o?.backend === 'agy' ? o : null)(readJson(sessionFile()))
+  return who === 'claude' && s?.backend === 'agy' ? null : s
+}
+export const writeCompanionSession = (s, who) => writeJson(sessionFile(who), s)
+export function clearCompanionSession(sessionId, who) {
+  const s = readJson(sessionFile(who))
+  if (s && (!sessionId || s.sessionId === sessionId)) fs.rmSync(sessionFile(who), { force: true })
 }

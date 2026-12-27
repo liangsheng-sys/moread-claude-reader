@@ -91,7 +91,7 @@ const find = (s, id) => s.items.find(i => i.id === id)
 const muted = (s, w, env) => (s.mute?.[w] ?? 0) > env.now
 const unmute = (s, w) => { if (s.mute) delete s.mute[w] }
 /** 排不排他：在桌上，而且不是「刚卡住过、另一位又好好的」 */
-const seated = (s, w, env) => env.here[w] && !(muted(s, w, env) && env.here[other(w)] && !muted(s, other(w), env))
+export const seated = (s, w, env) => env.here[w] && !(muted(s, w, env) && env.here[other(w)] && !muted(s, other(w), env))
 /** 桌上只有他、正在做自动任务：用户的话照样马上送到（和一位陪读时一样）。Gemini 驱动一次只做一件，等它做完 */
 const yields = (s, w, env) => s.turns[w]?.lane === 'task' && !!s.turns[w].ackedAt && !env.here[other(w)] && !env.exactIdle[w]
 const usable = (s, w, env) => env.on[w] && (!s.turns[w] || yields(s, w, env)) && !((s.cold?.[w] ?? 0) > env.now)
@@ -124,6 +124,9 @@ function settle(s, env) {
       if (live.length) continue
       const spare = WHO.find(w => seated(s, w, env) && !it.debt[w])
       if (!it.answered && spare) { it.debt[spare] = 'wait'; it.order.push(spare); continue }
+      // 等着的那位走了，在桌上的这位是半路断过、没答成的：再给他一次，别让这条一直等着
+      const back = !it.answered && !it.revived && WHO.find(w => seated(s, w, env) && it.debt[w] === 'skip')
+      if (back) { it.revived = true; it.tries[back] = 1; it.debt[back] = 'wait'; continue }
       if (!it.answered && WHO.some(w => waiting(it, w))) continue   // 一个人都不在：留着等
       for (const w of WHO) if (waiting(it, w)) it.debt[w] = 'skip'
       close(s, it)
@@ -159,7 +162,7 @@ function nextUser(s, env) {
   for (const it of list) { const w = it.order.find(x => waiting(it, x) && usable(s, x, env)); if (w) return w }
   return null
 }
-const talkReady = (s, env) => s.talk && !userItems(s).some(i => WHO.some(w => waiting(i, w) && env.here[w])) && usable(s, s.talk.to, env)
+const talkReady = (s, env) => s.talk && !muted(s, s.talk.to, env) && !userItems(s).some(i => WHO.some(w => waiting(i, w) && env.here[w])) && usable(s, s.talk.to, env)
 
 /** 现在能交给这位什么。没有返回 null。只看不改 */
 export function peek(s, who, env) {
@@ -310,7 +313,7 @@ function end(s, who, why, env) {
   }
   // 两位都答过之后，最后一句是对另一位说的：再给他一轮
   const owed = userItems(s).some(i => !i.order || WHO.some(w => waiting(i, w) && env.here[w]))   // 用户这边还有没答完的：不往下接
-  if (t.lane === 'user' && t.wrote && t.to && !owed && (t.extra ?? 0) < env.crossTalk) s.talk = { to: t.to, from: who, n: (t.extra ?? 0) + 1, ref: t.ref, at: env.now }
+  if (t.lane === 'user' && t.wrote && t.to && !muted(s, t.to, env) && !owed && (t.extra ?? 0) < env.crossTalk) s.talk = { to: t.to, from: who, n: (t.extra ?? 0) + 1, ref: t.ref, at: env.now }
 }
 
 /** 卡住了：收回，过一阵再排他 */

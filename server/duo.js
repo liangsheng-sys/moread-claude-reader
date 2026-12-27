@@ -109,7 +109,7 @@ function run(fn, fetching) {
   room()
   if (fetching) lastOn[fetching] = Date.now()
   const e = env(fetching)
-  for (const w of WHO) { const c = readCompanionSession(w); R.newSession(s, w, c?.sessionId, e, !!c?.personaId && !e.exactIdle[w]) }
+  for (const w of WHO) { const c = readCompanionSession(w); R.newSession(s, w, c?.sessionId, e, !!c?.personaId && !e.exactIdle[w] && e.now - Date.parse(c.startedAt ?? 0) < TIMES.fresh) }
   ingest(e)
   R.tick(s, e)
   const r = fn?.(s, e)
@@ -162,15 +162,25 @@ export function toggled(before) {
   }
   const live = WHO.filter(w => companionStatus.connected(w))
   const keep = live.length === 1 ? live[0] : defaultWho()
-  if (live.length === 2) dismissed = { who: other(keep), busy: before.busy[other(keep)], at: Date.now() }
+  if (live.length === 2) dismissed = { who: other(keep), busy: before.busy[other(keep)], at: Date.now(), seen: Date.now(), session: readCompanionSession(other(keep))?.sessionId ?? null }
   companionStatus.switchDuo(false, keep)
   companionContext.switchDuo(false, keep)
   leftovers()
 }
-export const isDismissed = who => dismissed?.who === who
+/** 断线一下不算走了（他还会连回来）：守护循环也 15 秒没来问过，才算真退出 */
+export function isDismissed(who) {
+  if (dismissed && !companionStatus.connected(dismissed.who) && Date.now() - dismissed.seen > 15000) dismissed = null
+  return dismissed?.who === who
+}
+/** 他的守护循环来问了。换了会话 = 用户后来又单独打开的，不是要请走的那个 */
+export function dismissedPoll(who, sessionId) {
+  if (dismissed?.who !== who) return
+  if (sessionId && dismissed.session && sessionId !== dismissed.session) dismissed = null
+  else dismissed.seen = Date.now()
+}
 export function dismissedIdle(who) { if (isDismissed(who)) dismissed.busy = false }
 export const dismissNow = who => isDismissed(who) && (!dismissed.busy || Date.now() - dismissed.at > 5 * 60000)
-export function dismissedGone(who) { if (isDismissed(who)) dismissed = null }
+export function dismissedGone(who) { if (dismissed?.who === who) dismissed.seen = Date.now() }
 
 // ---------- 交给他 ----------
 
@@ -234,8 +244,8 @@ function guide(t, who, e) {
   const answered = its.filter(i => i.answered && i.answered !== who).length
   if (answered === its.length) return `[两位伴读] ${name} 已经答过了（见上面的公共记录）。你来补充、反对或换个角度，不要复述；没有要补充的就调 pass_turn，不要 say。`
   if (answered) return `[两位伴读] ${name} 只答过前面的（见上面的公共记录），后面新来的还没人答：一起答了，${name} 说过的不要复述。`
-  if (its.some(i => ['wait', 'given'].includes(i.debt[o])) && e.here[o]) return `[两位伴读] 这次你先答，${name} 随后会看到你的回答再说，不用替他说。`
-  return e.here[o] ? `[两位伴读] 用户这次只要你答。想请 ${name} 也说说，就在 say / reply_annotation 里带 to: "${to}"。` : ''
+  if (its.some(i => ['wait', 'given'].includes(i.debt[o])) && R.seated(s, o, e)) return `[两位伴读] 这次你先答，${name} 随后会看到你的回答再说，不用替他说。`
+  return R.seated(s, o, e) ? `[两位伴读] 用户这次只要你答。想请 ${name} 也说说，就在 say / reply_annotation 里带 to: "${to}"。` : ''
 }
 
 const RETRY = '[墨知] 上一次处理到一半中断了：先检查你是否已经回复 / 写过（get_recent_context、list_annotations 看看这条消息之后有没有你写的），做过的不要重复，没做完的接着做完。'

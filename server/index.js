@@ -833,6 +833,7 @@ app.get('/api/agy/models', async (req, res) => res.json(await listAgyModels({ fr
 // 双伴读开着时回答里带 duo: true（Gemini 驱动据此换会话文件、重写 agent 文件）；as 说的是哪一位
 app.get('/api/companion/context', (req, res) => {
   const id = String(req.query.session ?? ''), as = asWho(req.query.as), who = duoWho(as)
+  duo.dismissedPoll(as, id)
   if (duo.isDismissed(as)) return res.json({ pending: null, restarting: false, ...(duo.dismissNow(as) && { quit: true }) })
   if (id) companionContext.noteGuard(id, who)
   res.json({ ...companionContext.status(id, who), ...(quitNow(who) && { quit: true }), ...(who && { duo: true }) })

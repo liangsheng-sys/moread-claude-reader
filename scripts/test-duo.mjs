@@ -177,6 +177,7 @@ ok('点名：不分大小写、按出现先后；邮箱和别的词不算')
   t.user('a', '@gemini @claude'); t.get('agy'); t.done('agy'); t.get('claude'); t.user('b')
   t.wait(R.TIMES.stuck + 2000); assert.deepEqual(t.get('agy').items, ['b'], '换 Gemini 答'); t.done('agy'); t.empty()
   t.user('c', '@claude'); assert.deepEqual(t.get('agy').items, ['c'], '刚卡住过，先不排他'); t.done('agy'); t.empty()
+  t.user('c2', '@gemini'); t.get('agy'); t.done('agy', 'claude'); assert.equal(t.s.talk, null, '也不请他接话'); t.empty()
   t.idle('claude'); t.user('d', '@claude'); assert.ok(t.get('claude'), '有动静就恢复'); t.done('claude'); t.empty()
   t.user('e', '@claude'); t.get('claude'); t.user('f'); t.wait(R.TIMES.stuck + 2000); t.get('agy'); t.done('agy')
   t.leave('agy'); t.user('g'); assert.ok(t.get('claude'), '另一位不在就还是排他'); t.done('claude'); t.empty(); t.join('agy')
@@ -193,6 +194,10 @@ ok('点名：不分大小写、按出现先后；邮箱和别的词不算')
   assert.deepEqual(t.get('claude').items, ['a', 'b'], '旧窗口没答的和新来的一起给新窗口')
   t.say('claude'); assert.equal(t.s.items[0].answered, null, '开场白不算回答'); t.idle('claude'); assert.ok(t.s.turns.claude)
   t.done('claude'); t.empty()
+  // 重开时转给了 Gemini，Gemini 没取就走了：还给新窗口
+  const u = table(); R.newSession(u.s, 'claude', 's1', u.env()); u.user('a', '@claude'); u.get('claude')
+  R.newSession(u.s, 'claude', 's2', u.env()); R.tick(u.s, u.env()); u.leave('agy')
+  assert.deepEqual(u.get('claude').items, ['a']); u.done('claude'); u.empty()
   ok('重开窗口：旧的一轮马上收掉；开场白不算回答')
 }
 {

@@ -4,7 +4,7 @@ const target = new URL(process.argv[process.argv.indexOf('-target') + 1])
 const port = Number(process.env.MOREAD_FAKE_REMOTE_PORT)
 process.stdin.resume().on('end', () => process.exit(0)).on('error', () => process.exit(0))
 http.createServer((req, res) => {
-  const out = http.request({ host: target.hostname, port: target.port, method: req.method, path: req.url, headers: { ...req.headers, 'x-ccreader-remote': process.env.CCREADER_REMOTE_TOKEN } }, r => { res.writeHead(r.statusCode, r.headers); r.pipe(res) })
+  const out = http.request({ host: target.hostname, port: target.port, method: req.method, path: req.url, headers: { ...req.headers, 'x-ccreader-remote': process.env.CCREADER_REMOTE_TOKEN } }, r => { res.writeHead(r.statusCode, r.headers); res.flushHeaders(); r.pipe(res) })
   out.on('error', () => { if (!res.headersSent) res.writeHead(502); res.end() })
   res.on('close', () => out.destroy())
   req.pipe(out)

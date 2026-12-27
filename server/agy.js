@@ -1,6 +1,8 @@
 // Gemini 伴读（1.7）：Antigravity CLI（agy）的命令行和模型列表。驱动在 scripts/companion-agy.mjs，这里只放服务端和驱动都要用的几样。
 // 只用 Node 内置模块（驱动也引用）。
 import { spawn } from 'node:child_process'
+import fs from 'node:fs'
+import path from 'node:path'
 
 /**
  * agy 的可执行文件和固定前缀参数。MOREAD_TEST_AGY 仅测试用：换成假 agy 脚本（.mjs / .js 用当前 node 跑）。
@@ -10,6 +12,13 @@ export function agyCommand() {
   const t = process.env.MOREAD_TEST_AGY
   if (t) return /\.[cm]?js$/i.test(t) ? { cmd: process.execPath, pre: [t] } : { cmd: t, pre: [] }
   return { cmd: process.platform === 'win32' ? 'agy.exe' : 'agy', pre: [] }
+}
+
+/** 装没装 agy：只在 PATH 里找文件，不运行它（手机面板几秒问一次） */
+export function hasAgy() {
+  const { cmd } = agyCommand()
+  if (path.isAbsolute(cmd)) return fs.existsSync(cmd)
+  return (process.env.PATH ?? '').split(path.delimiter).some(d => d && fs.existsSync(path.join(d.replace(/^"|"$/g, ''), cmd)))
 }
 
 export function spawnAgy(args, opts = {}) {

@@ -132,7 +132,8 @@ export function createGate({ app, root, mainPort, token }) {
     }
     // client=channel 是伴读程序用的（会被当成 Claude 在线），手机不能带
     if (!apiAllowed(method, pathname) || (pathname === '/api/events' && query)) return res.writeHead(404).end()
-    if (/^\/api\/(host|companion)\//.test(pathname)) { if (query || Number(req.headers['content-length'] ?? 0) > 2 || req.headers['transfer-encoding']) return res.writeHead(400).end() }
+    // 开关都不接受参数；只有启动伴读可以带一个 { backend }，用谁由主服务核对（只认 claude / agy）
+    if (/^\/api\/(host|companion)\//.test(pathname)) { if (query || Number(req.headers['content-length'] ?? 0) > (pathname === '/api/companion/launch' ? 32 : 2) || req.headers['transfer-encoding']) return res.writeHead(400).end() }
     delete req.headers['x-ccreader-remote']
     delete req.headers.origin
     req.headers.host = `127.0.0.1:${mainPort}`

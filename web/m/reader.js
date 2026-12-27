@@ -468,7 +468,8 @@ function showChat(focus = false) {
 }
 // 伴读没开时，从手机上让电脑打开它（电脑上会弹出伴读窗口）
 let startedAt = 0, startTimer
-const starting = () => !S.status.online && Date.now() - startedAt < 90000
+const startMs = () => moreadAi.defKey() === 'agy' ? 150000 : 90000   // Gemini 起得慢一些
+const starting = () => !S.status.online && Date.now() - startedAt < startMs()
 async function startCompanion() {
   startedAt = Date.now()
   if (sheetName() === 'chat') drawChat()
@@ -481,7 +482,7 @@ async function startCompanion() {
       S.status = await api('/api/status').catch(() => S.status)
       if (!S.status.online) toast(T('伴读还没连上。可能电脑上有窗口在等你确认，也可以再试一次'), null, null, 8000)
       if (sheetName() === 'chat') drawChat()
-    }, 91000)
+    }, startMs() + 1000)
   } catch (e) {
     startedAt = 0
     e.status ? toast(e.message) : offline()

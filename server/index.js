@@ -45,7 +45,7 @@ import { initPersonas, readCompanionSession } from './persona.js'
 import { mountPersonaRoutes, worldInfoFor, isCompanionSession } from './persona-api.js'
 import { sectionInfo } from './eta.js'
 import { readingContext } from './reading-context.js'
-import { listAgyModels } from './agy.js'
+import { hasAgy, listAgyModels } from './agy.js'
 import * as updater from './updater.js'
 import { i18nRouter, replyLangLine, T, uiLang } from './i18n.js'
 import { createShortcuts, shortcutStatus, setStartup, setDoorStartup, startupStatus } from '../scripts/shortcuts.mjs'
@@ -724,7 +724,7 @@ app.post('/api/companion/stop', async (req, res) => {
   error ? res.status(409).json({ ok: false, error }) : res.json({ ok: true })
 })
 // 手机上的「电脑」面板。阅读器关着时，同样的地址由看门程序（scripts/phone-door.mjs）回答 reader: false
-app.get('/api/host', (req, res) => { const s = statusNow(); res.json({ reader: true, wake: wantsDoor(getSettings()), online: s.online, launching: s.launching, canLaunch: s.canLaunch }) })
+app.get('/api/host', (req, res) => { const s = statusNow(); res.json({ reader: true, wake: wantsDoor(getSettings()), online: s.online, launching: s.launching, canLaunch: s.canLaunch, ai: s.launchingBackend && !s.online ? s.launchingBackend : s.ai, defaultBackend: s.defaultBackend, agy: hasAgy() }) })
 app.post('/api/host/start', (req, res) => res.json({ ok: true }))
 app.post('/api/host/stop', async (req, res) => {
   if (!wantsDoor(getSettings())) return res.status(409).json({ ok: false, error: T('关掉以后手机就打不开它了。先在电脑的「设置 → 手机阅读」里打开「阅读器关着时，也能从手机打开」') })

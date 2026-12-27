@@ -198,6 +198,9 @@ button#upd[hidden] { display: none; }
 .host-row > span { flex: 1; min-width: 0; }
 .host-row b { display: block; font-weight: 600; font-size: 16px; }
 .host-row small { font-size: 13px; line-height: 1.5; color: var(--ink-3); }
+.host-pick { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 12px 0; }
+.host-pick small { font-size: 13px; color: var(--ink-3); }
+.host-pick .seg { width: 190px; flex: none; }
 .tog { flex: none; width: 52px; height: 32px; border-radius: 16px; background: var(--line); position: relative; transition: background .15s; }
 .tog::after { content: ''; position: absolute; left: 3px; top: 3px; width: 26px; height: 26px; border-radius: 50%; background: var(--surface); box-shadow: 0 1px 3px rgba(0, 0, 0, .3); transition: transform .15s; }
 [aria-checked=true] .tog { background: var(--accent); }

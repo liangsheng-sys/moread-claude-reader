@@ -2,6 +2,16 @@
 
 版本号规则：`主版本.功能版本.修复版本`。加了新功能升中间一位，只修 bug 升最后一位。
 
+## 1.10.0 · 2026-12-27
+
+- **Start either companion from the phone.** The computer panel now lets you pick Claude or Gemini each time you turn the companion on. It applies to that one start and leaves the default in Settings alone. The choice only shows if agy is installed on the computer.
+- **Rare characters in older Chinese e-books no longer show up blank**, such as 䶮 in 刘䶮 and 䜣 in 奕䜣. These books store them under an old encoding that today's fonts don't cover. Pages, search and the text Claude reads now all use the standard characters. Books you already have don't need to be added again, and existing notes stay in place.
+
+---
+
+- **手机上也能选让谁陪读**：「电脑」面板里打开伴读前，可以选 Claude 或 Gemini。只管这一次，不改设置里的默认项。电脑上装了 agy 才会出现这个选择。
+- **老电子书里的生僻字不再是空白**，比如「刘䶮」的䶮、「奕䜣」的䜣。这些书用的是早年的编码，现在的字体不认。页面、查找和 Claude 读到的原文现在都换成了正式的字。已经在书库里的书不用重新加，原来的批注位置不变。
+
 ## 1.9.0 · 2026-12-27
 
 Read on your phone: the books on your computer, with the same progress, notes and conversations.

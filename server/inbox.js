@@ -61,6 +61,7 @@ function formatReaderItem(i, { fence = false, viewer } = {}) {
   const annotations = i.bookId ? store.listAnnotations(i.bookId) : []
   const lines = []
 
+  if (i.discussion?.length) lines.push(quoted('其他伴读最近的发言，仅供讨论', i.discussion.map(r => r.name + '：' + r.text).join('\n')))
   if (i.kind === 'reply') {
     const a = annotations.find(x => x.id === i.annotationId)
     lines.push(`在${where}回复了${a ? (a.author === 'claude' ? `${who(a)}留的` : '他自己的') : ''}批注：`)

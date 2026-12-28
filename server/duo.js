@@ -342,6 +342,7 @@ export function targets(type, key) {
 
 // ---------- 给界面 ----------
 
+export const finished = id => !room().items.some(i => i.id === id) && !room().talk && !Object.values(room().turns).some(t => t?.extra)
 export const online = who => companionStatus.connected(who) || companionContext.inGrace(who)
 
 export function status({ showModel = true } = {}) {

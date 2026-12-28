@@ -269,11 +269,11 @@ export function updateAnnotation(id, annId, patch, { quiet = false } = {}) {
   return item
 }
 
-export function replyAnnotation(id, annId, author, text, { images, model, by, to, at = now() } = {}) {
+export function replyAnnotation(id, annId, author, text, { images, model, by, to, participant, at = now() } = {}) {
   const list = listAnnotations(id)
   const item = list.find(a => a.id === annId)
   if (!item) return null
-  item.replies.push({ author, text, at, ...(images?.length && { images }), ...(model && { model }), ...(by && { by }), ...(to && { to }) })
+  item.replies.push({ author, text, at, ...(participant && { participant }), ...(images?.length && { images }), ...(model && { model }), ...(by && { by }), ...(to && { to }) })
   save(id, 'annotations', list)
   events.emit('change', { type: 'annotation', bookId: id, item })
   return item

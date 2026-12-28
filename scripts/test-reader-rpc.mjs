@@ -13,6 +13,7 @@ const root = path.dirname(path.dirname(file))
 
 async function mock(k) {
   const send = obj => console.log(JSON.stringify(obj))
+  if (process.env.MOREAD_TEST_GUEST_LOG && k === 'pi') assert.ok(process.argv.includes('--no-tools'))
   let n = 0
   for await (const line of createInterface({ input: process.stdin })) {
     const r = JSON.parse(line)
@@ -21,16 +22,25 @@ async function mock(k) {
     if (r.method === 'thread/start') {
       assert.ok(r.params.isolatedDynamicTools && r.params.ephemeral)
       assert.deepEqual(r.params.environments, [])
+      if (process.env.MOREAD_TEST_GUEST_LOG) assert.deepEqual(r.params.dynamicTools, [])
       ok({ thread:{ id:'test' }, model:'fixture-gpt' })
     }
     if (r.type === 'get_state') ok({model:{ id:'fixture-pi' }})
     if (r.method === 'turn/start' || r.type === 'prompt') {
       ok({})
       const prompt = r.message ?? r.params.input[0].text
+      if (process.env.MOREAD_TEST_GUEST_LOG) {
+        const data = JSON.parse(prompt)
+        assert.equal(n, 0)
+        fs.appendFileSync(process.env.MOREAD_TEST_GUEST_LOG, JSON.stringify({ k, ...data }) + '\n')
+        if (data.question === 'slow') await wait(900)
+        if (data.question === 'fail') process.exit(2)
+      }
       const book_id = /book_id=([^\s\]]+)/.exec(prompt)?.[1]
       if (book_id) assert.ok(prompt.includes('<<<资料'))
       n++
-      const text = book_id ? 'answer-' + n : 'fixture-' + k
+      const text = book_id ? 'answer-' + n : process.env.MOREAD_TEST_GUEST_LOG && k === 'codex'
+        ? '信封完好，也可能是拆开后又封上了。' : 'fixture-' + k
       if (k === 'codex') {
         if (n === 1 && book_id) {
           send({id:'tool', method:'item/tool/call', params:{threadId:'test', tool:'say', arguments:{ book_id, message:text }}})

@@ -6,6 +6,7 @@ import { fillColor, lineColor, swatches } from '/anchor.js'
 import { onServerEvent } from '/events.js'
 import { batchFirsts, batchLabel, newMarks } from '/new-marks.js'
 import '/m/mention.js'
+import { guestButton, openGuests } from './guests.js'
 import { $, aboveLine, api, closeSheet, esc, fmtTime, mb, net, openSheet, sheetBody, sheetName, toast } from './lib.js'
 import { onHostChange, showHost } from './host.js'
 import { app, hideBars, keepForOffline, onApp, saveBook, savedBooks, unsaveBook } from './app.js'
@@ -413,8 +414,9 @@ function drawAnn() {
   sheetBody.innerHTML = `<div class="q" style="--c:${lineColor(a.color)}">${esc(a.quote)}</div>
     ${a.note ? `<div class="talk"><div class="who">${nameHtml(a.author, a)}${moreadAi.toTag(a)} · ${fmtTime(a.createdAt)}</div><div class="md">${md(a.note)}</div></div>` : ''}
     ${a.replies.map(r => `<div class="talk"><div class="who">${nameHtml(r.author, r)}${moreadAi.toTag(r)} · ${fmtTime(r.at)}</div>${pics(r.images)}<div class="md">${md(r.text)}</div></div>`).join('')}
-    <div class="acts">${swatches(S.prefs.colors).slice(0, 5).map(c => `<button class="sw${a.color === c.id ? ' on' : ''}" data-color="${c.id}" aria-label="${esc(c.title)}"><i style="background:${lineColor(c.id)}"></i></button>`).join('')}<span style="flex:1"></span><button class="ib" data-del aria-label="${T('删除')}">${icon('trash-2', { size: 20 }) || T('删除')}</button></div>`
+    <div class="acts">${guestButton(a.id)}${swatches(S.prefs.colors).slice(0, 5).map(c => `<button class="sw${a.color === c.id ? ' on' : ''}" data-color="${c.id}" aria-label="${esc(c.title)}"><i style="background:${lineColor(c.id)}"></i></button>`).join('')}<span style="flex:1"></span><button class="ib" data-del aria-label="${T('删除')}">${icon('trash-2', { size: 20 }) || T('删除')}</button></div>`
   sheetBody.onclick = async e => {
+    if (e.target.closest('[data-guests]')) return openGuests(base, realId(a.id), true)
     const color = e.target.closest('[data-color]')?.dataset.color
     try {
       if (color) { put(await write('ann~', 'PATCH', `${base}/annotations/${a.id}`, { color, style: 'highlight' }, { ...a, color, style: 'highlight' })); drawAnn(); viewer.refreshAnnotations() }

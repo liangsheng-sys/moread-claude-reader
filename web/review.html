@@ -110,8 +110,8 @@ const date = iso => moreadLang.date(iso, { month: 'numeric', day: 'numeric' })
 const data = await (await fetch('/api/review')).json()
 const books = Object.fromEntries(data.books.map(b => [b.id, b]))
 // 双伴读：「Claude 的」分成两项；每一条按它的 by 写名字
-const aiName = x => moreadAi.duo() ? moreadAi.who(x) : moreadAi.name()
-const aiTag = x => moreadAi.duo() ? moreadAi.nameTag(x) : moreadAi.name()
+const aiName = x => moreadAi.who(x)
+const aiTag = x => moreadAi.nameTag(x) || esc(aiName(x))
 function syncWho() {
   const sel = $('#fWho'), claude = sel.querySelector('[value=claude]'), agy = sel.querySelector('[value=agy]')
   if (moreadAi.duo()) {

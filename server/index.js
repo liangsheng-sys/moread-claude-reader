@@ -6,6 +6,7 @@ import { spawn } from 'node:child_process'
 import express from 'express'
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js'
 import { createMcpServer } from './mcp.js'
+import { mountGuests } from './guests.js'
 import { initStore, flushAll, events } from './store.js'
 import * as store from './store.js'
 import { initLibrary, scan, listBooks, getBook, summary, currentBookId, getLibraryDir, loadBook, checkFinished, setFinished, setTocOverride, setShelved, readableFile, readiness } from './library.js'
@@ -349,6 +350,7 @@ app.get('/api/books/:id/search', async (req, res) => {
 
 // ---------- 批注 / 笔记 / 对话 ----------
 
+mountGuests(app, bookOr404)
 app.get('/api/books/:id/annotations', (req, res) => {
   const book = bookOr404(req, res)
   if (book) res.json(store.listAnnotations(book.id).map(withBy))
@@ -398,7 +400,7 @@ app.post('/api/books/:id/annotations/:ann/replies', (req, res) => {
   if (!text.trim() && !images.length) return res.status(400).json({ error: T('没有内容') })
   const item = store.replyAnnotation(book.id, req.params.ann, 'me', text, { images, ...writtenAt(req, 'at') })
   if (!item) return res.status(404).end()
-  store.pushInbox({ bookId: book.id, kind: 'reply', section: item.section, quote: item.quote, text, annotationId: item.id, ...(images.length && { images }), ...(duoOn() && { replyAt: item.replies.at(-1).at }) })
+  store.pushInbox({ bookId: book.id, kind: 'reply', section: item.section, quote: item.quote, text, annotationId: item.id, ...(images.length && { images }), replyAt: item.replies.at(-1).at })
   store.logExchange({ role: 'user', kind: 'chat', source: 'reader', bookId: book.id, chars: chars(text), ...(images.length && { images: images.length }) })
   res.json(withBy(item))
 })

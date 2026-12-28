@@ -20,6 +20,7 @@ import { getBookSummary, listMemories } from './memory.js'
 import { getSettings } from './settings.js'
 import { loadConfig } from './config.js'
 import { recordError } from './errors.js'
+import { BACKENDS, isBridge, LABELS } from './backends.js'
 import { runOneShot, agyDetail, agyTimeoutSec } from './oneshot.js'
 import { showToast, notifySupported } from './notify.js'
 import { T, replyLangLine } from './i18n.js'
@@ -426,6 +427,11 @@ export async function generateAway(ctx) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'moread-remind-'))
   try {
     const r = await runOneShot({ prompt: awayPrompt(ctx), timeoutMs: timeoutSec * 1000, cwd: dir, claude: { command, model }, agy: { model: agyModel } }).done
+    if (isBridge(r.backend)) {
+      if (r.res?.is_error || !r.res?.result) throw Error(LABELS[r.backend] + ': ' + (r.err || 'No result'))
+      ctx.generatedBy = r.backend
+      return r.res.result.trim().slice(0, 300)
+    }
     if (r.backend === 'agy') return agyText(r, agyTimeoutSec(timeoutSec))
     if (r.timedOut) throw new Error(`claude 超过 ${timeoutSec} 秒没回`)
     // 退出码不是 0：输出里哪怕有 JSON 也是报错（没登录、额度用完），不能当消息发出去
@@ -514,7 +520,7 @@ export function createRealEngine({ companionOnline = () => false, onClaude, earl
     deliver: deliverToast,
     generate: generateAway,
     onClaude: onClaude ?? ((msg, ctx) => {
-      store.addMessage(msg.bookId, 'claude', msg.body, { section: ctx.lastBookRaw?.progress?.section, reminder: true })
+      store.addMessage(msg.bookId, 'claude', msg.body, { section: ctx.lastBookRaw?.progress?.section, reminder: true, ...(ctx.generatedBy && { by: ctx.generatedBy }) })
     }),
     onError: (e, where) => { console.error(`[提醒] ${where}：${e.message}`); recordError('reminders', e, { where }) },
   })
@@ -528,10 +534,10 @@ export function createRealEngine({ companionOnline = () => false, onClaude, earl
  * POST 成功但回应丢了、脚本又放进待合并文件，或追加和认领交错，都只会留一条。返回 true = 新写入。
  */
 export const AWAY_ID = /^rem-[A-Za-z0-9-]{1,48}$/
-export function addAwayMessage({ id, bookId, text, at, section }) {
+export function addAwayMessage({ id, bookId, text, at, section, by }) {
   if (typeof id !== 'string' || !AWAY_ID.test(id) || typeof bookId !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(bookId) || typeof text !== 'string' || !text.trim()) throw Object.assign(new Error('bad away message'), { status: 400 })
   if (store.listMessages(bookId).some(m => m.id === id)) return false
-  store.addMessage(bookId, 'claude', text.slice(0, 300), { id, ...(typeof at === 'string' && { at }), ...(Number.isFinite(section) && { section }), reminder: true })
+  store.addMessage(bookId, 'claude', text.slice(0, 300), { id, ...(BACKENDS.includes(by) && { by }), ...(typeof at === 'string' && { at }), ...(Number.isFinite(section) && { section }), reminder: true })
   return true
 }
 

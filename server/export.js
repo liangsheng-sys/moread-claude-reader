@@ -3,9 +3,9 @@ import * as store from './store.js'
 import * as knowledge from './knowledge.js'
 import { getBookSummary } from './memory.js'
 import { T } from './i18n.js'
-import { duoOn, NAMES, speakerOf } from './speakers.js'
+import { LABELS, authorKey } from './backends.js'
 
-const who = x => (x.author ?? x.role) !== 'claude' ? T('我') : duoOn() ? NAMES[speakerOf(x)] : 'Claude'
+const who = x => (x.author ?? x.role) !== 'claude' ? T('我') : LABELS[authorKey(x)]
 const quote = s => s.split('\n').map(l => `> ${l}`).join('\n')
 const date = iso => iso?.slice(0, 16).replace('T', ' ') ?? ''
 

@@ -1,4 +1,5 @@
 // 给 Claude Code 的 MCP 工具。命名与 MoRead 的 ReaderToolset 对齐。
+import { isBridge } from './backends.js'
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
 import { currentBookId, getBook, listBooks, loadBook, readableFile, setTocOverride, summary } from './library.js'
@@ -8,7 +9,7 @@ import * as store from './store.js'
 import { getSettings } from './settings.js'
 import { chapterAt, chaptersOf, channelOnline, quotaStatus, useAnnotationQuota } from './proactive.js'
 import { EPS, offsetAt, quoteFrac, readPermit } from './read-pos.js'
-import { currentModel } from './companion-status.js'
+import { currentBackend, currentModel } from './companion-status.js'
 import * as duo from './duo.js'
 import { callFor, duoGuide, duoOn, NAMES, speakerOf } from './speakers.js'
 import { recordUse } from './memory-usage.js'
@@ -33,7 +34,7 @@ const modelTag = as => {
   // 刚被请走的那位（开关关掉时他还在说）：共用的模型已经是留下那位的了，只记是谁
   if (duo.isDismissed(as)) return { by: as }
   const on = duoOn(), m = (on ? duo.online(as) : channelOnline()) ? currentModel(as) : null
-  return { ...(m && { model: m }), ...(on && { by: as }) }
+  return { ...(m && { model: m }), ...((on || isBridge(currentBackend()) && channelOnline()) && { by: on ? as : currentBackend() }) }
 }
 import { formatResults as formatNoteResults, getNote, headLine as noteHeadLine, searchNotes, SOURCES as NOTE_SOURCES } from './notes-index.js'
 

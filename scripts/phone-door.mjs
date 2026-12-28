@@ -11,6 +11,12 @@ import { clearDoor, doorRunning, wantsDoor, writeDoor } from '../server/door.js'
 import { base, dataDir, readUpdateLock, root } from '../server/launcher.js'
 
 const sleep = ms => new Promise(r => setTimeout(r, ms))
+import { preferred, shown } from '../server/backends.js'
+function options() {
+  let cfg
+  try { cfg = JSON.parse(fs.readFileSync(path.join(dataDir, 'settings.json'), 'utf8')).companion } catch {}
+  return { defaultBackend: preferred(cfg), backends: shown(cfg), duo: { enabled: !!cfg?.duo?.enabled } }
+}
 const wanted = () => { try { return wantsDoor(JSON.parse(fs.readFileSync(path.join(dataDir, 'settings.json'), 'utf8'))) } catch { return false } }
 // 端口上有人在听就算阅读器开着：它忙着建索引时可能好几秒不回话，那也不能去抢连接
 const readerUp = () => new Promise(r => { const c = net.connect(Number(new URL(base).port), '127.0.0.1'); const end = v => { c.destroy(); r(v) }; c.once('connect', () => end(true)).once('error', () => end(false)).setTimeout(2000, () => end(true)) })
@@ -41,7 +47,7 @@ const json = (res, code, body) => res.writeHead(code, { 'Content-Type': 'applica
 function answer(req, res) {
   const p = req.url.split('?')[0]
   req.resume()
-  if (p === '/api/host' && req.method === 'GET') return json(res, 200, { reader: false, starting: !!starting, failed })
+  if (p === '/api/host' && req.method === 'GET') return json(res, 200, { reader: false, ...options(), starting: !!starting, failed })
   if (p === '/api/host/start' && req.method === 'POST') {
     if (readUpdateLock()) return json(res, 409, { ok: false, error: T('电脑上正在更新 CC伴读，更新完再打开') })
     if (!starting) {

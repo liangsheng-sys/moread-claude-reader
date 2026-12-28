@@ -27,6 +27,8 @@ import * as companionStatus from './companion-status.js'
 import { reachOf, round4 } from './read-pos.js'
 import * as companionContext from './companion-context.js'
 import * as duo from './duo.js'
+import { rpcCommand } from './reader-rpc.js'
+import { BACKENDS, LABELS, shown, preferred, isBridge } from './backends.js'
 import { asWho, duoOn, NAMES, withBy } from './speakers.js'
 import { buildId } from './build.js'
 import { coverFor, MIME as COVER_MIME } from './cover.js'
@@ -632,9 +634,12 @@ const newMarkSince = (() => {
   if (!g.newMarkSince) { g.newMarkSince = store.now(); store.save(null, 'global', g) }
   return g.newMarkSince
 })()
-app.get('/api/settings', (req, res) => res.json({ settings: getSettings(), quota: proactive.quotaStatus(), newMarkSince }))
+app.get('/api/settings', (req, res) => res.json({ settings: getSettings(), quota: proactive.quotaStatus(), newMarkSince, agyInstalled: hasAgy() }))
 app.post('/api/settings', async (req, res) => {
   const wasOn = !!getSettings().reminders?.enabled, hadDoor = wantsDoor(getSettings())
+  if (req.body?.companion?.duo?.enabled && (isBridge(companionStatus.currentBackend()) && proactive.channelOnline() || isBridge(lastLaunchBackend) && Date.now() - lastLaunch < LAUNCH_LOCK_MS)) {
+    return res.status(409).json({ error: T('请先关闭当前伴读，再开启双伴读') })
+  }
   const wasDuo = duo.beforeToggle()
   let settings = updateSettings(req.body)
   duo.toggled(wasDuo)   // 双伴读的开关
@@ -661,9 +666,9 @@ const statusNow = () => {
   // 换书后正在为伴读整理上下文（压缩 / 开新会话）：顶栏显示成「忙」
   const ctx = q.online && companionContext.busySnapshot()
   // 界面里「伴读」叫什么：在线时跟在线的那个后端走（用户可能临时换了一个启动），离线时跟设置里的默认后端走
-  const defaultBackend = getSettings().companion?.backend === 'agy' ? 'agy' : 'claude'
+  const defaultBackend = preferred(getSettings().companion)
   const ai = q.online && snap.backend ? snap.backend : defaultBackend
-  return { ...q, ...snap, ai, defaultBackend, ...(ctx && { busy: ctx }), build: BUILD, root, canLaunch: process.platform === 'win32', launching: Date.now() - lastLaunch < LAUNCH_LOCK_MS, launchingBackend: Date.now() - lastLaunch < LAUNCH_LOCK_MS ? lastLaunchBackend : null }
+  return { ...q, ...snap, ai, defaultBackend, backends: shown(getSettings().companion), ...(ctx && { busy: ctx }), build: BUILD, root, canLaunch: process.platform === 'win32', launching: Date.now() - lastLaunch < LAUNCH_LOCK_MS, launchingBackend: Date.now() - lastLaunch < LAUNCH_LOCK_MS ? lastLaunchBackend : null }
 }
 /** 双伴读开着时：原有字段照给（online = 任一位在线；模型、忙闲取正在说的那位，没有就取在线的），另加 duo */
 function duoStatus() {
@@ -691,8 +696,9 @@ app.post('/api/companion/launch', (req, res) => {
   if (process.platform !== 'win32') return res.status(400).json({ ok: false, error: T('只有 Windows 上能从这里启动') })
   const asked = req.body?.backend
   if (duoOn()) return launchDuo(asked, res)
-  if (asked != null && asked !== 'claude' && asked !== 'agy') return res.status(400).json({ ok: false, error: 'bad backend' })
-  const want = asked ?? (getSettings().companion?.backend === 'agy' ? 'agy' : 'claude')
+  if (asked != null && !BACKENDS.includes(asked)) return res.status(400).json({ ok: false, error: 'bad backend' })
+  const want = asked ?? preferred(getSettings().companion)
+  if (!shown(getSettings().companion).includes(want)) return res.status(400).json({ ok: false, error: T('请在设置中启用伴读后端') })
   if (proactive.quotaStatus().online) {
     const cur = companionStatus.currentBackend() ?? 'claude'
     if (asked && asked !== cur) return res.json({ ok: false, reason: 'online', backend: cur })
@@ -701,6 +707,9 @@ app.post('/api/companion/launch', (req, res) => {
   if (Date.now() - lastLaunch < LAUNCH_LOCK_MS) {
     if (asked && lastLaunchBackend && asked !== lastLaunchBackend) return res.json({ ok: false, reason: 'launching', backend: lastLaunchBackend })
     return res.json({ ok: true, launching: true, backend: lastLaunchBackend ?? want })
+  }
+  if (isBridge(want)) {
+    try { rpcCommand(want) } catch (err) { return res.status(400).json({ ok: false, error: err.message }) }
   }
   const error = openCompanion(want, asked)
   if (error) return res.status(error.status).json({ ok: false, error: error.message })
@@ -714,7 +723,7 @@ function openCompanion(want, asked, onFail = () => { lastLaunch = 0 }) {
   const bat = process.env.MOREAD_TEST_COMPANION_BAT || path.join(root, '和Claude一起读.bat')
   if (!fs.existsSync(bat)) return { status: 404, message: T('找不到「和Claude一起读.bat」') }
   try {
-    const title = want === 'agy' ? 'CC伴读 · 和Gemini一起读' : 'CC伴读 · 和Claude一起读'
+    const title = 'CC伴读 · 和' + LABELS[want] + '一起读'
     const extra = asked ? ` --backend ${asked}` : ''
     const child = spawn(process.env.ComSpec || 'cmd.exe', ['/d', '/c', `start "${title}" /d "${root}" cmd /d /c ""${bat}"${extra}"`], { cwd: root, detached: true, stdio: 'ignore', windowsVerbatimArguments: true })
     child.on('error', onFail)
@@ -795,7 +804,7 @@ app.post('/api/companion/stop', async (req, res) => {
   error ? res.status(409).json({ ok: false, error }) : res.json({ ok: true })
 })
 // 手机上的「电脑」面板。阅读器关着时，同样的地址由看门程序（scripts/phone-door.mjs）回答 reader: false
-app.get('/api/host', (req, res) => { const s = statusNow(); res.json({ reader: true, wake: wantsDoor(getSettings()), online: s.online, launching: s.launching, canLaunch: s.canLaunch, ai: s.launchingBackend && !s.online ? s.launchingBackend : s.ai, defaultBackend: s.defaultBackend, agy: hasAgy(), ...(s.duo && { duo: s.duo }) }) })
+app.get('/api/host', (req, res) => { const s = statusNow(); res.json({ reader: true, wake: wantsDoor(getSettings()), online: s.online, launching: s.launching, canLaunch: s.canLaunch, ai: s.launchingBackend && !s.online ? s.launchingBackend : s.ai, defaultBackend: s.defaultBackend, backends: s.backends, agy: hasAgy(), ...(s.duo && { duo: s.duo }) }) })
 app.post('/api/host/start', (req, res) => res.json({ ok: true }))
 app.post('/api/host/stop', async (req, res) => {
   if (!wantsDoor(getSettings())) return res.status(409).json({ ok: false, error: T('关掉以后手机就打不开它了。先在电脑的「设置 → 手机阅读」里打开「阅读器关着时，也能从手机打开」') })
@@ -821,14 +830,14 @@ app.post('/api/companion/status', (req, res) => {
   if (req.body?.idle) { companionContext.noteIdle(who); companionStatus.clearBusy(who); who ? duo.idle(who) : duo.dismissedIdle(as) }
   // Gemini 驱动：一条消息没处理成（超时 / agy 意外退出，重试后仍不行），记进足迹页「陪读问题与报错」。
   // 这时 agy 多半已经不在、阅读器显示离线，所以放在在线检查之前
-  if (req.body?.failed) recordError('companion', new Error(String(req.body.failed.reason ?? 'failed').slice(0, 300)), { where: 'agy', kind: String(req.body.failed.kind ?? ''), bookId: req.body.failed.bookId ? String(req.body.failed.bookId) : undefined })
+  if (req.body?.failed) recordError('companion', new Error(String(req.body.failed.reason ?? 'failed').slice(0, 300)), { where: BACKENDS.includes(req.body.backend) ? req.body.backend : 'agy', kind: String(req.body.failed.kind ?? ''), bookId: req.body.failed.bookId ? String(req.body.failed.bookId) : undefined })
   if (!companionOnline(who)) return res.json({ ok: true, ignored: true })
   if (req.body?.backend) companionStatus.setBackend(String(req.body.backend), who)
   if (req.body?.model) companionStatus.setModel(String(req.body.model), who)
   res.json({ ok: true })
 })
 // Gemini 伴读可选的模型（`agy models`，缓存几分钟）。没装 agy：{ installed: false }
-app.get('/api/agy/models', async (req, res) => res.json(await listAgyModels({ fresh: req.query.fresh === '1' })))
+app.get('/api/agy/models', async (req, res) => res.json(req.query.check === '1' ? { installed: hasAgy() } : await listAgyModels({ fresh: req.query.fresh === '1' })))
 // 换书时整理伴读上下文（server/companion-context.js）：scripts/companion.mjs 的守护循环轮询、动手前 begin、做完 end
 // 双伴读开着时回答里带 duo: true（Gemini 驱动据此换会话文件、重写 agent 文件）；as 说的是哪一位
 app.get('/api/companion/context', (req, res) => {
@@ -946,9 +955,9 @@ app.post('/api/reminders/tick', async (req, res) => {
 })
 // 计划任务脚本离线时请 Claude 写了久未读消息，写进对话前发现服务起来了：交给服务存（服务的缓存里才是最新的对话）
 app.post('/api/reminders/message', (req, res) => {
-  const { id, bookId, text, at, section } = req.body ?? {}
+  const { id, bookId, text, at, section, by } = req.body ?? {}
   if (!getBook(bookId)) return res.status(400).json({ error: 'bad request' })
-  try { res.json({ ok: true, added: addAwayMessage({ id, bookId, text, at, section }) }) }
+  try { res.json({ ok: true, added: addAwayMessage({ id, bookId, text, at, section, by }) }) }
   catch (e) { res.status(e.status ?? 500).json({ error: e.message }) }
 })
 app.post('/api/reminders/test', async (req, res) => {
@@ -976,7 +985,7 @@ app.all('/api/context', (req, res) => {
     inboxHint: !forAgy, langLine: !forAgy, fence: forAgy,
   })
   // Gemini 驱动：只要这几行和回复语言（写进 agent 正文），不记足迹
-  if (forAgy) return res.json({ lines, replyLangLine: replyLangLine() })
+  if (forAgy) return res.json({ lines, bookId: id, replyLangLine: replyLangLine() })
   const promptChars = Number(req.body?.promptChars ?? 0)
   // 伴读会话的终端里说了话：这一轮结束（Stop）之前不去重启它，也说明会话里已经有这本书的内容了
   if (req.method === 'POST' && promptChars > 0 && isCompanionSession(req.body?.session_id)) companionContext.noteWork({ terminal: true }, duoWho('claude'))
@@ -1049,8 +1058,9 @@ app.post('/api/inbox/release', (req, res) => res.json({ ok: true, again: duoOn()
 // 实时推送（Claude 留批注 / 说话时阅读器立即刷新）。channel 桥接连接时带 ?client=channel，用来判断 Claude 是否在线。
 app.get('/api/events', (req, res) => {
   res.set({ 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' })
+  if (req.query.client === 'channel' && isBridge(req.query.backend) && (duoOn() || proactive.channelOnline())) return res.sendStatus(409)
   res.flushHeaders()
-  const isChannel = req.query.client === 'channel', as = asWho(req.query.backend)
+  const isChannel = req.query.client === 'channel', as = BACKENDS.includes(req.query.backend) ? req.query.backend : 'claude'
   const send = e => res.write(`data: ${JSON.stringify(e.item && (e.type === 'annotation' || e.type === 'message') ? { ...e, item: withBy(e.item) } : e)}\n\n`)
   const ping = setInterval(() => res.write(': ping\n\n'), 25000)
   events.on('change', send)

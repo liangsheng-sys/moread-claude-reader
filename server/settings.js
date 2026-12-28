@@ -2,7 +2,8 @@
 // ProactiveAnnotationLimits，但主动陪读默认开启：桌面版不额外花钱，只占用 Claude 订阅的用量。
 import { load, save } from './store.js'
 
-export const BACKENDS = ['claude', 'agy']
+import { BACKENDS } from './backends.js'
+export { BACKENDS }
 
 export const DEFAULTS = {
   spoilerGuard: true,
@@ -145,9 +146,16 @@ export function updateSettings(patch) {
     if ('compactWindow' in c) c.compactWindow = Number(c.compactWindow)
     if ('onBookSwitch' in c && !['none', 'compact', 'new'].includes(c.onBookSwitch)) c.onBookSwitch = DEFAULTS.companion.onBookSwitch
     if ('replyLang' in c && !['ui', 'zh-CN', 'zh-TW', 'en', 'ja', 'ko'].includes(c.replyLang)) c.replyLang = 'ui'
+    if ('hidden' in c) c.hidden = BACKENDS.filter(k => Array.isArray(c.hidden) && c.hidden.includes(k))
+    for (const key of ['codexModel', 'piModel']) {
+      if (key in c && !(typeof c[key] === 'string' && /^[\w][\w./:@+-]{0,149}$/.test(c[key]))) c[key] = ''
+    }
     if ('backend' in c && !BACKENDS.includes(c.backend)) c.backend = DEFAULTS.companion.backend
     // 模型 id 原样传给 agy 命令行：只收字母数字和 . _ -，别的（空格、引号）一律退回默认
     if ('agyModel' in c) c.agyModel = /^[\w.-]{1,80}$/.test(String(c.agyModel ?? '')) ? String(c.agyModel) : DEFAULTS.companion.agyModel
+    if (c.hidden?.some(k => k === 'claude' || k === 'agy') || (['codex', 'pi'].includes(c.backend) && patch.companion?.backend)) {
+      c.duo = { ...c.duo, enabled: false }
+    }
     if ('duo' in c) {
       const d = c.duo && typeof c.duo === 'object' ? c.duo : {}, dd = DEFAULTS.companion.duo
       c.duo = {

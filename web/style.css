@@ -135,6 +135,8 @@ html:lang(en) {
 
 /* 批注里的客座邀请 */
 button.guest-open { border: 0; background: none; font-size: 13px; color: var(--accent); padding: 6px 0; }
+button.group-open { display: block; max-width: 100%; text-overflow: ellipsis; white-space: nowrap; overflow: hidden; text-align: left; }
+.guest-dialog button[data-mode] { flex: 1; margin: 4px 0 12px; }
 .guest-dialog {
   width: min(440px, 94vw); max-height: 90dvh; padding: 18px 20px; border-radius: 16px;
   background: var(--surface); color: var(--ink); font: 14px/1.55 var(--sans);

@@ -1,8 +1,9 @@
 // 桌面和手机共用。只在点名时联网，不经过手机离线补发队列。
+import { groupNames } from './mention.js'
 const drafts = new Map()
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;' })[c])
 const option = (value, label, selected) => `<option value="${esc(value)}" ${selected ? 'selected' : ''}>${esc(label)}</option>`
-const label = c => c.name + (c.id === c.backend ? '' : ' · ' + (c.backend === 'pi' ? 'Pi' : 'Codex'))
+const label = c => [c.name, c.id !== c.backend && ({ claude: 'Claude', agy: 'Gemini', codex: 'Codex', pi: 'Pi' })[c.backend], c.profile].filter(Boolean).join(' · ')
 const custom = c => c && c.id !== c.backend
 const request = async (url, body, signal) => {
   const r = await fetch(url, { signal, cache: 'no-store', ...(body && { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }) })
@@ -16,8 +17,22 @@ export function guestButton(id) {
   return `<button class="guest-open" data-guests="${esc(id)}" type="button">＋ ${T('邀请伴读')}</button>`
 }
 
-export async function openGuests(base, id, mobile = false) {
-  const url = base + '/annotations/' + encodeURIComponent(id) + '/guests'
+export function groupAudience(status) {
+  return (status.group?.members || []).map(({ id, name, paused }) => ({ id, name, paused }))
+}
+
+export function groupButton(button, status, mobile) {
+  groupNames(status.group)
+  if (!button) return
+  const added = status.group?.members ?? []
+  button.textContent = added.length ? added.map(m => m.name + (m.paused ? ' ‖' : m.error ? ' !' : m.busy ? ' …' : '')).join(' · ') + ' ＋'
+    : '＋ ' + T('加入伴读')
+  button.title = T('加入伴读')
+  button.onclick = () => openGuests(null, null, mobile)
+}
+
+export async function openGuests(base, id, mobile = false, group = !id) {
+  const url = group ? '/api/group' : base + '/annotations/' + encodeURIComponent(id) + '/guests'
   const box = document.createElement('dialog')
   box.className = 'guest-dialog'
   box.setAttribute('data-no-i18n', '')
@@ -26,6 +41,14 @@ export async function openGuests(base, id, mobile = false) {
     <section></section><p role="alert"></p>`
   const $ = s => box.querySelector(s)
   const body = $('section')
+  if (id) {
+    body.insertAdjacentHTML('beforebegin', `<div class="guest-row"><button data-mode="once" aria-pressed="${!group}">${T('临时问一句')}</button><button data-mode="group" aria-pressed="${group}">${T('加入伴读')}</button></div>`)
+    for (const b of box.querySelectorAll('[data-mode]')) b.onclick = () => {
+      if ((b.dataset.mode === 'group') === group || pending) return
+      box.close()
+      openGuests(base, id, mobile, !group)
+    }
+  }
   let state, selected, count = 0, pending = false, timer, poll
   const showError = err => { $('[role=alert]').textContent = err instanceof TypeError ? T('请先连接电脑') : err?.message || '' }
   const byId = key => state.cards.find(c => c.id === key)
@@ -34,7 +57,26 @@ export async function openGuests(base, id, mobile = false) {
     selected = key
   }
   const running = () => state.job?.status === 'running'
+  function displayGroup() {
+    const { members, cards, base } = state
+    groupNames(members.length ? { base, members: members.map(m => ({ name:m.card.name, paused:m.paused })) } : null)
+    const choices = cards.filter(c => !members.some(m => m.card.id === c.id || m.card.name === c.name) && !base.some(b => b.name === c.name))
+    if (!choices.some(c => c.id === selected)) selected = choices[0]?.id
+    const c = byId(selected)
+    const row = (text, key, attr) => `<div class="guest-row"><span>${esc(text)}</span><button ${attr}="${esc(key)}">${T('离开')}</button></div>`
+    body.innerHTML = `<small>${T('持续参与各本书的新对话和批注，直到离开。可用 @ 点名。')}</small>
+      ${base.map(b => row(b.name, b.backend, 'data-stop-base')).join('')}
+      ${members.map(m => row([label(m.card), m.card.model, m.paused ? T('已暂停') : m.error ? T('上次未答复，下次提问时重试') : m.busy && T('正在等回复…')].filter(Boolean).join(' · '), m.id, 'data-remove-member')).join('')}
+      <hr>
+      ${c ? `<select data-choose aria-label="${T('选择名片')}">${choices.map(v => option(v.id,label(v),v.id === c.id)).join('')}</select>
+        <div class="guest-preview">${esc([c.model || T('默认模型'), c.role].filter(Boolean).join('\n'))}</div>` : ''}
+      ${mobile || !cards.length ? '' : `<div class="guest-tools"><button data-new>＋ ${T('新建名片')}</button>${custom(c) ? `<button data-edit>${T('编辑名片')}</button><button data-copy>${T('复制名片')}</button>` : ''}</div>`}
+      <small>${T('新成员从下一问开始接收文字、选段和同轮回复。每位分别使用额度，换书后另开上下文。')}</small>
+      ${c ? `<button class="guest-submit" data-add-member>${esc(T('让 {name} 加入伴读', { name: c.name }))}</button>` : ''}`
+    if (c) $('[data-choose]').onchange = e => { selected = e.target.value; displayGroup() }
+  }
   function display() {
+    if (group) return displayGroup()
     const { seats, cards, job } = state
     const choices = cards.filter(c => !seats.includes(c.id))
     if (running()) selectCard(job.cardId)
@@ -120,6 +162,9 @@ export async function openGuests(base, id, mobile = false) {
     if (pending) return
     const d = e.target.closest('button')?.dataset
     if (!d) return
+    if ('addMember' in d) return run({ action: 'join', card: byId(selected) })
+    if (d.removeMember) return run({ action: 'leave', id: d.removeMember })
+    if (d.stopBase && confirm(T('关闭这位正在运行的伴读？'))) return run({ action: 'stop-base', id: d.stopBase })
     if (d.pick) { showError(); selectCard(d.pick); display() }
     if (d.leave) run({ action: 'leave', cardId: d.leave })
     if ('join' in d) run({ action: 'join', cardId: $('[data-list]').value })
@@ -130,11 +175,13 @@ export async function openGuests(base, id, mobile = false) {
   function edit(card, copy) {
     showError()
     const defaults = state.cards.filter(c => !custom(c))
+    if (!defaults.length) return showError(Error(T('请在设置中启用伴读后端')))
     const id = copy ? undefined : card?.id
     body.innerHTML = `<form>
       <label>${T('名片名称')}<input required maxlength="24" name="name" value="${esc(copy ? '' : card?.name)}"></label>
       <div class="guest-row"><select name="backend" aria-label="${T('伴读后端')}">${defaults.map(c => option(c.backend,c.name,c.backend === card?.backend)).join('')}</select>
       <input name="model" aria-label="${T('默认模型')}" maxlength="150" placeholder="${T('默认模型')}" value="${esc(card?.model)}"></div>
+      <label data-profile hidden>${T('Pi 套餐')}<select name="profile"></select></label>
       <label>${T('口吻与视角')}<select data-source hidden></select><textarea rows="5" name="role" maxlength="800">${esc(card?.role)}</textarea></label>
       <small>${T('口吻会随问题发送，并在回复中保留快照。')}</small>
       <div class="guest-tools"><button type="button" data-back>${T('取消')}</button>${id ? `<button type="button" data-remove>${T('删除名片')}</button>` : ''}
@@ -142,6 +189,20 @@ export async function openGuests(base, id, mobile = false) {
     const form = $('form')
     form.elements.namedItem('name').focus()
     const source = $('[data-source]')
+    const profile = form.elements.namedItem('profile')
+    if (card?.profile) profile.innerHTML = option(card.profile, card.profile, true)
+    const backend = form.elements.namedItem('backend')
+    const updateProfile = () => {
+      profile.disabled = backend.value !== 'pi'
+      form.querySelector('[data-profile]').hidden = profile.disabled || !profile.options.length
+      form.elements.namedItem('model').placeholder = profile.disabled ? T('默认模型') : 'provider/model'
+    }
+    backend.onchange = updateProfile
+    updateProfile()
+    request('/api/pi-profiles').then(profiles => {
+      if (profiles.length) profile.innerHTML = option('', T('默认'), !card?.profile) + profiles.map(p => option(p,p,p === card?.profile)).join('')
+      updateProfile()
+    }).catch(showError)
     Promise.all([request('/api/styles'), request('/api/personas')]).then(([styles, people]) => {
       source.innerHTML = option('', T('从阅读风格或角色卡填入'), true)
         + styles.styles.map(s => option(s.id,s.label,false)).join('')
@@ -164,6 +225,13 @@ export async function openGuests(base, id, mobile = false) {
       pending = true
       try {
         const saved = await request('/api/guest-cards', { ...Object.fromEntries(new FormData(form)), id, remove })
+        if (group) {
+          state = await request(url)
+          selected = saved.id
+          showError()
+          display()
+          return
+        }
         if (remove) await request(url, { action: 'leave', cardId: id })
         state = await request(url)
         const full = !id && state.seats.length >= 2

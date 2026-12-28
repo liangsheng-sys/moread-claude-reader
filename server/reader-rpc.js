@@ -156,7 +156,7 @@ export function startRpc(k, { model, instructions, tools = [], url, onChild, tim
   })
   async function begin() {
     if (codex) {
-      await request('initialize', { clientInfo: { name: 'moread', title: 'CC Reader', version: '1.12.0' }, capabilities: { experimentalApi: true } })
+      await request('initialize', { clientInfo: { name: 'moread', title: 'CC Reader', version: '1.13.0' }, capabilities: { experimentalApi: true } })
       send({ method: 'initialized' })
       const data = await request('thread/start', {
         ephemeral: true, isolatedDynamicTools: true, environments: [],

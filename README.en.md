@@ -16,6 +16,14 @@ Leave model fields blank for CLI defaults or specify a Codex model ID or Pi `pro
 
 Use **Stop companion** in the library or reader to close a managed companion window after it finishes answering. Library tasks have a separate backend picker. Saving a library default also applies it to automatic suggestions.
 
+### Invite a guest to an annotation
+
+Open a highlight or annotation and choose **Invite a companion**. Add Codex or Pi, select a name, write your question, review the preview and choose **Ask only …**. For an independent opinion, keep the default context. To ask for feedback on a previous answer, include the last text reply. Choose **Leave** to free a seat. An online phone can use profiles created on the computer.
+
+- Each annotation seats up to two guests. Create or copy a profile on desktop to give the same model two voices. Fill the editable voice field from a reading style or the name, description and personality of a character card (up to 800 characters). World books are excluded. Built-in profiles use companion settings. A blank model on a custom profile uses the CLI default.
+- Each question starts a fresh session and uses the selected service's quota. The guest receives its name and voice, the passage and question, and optionally the last one or four text replies. The preview includes up to 8,000 characters of the passage and 4,000 per reply. Guests have no reader tools or automatic access to other threads, memories or images. Stopping prevents a pending reply from being saved. It cannot undo an earlier submission or charge.
+- A successful exchange is saved in the annotation and is visible to regular companions when they read that thread. The regular reply field still goes to them. Reopen **Invite a companion** to ask a guest again. Saved replies keep the original name, model and voice after profile edits or deletion. Markdown exports include the speaker's name and omit the voice instructions.
+
 ![Reading page: Claude's wavy underlines and highlights on the page, the companion chat on the right](docs/images/en/reader-chat.png)
 
 <table>

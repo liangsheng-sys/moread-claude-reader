@@ -86,12 +86,33 @@ export function undoDelete(url) {
   return op.local
 }
 
+function rememberPosition(op, at) {
+  const bookId = bookOf(op.url)
+  const last = read(LAST, {})
+  if (last[bookId]?.updatedAt > at) return
+  delete last[bookId]
+  last[bookId] = { ...op.body, updatedAt: at }
+  put(LAST, Object.fromEntries(Object.entries(last).slice(-300)))
+}
+
 /** 位置。body 里带 basedOn（这一页知道的、电脑上最后一次进度的时间）和 moved（翻过页没有），能不能盖掉由电脑判断 */
 export async function writePosition(bookId, body) {
   const old = pending().filter(o => o.kind === 'pos' && bookOf(o.url) === bookId)
   if (old.some(o => o.body.moved && o.body.basedOn === body.basedOn)) body = { ...body, moved: true }   // 上次断网时翻过页，这次只是重新打开
   save(pending().filter(o => !old.some(x => x.id === o.id)))   // 只留最新的位置
-  return await submit({ id: uid(), kind: 'pos', method: 'POST', url: `/api/books/${bookId}/progress`, body: { ...body, by: me }, at: new Date().toISOString() }) ?? { ok: true, offline: true }
+  const op = { id: uid(), kind: 'pos', method: 'POST', url: `/api/books/${bookId}/progress`, body: { ...body, by: me }, at: new Date().toISOString() }
+  // WebKit 切走时不能等 flush 的微任务再发。和时长一样，先落本机，保留同一编号补发。
+  if (globalThis.document?.hidden && !lately()) {
+    save([...pending(), { ...op, tried: true }])
+    void fetch(op.url, { method: 'POST', keepalive: true, headers: { 'Content-Type': 'application/json', 'X-Op-Id': op.id }, body: JSON.stringify(op.body) })
+      .then(r => r.ok ? r.json() : null).then(r => {
+        if (!r?.at) return
+        rememberPosition(op, r.at)
+        drop(op.id)
+      }).catch(() => {})
+    return { ok: true, offline: true }
+  }
+  return await submit(op) ?? { ok: true, offline: true }
 }
 
 export async function writeTime(bookId, body, keepalive = false) {
@@ -134,7 +155,7 @@ export function flush() {
           if (isNew(op) && op.local?.id && r?.id) put(IDS, Object.fromEntries([...Object.entries(read(IDS, {})), [op.local.id, r.id]].slice(-300)))
           if (results.has(op.id)) results.set(op.id, { data: r })
           else if (op.kind !== 'time' && (op.tried || op.queued)) sent++   // 平时在线的心跳不算「补上了」
-          if (op.kind === 'pos' && r?.at) put(LAST, Object.fromEntries([...Object.entries(read(LAST, {})).filter(([k]) => k !== bookOf(op.url)), [bookOf(op.url), { ...op.body, updatedAt: r.at }]].slice(-300)))
+          if (op.kind === 'pos' && r?.at) rememberPosition(op, r.at)
           drop(op.id)
           if (r?.behind) dispatchEvent(new CustomEvent('outbox-behind', { detail: { bookId: bookOf(op.url), progress: r.behind } }))
         } catch (e) {

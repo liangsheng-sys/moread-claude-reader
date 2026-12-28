@@ -66,8 +66,10 @@ function formatReaderItem(i, { fence = false, viewer } = {}) {
     lines.push(`在${where}回复了${a ? (a.author === 'claude' ? `${who(a)}留的` : '他自己的') : ''}批注：`)
     lines.push(quoted('批注划的原文', a?.quote ?? i.quote ?? ''))
     if (a?.note) lines.push(fence ? `批注内容（${who(a)}写的）：\n${fenceText('批注内容', a.note)}` : `批注内容（${who(a)}写的）：${indent(a.note)}`)
-    // 之前的讨论（最后一条就是这次的回复，单独列出）
-    const earlier = (a?.replies ?? []).slice(0, -1).slice(-6)
+    // 等候投递期间可能又有客座回复。只带提问前的讨论，不把之后的回答当作前文。
+    const replies = a?.replies ?? []
+    const pos = i.replyAt ? replies.findIndex(r => r.author === 'me' && r.at === i.replyAt) : -1
+    const earlier = replies.slice(0, pos).slice(-6)
     if (earlier.length) lines.push('之前的讨论：', ...earlier.map(r => `- ${who(r)}：${fence ? fenceText('讨论', r.text) : indent(r.text)}${r.images?.length ? `（附了 ${r.images.length} 张图，attachment_id：${r.images.map(im => im.id).join(' / ')}）` : ''}`))
     lines.push(i.text ? (fence ? `这次的回复：\n${said('用户的回复', i.text)}` : `这次的回复：${i.text}`) : `这次的回复：${i.images?.length ? '（只发了图，没写字）' : ''}`)
     pushImages(lines, i)

@@ -132,3 +132,38 @@ html:lang(en) {
   --sans: "Segoe UI", system-ui, Roboto, "Helvetica Neue", Arial, sans-serif;
   --title-spacing: 0;
 }
+
+/* 批注里的客座邀请 */
+button.guest-open { border: 0; background: none; font-size: 13px; color: var(--accent); padding: 6px 0; }
+.guest-dialog {
+  width: min(440px, 94vw); max-height: 90dvh; padding: 18px 20px; border-radius: 16px;
+  background: var(--surface); color: var(--ink); font: 14px/1.55 var(--sans);
+  border: 1px solid var(--line); box-shadow: var(--shadow); overflow-wrap: anywhere; overscroll-behavior: contain;
+}
+.guest-dialog::backdrop { background: rgb(18 14 26 / 35%); }
+.guest-dialog header, .guest-row, .guest-tools { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.guest-dialog header { font-size: 17px; margin-bottom: 4px; }
+.guest-dialog section, .guest-dialog form, .guest-dialog label { display: grid; gap: 10px; min-width: 0; grid-template-columns: minmax(0, 1fr); }
+.guest-dialog small { font-size: 13px; color: var(--ink-2); }
+.guest-dialog button { border: none; background: none; color: var(--accent); padding: 6px 8px; border-radius: 8px; }
+.guest-dialog button:disabled { opacity: .6; }
+.guest-dialog [data-close] { font-size: 24px; color: var(--ink-2); line-height: 1; }
+.guest-dialog :is(input,select,textarea), .guest-dialog [data-pick] {
+  width: 100%; min-width: 0; background: var(--paper); color: var(--ink); font: inherit; text-align: left;
+  border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px;
+}
+.guest-dialog [aria-pressed=true] { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+.guest-dialog .guest-submit { background: var(--accent); color: var(--surface); padding: 10px 14px; font-weight: 600; }
+.guest-row > :last-child:not(input) { flex: none; }
+.guest-tools { flex-wrap: wrap; justify-content: flex-start; }
+.guest-dialog hr { width: 100%; margin: 2px 0; border: none; border-top: 1px solid var(--line); }
+.guest-preview { white-space: pre-wrap; max-height: 21dvh; overflow: auto; font: 15px/1.65 var(--quote); border-left: 3px solid var(--line); padding-left: 12px; }
+.guest-preview > div + div { margin-top: 6px; }
+.guest-preview small { color: var(--accent); margin-right: 10px; font: 12px var(--sans); }
+.guest-dialog [role=alert] { color: var(--ink-2); margin-bottom: 0; }
+.guest-dialog [role=alert]:empty { display: none; }
+@media (max-width: 600px) {
+  .guest-dialog { width: 100%; max-width: 100%; margin: auto 0 0; border-radius: 18px 18px 0 0; padding: 14px 16px calc(16px + var(--safe-b, 0px)); }
+  .guest-dialog button { min-height: 42px; }
+  .guest-dialog :is(select,textarea,input) { font-size: 16px; }
+}

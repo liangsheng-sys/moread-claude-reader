@@ -155,10 +155,14 @@
     speaker: x => Object.hasOwn(names, x?.by) ? x.by : /^gemini/i.test(x?.model ?? '') ? 'agy' : 'claude',
     nameOf: k => k === 'gemini' ? 'Gemini' : names[backendOf(k)],
     // 这一条上写的名字。单伴读时和以前一样：认得出模型用它的家族，否则跟当前后端
-    who: x => x?.by || duoOn() ? window.moreadAi.nameOf(window.moreadAi.speaker(x)) : window.moreadModel?.family(x?.model) ?? (x?.by === 'agy' ? 'Gemini' : window.moreadAi.name()),
+    who: x => {
+      if (x?.participant?.name) return x.participant.name
+      if (x?.by || duoOn()) return window.moreadAi.nameOf(window.moreadAi.speaker(x))
+      return window.moreadModel?.family(x?.model) ?? window.moreadAi.name()
+    },
     cls: x => duoOn() ? ' by-' + window.moreadAi.speaker(x) : '',
-    // 下面两个只在双伴读时返回东西：带颜色的名字；「对 Gemini 说」
-    nameTag: (x, label) => duoOn() ? `<b class="who-name by-${window.moreadAi.speaker(x)}">${label ?? window.moreadAi.who(x)}</b>` : '',
+    // 批注里的客座始终显示当时的名字。双伴读另标明「对 Gemini 说」。
+    nameTag: (x, label) => duoOn() || x?.participant ? `<b class="who-name by-${window.moreadAi.speaker(x)}">${label ?? window.moreadAi.who(x)}</b>` : '',
     toTag: x => {
       if (!duoOn() || !x?.to || x.to === 'user') return ''
       const to = x.to === 'claude' ? 'claude' : 'agy'

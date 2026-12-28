@@ -5,7 +5,7 @@ import { getBookSummary } from './memory.js'
 import { T } from './i18n.js'
 import { LABELS, authorKey } from './backends.js'
 
-const who = x => (x.author ?? x.role) !== 'claude' ? T('我') : LABELS[authorKey(x)]
+const who = x => (x.author ?? x.role) !== 'claude' ? T('我') : x.participant?.name || LABELS[authorKey(x)]
 const quote = s => s.split('\n').map(l => `> ${l}`).join('\n')
 const date = iso => iso?.slice(0, 16).replace('T', ' ') ?? ''
 

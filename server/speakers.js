@@ -18,8 +18,12 @@ export function speakerOf(x) {
 
 /** 给模型看的称呼：viewer 是正在看的那位 */
 export function callFor(viewer = 'claude') {
-  if (!duoOn()) return x => (x?.author ?? x?.role) === 'claude' ? '你' : '用户'
-  return x => { const w = speakerOf(x); return w === 'me' ? '用户' : w === viewer ? '你' : LABELS[w] }
+  const two = duoOn()
+  return x => {
+    if (x?.participant?.name) return x.participant.name
+    const w = speakerOf(x)
+    return w === 'me' ? '用户' : !two || w === viewer ? '你' : LABELS[w]
+  }
 }
 
 /** 发给界面的批注 / 消息补上 by（不改存着的数据） */

@@ -19,6 +19,7 @@ import { recordTrigger, recordUse } from './memory-usage.js'
 import { spoilerOk } from './shelf.js'
 import { getSettings } from './settings.js'
 import { T } from './i18n.js'
+import { LABELS } from './backends.js'
 import { duoOn, NAMES, speakerOf } from './speakers.js'
 
 export const SOURCES = { annotation: '批注', chat: '对话', note: '笔记', summary: '学习摘要', term: '术语', memory: '记忆' }
@@ -31,7 +32,7 @@ const VEC_FILE = 'notes-vectors.json'
 
 const who = a => a === 'claude' ? 'Claude' : '用户'
 // 双伴读开着时分得清是 Claude 还是 Gemini 写的（开关变了，重建索引时跟着变）
-const aiName = x => duoOn() ? NAMES[speakerOf(x)] : 'Claude'
+const aiName = x => x.participant?.name || (duoOn() || x.by ? LABELS[speakerOf(x)] : 'Claude')
 const whoWrote = x => (x.author ?? x.role) === 'claude' ? aiName(x) : '用户'
 const normAuthor = a => a === 'claude' ? 'claude' : 'user'
 const hash = s => createHash('sha1').update(s).digest('hex').slice(0, 16)

@@ -2,6 +2,18 @@
 
 版本号规则：`主版本.功能版本.修复版本`。加了新功能升中间一位，只修 bug 升最后一位。
 
+## 1.13.0 · 2026-12-28
+
+- **Invite Codex or Pi to an annotation** on desktop or mobile. Add up to two guests, ask one at a time, and preview the passage and optional recent replies before sending. Each question starts a fresh session.
+- **Give one model two voices.** Create or copy profiles on desktop and adapt a reading style or character card. Replies and Markdown exports keep the original speaker's name.
+- Stop a guest or remove them from the thread without closing your regular companion. A delayed regular question now uses the discussion as it stood when you asked.
+
+---
+
+- **在批注里邀请 Codex 或 Pi**。电脑和手机都能用。每条讨论最多两位客座，每次点名一位，发送前能预览选段和可选的最近回复。每次提问都会开新会话。
+- **同一个模型可以扮演两个角色**。在电脑上新建或复制名片，从阅读风格或角色卡填入口吻。改名后，旧回复和 Markdown 导出保留原署名。
+- 可以单独停止客座或让它离开，常驻伴读继续运行。普通问题延迟投递时，只带提问之前的讨论。
+
 ## 1.12.0 · 2026-12-28
 
 You can now read solo with Codex or Pi, with more flexible backend controls and smoother everyday use.

@@ -9,6 +9,7 @@ import { estimate, fmtMinutes } from './eta.js'
 import { attach, thumbsHtml } from './attach.js'
 import { batchFirsts, batchLabel, newMarks } from '/new-marks.js'
 import '/m/mention.js'
+import { guestButton, openGuests } from '/m/guests.js'
 
 const $ = s => document.querySelector(s)
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c])
@@ -679,7 +680,7 @@ setInterval(() => { if (S.newMark.enabled && S.newMark.clearAfter) refreshNewMar
 
 const isBatchFirst = a => !!a.taskId && S.batchPrefs.markOnPage && batchFirsts(S.annotations).get(a.taskId)?.id === a.id
 // 讨论里的一条回复（文字 + 附图缩略图）
-const replyRow = r => `<div class="reply">${avatar(r.author, r)}<div style="flex:1;min-width:0">${moreadAi.duo() && r.author === 'claude' ? `<div class="model-line">${moreadAi.nameTag(r)} ${modelTag(r.author, r.model)}${moreadAi.toTag(r)}</div>` : modelTag(r.author, r.model) ? `<div class="model-line">${modelTag(r.author, r.model)}</div>` : ''}${r.text ? `<div class="md">${mdp(r.text)}</div>` : ''}${thumbsHtml(r.images, base)}</div></div>`
+const replyRow = r => `<div class="reply">${avatar(r.author, r)}<div style="flex:1;min-width:0">${(moreadAi.duo() || r.participant) && r.author === 'claude' ? `<div class="model-line">${moreadAi.nameTag(r)} ${modelTag(r.author, r.model)}${moreadAi.toTag(r)}</div>` : modelTag(r.author, r.model) ? `<div class="model-line">${modelTag(r.author, r.model)}</div>` : ''}${r.text ? `<div class="md">${mdp(r.text)}</div>` : ''}${thumbsHtml(r.images, base)}</div></div>`
 // 批注回复框的贴图：每个输入框一份，输入框重画后接回同一份
 const replyAtts = new Map()
 function replyAtt(key, ta, strip) {
@@ -699,8 +700,8 @@ const expandBody = a => {
   const more = `<button class="link-btn" data-cardmore="${a.id}" title="${esc(T('打开批注面板：改颜色、删除、存为想法'))}">${T('更多…')}</button>`
   const replies = a.replies.length ? `<div class="fav-replies">${a.replies.map(replyRow).join('')}</div>` : ''
   const foot = S.replyOpen.has(a.id)
-    ? `<div class="attach-strip" data-replystrip="${a.id}" hidden></div><textarea rows="2" data-mention data-replyfor="${a.id}" placeholder="${esc(mine ? TA('写点想法，或问问 Claude…（Ctrl+Enter 发送，可粘贴图片）') : TA('回复 Claude…（Ctrl+Enter 发送，可粘贴图片）'))}">${esc(S.drafts.get(a.id) ?? '')}</textarea><div class="card-actions">${more}<span style="flex:1"></span><button class="btn" data-cardcancel="${a.id}">${TA('取消')}</button><button class="btn primary" data-cardsend="${a.id}">${mine ? TA('问 Claude') : TA('回复')}</button></div>`
-    : `<div class="card-actions"><button class="link-btn" data-cardreply="${a.id}">${T('回复')}</button>${more}<span style="flex:1"></span><button class="link-btn" data-cardfold="${a.id}">${T('收起')}</button></div>`
+    ? `<div class="attach-strip" data-replystrip="${a.id}" hidden></div><textarea rows="2" data-mention data-replyfor="${a.id}" placeholder="${esc(mine ? TA('写点想法，或问问 Claude…（Ctrl+Enter 发送，可粘贴图片）') : TA('回复 Claude…（Ctrl+Enter 发送，可粘贴图片）'))}">${esc(S.drafts.get(a.id) ?? '')}</textarea><div class="card-actions">${guestButton(a.id)}${more}<span style="flex:1"></span><button class="btn" data-cardcancel="${a.id}">${TA('取消')}</button><button class="btn primary" data-cardsend="${a.id}">${mine ? TA('问 Claude') : TA('回复')}</button></div>`
+    : `<div class="card-actions"><button class="link-btn" data-cardreply="${a.id}">${T('回复')}</button>${guestButton(a.id)}${more}<span style="flex:1"></span><button class="link-btn" data-cardfold="${a.id}">${T('收起')}</button></div>`
   return `<div class="card-expand">${replies}${foot}</div>`
 }
 
@@ -951,6 +952,8 @@ panel.addEventListener('click', async e => {
     return renderPanel()
   }
   // 展开的卡片里：回复、更多（打开原来的面板）、收起；点在别处（选字、点输入框）不跳页也不收起
+  const guest = t.closest('[data-guests]')
+  if (guest) return openGuests(base, guest.dataset.guests)
   const cardBtn = t.closest('[data-cardreply],[data-cardmore],[data-cardfold],[data-cardsend],[data-cardcancel]')
   if (cardBtn) {
     const d = cardBtn.dataset
@@ -1145,7 +1148,7 @@ function showPopover(annId, rect, { compose } = {}) {
     ${a.note ? `<div class="md">${mdp(a.note)}</div>` : ''}
     <div class="replies">${a.replies.map(replyRow).join('')}</div>
     <div class="attach-strip" id="replyStrip" style="margin-top:10px" hidden></div><textarea id="replyInput" data-mention rows="${popCompose ? 3 : 2}" style="margin-top:10px" placeholder="${placeholder}"></textarea>
-    <div class="actions">${mine ? `${swatches(S.colors).map(c => `<button class="sw" data-recolor="${c.id}" title="${esc(c.title)}" style="width:16px;height:16px;border-radius:50%;border:0;background:${fillColor(c.id).replace(/,\s*[\d.]+\)$/, ', .9)')}"></button>`).join('')}<button class="icon-btn" data-del>${T('删除')}</button>` : ''}<span style="flex:1"></span>${right}</div>`
+    <div class="actions">${popCompose ? '' : guestButton(a.id)}${mine ? `${swatches(S.colors).map(c => `<button class="sw" data-recolor="${c.id}" title="${esc(c.title)}" style="width:16px;height:16px;border-radius:50%;border:0;background:${fillColor(c.id).replace(/,\s*[\d.]+\)$/, ', .9)')}"></button>`).join('')}<button class="icon-btn" data-del>${T('删除')}</button>` : ''}<span style="flex:1"></span>${right}</div>`
   const input = $('#replyInput')
   input.value = draft
   if (!popCompose) replyAtt('pop:' + annId, input, $('#replyStrip'))
@@ -1192,6 +1195,7 @@ pop.addEventListener('click', async e => {
   const a = S.annotations.find(x => x.id === popId)
   if (!a) return
   const text = $('#replyInput')?.value.trim()
+  if (e.target.closest('[data-guests]')) return openGuests(base, a.id)
   if (e.target.closest('[data-favpop]')) return setFav('annotations', a.id, !a.favoritedAt)
   if (e.target.closest('[data-del]')) return deleteAnnotation(a)
   const rc = e.target.closest('[data-recolor]')?.dataset.recolor

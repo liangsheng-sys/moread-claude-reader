@@ -31,6 +31,7 @@ const API = [
   rule('POST', `${B}/(progress|selection|annotations|ask|bookmarks)`),
   rule('PATCH DELETE', `${B}/annotations/${ID}`),
   rule('POST', `${B}/annotations/${ID}/(seen|replies|restore)`),
+  rule('GET POST', `${B}/annotations/${ID}/guests`),
   rule('DELETE', `${B}/bookmarks/${ID}`),
   rule('GET', '/api/(status|events|lists|m/prefs)'),
   rule('POST', '/api/errors'),

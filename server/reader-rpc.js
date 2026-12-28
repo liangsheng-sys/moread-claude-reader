@@ -43,15 +43,17 @@ export async function readerMcp(url, name, args) {
 
 const extension = fileURLToPath(new URL('../scripts/pi-reader.mjs', import.meta.url))
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms))
-export function startRpc(k, { model, instructions, tools = [], url, onChild, timeoutMs = 300000 } = {}) {
+export function startRpc(k, { model, piDir, instructions, tools = [], url, onChild, timeoutMs = 300000 } = {}) {
   const codex = k === 'codex'
   const [cmd, ...args] = rpcCommand(k)
+  if (k === 'pi' && piDir && (!path.isAbsolute(piDir) || !fs.statSync(piDir).isDirectory())) throw Error('Invalid Pi profile')
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'moread-rpc-'))
   const env = { ...process.env }
   delete env.CODEX_THREAD_ID
   delete env.CODEX_INTERNAL_ORIGINATOR_OVERRIDE
   if (codex) args.push('app-server', '--listen', 'stdio://')
   else {
+    if (piDir) env.PI_CODING_AGENT_DIR = piDir
     args.push('--mode', 'rpc', '--no-session', '--no-extensions', '--no-mcp', '--no-context-files',
       '--no-skills', '--no-prompt-templates', '--no-builtin-tools', '--no-themes')
     if (model) args.push('--model', model)
@@ -156,7 +158,7 @@ export function startRpc(k, { model, instructions, tools = [], url, onChild, tim
   })
   async function begin() {
     if (codex) {
-      await request('initialize', { clientInfo: { name: 'moread', title: 'CC Reader', version: '1.13.0' }, capabilities: { experimentalApi: true } })
+      await request('initialize', { clientInfo: { name: 'moread', title: 'CC Reader', version: '1.14.0' }, capabilities: { experimentalApi: true } })
       send({ method: 'initialized' })
       const data = await request('thread/start', {
         ephemeral: true, isolatedDynamicTools: true, environments: [],

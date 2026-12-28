@@ -5,8 +5,8 @@ import { icon } from '/icons.js'
 import { fillColor, lineColor, swatches } from '/anchor.js'
 import { onServerEvent } from '/events.js'
 import { batchFirsts, batchLabel, newMarks } from '/new-marks.js'
-import '/m/mention.js'
-import { guestButton, openGuests } from './guests.js'
+import { groupNames } from './mention.js'
+import { guestButton, openGuests, groupButton, groupAudience } from './guests.js'
 import { $, aboveLine, api, closeSheet, esc, fmtTime, mb, net, openSheet, sheetBody, sheetName, toast } from './lib.js'
 import { onHostChange, showHost } from './host.js'
 import { app, hideBars, keepForOffline, onApp, saveBook, savedBooks, unsaveBook } from './app.js'
@@ -137,6 +137,7 @@ async function resync() {
     const lastId = S.messages.at(-1)?.id
     if (messages.at(-1)?.id !== lastId && messages.at(-1)?.role === 'claude') S.unread = true
     Object.assign(S, { annotations, messages, k, status })
+    groupNames(status.group)
     showPos()
     viewer?.refreshAnnotations()
     refresh()
@@ -394,10 +395,10 @@ function showAnn(aid, rect) {
     btn.disabled = true
     try {
       const cur = S.annotations.find(a => a.id === realId(aid))
-      put(await write('reply', 'POST', `${base}/annotations/${aid}/replies`, { text }, { ...cur, replies: [...cur.replies, { author: 'me', text, at: new Date().toISOString() }] }))
+      put(await write('reply', 'POST', `${base}/annotations/${aid}/replies`, { text, audience: audience() }, { ...cur, replies: [...cur.replies, { author: 'me', text, at: new Date().toISOString() }] }))
       ta.value = ''; drafts.delete(aid)
       if (annId === realId(aid)) { drawAnn(); sheetBody.scrollTop = sheetBody.scrollHeight }
-      if (!S.status.online) toast(TA('已经留言，Claude 上线后会看到'))
+      if (!S.status.online && !S.status.group) toast(TA('已经留言，Claude 上线后会看到'))
     } catch { offline() }
     btn.disabled = false
   }
@@ -445,7 +446,7 @@ function showChat(focus = false) {
   S.unread = false; dots()
   const el = openSheet({
     name: 'chat', tall: true,
-    foot: `<div class="cite" hidden></div><div class="ask"><textarea rows="1" data-mention placeholder="${TA('和 Claude 说点什么…')}"></textarea><button class="send" aria-label="${T('发送')}">${icon('arrow-right', { size: 20 })}</button></div>`,
+    foot: `<button type="button" class="guest-open group-open" data-group></button><div class="cite" hidden></div><div class="ask"><textarea rows="1" data-mention placeholder="${TA('和 Claude 说点什么…')}"></textarea><button class="send" aria-label="${T('发送')}">${icon('arrow-right', { size: 20 })}</button></div>`,
     onClose: () => { S.cite = null },
   })
   const ta = el.querySelector('textarea'), btn = el.querySelector('.send'), cite = el.querySelector('.cite')
@@ -462,7 +463,7 @@ function showChat(focus = false) {
     if (!text && !S.cite) return
     btn.disabled = true
     try {
-      const body = { text, section: S.cite?.section ?? S.pos?.section, ...(S.cite && { quote: S.cite.quote }) }
+      const body = { text, audience: audience(), section: S.cite?.section ?? S.pos?.section, ...(S.cite && { quote: S.cite.quote }) }
       const m = await write('ask', 'POST', `${base}/ask`, body, { ...body, id: tmpId(), role: 'user', at: new Date().toISOString() })
       if (!S.messages.some(x => x.id === m.id)) S.messages.push(m)
       ta.value = S.draft = ''; S.cite = null
@@ -476,6 +477,7 @@ function showChat(focus = false) {
 // 伴读没开时，从手机上让电脑打开它（电脑上会弹出伴读窗口）
 let startedAt = 0, startTimer
 const startMs = () => moreadAi.duo() || moreadAi.defKey() === 'agy' ? 150000 : 90000   // Gemini 起得慢一些
+const audience = () => groupAudience(S.status)
 const starting = () => !S.status.online && Date.now() - startedAt < startMs()
 async function startCompanion() {
   startedAt = Date.now()
@@ -506,15 +508,17 @@ function duoState(busy) {
   return T('{name} 在线', { name: (d.companions ?? []).filter(c => c.online).map(c => moreadAi.nameOf(c.backend)).join(T('、')) })
 }
 function drawChat() {
+  groupButton($('[data-group]'), S.status, true)
+  $('.sheet .ask textarea').placeholder = S.status.group ? T('输入 @ 点名，不点名则依次回答') : TA('和 Claude 说点什么…')
   const away = net.offline || lately(), online = S.status.online && !away, { busy } = S.status
   const duo = S.status.duo?.enabled ? S.status.duo : null
   document.querySelector('.sheet-title').innerHTML = `<span>${esc(aiName())}</span><small>${online ? (duo ? duoState(busy) : busy ? `${esc(busy.label)}…` : T('在线')) : away ? T('没连上电脑') : starting() ? T('正在启动…') : T('离线')}</small>${!online && !away && S.status.canLaunch && !starting() ? `<button class="start-m">${duo || moreadAi.duo() ? T('和 Claude、Gemini 一起读〔手机按钮〕') : TA('和Claude一起读')}</button>` : '<span class="sp"></span>'}<button class="ib host" aria-label="${T('电脑：开关阅读器和伴读')}">${icon('monitor', { size: 20 })}</button>`
   document.querySelector('.sheet-title').onclick = e => { if (e.target.closest('.start-m')) startCompanion(); else if (e.target.closest('.host')) showHost() }
   const list = S.messages.slice(-SHOW)
   const last = list.at(-1)
-  sheetBody.innerHTML = list.map(m => `<div class="msg-m ${m.role === 'claude' ? '' : 'me'}"><div class="bub">${m.role === 'claude' && duo ? `<div class="bub-who">${moreadAi.nameTag(m, m.persona ? `${esc(m.persona.name)} · ${moreadAi.who(m)}` : undefined)}${moreadAi.toTag(m)}</div>` : ''}${m.quote ? `<div class="q">${esc(m.quote)}</div>` : ''}${pics(m.images)}<div class="md">${md(m.text ?? '')}</div></div><time>${fmtTime(m.at)}${m.section != null ? ` · ${esc(where(m.section))}` : ''}</time></div>`).join('')
+  sheetBody.innerHTML = list.map(m => `<div class="msg-m ${m.role === 'claude' ? '' : 'me'}"><div class="bub">${m.role === 'claude' && (duo || m.participant) ? `<div class="bub-who">${moreadAi.nameTag(m, m.persona ? `${esc(m.persona.name)} · ${moreadAi.who(m)}` : undefined)}${moreadAi.toTag(m)}</div>` : ''}${m.quote ? `<div class="q">${esc(m.quote)}</div>` : ''}${pics(m.images)}<div class="md">${md(m.text ?? '')}</div></div><time>${fmtTime(m.at)}${m.section != null ? ` · ${esc(where(m.section))}` : ''}</time></div>`).join('')
     || `<div class="empty-m">${TA('读到哪里想聊，就在下面说。长按正文选一段，可以带着原文问 Claude。')}</div>`
-  if (last?.role === 'user') sheetBody.insertAdjacentHTML('beforeend', `<div class="hint">${away ? T('没连上电脑，先存在手机里，连上后自动发') : online ? (duo?.speaking ? T('{name} 正在说…', { name: moreadAi.nameOf(duo.speaking) }) : TA('Claude 收到了，写好就回')) : starting() ? TA('正在电脑上启动，Claude 连上后就会看到') : TA('Claude 现在不在线，消息先留着，上线后会看到')}</div>`)
+  if (last?.role === 'user') sheetBody.insertAdjacentHTML('beforeend', `<div class="hint">${away ? T('没连上电脑，先存在手机里，连上后自动发') : S.status.group ? T('输入 @ 点名，不点名则依次回答') : online ? (duo?.speaking ? T('{name} 正在说…', { name: moreadAi.nameOf(duo.speaking) }) : TA('Claude 收到了，写好就回')) : starting() ? TA('正在电脑上启动，Claude 连上后就会看到') : TA('Claude 现在不在线，消息先留着，上线后会看到')}</div>`)
   sheetBody.onclick = null
   sheetBody.scrollTop = sheetBody.scrollHeight
 }
@@ -611,16 +615,18 @@ let drawTimer
 onServerEvent(async e => {
   if (e.type === 'status') {
     S.status = await api('/api/status')
+    groupNames(S.status.group)
     moreadAi.apply(S.status)
     return refresh()
   }
   if (e.bookId !== id) return
+  if (e.type === 'group-unavailable') return toast(T('点名的伴读当前不在，消息未转给其他人'))
   if (e.type === 'message') {
     if (!S.messages.some(m => m.id === e.item.id)) S.messages.push(e.item)
     if (e.item.role === 'claude' && sheetName() !== 'chat') {
       S.unread = true
       const t = e.item.text ?? ''
-      toast(`${e.item.persona?.name ?? (moreadAi.duo() ? moreadAi.who(e.item) : aiName())}：${t.slice(0, 40)}${t.length > 40 ? '…' : ''}`, T('看看'), () => showChat(), 8000)
+      toast(`${e.item.participant?.name ?? e.item.persona?.name ?? (moreadAi.duo() ? moreadAi.who(e.item) : aiName())}：${t.slice(0, 40)}${t.length > 40 ? '…' : ''}`, T('看看'), () => showChat(), 8000)
     }
     refresh()
   } else if (e.type === 'message-updated') {
@@ -735,6 +741,7 @@ try {
   say(T('打开失败：{msg}', { msg: esc(e.message) }), true)
   throw e
 }
+groupNames(S.status.group)
 moreadAi.apply(S.status)
 showPos()
 dots()

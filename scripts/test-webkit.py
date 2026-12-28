@@ -1,0 +1,127 @@
+"""Mobile WebKit smoke test through the local phone gateway. No Tailscale or model calls."""
+import json
+import os
+from pathlib import Path
+import socket
+import subprocess
+import tempfile
+import time
+import urllib.request
+
+from playwright.sync_api import sync_playwright
+
+ROOT = Path(__file__).resolve().parents[1]
+PORT = 18756
+URL = f"http://127.0.0.1:{PORT + 1}"
+
+
+def fetch(path):
+    with urllib.request.urlopen(URL + path, timeout=3) as response:
+        return json.load(response)
+
+
+def run():
+    deadline = time.monotonic() + 55
+    while time.monotonic() < deadline:
+        try:
+            books = fetch("/api/books")["books"]
+            if books and books[0]["sectionCount"]:
+                break
+        except (OSError, KeyError):
+            pass
+        time.sleep(0.25)
+    else:
+        raise RuntimeError("Phone gateway or test book not ready")
+    with sync_playwright() as pw:
+        browser = pw.webkit.launch(executable_path=os.getenv("MOREAD_WEBKIT") or None)
+        print("WebKit", browser.version, flush=True)
+        page = browser.new_page(**pw.devices["iPhone 13"], locale="zh-CN")
+        errors = []
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        page.set_default_timeout(15000)
+        try:
+            page.goto(URL + "/")
+            page.locator(".bk").first.tap()
+            page.wait_for_url("**/m/reader.html*")
+            page.locator("#wait").wait_for(state="hidden")
+            page.wait_for_function("document.querySelector('foliate-view')?.lastLocation?.range?.toString().length > 0")
+            page.touchscreen.tap(355, 370)
+            page.wait_for_function("parseInt(document.querySelector('#pct').textContent) > 0")
+            page.wait_for_timeout(2300)
+            assert fetch("/api/books/" + books[0]["id"])["progress"]["fraction"] > 0
+            page.touchscreen.tap(195, 370)
+            page.locator("[data-key=chat]").tap()
+            page.locator("[data-group]").tap()
+            page.locator("[data-choose]").select_option("pi")
+            page.locator("[data-add-member]").tap()
+            page.locator("[data-remove-member]").wait_for()
+            page.locator(".guest-dialog [data-close]").tap()
+            page.locator("[data-group]").filter(has_text="Pi").wait_for()
+            question = page.locator(".sheet .ask textarea")
+            question.fill("@")
+            page.locator(".mention-menu button").filter(has_text="@Pi").tap()
+            page.wait_for_function("document.querySelector('.sheet .ask textarea').value === '@Pi '")
+            question.fill("@Pi hello")
+            page.locator(".sheet .send").tap()
+            page.locator(".bub").filter(has_text="Pi-1").locator(".who-name").filter(has_text="Pi").wait_for()
+            page.locator("[data-group]").tap()
+            page.locator("[data-remove-member]").tap()
+            page.locator("[data-remove-member]").wait_for(state="detached")
+            page.locator(".guest-dialog [data-close]").tap()
+            assert not fetch("/api/group")["members"]
+            page.wait_for_function("!document.querySelector('[data-group]').textContent.includes('Pi')")
+            page.locator(".sheet .ask textarea").fill("Test question")
+            page.locator(".sheet .send").tap()
+            page.locator(".bub").filter(has_text="Test question").wait_for()
+            base = "/api/books/" + books[0]["id"]
+            assert fetch(base + "/messages")[-1]["text"] == "Test question"
+            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+            page.go_back()
+            page.locator("#sheetWrap").wait_for(state="hidden")
+            page.reload()
+            page.locator("#wait").wait_for(state="hidden")
+            page.wait_for_function("!JSON.parse(localStorage.getItem('m.outbox') || '[]').length")
+            before = fetch(base)["progress"]["fraction"]
+            assert before > 0
+            page.wait_for_function("document.querySelector('foliate-view')?.lastLocation?.range?.toString().length > 0")
+            # Reload before the debounced position save fires.
+            page.touchscreen.tap(355, 370)
+            page.wait_for_timeout(450)
+            page.reload()
+            page.locator("#wait").wait_for(state="hidden")
+            page.wait_for_function("!JSON.parse(localStorage.getItem('m.outbox') || '[]').length")
+            assert fetch(base)["progress"]["fraction"] > before
+            assert not errors, errors
+            print("OK: library, EPUB, touch menu, join, mention, signed reply, leave, chat, storage, back and quick reload")
+        finally:
+            if errors:
+                print(errors)
+            browser.close()
+
+
+if __name__ == "__main__":
+    for port in [PORT, PORT + 1]:
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1", port))
+    with tempfile.TemporaryDirectory(prefix="moread-webkit-") as tmp:
+        data = Path(tmp)
+        lib = data / "library"
+        lib.mkdir()
+        (lib / "test.txt").write_text("第一章 来信\n" + "信封上写着昨天的日期。\n" * 120, encoding="utf-8")
+        (data / "settings.json").write_text(json.dumps({
+            "remote": {"enabled": True}, "reminders": {"enabled": False},
+            "update": {"autoCheck": False}, "proactive": {"chapterAnnotations": False}
+        }), encoding="utf-8")
+        env = dict(os.environ, MOREAD_DATA_DIR=tmp, MOREAD_LIBRARY_DIR=str(lib),
+                   MOREAD_PORT=str(PORT), MOREAD_REMOTE_DIR=str(data / "remote"),
+                   MOREAD_TEST_REMOTE=str(ROOT / "scripts/fake-remote.mjs"),
+                   MOREAD_TEST_PI=str(ROOT / "scripts/test-group.mjs"), MOREAD_TEST_CALLS=str(data / "calls"),
+                   MOREAD_FAKE_REMOTE_PORT=str(PORT + 1))
+        server = subprocess.Popen(["node", "server/index.js"], cwd=ROOT, env=env,
+                                  stdout=subprocess.DEVNULL, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        try:
+            run()
+        finally:
+            server.terminate()
+            server.wait(timeout=10)
+            time.sleep(0.6)

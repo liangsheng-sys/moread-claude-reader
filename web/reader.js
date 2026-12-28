@@ -9,7 +9,7 @@ import { estimate, fmtMinutes } from './eta.js'
 import { attach, thumbsHtml } from './attach.js'
 import { batchFirsts, batchLabel, newMarks } from '/new-marks.js'
 import '/m/mention.js'
-import { guestButton, openGuests } from '/m/guests.js'
+import { guestButton, openGuests, groupButton, groupAudience } from '/m/guests.js'
 
 const $ = s => document.querySelector(s)
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c])
@@ -416,10 +416,14 @@ function renderDuoStatus() {
   const next = d.next && d.next !== d.speaking ? T('然后是 {name}', { name: nameOf(d.next) }) : ''
   $('#chatHint').textContent = d.speaking ? [T('{name} 正在说…', { name: nameOf(d.speaking) }), next].filter(Boolean).join(' · ')
     : context ? T('换书了，{name} 正在整理上下文', { name: nameOf(context.backend) })
+    : S.status.group ? T('输入 @ 点名，不点名则依次回答')
     : online.length > 1 ? T('两位都在线，@ 可以点名')
     : online.length ? T('只有 {name} 在线', { name: nameOf(online[0].backend) }) : T('两位都不在线：下次在终端说话时 Claude 才会看到')
 }
+const audience = () => groupAudience(S.status)
 function renderStatus() {
+  groupButton($('[data-group]'), S.status, false)
+  $('#chatInput').placeholder = S.status.group ? T('输入 @ 点名，不点名则依次回答') : TA('和 Claude 说点什么…（Ctrl+Enter 发送；可粘贴图片）')
   if (S.status.duo?.enabled) return renderDuoStatus()
   const online = S.status.online
   const busy = online && S.status.busy
@@ -430,7 +434,7 @@ function renderStatus() {
   $('#presence').title = online
     ? `${S.status.model ? TA('伴读用的模型：{model}。', { model: S.status.model }) : ''}${TA('伴读模式已连接：提问会实时送达，Claude 也会主动陪读。今日主动批注 {n}/{max}', { n: S.status.annotations, max: S.status.annotationMax })}`
     : TA('用「和Claude一起读」启动后，提问会实时送达，Claude 也会主动陪读')
-  $('#chatHint').textContent = busy?.kind === 'context' ? TA('换书了，Claude 正在整理上下文，现在发的消息等它回来就送到')
+  $('#chatHint').textContent = S.status.group ? T('输入 @ 点名，不点名则依次回答') : busy?.kind === 'context' ? TA('换书了，Claude 正在整理上下文，现在发的消息等它回来就送到')
     : online ? TA('Claude 在线，会实时收到') : TA('Claude 不在伴读模式：下次在终端说话时才会看到')
 }
 
@@ -745,9 +749,9 @@ async function sendCardReply(annId) {
   S.drafts.delete(annId)
   S.replyOpen.delete(annId)
   try {
-    await api(`${base}/annotations/${annId}/replies`, { method: 'POST', body: { text, images } })
+    await api(`${base}/annotations/${annId}/replies`, { method: 'POST', body: { text, images, audience: audience() } })
     att?.clear(); replyAtts.delete('card:' + annId)
-    toast(S.status.online ? TA('已发给 Claude') : TA('已发给 Claude，回终端说一声就行'))
+    toast(S.status.group ? T('已发到讨论') : S.status.online ? TA('已发给 Claude') : TA('已发给 Claude，回终端说一声就行'))
   } catch { S.drafts.set(annId, text); S.replyOpen.add(annId); toast(T('没发出去，再试一次')); renderPanel() }
 }
 panel.addEventListener('input', e => { const i = e.target.dataset?.replyfor; if (i) S.drafts.set(i, e.target.value) })
@@ -804,7 +808,7 @@ function clearWaiting(rerender = true) {
 }
 function renderChat() {
   panel.innerHTML = S.messages.length
-    ? `<div class="chat">${S.messages.map(m => `<div class="msg ${m.role === 'claude' ? 'claude' : 'me'}">${msgAvatar(m)}<div class="body">${moreadAi.duo() && m.role === 'claude' ? `<div class="who">${moreadAi.nameTag(m, m.persona ? `${esc(m.persona.name)} · ${moreadAi.who(m)}` : undefined)}${moreadAi.toTag(m)}</div>` : m.persona ? `<div class="who">${esc(m.persona.name)}</div>` : ''}${m.quote ? `<div class="quote" data-locate="${m.section}" data-quote="${esc(m.quote)}" style="cursor:pointer">${esc(m.quote)}</div>` : ''}${thumbsHtml(m.images, base)}${m.text ? `<div class="md">${mdp(m.text)}</div>` : ''}<time>${fmtTime(m.at)}${m.section != null ? ` · ${esc(where(m.section))}` : ''}</time>${modelTag(m.role, m.model)}${star(m.favoritedAt, `data-favmsg="${m.id}"`)}${waiting.has(m.id) ? `<div class="wait-hint">${TA('Claude 正在忙别的，写完就来')}</div>` : ''}</div></div>`).join('')}</div>`
+    ? `<div class="chat">${S.messages.map(m => `<div class="msg ${m.role === 'claude' ? 'claude' : 'me'}">${msgAvatar(m)}<div class="body">${(moreadAi.duo() || m.participant) && m.role === 'claude' ? `<div class="who">${moreadAi.nameTag(m, m.persona ? `${esc(m.persona.name)} · ${moreadAi.who(m)}` : undefined)}${moreadAi.toTag(m)}</div>` : m.persona ? `<div class="who">${esc(m.persona.name)}</div>` : ''}${m.quote ? `<div class="quote" data-locate="${m.section}" data-quote="${esc(m.quote)}" style="cursor:pointer">${esc(m.quote)}</div>` : ''}${thumbsHtml(m.images, base)}${m.text ? `<div class="md">${mdp(m.text)}</div>` : ''}<time>${fmtTime(m.at)}${m.section != null ? ` · ${esc(where(m.section))}` : ''}</time>${modelTag(m.role, m.model)}${star(m.favoritedAt, `data-favmsg="${m.id}"`)}${waiting.has(m.id) ? `<div class="wait-hint">${TA('Claude 正在忙别的，写完就来')}</div>` : ''}</div></div>`).join('')}</div>`
     : `<div class="empty">${TA('这里是你和 Claude 的伴读对话。<br>选中文字点「问 Claude」，或在下面直接留言。')}</div>`
 }
 
@@ -1051,7 +1055,7 @@ async function sendChat() {
   if (!text && !images.length) return
   $('#chatInput').value = ''
   chatAtt.clear()
-  try { await api(`${base}/ask`, { method: 'POST', body: { text, images, section: S.pos?.section } }) } catch {
+  try { await api(`${base}/ask`, { method: 'POST', body: { text, images, audience: audience(), section: S.pos?.section } }) } catch {
     // 没发出去（比如阅读器被关掉了）：写的字放回去
     const ta = $('#chatInput')
     ta.value = [text, ta.value].filter(Boolean).join('\n')
@@ -1111,10 +1115,10 @@ selbar.addEventListener('click', async e => {
     const askAtt = attach({ textarea: $('#askInput'), strip: $('#askStrip'), base, toast, onChange: () => place(selbar, sel.rect) })
     const send = async () => {
       await askAtt.wait()
-      await api(`${base}/ask`, { method: 'POST', body: { section: sel.section, quote: sel.text, text: $('#askInput').value.trim(), images: askAtt.ready() } })
+      await api(`${base}/ask`, { method: 'POST', body: { audience: audience(), section: sel.section, quote: sel.text, text: $('#askInput').value.trim(), images: askAtt.ready() } })
       viewer.clearSelection(); hideSelbar()
       if (!$('#side').hidden) setTab('chat')
-      toast(S.status.online ? TA('已发给 Claude') : TA('已发给 Claude，回终端说一声就行'))
+      toast(S.status.group ? T('已发到讨论') : S.status.online ? TA('已发给 Claude') : TA('已发给 Claude，回终端说一声就行'))
     }
     $('#askSend').onclick = send
     $('#askInput').addEventListener('keydown', e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) send() })
@@ -1212,9 +1216,9 @@ pop.addEventListener('click', async e => {
     popCompose = false
     $('#replyInput').value = ''
     const images = patt?.ready() ?? []
-    try { await api(`${base}/annotations/${a.id}/replies`, { method: 'POST', body: { text, images } }) } catch { return keepText(a.id, text) }
+    try { await api(`${base}/annotations/${a.id}/replies`, { method: 'POST', body: { text, images, audience: audience() } }) } catch { return keepText(a.id, text) }
     patt?.clear(); replyAtts.delete('pop:' + a.id)
-    toast(S.status.online ? TA('已发给 Claude') : TA('已发给 Claude，回终端说一声就行'))
+    toast(S.status.group ? T('已发到讨论') : S.status.online ? TA('已发给 Claude') : TA('已发给 Claude，回终端说一声就行'))
   }
 })
 document.addEventListener('mousedown', e => {
@@ -1249,6 +1253,7 @@ onServerEvent(async e => {
     return renderStatus()
   }
   if (e.bookId !== id) return
+  if (e.type === 'group-unavailable') return toast(T('点名的伴读当前不在，消息未转给其他人'))
   // 在书库 / 纪念页开启或撤回了第 n 遍：这一页的进度已经不对了，重新打开（不然翻一页就把旧进度写回去）
   if (e.type === 'reading') return reopenForReading()
   if (e.type === 'book') {
@@ -1298,7 +1303,7 @@ onServerEvent(async e => {
     else if (e.item.role === 'claude') waiting.clear()
     if (e.item.role === 'claude' && (S.tab !== 'chat' || $('#side').hidden)) {
       S.unread = true
-      toast(TA('{name}：{text}', { name: e.item.persona?.name ?? (moreadAi.duo() ? moreadAi.who(e.item) : moreadAi.name()), text: `${e.item.text.slice(0, 40)}${e.item.text.length > 40 ? '…' : ''}` }))
+      toast(TA('{name}：{text}', { name: e.item.participant?.name ?? e.item.persona?.name ?? (moreadAi.duo() ? moreadAi.who(e.item) : moreadAi.name()), text: `${e.item.text.slice(0, 40)}${e.item.text.length > 40 ? '…' : ''}` }))
     }
   } else if (e.type === 'message-updated') {
     const i = S.messages.findIndex(m => m.id === e.item.id)

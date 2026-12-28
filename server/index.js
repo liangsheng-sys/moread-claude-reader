@@ -6,6 +6,7 @@ import { spawn } from 'node:child_process'
 import express from 'express'
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js'
 import { createMcpServer } from './mcp.js'
+import { mountGroup, sendDiscussion, groupStatus, refreshGroup } from './group.js'
 import { mountGuests } from './guests.js'
 import { initStore, flushAll, events } from './store.js'
 import * as store from './store.js'
@@ -351,6 +352,7 @@ app.get('/api/books/:id/search', async (req, res) => {
 // ---------- 批注 / 笔记 / 对话 ----------
 
 mountGuests(app, bookOr404)
+mountGroup(app, stopOne)
 app.get('/api/books/:id/annotations', (req, res) => {
   const book = bookOr404(req, res)
   if (book) res.json(store.listAnnotations(book.id).map(withBy))
@@ -400,7 +402,7 @@ app.post('/api/books/:id/annotations/:ann/replies', (req, res) => {
   if (!text.trim() && !images.length) return res.status(400).json({ error: T('没有内容') })
   const item = store.replyAnnotation(book.id, req.params.ann, 'me', text, { images, ...writtenAt(req, 'at') })
   if (!item) return res.status(404).end()
-  store.pushInbox({ bookId: book.id, kind: 'reply', section: item.section, quote: item.quote, text, annotationId: item.id, ...(images.length && { images }), replyAt: item.replies.at(-1).at })
+  sendDiscussion({ bookId: book.id, kind: 'reply', section: item.section, quote: item.quote, text, annotationId: item.id, ...(images.length && { images }), replyAt: item.replies.at(-1).at }, req.body.audience)
   store.logExchange({ role: 'user', kind: 'chat', source: 'reader', bookId: book.id, chars: chars(text), ...(images.length && { images: images.length }) })
   res.json(withBy(item))
 })
@@ -425,7 +427,7 @@ app.post('/api/books/:id/ask', (req, res) => {
   const { section, quote, text } = req.body
   const images = cleanImages(book.id, req.body.images)
   const msg = store.addMessage(book.id, 'user', text || (images.length ? '' : '（请看这段）'), { section, quote, ...(images.length && { images }), ...writtenAt(req, 'at') })
-  store.pushInbox({ bookId: book.id, kind: quote ? 'ask' : 'message', section, quote, text, ...(images.length && { images }), ...(duoOn() && { messageId: msg.id }) })
+  sendDiscussion({ bookId: book.id, kind: quote ? 'ask' : 'message', section, quote, text, ...(images.length && { images }), ...(duoOn() && { messageId: msg.id }) }, req.body.audience)
   store.logExchange({ role: 'user', kind: 'chat', source: 'reader', bookId: book.id, chars: chars(text || quote), ...(images.length && { images: images.length }) })
   res.json(msg)
 })
@@ -644,6 +646,7 @@ app.post('/api/settings', async (req, res) => {
   }
   const wasDuo = duo.beforeToggle()
   let settings = updateSettings(req.body)
+  refreshGroup()
   duo.toggled(wasDuo)   // 双伴读的开关
   // 「阅读器关着时，也能从手机打开」：登录 Windows 时也要有看门程序。建不成就把开关退回去
   if (wantsDoor(settings) !== hadDoor) {
@@ -683,7 +686,7 @@ function duoStatus() {
     build: BUILD, root, canLaunch: process.platform === 'win32', launching: busy.length > 0, launchingBackend: busy.length > 1 ? 'both' : busy[0] ?? null,
   }
 }
-app.get('/api/status', (req, res) => res.json(statusNow()))
+app.get('/api/status', (req, res) => res.json({ ...statusNow(), group: groupStatus() }))
 // 双伴读的公共记录：谁在哪说了什么（正文展开）。?book=<id> 只看这本，?limit 最多几条（最新的）
 app.get('/api/room', (req, res) => res.json({ entries: !duoOn() ? [] : duo.view({ book: req.query.book ? String(req.query.book) : null, limit: Math.max(1, Math.min(500, Number(req.query.limit) || 100)) }), ...(duoOn() && (({ speaking, next }) => ({ speaking, next }))(duo.status())) }))
 // 从阅读器启动「和Claude一起读」：在新的可见终端窗口里运行 .bat（它自己按 config.terminal 决定用不用 Windows Terminal）。

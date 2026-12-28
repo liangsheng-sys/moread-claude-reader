@@ -2112,5 +2112,18 @@
   "请检查名片名称和模型，名称不能重复": "Check the profile name and model. Names must be unique.",
   "讨论或名片已变化，请重新打开确认": "The discussion or profile changed. Reopen to review.",
   "名片已保存。请先让一位离开，再邀请新成员。": "Profile saved. Free up a seat to invite another guest.",
-  "选中原文": "Passage"
+  "选中原文": "Passage",
+  "输入 @ 点名，不点名则依次回答": "Type @ to choose who answers, or let everyone take turns.",
+  "点名的伴读当前不在，消息未转给其他人": "That companion is unavailable. The message was not forwarded.",
+  "加入伴读": "Join the discussion",
+  "临时问一句": "Ask once",
+  "持续参与各本书的新对话和批注，直到离开。可用 @ 点名。": "Members take part in new chats and annotation replies across books until they leave. Use @ to choose who answers.",
+  "已暂停": "Paused",
+  "上次未答复，下次提问时重试": "No reply last time. Will retry on the next question.",
+  "新成员从下一问开始接收文字、选段和同轮回复。每位分别使用额度，换书后另开上下文。": "From your next question, new members receive text, selections and replies in that round. Each uses its own quota and starts fresh when you switch books.",
+  "让 {name} 加入伴读": "Invite {name} to join",
+  "关闭这位正在运行的伴读？": "Stop this running companion?",
+  "Pi 套餐": "Pi profile",
+  "成员已变化，请重新打开确认": "Members have changed. Reopen to check.",
+  "已发到讨论": "Posted to the discussion"
 }

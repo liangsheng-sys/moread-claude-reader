@@ -35,6 +35,7 @@ const API = [
   rule('DELETE', `${B}/bookmarks/${ID}`),
   rule('GET', '/api/(status|events|lists|m/prefs)'),
   rule('POST', '/api/errors'),
+  rule('GET POST', '/api/group'),
   rule('GET', '/api/room'),                // 双伴读的公共记录，只读
   rule('GET', '/api/host'),                // 阅读器、伴读开着没有
   rule('POST', '/api/(host|companion)/(start|stop|launch)'),   // 开关阅读器、伴读：不接受任何参数，只能按电脑上的设置来

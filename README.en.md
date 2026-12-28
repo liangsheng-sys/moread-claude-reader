@@ -10,15 +10,23 @@ Open the library with `启动阅读器.bat`. In Settings, choose the visible com
 
 - **Codex** uses the local [Codex CLI](https://developers.openai.com/codex/app-server). Sign in with `codex` first. Requires App Server with isolated dynamic tools, tested with 0.179.0.
 - **Pi** uses [RPC mode](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/rpc.md). Configure a model in `pi` first. Tested with 1.5.2. Usage goes to the provider you choose.
-- **Claude Code and Gemini** work individually or together. Dual mode currently pairs Claude and Gemini. Monitor, hooks and terminal chat below refer to Claude Code.
+- **Claude Code and Gemini** work individually or together. Dual mode launches Claude and Gemini together. For other combinations, use **Join the discussion** inside a book. Monitor, hooks and terminal chat below refer to Claude Code.
 
 Leave model fields blank for CLI defaults or specify a Codex model ID or Pi `provider/model` for the next launch. Ask questions in the reader. The companion receives relevant reading context, selections and tool results. Codex and Pi use temporary sessions with their own context management. The reader keeps your messages and annotations. Choose a new session on book change to separate books.
 
 Use **Stop companion** in the library or reader to close a managed companion window after it finishes answering. Library tasks have a separate backend picker. Saving a library default also applies it to automatic suggestions.
 
-### Invite a guest to an annotation
+### Add companions to an ongoing discussion
 
-Open a highlight or annotation and choose **Invite a companion**. Add Codex or Pi, select a name, write your question, review the preview and choose **Ask only …**. For an independent opinion, keep the default context. To ask for feedback on a previous answer, include the last text reply. Choose **Leave** to free a seat. An online phone can use profiles created on the computer.
+Choose **Join the discussion** above the chat box or inside **Invite a companion** on an annotation. Start with zero, one or two companions and add Claude, Gemini, Codex or Pi one at a time. Open the roster to remove one member while the others continue. Close manually launched companions in their own terminals.
+
+- New members take part from the next question onward, across books, for chat, passages and annotation replies. Type `@` to choose one or more speakers. Otherwise regular companions go first and new members take turns. Mentions select speakers. Records remain shared. Each participant uses its own service quota.
+- Create distinct profiles on desktop. For example, add two Pi profiles with different `provider/model` values. For separate Pi accounts, merge `"piProfiles": {"Plan A": "E:/Pi/one", "Plan B": "E:/Pi/two"}` into `config.local.json` using existing configured Pi directories. Restart and select a Pi profile. Each directory sets `PI_CODING_AGENT_DIR` for its own process. Leave it blank for the default. An online phone can use existing profiles.
+- Added participants receive text, selections and discussion replies. They have no images, full-book tools or proactive chapter tasks. Each added Codex or Pi has its own session. Added Claude and Gemini participants each carry forward up to eight recent exchanges. Switching books or restarting resets context. The roster remains until you remove members. Leaving preserves prior replies and cannot undo a submitted call.
+
+### Ask once on an annotation
+
+Open a highlight or annotation and choose **Invite a companion → Ask once**. Add Codex or Pi, select a name, write your question, review the preview and choose **Ask only …**. For an independent opinion, keep the default context. To ask for feedback on a previous answer, include the last text reply. Choose **Leave** to free a seat. An online phone can use profiles created on the computer.
 
 - Each annotation seats up to two guests. Create or copy a profile on desktop to give the same model two voices. Fill the editable voice field from a reading style or the name, description and personality of a character card (up to 800 characters). World books are excluded. Built-in profiles use companion settings. A blank model on a custom profile uses the CLI default.
 - Each question starts a fresh session and uses the selected service's quota. The guest receives its name and voice, the passage and question, and optionally the last one or four text replies. The preview includes up to 8,000 characters of the passage and 4,000 per reply. Guests have no reader tools or automatic access to other threads, memories or images. Stopping prevents a pending reply from being saved. It cannot undo an earlier submission or charge.

@@ -2,6 +2,14 @@
 
 版本号规则：`主版本.功能版本.修复版本`。加了新功能升中间一位，只修 bug 升最后一位。
 
+## 1.14.0 · 2026-12-28
+
+- **Invite companions for one question or for the ongoing discussion.** Add Claude, Gemini, Codex and multiple Pi profiles to a book chat on desktop or mobile. Mention individual speakers with @ or let everyone take turns. Remove one member while the others continue.
+- Pi profiles can use separate existing configuration directories and models. New members join on the next question, with separate context when switching books.
+- Save the latest reading position when a mobile WebKit page is hidden or reloaded quickly. Added local WebKit checks with an emulated phone and a test gateway.
+
+---
+
 ## 1.13.0 · 2026-12-28
 
 - **Invite Codex or Pi to an annotation** on desktop or mobile. Add up to two guests, ask one at a time, and preview the passage and optional recent replies before sending. Each question starts a fresh session.

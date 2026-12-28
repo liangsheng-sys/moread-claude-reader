@@ -1,12 +1,13 @@
 // 双伴读：输入框里打 @ 点名（@Claude / @Gemini）。电脑版和手机版共用（放在 m/ 下是因为手机只能取这里和几个固定的文件）。
-// 给 textarea / input 加 data-mention 就行；只在双伴读开着时出菜单。上下键选、回车 / Tab 选中、Esc 关；输入法组字时不理。
-const NAMES = ['Claude', 'Gemini']
+// 给 textarea / input 加 data-mention 就行；按当前成员出菜单。上下键选、回车 / Tab 选中、Esc 关；输入法组字时不理。
+let group = null
+export function groupNames(value) { group = value; if (field) update(field) }
 // 前面是拉丁字母、数字时不算（邮箱之类）；中文后面直接打 @ 算
-const AT = /(?<![A-Za-z0-9_.])[@＠]([A-Za-z]{0,6})$/
+const AT = /(?<![A-Za-z0-9_.])[@＠]([^\s@＠]{0,24})$/
 let menu = null, field = null, items = [], index = 0, from = 0, timer
 
 const style = document.createElement('style')
-style.textContent = `.mention-menu { position: fixed; z-index: 120; min-width: 132px; padding: 4px; background: var(--surface); color: var(--ink); border: 1px solid var(--line); border-radius: 10px; box-shadow: var(--shadow); }
+style.textContent = `.mention-menu { position: fixed; z-index: 120; min-width: 132px; max-height: 38dvh; overflow: auto; padding: 4px; background: var(--surface); color: var(--ink); border: 1px solid var(--line); border-radius: 10px; box-shadow: var(--shadow); }
 .mention-menu button { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 32px; padding: 4px 10px; border: 0; border-radius: 7px; background: none; font: inherit; font-size: 14px; text-align: left; cursor: pointer; }
 .mention-menu button[aria-selected=true] { background: var(--accent-soft); }
 .mention-menu i { width: 10px; height: 10px; border-radius: 50%; background: var(--who-claude); }
@@ -38,9 +39,12 @@ function pick(i) {
   el.dispatchEvent(new Event('input', { bubbles: true }))
 }
 function update(el) {
-  if (!window.moreadAi?.duo?.() || el.selectionStart !== el.selectionEnd) return close()
+  const names = group
+    ? [...group.base, ...group.members.filter(m => !m.paused)].map(m => m.name)
+    : window.moreadAi?.duo?.() ? ['Claude', 'Gemini'] : []
+  if (!names.length || el.selectionStart !== el.selectionEnd) return close()
   const m = AT.exec(el.value.slice(0, el.selectionStart))
-  const found = m ? NAMES.filter(n => n.toLowerCase().startsWith(m[1].toLowerCase())) : []
+  const found = m ? names.filter(n => n.toLowerCase().startsWith(m[1].toLowerCase())) : []
   // 名字已经打全、后面不用选了
   if (!found.length || (found.length === 1 && found[0] === m[1])) return close()
   if (field !== el) close()
@@ -53,7 +57,20 @@ function update(el) {
     menu.setAttribute('role', 'listbox')
     menu.setAttribute('data-no-i18n', '')
     // 点菜单不能让输入框丢焦点，也不能被当成「点了外面」把批注框、面板关掉
-    for (const t of ['pointerdown', 'mousedown', 'touchstart']) menu.addEventListener(t, e => { e.stopPropagation(); if (t !== 'touchstart') e.preventDefault() }, { passive: false })
+    for (const t of ['pointerdown', 'mousedown']) menu.addEventListener(t, e => { e.stopPropagation(); e.preventDefault() })
+    // WebKit 触屏上阻止 pointerdown 默认行为后不一定再触发 click。轻点直接选中，滑动仍可滚动名单。
+    let start
+    menu.addEventListener('touchstart', e => {
+      e.stopPropagation()
+      start = e.touches.length === 1 ? e.touches[0] : null
+    }, { passive: true })
+    menu.addEventListener('touchend', e => {
+      const end = e.changedTouches[0], b = e.target.closest('[data-i]')
+      if (!start || !b || Math.hypot(end.clientX - start.clientX, end.clientY - start.clientY) > 10) return
+      e.stopPropagation()
+      e.preventDefault()
+      pick(Number(b.dataset.i))
+    }, { passive: false })
     menu.addEventListener('click', e => { e.stopPropagation(); const b = e.target.closest('[data-i]'); if (b) pick(Number(b.dataset.i)) })
     document.body.append(menu)
     // 输入框被重画掉、面板关了：菜单跟着收

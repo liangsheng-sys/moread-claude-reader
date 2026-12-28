@@ -2,6 +2,18 @@
 
 版本号规则：`主版本.功能版本.修复版本`。加了新功能升中间一位，只修 bug 升最后一位。
 
+## 1.12.0 · 2026-12-28
+
+- Read with Codex or Pi in single-companion mode. Choose which backends appear and pick a separate one for library tasks.
+- Stop managed companions from the desktop. Settings are usable while model lists and other sections load.
+- Markdown exports keep the original author when dual mode changes.
+
+---
+
+- 单人伴读新增 Codex、Pi。设置里可隐藏不用的后端，电脑和手机都能临时切换。整理书库可另选后端，支持记住选择。
+- 在书库和阅读页直接关闭受管伴读。设置页先显示常用控件，模型列表、记忆、风格等分开加载。
+- 修复关闭双伴读后导出把 Gemini 署名写成 Claude 的问题。保留原有 Claude 与 Gemini 双伴读组合。
+
 ## 1.11.0 · 2026-12-27
 
 Read with Claude and Gemini together.

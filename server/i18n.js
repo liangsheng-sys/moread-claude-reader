@@ -6,6 +6,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import express from 'express'
+import { LABELS, preferred } from './backends.js'
 import { root } from './config.js'
 import { getSettings, updateSettings } from './settings.js'
 
@@ -49,11 +50,12 @@ export function TA(s, vars, lang = uiLang()) {
   const base = '和Claude一起读'
   const hold = [base, T(base, null, lang)].filter(Boolean)
   let out = T(s, vars, lang)
-  if (getSettings().companion?.backend !== 'agy' || !out.includes('Claude')) return out
+  const name = LABELS[preferred(getSettings().companion)]
+  if (!name || name === 'Claude' || !out.includes('Claude')) return out
   const keep = []
   const stash = m => { keep.push(m); return `\u0001${keep.length - 1}\u0002` }
   for (const h of hold) out = out.split(h).map((x, i) => (i ? stash(h) : '') + x).join('')
-  out = out.replace(/Claude Code/g, stash).replace(/Claude/g, 'Gemini')
+  out = out.replace(/Claude Code/g, stash).replace(/Claude/g, name)
   return out.replace(/\u0001(\d+)\u0002/g, (m, i) => keep[i])
 }
 

@@ -1,4 +1,5 @@
 {
+  "设为整理书库的默认后端（含自动建议）": "Default for library tasks, including automatic suggestions",
   " 等 {n} 个": " and {n} more",
   "# CC伴读 · 回顾（{date}）": "# CC Reader · Review ({date})",
   "1 小时以上": "Over 1 hour",
@@ -2059,5 +2060,24 @@
   "；": "; ",
   "；{notes}（改之前备份了批注）": "; {notes} (notes were backed up before the change)",
   "；可导入 SillyTavern 角色卡和世界书": "; you can import SillyTavern character cards and world info",
-  "；退回也失败了：{msg}": "; rolling back failed too: {msg}"
+  "；退回也失败了：{msg}": "; rolling back failed too: {msg}",
+  "模型": "Model",
+  "使用命令行默认模型": "CLI default",
+  "显示哪些伴读": "Visible companions",
+  "取消勾选后隐藏对应入口，保留原有配置和记录。": "Uncheck to hide a companion. Settings and history are kept.",
+  "作为下次启动和整理书库的默认选择。双伴读目前只支持 Claude 和 Gemini。": "Default for the next start and library tasks. Dual mode pairs Claude and Gemini.",
+  "请在设置中启用伴读后端": "Enable a companion in Settings.",
+  "先在本机登录 Codex。可填模型 ID，留空跟随命令行。": "Sign in to Codex locally. Enter a model ID or leave blank to use the CLI default.",
+  "先在 Pi 中登录。可填 provider/model，留空跟随命令行。": "Sign in to Pi. Enter provider/model or leave blank to use the CLI default.",
+  "读取失败，请刷新重试": "Could not load. Refresh to retry.",
+  "请填写有效的模型 ID": "Enter a valid model ID.",
+  "关闭全部伴读": "Stop both companions",
+  "关闭伴读": "Stop companion",
+  "没有关掉伴读": "Could not stop the companion.",
+  "改用 {name} 开始（这一次）": "Start with {name} this time",
+  "{name} 伴读": "{name} companion",
+  "请先关闭当前伴读，再开启双伴读": "Stop the current companion before enabling dual mode.",
+  "原先选的后端已隐藏，自动建议已暂停。": "The saved backend is hidden. Automatic suggestions are paused.",
+  "跟随伴读设置": "Use companion settings",
+  "Codex 和 Pi 自行管理对话长度。换书后读满约两分钟，若选择「压缩」或「开新会话」，这两种后端都会开新会话。": "Codex and Pi manage context length automatically. After about two minutes in another book, both Compress and New session start a fresh session for these backends."
 }

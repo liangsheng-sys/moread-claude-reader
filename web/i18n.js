@@ -33,7 +33,9 @@
   // 决定启动按钮「和Claude一起读 / 和Gemini一起读」（TA 里提到这个按钮的地方也跟它走）。不换：「Claude Code」（程序本身），
   // 以及用 T() 写的、指 .bat 文件和快捷方式名的「和Claude一起读」（T 从不换名）。当前该用哪个，由 /api/status 的 ai / defaultBackend 告诉（moreadAi.apply / sync）。
   // 写死在 HTML 里的文字给元素加 data-ai。名字中途变了（用户这次快捷换了另一个伴读）：页面不重载，静态文字就地重换，并发 moread:ai 事件让页面重画常驻元素；只有设置页（MOREAD_AI_RELOAD）会重载。
-  const rd = k => { try { return localStorage.getItem(k) === 'agy' ? 'agy' : 'claude' } catch { return 'claude' } }
+  const names = { claude: 'Claude', agy: 'Gemini', codex: 'Codex', pi: 'Pi' }
+  const backendOf = v => Object.hasOwn(names, v) ? v : 'claude'
+  const rd = k => { try { return backendOf(localStorage.getItem(k)) } catch { return 'claude' } }
   const aiKey = () => rd('moread.ai')
   const defKey = () => { try { return localStorage.getItem('moread.aiDef') ? rd('moread.aiDef') : aiKey() } catch { return 'claude' } }
   const escRe = x => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
@@ -48,11 +50,11 @@
     return launchRe
   }
   const swapAi = (v, key = aiKey(), dkey = defKey()) => {
-    if (!v.includes('Claude') || (key !== 'agy' && dkey !== 'agy')) return v
+    if (!v.includes('Claude') || (key === 'claude' && dkey === 'claude')) return v
     const keep = []
-    const hold = (m, kept) => { keep.push(kept ? m : m.replace('Claude', 'Gemini')); return '\u0001' + (keep.length - 1) + '\u0002' }
-    return v.replace(launchName(), m => hold(m, dkey !== 'agy')).replace(/Claude Code/g, m => hold(m, true))
-      .replace(/Claude/g, key === 'agy' ? 'Gemini' : 'Claude').replace(/\u0001(\d+)\u0002/g, (m, i) => keep[i])
+    const hold = (m, kept) => { keep.push(kept ? m : m.replace('Claude', names[dkey])); return '\u0001' + (keep.length - 1) + '\u0002' }
+    return v.replace(launchName(), m => hold(m, dkey === 'claude')).replace(/Claude Code/g, m => hold(m, true))
+      .replace(/Claude/g, names[key]).replace(/\u0001(\d+)\u0002/g, (m, i) => keep[i])
   }
   // ---------- 双伴读（1.11）：Claude 和 Gemini 同时在场（/api/status 的 duo.enabled） ----------
   // 泛指伴读的话（TA）不能再换成某一个名字：默认把「Claude」换成「伴读」（外语换成 AI）；换了读不通的整句另写一句；
@@ -104,9 +106,9 @@
   window.TA = (s, vars) => tr(s, vars, true)
   window.TD = (s, vars) => tr(s, vars, 'def')
   // 说的是某一条内容的作者（「Claude 在第 3 页留了批注」）：双伴读时换成那一位的名字，否则同 TA
-  window.TB = (s, x, vars) => duoOn() ? fill(rename(tr(s, undefined, false), window.moreadAi.who(x)), vars) : tr(s, vars, true)
+  window.TB = (s, x, vars) => duoOn() || x?.by ? fill(rename(tr(s, undefined, false), window.moreadAi.who(x)), vars) : tr(s, vars, true)
   const store = (k, backend) => {
-    const v = backend === 'agy' ? 'agy' : 'claude'
+    const v = backendOf(backend)
     try { if (localStorage.getItem(k) === v) return false; localStorage.setItem(k, v) } catch { return false }
     return true
   }
@@ -135,8 +137,8 @@
   window.moreadAi = {
     key: aiKey,                                          // 'claude' | 'agy'：此刻的伴读
     defKey,                                              // 设置里的默认项
-    name: () => (aiKey() === 'agy' ? 'Gemini' : 'Claude'),
-    defName: () => (defKey() === 'agy' ? 'Gemini' : 'Claude'),
+    name: () => names[aiKey()],
+    defName: () => names[defKey()],
     swap: swapAi,
     static: staticAi,
     // backend：'claude' | 'agy'；返回名字有没有变
@@ -150,10 +152,10 @@
       return true
     },
     // 一条批注 / 回复 / 消息是谁写的：'claude' | 'agy'。by 优先；旧数据按模型推断，推不出算 claude
-    speaker: x => x?.by === 'agy' || x?.by === 'claude' ? x.by : /^gemini/i.test(x?.model ?? '') ? 'agy' : 'claude',
-    nameOf: k => (k === 'agy' || k === 'gemini' ? 'Gemini' : 'Claude'),
+    speaker: x => Object.hasOwn(names, x?.by) ? x.by : /^gemini/i.test(x?.model ?? '') ? 'agy' : 'claude',
+    nameOf: k => k === 'gemini' ? 'Gemini' : names[backendOf(k)],
     // 这一条上写的名字。单伴读时和以前一样：认得出模型用它的家族，否则跟当前后端
-    who: x => duoOn() ? window.moreadAi.nameOf(window.moreadAi.speaker(x)) : window.moreadModel?.family(x?.model) ?? (x?.by === 'agy' ? 'Gemini' : window.moreadAi.name()),
+    who: x => x?.by || duoOn() ? window.moreadAi.nameOf(window.moreadAi.speaker(x)) : window.moreadModel?.family(x?.model) ?? (x?.by === 'agy' ? 'Gemini' : window.moreadAi.name()),
     cls: x => duoOn() ? ' by-' + window.moreadAi.speaker(x) : '',
     // 下面两个只在双伴读时返回东西：带颜色的名字；「对 Gemini 说」
     nameTag: (x, label) => duoOn() ? `<b class="who-name by-${window.moreadAi.speaker(x)}">${label ?? window.moreadAi.who(x)}</b>` : '',

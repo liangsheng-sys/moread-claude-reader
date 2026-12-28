@@ -1,8 +1,20 @@
-# CC Reader · read books with Claude
+# CC Reader · read books with AI
 
 [简体中文](README.md) · **English**
 
-> A local desktop e-book reader (PDF, EPUB, TXT, MOBI and more) with Claude Code as your reading companion. It is more than "select a passage, ask the AI": Claude knows where you are in the book, can look at the figures, leaves notes in the margins, writes chapter notes when you finish a chapter, and checks in when you seem stuck, like a friend who reads the whole book with you.
+> A local desktop reader for PDF, EPUB, TXT, MOBI and other formats. Read on your own or invite a companion to discuss a passage, reply to annotations and take notes.
+
+## Choose a companion
+
+Open the library with `启动阅读器.bat`. In Settings, choose the visible companions and a default. Use the arrow by the start button to switch once, or the Computer panel on your phone. The reader also works without a companion.
+
+- **Codex** uses the local [Codex CLI](https://developers.openai.com/codex/app-server). Sign in with `codex` first. Requires App Server with isolated dynamic tools, tested with 0.179.0.
+- **Pi** uses [RPC mode](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/rpc.md). Configure a model in `pi` first. Tested with 1.5.2. Usage goes to the provider you choose.
+- **Claude Code and Gemini** work individually or together. Dual mode currently pairs Claude and Gemini. Monitor, hooks and terminal chat below refer to Claude Code.
+
+Leave model fields blank for CLI defaults or specify a Codex model ID or Pi `provider/model` for the next launch. Ask questions in the reader. The companion receives relevant reading context, selections and tool results. Codex and Pi use temporary sessions with their own context management. The reader keeps your messages and annotations. Choose a new session on book change to separate books.
+
+Use **Stop companion** in the library or reader to close a managed companion window after it finishes answering. Library tasks have a separate backend picker. Saving a library default also applies it to automatic suggestions.
 
 ![Reading page: Claude's wavy underlines and highlights on the page, the companion chat on the right](docs/images/en/reader-chat.png)
 
@@ -53,7 +65,7 @@ The interface is available in English, 简体中文, 繁體中文, 日本語 and
 ## Requirements
 
 - **Windows** (tested on Windows 10/11 only; the launchers are `.bat` files, see [Known limitations](#known-limitations))
-- [Claude Code](https://docs.claude.com/claude-code), signed in, with a version that has the Monitor tool (needed for the companion; the reader alone works without it)
+- For Claude, sign in to [Claude Code](https://docs.claude.com/claude-code) with Monitor support.
 - A modern browser (Chrome / Edge)
 - git and [Node.js](https://nodejs.org/) 18+: the one-line installer below installs them with winget if missing
 - Optional: OCR for scanned PDFs needs Python 3 and a few packages; the reader offers a one-click install when you open a scanned book

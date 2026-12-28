@@ -14,6 +14,8 @@ for (const d of [data, ws, fake]) fs.mkdirSync(d, { recursive: true })
 const store = await import('../server/store.js')
 store.initStore(data)   // 设置读这里（空目录 = 默认值）
 const { updateSettings } = await import('../server/settings.js')
+// Set the test timeout before oneshot.js captures its production five-minute minimum.
+process.env.MOREAD_AGY_ONESHOT_MIN_MS = '0'
 const O = await import('../server/oneshot.js')
 
 // ---- 假 claude：把参数和 stdin 记下来，回一行 JSON（前面再打一行杂话，像 .cmd 包装脚本） ----

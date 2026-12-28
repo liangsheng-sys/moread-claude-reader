@@ -1,8 +1,20 @@
-# CC伴读 · 和 Claude 一起读书
+# CC伴读 · 和 AI 一起读书
 
 **简体中文** · [English](README.en.md)
 
-> 本地桌面阅读器（PDF、EPUB、TXT、MOBI 等）+ Claude Code 伴读。不只是"选中一段问 AI"——Claude 知道你读到哪、看得到书里的图，会在书页边上留批注、读完一章写笔记、你卡住时问一句，像一个陪你读完整本书的朋友。
+> 本地桌面阅读器，支持 PDF、EPUB、TXT、MOBI 等格式。你可以单独阅读，也可以请一位伴读看原文、讨论选段、回复批注，读完一章后整理笔记。
+
+## 选择伴读
+
+从「启动阅读器.bat」打开书库，在「设置 → 伴读」勾选想显示的后端，选择默认项。只想临时换一次，用启动按钮旁的箭头。手机在「电脑」面板选择。阅读器单独使用时无需安装任何伴读。
+
+- **Codex** 使用本机的 [Codex CLI](https://developers.openai.com/codex/app-server)。先确认终端里能运行并登录 `codex`。需要支持隔离动态工具的 App Server，本次验证版本为 0.179.0。
+- **Pi** 使用 [Pi 的 RPC 模式](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/rpc.md)。先在 `pi` 里配置并验证模型。本次验证版本为 1.5.2。所用服务和计费取决于所选提供商。
+- **Claude Code 或 Gemini** 仍可单独使用，也能开启「两位一起陪读」。当前双人组合固定为 Claude 和 Gemini。下文的 Monitor、终端对话和钩子说明针对 Claude Code。
+
+Codex 和 Pi 的模型栏留空时使用命令行默认模型。也可填写 Codex 模型 ID 或 Pi 的 `provider/model`，下次启动生效。通过阅读器提问和追问，窗口用于查看运行状态。模型会收到处理问题所需的选段、阅读记录和工具返回内容。两种新后端使用临时会话，书里的记录仍由阅读器保存。上下文压缩沿用各自客户端的机制。需要在换书时隔离内容，选择「开一个新会话」。
+
+在书库或阅读页点「关闭伴读」会退出受阅读器管理的伴读窗口，阅读器继续运行。忙碌时请等当前回复完成。整理书库的按钮旁也能单独选后端，勾选“设为整理书库的默认后端”后，自动建议也会跟随这个选择。
 
 ![阅读页：书页上有 Claude 留的波浪线和高亮批注，右侧是伴读对话](docs/images/reader-chat.png)
 
@@ -53,7 +65,7 @@
 ## 环境要求
 
 - **Windows**（目前只在 Windows 10/11 上测试过；启动脚本是 `.bat`，见[已知限制](#已知限制)）
-- [Claude Code](https://docs.claude.com/claude-code)，已登录且版本支持 Monitor 工具（伴读要用；只用阅读器不需要）
+- 使用 Claude 后端时请登录 [Claude Code](https://docs.claude.com/claude-code)，确认支持 Monitor 工具。
 - 一个现代浏览器（Chrome / Edge）
 - git 和 [Node.js](https://nodejs.org/) 18 或更高：没有的话下面的一键安装会用 winget 帮你装
 - 可选：扫描版 PDF 文字识别要 Python 3 和几个组件，打开扫描书时阅读器里点一下就能装好

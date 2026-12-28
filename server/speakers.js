@@ -1,4 +1,5 @@
 // 两位伴读（1.11）：谁是谁、怎么称呼。只有「双伴读」开着时才分得出两位；关着时一律「你 / 用户」，和以前一样。
+import { authorKey, LABELS } from './backends.js'
 import { getSettings } from './settings.js'
 
 export const NAMES = { claude: 'Claude', agy: 'Gemini' }
@@ -12,14 +13,13 @@ export const asWho = v => v === 'agy' ? 'agy' : 'claude'
  */
 export function speakerOf(x) {
   if ((x?.author ?? x?.role) !== 'claude') return 'me'
-  if (x.by === 'claude' || x.by === 'agy') return x.by
-  return /gemini|gemma/i.test(x.model ?? '') ? 'agy' : 'claude'
+  return authorKey(x)
 }
 
 /** 给模型看的称呼：viewer 是正在看的那位 */
 export function callFor(viewer = 'claude') {
   if (!duoOn()) return x => (x?.author ?? x?.role) === 'claude' ? '你' : '用户'
-  return x => { const w = speakerOf(x); return w === 'me' ? '用户' : w === viewer ? '你' : NAMES[w] }
+  return x => { const w = speakerOf(x); return w === 'me' ? '用户' : w === viewer ? '你' : LABELS[w] }
 }
 
 /** 发给界面的批注 / 消息补上 by（不改存着的数据） */

@@ -54,7 +54,7 @@ function threadAi(i) {
   const a = i.annotationId && store.listAnnotations(i.bookId).find(x => x.id === i.annotationId)
   if (!a) return null
   const w = [a, ...a.replies].map(speakerOf).filter(x => x !== 'me').at(-1)
-  return w ?? null
+  return R.WHO.includes(w) ? w : null
 }
 
 function ingest(e) {

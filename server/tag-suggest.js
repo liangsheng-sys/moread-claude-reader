@@ -18,6 +18,7 @@ import { getBook, listBooks } from './library.js'
 import { categoryDir, createCategory, listCategories, moveBooks, safeSegment } from './library-ops.js'
 import * as shelf from './shelf.js'
 import { loadConfig } from './config.js'
+import { shown, LABELS } from './backends.js'
 import { getSettings } from './settings.js'
 import { recordError } from './errors.js'
 import { killStale as killStaleProc, killTree, killTreeSync, oneShotAvailable, oneShotBackend, runOneShot, agyDetail, fakeBackend, agyTimeoutSec } from './oneshot.js'
@@ -73,9 +74,14 @@ export function initTagSuggest() {
 }
 
 // ---------- claude / agy ----------
-function claudeAvailable() {
+function tagBackend() {
+  const saved = state().backend
+  if (!saved) return oneShotBackend()
+  return shown(getSettings().companion).includes(saved) ? saved : null
+}
+function claudeAvailable(backend = tagBackend()) {
   const { command } = conf()
-  return oneShotAvailable({ command, messages: { timeout: T('Claude Code 没有响应（claude --version 超时）'), missing: T('没找到 Claude Code（{command} 命令）。装好并登录 Claude Code 后再试。', { command }) } })
+  return oneShotAvailable({ backend, command, messages: { timeout: T('Claude Code 没有响应（claude --version 超时）'), missing: T('没找到 Claude Code（{command} 命令）。装好并登录 Claude Code 后再试。', { command }) } })
     .then(({ version, ...v }) => v)
 }
 
@@ -242,10 +248,10 @@ async function askClaude(prompt, mine, onSpawn) {
   const { command, model, agyModel, timeoutSec } = conf()
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'moread-tags-'))
   let child = null
-  const backend = oneShotBackend()
+  const backend = mine.backend
   try {
     const proc = runOneShot({
-      backend, prompt, timeoutMs: timeoutSec * 1000, cwd: dir, claude: { command, model }, agy: { model: agyModel },
+      backend, rpcModel: mine.rpcModel, prompt, timeoutMs: timeoutSec * 1000, cwd: dir, claude: { command, model }, agy: { model: agyModel || mine.agyModel },
       stopped: () => mine.stage !== 'running',
       onChild: c => {
         child = c
@@ -313,7 +319,9 @@ function itemOf(id) {
 /** 这些书里能整理的（有解析好的资料）。 */
 const usable = ids => ids.map(itemOf).filter(Boolean)
 
-export function startJob({ ids, source = 'manual', scheme, targets, note }) {
+export function startJob({ ids, source = 'manual', scheme, targets, note, backend = tagBackend() }) {
+  const cfg = getSettings().companion
+  if (!shown(cfg).includes(backend)) throw Object.assign(new Error(T('请在设置中启用伴读后端')), { status: 400 })
   if (job?.stage === 'running') throw Object.assign(new Error(TA('Claude 正在整理标签，等它好了再试')), { status: 409 })
   const items = usable([...new Set(ids)])
   if (!items.length) throw Object.assign(new Error(T('没有可以整理的书（还在解析中，或者没有选中的书）')), { status: 400 })
@@ -330,7 +338,7 @@ export function startJob({ ids, source = 'manual', scheme, targets, note }) {
     for (const it of items) delete s.paused[it.book.id]   // 手动整理就是明说要整理：解除自动暂停
   }
   save(null, FILE, s)
-  const mine = { stage: 'running', source, scheme, targets, note, total: items.length, done: 0, got: 0, missing: 0, startedAt: Date.now(), ids: items.map(i => i.book.id) }
+  const mine = { stage: 'running', source, backend, rpcModel: cfg[backend + 'Model'] || '', agyModel: cfg.agyModel, scheme, targets, note, total: items.length, done: 0, got: 0, missing: 0, startedAt: Date.now(), ids: items.map(i => i.book.id) }
   job = mine
   notify()
   run(items, mine).catch(e => {
@@ -351,7 +359,7 @@ export function startJob({ ids, source = 'manual', scheme, targets, note }) {
 }
 
 async function run(items, mine) {
-  const can = await claudeAvailable()
+  const can = await claudeAvailable(mine.backend)
   if (!can.ok) throw new Error(can.reason)   // 还没调用过 claude：不记「试过」，等它能用了再来
   const size = Math.max(1, Math.min(20, Number(conf().batchSize) || 8))
   for (let i = 0; i < items.length; i += size) {
@@ -405,7 +413,7 @@ async function run(items, mine) {
   }
   mine.stage = 'done'
   mine.endedAt = Date.now()
-  console.log(`[标签] ${oneShotBackend() === 'agy' ? 'Gemini' : 'Claude'} 给 ${mine.got}/${mine.total} 本书提了标签建议（${mine.source}，${Math.round((mine.endedAt - mine.startedAt) / 1000)}s）`)
+  console.log(`[标签] ${LABELS[mine.backend]} 给 ${mine.got}/${mine.total} 本书提了标签建议（${mine.source}，${Math.round((mine.endedAt - mine.startedAt) / 1000)}s）`)
   notify()
   if (mine.missing && mine.source === 'auto') schedule(5 * 60000)
 }
@@ -446,10 +454,10 @@ export function newBookIds() {
 }
 
 export async function sweep() {
-  if (getSettings().tags?.autoSuggest === false) return
+  if (getSettings().tags?.autoSuggest === false || !tagBackend()) return
   // 测试环境（换了数据目录或端口）默认不自动调用真的 claude：各种自检起服务时会解析新书，不该悄悄花用户的额度。
   // 要测自动建议就给当前后端设假的（claude：MOREAD_TEST_CLAUDE；Gemini：MOREAD_TEST_AGY），或设 MOREAD_TAG_AUTO=1 明确允许。
-  if ((process.env.MOREAD_DATA_DIR || process.env.MOREAD_PORT) && !fakeBackend() && process.env.MOREAD_TAG_AUTO !== '1') return
+  if ((process.env.MOREAD_DATA_DIR || process.env.MOREAD_PORT) && !fakeBackend(tagBackend()) && process.env.MOREAD_TAG_AUTO !== '1') return
   if (Date.now() < autoBackoff) return schedule(Math.min(autoBackoff - Date.now() + 1000, 600000))
   const ids = newBookIds()
   if (!ids.length) return
@@ -469,7 +477,7 @@ export function view() {
     const folder = p.folder ? { to: p.folder.to, isNew: !real.has(p.folder.to.toLowerCase()), from: folderOf(id), ...(p.folder.error && { error: p.folder.error }) } : null
     return { id, v: p.v ?? p.at, title: b.title, author: b.author, category: b.category, existing: b.tags, tags: p.tags, folder, scheme: p.scheme, auto: !!p.auto, at: p.at }
   }).sort((a, b) => String(b.at).localeCompare(String(a.at)) || a.title.localeCompare(b.title, 'zh'))
-  return { scheme: s.scheme, targets: s.targets, note: s.note, pending, job: jobView(), lastError: s.lastError ?? null, interrupted: s.interrupted ?? null, auto: getSettings().tags?.autoSuggest !== false }
+  return { backends: shown(getSettings().companion), defaultBackend: tagBackend(), pinned: !!s.backend, scheme: s.scheme, targets: s.targets, note: s.note, pending, job: jobView(), lastError: s.lastError ?? null, interrupted: s.interrupted ?? null, auto: getSettings().tags?.autoSuggest !== false }
 }
 
 /**
@@ -560,12 +568,16 @@ export function tagSuggestRouter() {
     if (!['all', 'untagged', 'selected'].includes(body.scope)) throw Object.assign(new Error(T('不认识的范围')), { status: 400 })
     const ids = scopeIds(body.scope, body.ids)
     if (!ids.length) throw Object.assign(new Error(body.scope === 'untagged' ? T('没有还没打标签的书了') : T('没有可以整理的书（还在解析中，或者没有选中的书）')), { status: 400 })
-    startJob({ ids, source: 'manual', scheme: body.scheme, targets: body.targets, note: body.note })
+    startJob({ ids, source: 'manual', backend: body.backend, scheme: body.scheme, targets: body.targets, note: body.note })
     return view()
   }))
   // 面板上改了「整理什么」「方式」「备注」：马上存下，新书的自动建议也照这个来
   r.post('/api/tag-suggest/prefs', express.json(), handle(async body => {
     const s = state()
+    if (body.backend !== undefined) {
+      if (body.backend !== null && !shown(getSettings().companion).includes(body.backend)) throw Object.assign(new Error(T('请在设置中启用伴读后端')), { status: 400 })
+      s.backend = body.backend
+    }
     if (body.targets !== undefined) {
       const t = normTargets(body.targets)
       if (!t) throw Object.assign(new Error(T('至少勾一样：标签或文件夹')), { status: 400 })

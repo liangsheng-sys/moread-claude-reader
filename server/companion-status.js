@@ -3,6 +3,7 @@
 // 只存在内存里，服务重启或伴读断开就清空。
 // 双伴读（1.11）开着时每位各一份，函数最后一个参数 who（'claude' | 'agy'）说的是哪一位；关着时不管传什么都是同一份。
 import { events } from './store.js'
+import { BACKENDS } from './backends.js'
 import { T } from './i18n.js'
 import { duoOn, NAMES } from './speakers.js'
 
@@ -66,7 +67,7 @@ export function setModel(m, who) {
 /** 伴读后端：监听连上时（/api/events?client=channel&backend=...）、hooks / 驱动上报时设置。 */
 export function setBackend(b, who) {
   const s = slot(who)
-  b = b === 'agy' ? 'agy' : b === 'claude' ? 'claude' : null
+  b = BACKENDS.includes(b) ? b : null
   if (!b || b === s.backend) return
   // 换了后端：上一个后端报的模型不能留着显示
   if (s.backend) s.model = null
@@ -91,7 +92,7 @@ export function snapshot({ showModel = true, online = true, who } = {}) {
 
 // ---------- 双伴读：每位的监听连着没有 ----------
 
-const conns = { claude: 0, agy: 0 }   // 关着时也数着，打开开关的那一刻就知道谁在
+const conns = Object.fromEntries(BACKENDS.map(k => [k, 0]))   // 关着时也数着，打开开关的那一刻就知道谁在
 export const connect = (who, delta) => { conns[who] = Math.max(0, conns[who] + delta) }
 export const connected = who => conns[who] > 0
 

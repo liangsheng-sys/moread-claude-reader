@@ -18,6 +18,7 @@ import { loadConfig } from './config.js'
 import { recordError } from './errors.js'
 import * as store from './store.js'
 import { T, TA } from './i18n.js'
+import { isBridge, LABELS } from './backends.js'
 import { runShell, killTree, oneShotAvailable, oneShotBackend, runOneShot, agyDetail, agyTimeoutSec } from './oneshot.js'
 
 const settings = () => ({ command: 'claude', model: 'sonnet', timeoutSec: 240, ...(loadConfig().ocrOrder ?? {}) })
@@ -249,7 +250,7 @@ async function run(id, page, raw, book, job) {
     if (job.stage !== 'running') return
     // claude：--tools Read 只能读图；agy：moread-oneshot-read 只开 read_file。包装脚本（.cmd）前后多打的行由 oneshot.js 跳过（取最后一行能解析的 JSON）
     const proc = runOneShot({
-      backend, prompt: PROMPT(file, list, backend === 'agy' ? 'read_file' : 'Read'), timeoutMs: timeoutSec * 1000, cwd: dir,
+      backend, image: img.data, prompt: isBridge(backend) ? PROMPT('见附图', list).replace('先用 Read 工具看', '先看') : PROMPT(file, list, backend === 'agy' ? 'read_file' : 'Read'), timeoutMs: timeoutSec * 1000, cwd: dir,
       claude: { command, model, tools: 'read' }, agy: { model: agyModel, read: true },
       stopped: () => job.stage !== 'running',
       onChild: c => { job.child = c; if (job.stage !== 'running') killTree(c) },
@@ -267,7 +268,7 @@ async function run(id, page, raw, book, job) {
     const suggestion = suggestionFrom(auto, parseResult(res.result))
     Object.assign(job, { stage: 'done', endedAt: Date.now(), suggestion: { ...suggestion, sig: pageSig(raw), cost: res.total_cost_usd } })
     delete job.child
-    console.log(`[识别] ${backend === 'agy' ? 'Gemini' : 'Claude'} 整理了《${book.meta.title}》第 ${page} 页的顺序（${Math.round((job.endedAt - job.startedAt) / 1000)}s）`)
+    console.log(`[识别] ${LABELS[backend]} 整理了《${book.meta.title}》第 ${page} 页的顺序（${Math.round((job.endedAt - job.startedAt) / 1000)}s）`)
     notify(id, page)
   } finally {
     fs.rmSync(dir, { recursive: true, force: true })

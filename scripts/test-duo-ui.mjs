@@ -75,6 +75,7 @@ async function intercept(req) {
     if (p === '/api/settings') {
       const real = await (await fetch(base + p)).json()
       if (m === 'POST') { const body = JSON.parse(req.postData()); fake.posts.push(body); if (body.companion?.duo) fake.settings = body.companion.duo }
+      real.agyInstalled = fake.installed
       if (fake.serverDuo) real.settings.companion.duo = fake.settings
       else delete real.settings.companion.duo
       return json(req, real)

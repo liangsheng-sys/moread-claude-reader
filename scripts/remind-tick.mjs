@@ -77,10 +77,10 @@ async function saveAway(msg, ctx) {
   const section = ctx.lastBookRaw?.progress?.section
   // 每条消息生成时定下唯一 id：POST、待合并文件、直接写都带它，服务按 id 去重（POST 成功但回应丢了、追加和认领交错时都不会重复）
   const id = `rem-${new Date().toISOString().slice(0, 10)}-${randomBytes(6).toString('hex')}`
-  const item = { id, bookId: msg.bookId, role: 'claude', text: msg.body, at: store.now(), ...(section != null && { section }), reminder: true }
+  const item = { id, bookId: msg.bookId, role: 'claude', text: msg.body, at: store.now(), ...(ctx.generatedBy && { by: ctx.generatedBy }), ...(section != null && { section }), reminder: true }
   const p = await probe()
   if (p?.status === 200 && p.json && await launcher.sameInstall(p.json)) {
-    const r = await call('POST', '/api/reminders/message', { id, bookId: msg.bookId, text: msg.body, at: item.at, section })
+    const r = await call('POST', '/api/reminders/message', { id, bookId: msg.bookId, text: msg.body, at: item.at, by: item.by, section })
     if (r?.status === 200) return
   } else if (p?.refused) {
     const { bookId, ...rest } = item

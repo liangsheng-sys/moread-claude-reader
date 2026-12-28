@@ -13,9 +13,15 @@ let now, doing = null   // now：最近一次问到的状态（undefined = 还�
 let drawn = ''
 let changed = () => {}
 let pick = null   // 这一次让谁来陪读：'claude' | 'agy' | 'both'（双伴读开着时）；null = 跟电脑上的默认项（双伴读时是两位一起）
-const aiNameOf = k => k === 'both' ? T('两位一起') : k === 'agy' ? 'Gemini' : 'Claude'
-const duo = () => moreadAi.duo()
-const picked = () => now?.agy === false ? 'claude' : duo() ? pick ?? 'both' : pick && pick !== 'both' ? pick : now?.defaultBackend ?? moreadAi.defKey()
+const aiNameOf = k => k === 'both' ? T('两位一起') : moreadAi.nameOf(k)
+const duo = () => now?.duo?.enabled ?? moreadAi.duo()
+const choices = () => (duo() ? ['claude', 'agy', 'both'] : now?.backends ?? ['claude', 'agy'])
+  .filter(k => now?.agy !== false || (k !== 'agy' && k !== 'both'))
+const picked = () => {
+  const list = choices()
+  const def = duo() ? 'both' : now?.defaultBackend ?? moreadAi.defKey()
+  return list.includes(pick) ? pick : list.includes(def) ? def : list[0]
+}
 /** 开关真的变了时调用 fn(状态)：书库、阅读页各自刷新 */
 export const onHostChange = fn => { changed = fn }
 
@@ -46,9 +52,9 @@ async function flip(what, on) {
       if (on) await openReader()
       else { await call('/api/host/stop'); if (!await waitFor(s => !s.reader, 40)) throw Object.assign(new Error(T('阅读器又被电脑上的别的程序打开了，或者还没关好')), { told: true }) }
     } else if (on) {
-      const backend = picked()   // 先记下：打开阅读器的几十秒里面板会重画
+      const backend = now?.reader || pick ? picked() : undefined   // 先记下：打开阅读器的几十秒里面板会重画
       if (!now?.reader) { await openReader(); changed(now) }
-      await call('/api/companion/launch', { backend })
+      await call('/api/companion/launch', backend ? { backend } : undefined)
       // Gemini 启动慢一些（要先拿到工具说明、连上 Google）
       if (!await waitFor(s => s.online, backend !== 'claude' ? 150 : 90)) throw Object.assign(new Error(T('伴读还没连上。可能电脑上有窗口在等你确认，也可以再试一次')), { told: true })
     } else {
@@ -70,13 +76,13 @@ function draw() {
   const readerOn = doing?.what === 'reader' ? doing.on : !!s?.reader, compOn = doing?.what === 'companion' ? doing.on : !!s?.online
   // 开着 / 正在开时叫在陪读的那个的名字，关着时叫选中的那个
   const who = doing?.what === 'companion' && doing.on ? picked() : s?.online || s?.launching ? s.ai ?? moreadAi.key() : picked()
-  const compName = duo() && (who === 'both' || s?.online || s?.launching) ? T('两位伴读') : who === 'agy' ? T('Gemini 伴读') : T('Claude 伴读')
-  const choose = s && !s.online && !s.launching && !doing && s.agy !== false && (s.reader ? s.canLaunch : true)
+  const compName = duo() && (who === 'both' || s?.online || s?.launching) ? T('两位伴读') : who ? T('{name} 伴读', { name: aiNameOf(who) }) : T('伴读')
+  const choose = s && (s.reader || s.backends) && !s.online && !s.launching && !doing && choices().length > 1 && (s.reader ? s.canLaunch : true)
   const html = s === undefined ? `<div class="empty-m">${T('正在问电脑…')}</div>`
     : lost && !doing ? `<div class="empty-m">${T('连不上电脑。电脑要开着并且登录了 Windows，手机上的 Tailscale 也要连着。')}</div>`
     : line('reader', T('阅读器'), readerOn, busy('reader') ?? (s?.reader ? (s.wake ? T('开着') : T('开着。想从手机开关它，先在电脑的「设置 → 手机阅读」里打开「阅读器关着时，也能从手机打开」')) : T('关着。存在手机里的书照常能读')), s?.reader && !s.wake)
-      + line('companion', compName, compOn, busy('companion') ?? (s?.online ? T('在线') : s?.launching ? T('正在打开…') : s?.reader ? T('没开') : T('没开。打开它会先打开阅读器')), s?.reader && !s.online && (s.launching || !s.canLaunch))
-      + (choose ? `<div class="host-pick${duo() ? ' duo' : ''}"><small>${T('这一次让谁陪读')}</small><div class="seg">${(duo() ? ['claude', 'agy', 'both'] : ['claude', 'agy']).map(k => `<button data-pick="${k}" class="${k === picked() ? 'on' : ''}" aria-pressed="${k === picked()}">${aiNameOf(k)}</button>`).join('')}</div></div>` : '')
+      + line('companion', compName, compOn, busy('companion') ?? (s?.online ? T('在线') : s?.launching ? T('正在打开…') : s?.reader ? T('没开') : T('没开。打开它会先打开阅读器')), !s?.online && (!choices().length || s?.reader && (s.launching || !s.canLaunch)))
+      + (choose ? `<div class="host-pick${choices().length > 2 ? ' duo' : ''}"><small>${T('这一次让谁陪读')}</small><div class="seg">${choices().map(k => `<button data-pick="${k}" class="${k === picked() ? 'on' : ''}" aria-pressed="${k === picked()}">${aiNameOf(k)}</button>`).join('')}</div></div>` : '')
   if (html !== drawn || !sheetBody.querySelector('.host-row, .empty-m')) sheetBody.innerHTML = drawn = html   // 没变就不重画：手指正按着的时候换掉元素，那一下会丢
   sheetBody.onclick = e => { const k = e.target.closest('[data-pick]')?.dataset.pick; if (k) { pick = k; return draw() } const b = e.target.closest('[data-host]'); if (b && !b.disabled) flip(b.dataset.host, b.getAttribute('aria-checked') !== 'true') }
 }

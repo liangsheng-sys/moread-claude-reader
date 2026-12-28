@@ -10,6 +10,7 @@ const api = (url, body) => fetch(url, body ? { method: 'POST', headers: { 'Conte
 const SEEN = 'moread.tagNoticeSeen'
 
 let ctx = null, view = null, counts = { all: 0, untagged: 0 }
+let pickBackend = null
 let open = false, scope = 'untagged', scheme = 'mine', err = '', busy = false
 let targets = { tags: true, folders: false }, note = ''
 const MAX_NOTE = 500
@@ -38,13 +39,14 @@ export async function refresh() {
     if (typeof view.note === 'string' && document.activeElement?.id !== 'tgNote') note = view.note
     // 刚跑完：用一句话告诉用户
     const j = view.job
-    if (j && lastJob?.stage === 'running' && j.stage !== 'running' && j.source === 'manual' && j.stage === 'done') ctx.toast(j.got ? (j.targets?.folders ? TD('Claude 给 {n} 本书提了整理建议，请确认', { n: j.got }) : TD('Claude 给 {n} 本书提了标签建议，请确认', { n: j.got })) : T('这次没有新的标签建议'))
+    if (j && lastJob?.stage === 'running' && j.stage !== 'running' && j.source === 'manual' && j.stage === 'done') ctx.toast(j.got ? (j.targets?.folders ? T('Claude 给 {n} 本书提了整理建议，请确认', { n: j.got }) : T('Claude 给 {n} 本书提了标签建议，请确认', { n: j.got })).replaceAll('Claude', moreadAi.nameOf(j.backend)) : T('这次没有新的标签建议'))
     lastJob = j
   } catch {}
   draw()
 }
 
 export async function openTagAi({ scope: s } = {}) {
+  pickBackend = null
   open = true
   err = ''
   counts = (await api('/api/tag-suggest/count').catch(() => ({ scopes: counts }))).scopes
@@ -69,16 +71,22 @@ function draw() {
   const job = view?.job, running = job?.stage === 'running'
   const sel = ctx.selection().length
   const opt = (name, val, label, n, dis) => `<label class="tgopt${dis ? ' dis' : ''}"><input type="radio" name="${name}" value="${val}"${(name === 'tgscope' ? scope : scheme) === val ? ' checked' : ''}${dis || running ? ' disabled' : ''}> ${label}${n != null ? ` <span class="muted">${n}</span>` : ''}</label>`
-  const claudeBad = view && view.claude && !view.claude.ok
+  const options = view?.backends ?? [moreadAi.defKey()]
+  const chosen = (running && view.job.backend) || (options.includes(pickBackend) ? pickBackend : view?.defaultBackend ?? options[0])
+  const claudeBad = !options.length || (view?.claude && !view.claude.ok && chosen === view.defaultBackend)
+  const taskText = (s, vars) => T(s, vars).replaceAll('Claude', moreadAi.nameOf(chosen))
+  const picker = options.length > 1 || (options.length && view?.pinned) ? `<select id="tgBackend" aria-label="${T('这一次让谁陪读')}"${running || busy ? ' disabled' : ''}>${options.map(k => `<option value="${k}"${k === chosen ? ' selected' : ''}>${moreadAi.nameOf(k)}</option>`).join('')}</select>` : ''
+  const paused = view?.pinned && !view.defaultBackend ? `<div class="tgrow">${T('原先选的后端已隐藏，自动建议已暂停。')}<button class="btn" id="tgResetBackend"${running || busy ? ' disabled' : ''}>${T('跟随伴读设置')}</button></div>` : ''
+  const pin = picker ? `<label><input type="checkbox" id="tgPin"${view?.pinned && chosen === view.defaultBackend ? ' checked' : ''}${running || busy ? ' disabled' : ''}> ${T('设为整理书库的默认后端（含自动建议）')}</label>` : ''
   const interrupted = !running && view?.interrupted ? T('上次整理被中断了（还有 {n} 本没整理），可以重新开始。', { n: view.interrupted.n }) : ''
   const lastErr = interrupted || err || (job?.stage === 'error' ? job.error : '') || (!running && view?.lastError?.source === 'auto' ? view.lastError.message : '')
   const chk = (key, label) => `<label class="tgopt"><input type="checkbox" data-tg-target="${key}"${targets[key] ? ' checked' : ''}${running ? ' disabled' : ''}> ${label}</label>`
   const schemeHint = scheme === 'clc' ? T('标签写成「K24 宋史」这样的类号 + 类名，只到二级类目，不求严谨') : scheme === 'ddc' ? T('标签写成「940 欧洲史」这样的三位类号 + 类名，到十大类或百位一级') : T('优先沿用你已有的标签，不造近义词')
-  const ctl = `<div class="tgrow"><span class="tglabel">${T('整理')}</span>${chk('tags', T('标签'))}${chk('folders', T('文件夹〔整理什么〕'))}${targets.folders ? `<span class="muted tghint">${TD('Claude 会优先用现有的文件夹，确实没合适的才提新文件夹；挪不挪由你确认，挪过去的书阅读进度和批注都不变')}</span>` : ''}</div>
+  const ctl = `<div class="tgrow"><span class="tglabel">${T('整理')}</span>${chk('tags', T('标签'))}${chk('folders', T('文件夹〔整理什么〕'))}${targets.folders ? `<span class="muted tghint">${taskText('Claude 会优先用现有的文件夹，确实没合适的才提新文件夹；挪不挪由你确认，挪过去的书阅读进度和批注都不变')}</span>` : ''}</div>
     ${targets.tags ? `<div class="tgrow"><span class="tglabel">${T('方式')}</span>${opt('tgscheme', 'mine', T('我的标签'))}${opt('tgscheme', 'clc', T('按中图法'))}${opt('tgscheme', 'ddc', T('按杜威十大类'))}<span class="muted tghint">${schemeHint}</span></div>` : ''}
-    <div class="tgrow tgnoterow"><span class="tglabel">${TD('备注〔给 Claude 的〕')}</span><textarea id="tgNote" maxlength="${MAX_NOTE}" rows="2" placeholder="${TD('给 Claude 的备注，例如：历史书按朝代分；小说只标体裁')}"${running ? ' disabled' : ''}>${esc(note)}</textarea></div>
+    <div class="tgrow tgnoterow"><span class="tglabel">${taskText('备注〔给 Claude 的〕')}</span><textarea id="tgNote" maxlength="${MAX_NOTE}" rows="2" placeholder="${taskText('给 Claude 的备注，例如：历史书按朝代分；小说只标体裁')}"${running ? ' disabled' : ''}>${esc(note)}</textarea></div>
     <div class="tgrow"><span class="tglabel">${T('范围')}</span>${opt('tgscope', 'untagged', T('还没打标签的'), counts.untagged)}${opt('tgscope', 'all', T('全部'), counts.all)}${opt('tgscope', 'selected', T('当前选中的'), sel, !sel)}</div>
-    <div class="tgrow"><button class="btn primary" data-tg="run"${running || busy || claudeBad ? ' disabled' : ''}>${T('开始整理')}</button><span class="muted tghint">${TD('Claude 会看到书名、作者、书的类型、所在的分类文件夹、目录前几条和你已有的标签，不读正文；整理完先给你看建议，你确认了才会加上。')}</span></div>`
+    <div class="tgrow">${picker}${pin}<button class="btn primary" data-tg="run"${running || busy || claudeBad ? ' disabled' : ''}>${T('开始整理')}</button><span class="muted tghint">${taskText('Claude 会看到书名、作者、书的类型、所在的分类文件夹、目录前几条和你已有的标签，不读正文；整理完先给你看建议，你确认了才会加上。')}</span></div>`
   const folderRow = p => {
     if (!p.folder) return ''
     const f = p.folder, on = !offMove.has(p.id)
@@ -89,9 +97,21 @@ function draw() {
     <div class="tglist">${pend.map(p => `<div class="tgitem" data-tg-id="${p.id}" data-tg-v="${esc(p.v)}"><div class="tgbook" data-no-i18n><span class="tgt">${esc(p.title)}</span>${p.author ? ` <span class="muted">${esc(p.author)}</span>` : ''}${p.existing.length ? ` <span class="muted">${p.existing.map(t => '#' + esc(t)).join(' ')}</span>` : ''}</div>
       ${folderRow(p)}<div class="tgtags">${p.tags.map(t => `<label class="chip sug${off.has(p.id + '|' + t.name) ? ' offc' : ''}${tagCls(t.name)}"><input type="checkbox" data-tg-tag="${esc(t.name)}"${off.has(p.id + '|' + t.name) ? '' : ' checked'}> <span data-no-i18n>${esc(t.name)}</span>${t.isNew ? ` <i class="tgnew" title="${T('书库里还没有这个标签')}">${T('新')}</i>` : ''}</label>`).join('')}<button class="btn tgi" data-tg="apply1">${T('采纳这本')}</button><button class="btn tgi" data-tg="dismiss1">${T('忽略')}</button></div></div>`).join('')}</div>` : ''
   const ae = document.activeElement, focusNote = ae?.id === 'tgNote' && ctx.panel.contains(ae), caret = focusNote ? [ae.selectionStart, ae.selectionEnd] : null
-  ctx.panel.innerHTML = `<div class="tgtop"><b>${TD('请 Claude 整理书库')}</b><span style="flex:1"></span><button class="x" data-tg="close" title="${T('关闭')}" aria-label="${T('关闭')}">${icon('x', { size: 15 })}</button></div>
-    ${claudeBad ? `<div class="tgerr">${esc(view.claude.reason)}</div>` : ''}${lastErr ? `<div class="tgerr">${esc(lastErr)}</div>` : ''}
-    ${ctl}${prog}${list}`
+  ctx.panel.innerHTML = `<div class="tgtop"><b>${taskText('请 Claude 整理书库')}</b><span style="flex:1"></span><button class="x" data-tg="close" title="${T('关闭')}" aria-label="${T('关闭')}">${icon('x', { size: 15 })}</button></div>
+    ${claudeBad ? `<div class="tgerr">${esc(view?.claude?.reason || T('请在设置中启用伴读后端'))}</div>` : ''}${lastErr ? `<div class="tgerr">${esc(lastErr)}</div>` : ''}
+    ${paused}${ctl}${prog}${list}`
+  ctx.panel.querySelector('#tgResetBackend')?.addEventListener('click', async e => {
+    e.target.disabled = true
+    pickBackend = null
+    await savePrefs({ backend: null })
+    draw()
+  })
+  ctx.panel.querySelector('#tgPin')?.addEventListener('change', async e => {
+    e.target.disabled = true
+    await savePrefs({ backend: e.target.checked ? chosen : null })
+    draw()
+  })
+  ctx.panel.querySelector('#tgBackend')?.addEventListener('change', e => { pickBackend = e.target.value; draw() })
   const ta = ctx.panel.querySelector('#tgNote')
   ta?.addEventListener('input', () => { note = ta.value })
   ta?.addEventListener('change', () => savePrefs({ note: ta.value }))
@@ -128,7 +148,7 @@ async function onClick(e) {
     else if (act === 'run') {
       err = ''
       note = ctx.panel.querySelector('#tgNote')?.value ?? note
-      view = await api('/api/tag-suggest/run', { scope, scheme, targets, note, ids: scope === 'selected' ? ctx.selection() : undefined })
+      view = await api('/api/tag-suggest/run', { backend: ctx.panel.querySelector('#tgBackend')?.value ?? view?.defaultBackend, scope, scheme, targets, note, ids: scope === 'selected' ? ctx.selection() : undefined })
       lastJob = view.job
     } else if (act === 'apply' || act === 'apply1') {
       const items = (view.pending).filter(p => !item || p.id === item).map(p => ({ id: p.id, v: p.v, tags: p.tags.map(x => x.name).filter(n => !off.has(p.id + '|' + n)), move: !!p.folder && !offMove.has(p.id) }))

@@ -1,7 +1,4 @@
-// 「和Claude一起读 / 和Gemini一起读」启动按钮（书库页、阅读器顶栏共用）：只在 Windows 上、伴读不在线时显示；
-// 点了由服务端在新的终端窗口里运行 和Claude一起读.bat。伴读上线后（/api/events 的 status 事件）按钮自动消失。
-// 按钮上的字跟设置里的默认后端走（TA 把按钮名换成默认项）；按钮右边的小角标（split button）点开可以「这一次」改用另一个后端，不改设置。
-// 伴读在线时按钮整个不显示；万一点的瞬间伴读刚好上线了（服务端回 reason: 'online'），提示先关掉再换。
+// 书库与阅读器共用启动、切换和关闭控件。只关闭阅读器托管的伴读。
 import { onServerEvent } from '/events.js'
 
 const btn = document.querySelector('[data-launch]')
@@ -23,7 +20,7 @@ if (btn) {
 .launch-menu button:hover:not(:disabled) { background: var(--accent-soft, rgba(200,134,10,.12)); }
 .launch-menu button:disabled { opacity: .5; cursor: not-allowed; }
 .launch-menu .hint { font-size: 11px; opacity: .65; padding: 2px 10px 5px; }
-@media (max-width: 760px) { .launch-split { display: none !important; } }`
+@media (max-width: 760px) { .launch-split, .companion-stop { display: none !important; } }`
   document.head.append(style)
 
   const wrap = document.createElement('span')
@@ -44,16 +41,35 @@ if (btn) {
   const duo = () => !!st?.duo?.enabled
   const missing = () => (st?.duo?.companions ?? []).filter(c => !c.online)
   const lone = () => duo() && missing().length === 1 && (st.duo.companions.length > 1) ? moreadAi.nameOf(missing()[0].backend) : null
-  const other = () => (moreadAi.defKey() === 'agy' ? 'claude' : 'agy')
+  const stop = document.createElement('button')
+  stop.className = 'launch-btn companion-stop'
+  stop.hidden = true
+  wrap.after(stop)
+  let stopping = false
+  const closeText = () => duo() && !missing().length ? T('关闭全部伴读') : T('关闭伴读')
+  stop.addEventListener('click', async () => {
+    if (stopping) return
+    stopping = true
+    show()
+    try {
+      const res = await fetch('/api/companion/stop', { method: 'POST' })
+      const r = await res.json()
+      if (!r.ok) alert(r.error || T('没有关掉伴读'))
+    } catch { alert(T('没有关掉伴读')) }
+    finally { stopping = false; await refresh(); show() }
+  })
   const show = () => {
     const launching = Date.now() < waiting || st?.launching
-    wrap.hidden = !st || !st.canLaunch || (duo() ? !missing().length : st.online)
-    caret.hidden = !!lone()
-    btn.disabled = !!launching
+    stop.hidden = !st?.online || !st?.canLaunch
+    stop.disabled = stopping || (duo() && !!launching)
+    stop.textContent = stopping ? T('正在关掉…') : closeText()
+    wrap.hidden = !st || !st.canLaunch || st.backends?.length === 0 || (duo() ? !missing().length : st.online)
+    caret.hidden = !!lone() || !choices().length
+    btn.disabled = stopping || !!launching
     caret.disabled = !!launching
     btn.textContent = launching ? TA('正在启动…') : TA('和Claude一起读')
     btn.title = launching ? TA('已经在新窗口里启动了，等它连上就好') : TA('伴读还没启动：点一下会打开一个终端窗口，Claude 在里面陪你读')
-    caret.title = launching ? btn.title : other() === 'agy' ? T('改用 Gemini 开始（这一次）') : T('改用 Claude 开始（这一次）')
+    caret.title = launching ? btn.title : T('这一次让谁陪读')
     caret.setAttribute('aria-label', caret.title)
     if (!launching && lone()) {
       btn.textContent = T('叫 {name} 来', { name: lone() })
@@ -65,6 +81,7 @@ if (btn) {
   const refresh = async () => {
     try { st = await (await fetch('/api/status')).json() } catch { return }
     if (duo() ? !missing().length : st.online) waiting = 0
+    if (menu) closeMenu()
     moreadAi.apply(st)
     show()
   }
@@ -82,14 +99,14 @@ if (btn) {
   const checkAgy = async () => {
     if (agyOk != null) return agyOk
     try {
-      const r = await fetch('/api/agy/models')
+      const r = await fetch('/api/agy/models?check=1')
       agyOk = r.ok ? !((await r.json())?.installed === false) : true   // 接口不存在 / 出错时不拦
     } catch { agyOk = true }
     return agyOk
   }
   // 菜单里的项：[后端, 按钮上的字]。平时只有「换另一个」；双伴读时是「只开某一位」
   const choices = () => duo() ? [['claude', T('只开 {name}（这一次）', { name: 'Claude' })], ['agy', T('只开 {name}（这一次）', { name: 'Gemini' })]]
-    : [[other(), other() === 'agy' ? T('改用 Gemini 开始（这一次）') : T('改用 Claude 开始（这一次）')]]
+    : (st?.backends ?? ['claude', 'agy']).filter(k => k !== moreadAi.defKey()).map(k => [k, T('改用 {name} 开始（这一次）', { name: moreadAi.nameOf(k) })])
   const openMenu = async () => {
     if (menu) return closeMenu()
     menu = document.createElement('div')

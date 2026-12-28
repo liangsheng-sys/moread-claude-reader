@@ -33,6 +33,10 @@
   section > .desc { font-size: 12px; color: var(--ink-3); margin-bottom: 6px; }
   .row { display: flex; gap: 14px; align-items: center; padding: 11px 0; border-top: 1px solid var(--line); }
   section h2 + .row, section .desc + .row { border-top: 0; }
+  .backend-list { display:flex; flex-wrap:wrap; gap:8px 14px; max-width:60%; }
+  .backend-list label { white-space:nowrap; cursor:pointer; }
+  .backend-list input { accent-color:var(--accent); vertical-align:middle; }
+  .model-field { width:min(240px, 45%); color:inherit; background:transparent; font:inherit; padding:6px 8px; border:1px solid var(--line); border-radius:6px; }
   .row .label { flex: 1; min-width: 0; }
   .row .label small { display: block; color: var(--ink-3); font-size: 12px; line-height: 1.5; }
   .row.sub { padding-left: 20px; }
@@ -137,8 +141,10 @@ const $ = s => document.querySelector(s)
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c])
 const post = body => fetch('/api/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then(r => r.json())
 
-let { settings, quota } = await (await fetch('/api/settings')).json()
-let memories = await (await fetch('/api/memories')).json()
+const readSettings = url => fetch(url).then(r => r.json())
+let { settings, quota, agyInstalled } = await readSettings('/api/settings')
+let styles, personas
+let memories = null
 const memUI = { editing: null, draft: null, hist: new Set(), showDeleted: false, onlyUnused: false }
 // 「用到没有」（server/memory-usage.js）：核心记忆每次伴读都会载入，不算用到；创建不到 60 天的不算「很久没用」
 const DAY = 864e5, STALE_DAYS = 60
@@ -190,20 +196,14 @@ const memCall = async (url, method, body) => {
   if (!r.ok || j.error) alert(j.error || T('没有成功'))
   await reloadMem()
 }
-const [styles, personas] = await Promise.all([fetch('/api/styles').then(r => r.json()), fetch('/api/personas').then(r => r.json())])
 // 读书提醒的今日情况、开机启动（「启动」文件夹里的快捷方式）
-let remind = await fetch('/api/reminders').then(r => r.json()).catch(() => ({}))
-let auto = await fetch('/api/autostart').then(r => r.json()).catch(() => ({ error: 'offline' }))
+let remind = null, auto = { error: 'loading' }
 let tryMsg = null
 let ccOpen = false
 // Gemini（agy）伴读的模型：服务端问 agy 列出；接口不存在 / 出错时用内置列表（和默认值同一套命名）
 const AGY_FALLBACK = ['hydrogen', 'helium'].flatMap(n => ['low', 'medium', 'high', 'xhigh'].map(l => ({ id: `gemini-${n === 'hydrogen' ? '4-' : ''}${n}-${l}`, label: '' })))
-let agy = { installed: true, models: AGY_FALLBACK }
-try {
-  const r = await fetch('/api/agy/models')
-  if (r.ok) { const j = await r.json(); if (Array.isArray(j) && j.length) agy = { installed: true, models: j }; else if (j && j.installed === false) agy = { installed: false, models: AGY_FALLBACK } }
-} catch {}
-let tagList = await fetch('/api/tags').then(r => r.json()).catch(() => [])
+let agy = { installed: agyInstalled !== false, models: AGY_FALLBACK }
+let tagList = []
 
 const sw = (path, on) => `<label class="switch"><input type="checkbox" data-path="${path}"${on ? ' checked' : ''}><span></span></label>`
 const num = (path, v, unit) => `<span><input type="number" data-path="${path}" value="${v}"> ${unit}</span>`
@@ -216,9 +216,74 @@ const agyModelOpts = () => {
   return list.map(m => `<option value="${esc(m.id)}"${m.id === cur ? ' selected' : ''}>${esc(moreadModel.label(m.id) === m.id ? (m.label || m.id) : moreadModel.label(m.id))}</option>`).join('')
 }
 // 两位一起陪读（1.11）。服务端不认识（settings 里没有 companion.duo）时整块不显示
+const backendNames = { claude: 'Claude Code', agy: 'Gemini', codex: 'Codex', pi: 'Pi' }
+const visible = () => Object.keys(backendNames).filter(k => !settings.companion.hidden?.includes(k))
+function backendRows() {
+  const list = visible(), cfg = settings.companion
+  const cur = list.includes(cfg.backend) ? cfg.backend : list[0]
+  const toggles = Object.entries(backendNames).map(([k, name]) =>
+    `<label><input type="checkbox" data-available="${k}"${list.includes(k) ? ' checked' : ''}> ${name}</label>`).join('')
+  const model = (k, hint) => list.includes(k) ? row(backendNames[k] + ' · ' + T('模型'), hint,
+    `<input type="text" class="model-field" aria-label="${backendNames[k]} ${T('模型')}" data-path="companion.${k}Model" maxlength="150" placeholder="${esc(T('使用命令行默认模型'))}" value="${esc(cfg[k+'Model'])}">`, { sub: true }) : ''
+  return row(T('显示哪些伴读'), T('取消勾选后隐藏对应入口，保留原有配置和记录。'), `<div class="backend-list">${toggles}</div>`) +
+    row(T('伴读后端'), T('作为下次启动和整理书库的默认选择。双伴读目前只支持 Claude 和 Gemini。'),
+      list.length ? `<select data-path="companion.backend">${list.map(k => `<option value="${k}"${k===cur?' selected':''}>${backendNames[k]}</option>`).join('')}</select>` : T('请在设置中启用伴读后端')) +
+    model('codex', T('先在本机登录 Codex。可填模型 ID，留空跟随命令行。')) +
+    model('pi', T('先在 Pi 中登录。可填 provider/model，留空跟随命令行。'))
+}
+function updateBlock(id, html) {
+  const el = $(id)
+  if (!el) return
+  if (el.contains(document.activeElement)) {
+    el.addEventListener('focusout', () => setTimeout(() => updateBlock(id, html), 0), { once: true })
+    return
+  }
+  el.outerHTML = html()
+}
+async function loadModels() {
+  if (!agy.installed || !visible().includes('agy') || !(settings.companion.backend === 'agy' || settings.companion.duo?.enabled)) return
+  try {
+    const result = await fetch('/api/agy/models').then(r => r.json())
+    const models = Array.isArray(result) ? result : result.models
+    agy = { installed: result.installed !== false, models: models?.length ? models : AGY_FALLBACK }
+    const select = $('[data-path="companion.agyModel"]')
+    if (select && document.activeElement !== select) select.innerHTML = agyModelOpts()
+    const duo = $('[data-path="companion.duo.enabled"]')
+    if (duo && !duo.checked) duo.disabled = !agy.installed
+    const warn = $('#agyMissing')
+    if (warn) warn.hidden = agy.installed
+  } catch {}  // 离线时仍保留已选模型与内置列表
+}
+function styleRows() {
+  if (!styles || !personas) return T('正在读取…')
+  return `
+    ${row(TA('阅读风格'), esc((styles.styles.find(s => s.id === settings.companionStyle)?.description) ?? TA('和以前一样：不加阅读风格，语气照 CLAUDE.md 里写的')), `<select data-path="companionStyle">${styles.styles.map(s => `<option value="${s.id}"${s.id === settings.companionStyle ? ' selected' : ''}>${s.custom ? TA('我的 · ') : ''}${esc(s.label)}</option>`).join('')}<option value="${styles.none}"${settings.companionStyle === styles.none ? ' selected' : ''}>${TA('不使用（和以前一样）')}</option></select> <a class="btn" href="/styles.html">${TA('管理语气')}</a>`)}
+    ${row(TA('伴读角色'), (() => { const p = personas.personas.find(p => p.id === personas.current); return p ? TA('用角色卡「{name}」的口吻陪读', { name: esc(p.nickname || p.name) }) : TA('不用角色卡，就是 Claude') })() + TA('；可导入 SillyTavern 角色卡和世界书'), `<a class="btn" href="/personas.html">${TA('管理角色和世界书')}</a>`)}`
+}
+function loadExtras() {
+  const fetchJson = path => fetch('/api/' + path).then(r => { if (!r.ok) throw Error(r.status); return r.json() })
+  loadModels()
+  Promise.all([fetchJson('styles'), fetchJson('personas')]).then(values => {
+    ;[styles, personas] = values
+    $('#stylePrefs').innerHTML = styleRows()
+  }).catch(() => { $('#stylePrefs').textContent = T('读取失败，请刷新重试') })
+  fetchJson('memories').then(m => {
+    memories = m
+    $('#memoryList').innerHTML = memoriesHtml()
+  }).catch(() => { $('#memoryList').textContent = T('读取失败，请刷新重试') })
+  fetchJson('tags').then(list => { tagList = list; renderTagColors() }).catch(() => {})
+  for (const path of ['reminders', 'autostart']) {
+    fetchJson(path).then(value => {
+      if (path === 'reminders') { if (!remind) remind = value }
+      else if (auto.error === 'loading') auto = value
+      updateBlock('#s-remind', remindSection)
+    }).catch(() => {})
+  }
+  if (settings.remote?.enabled) refreshPhone()
+}
 const duoRows = () => {
   const duo = settings.companion?.duo
-  if (!duo) return ''
+  if (!duo || !['claude','agy'].every(k => visible().includes(k))) return ''
   const opt = (v, cur, label) => `<option value="${v}"${v === cur ? ' selected' : ''}>${label}</option>`
   const hint = T('Claude 和 Gemini 同时在场，轮流开口，也看得到对方写的。两边各用各的额度：Claude 占 Claude 订阅，Gemini 占 Google 的额度，总用量大约是只开一位时的 1.7～2 倍。改了之后下次启动伴读生效')
   return row(T('两位一起陪读'), agy.installed ? hint : `${hint}<br>${T('没找到 agy（Antigravity CLI）：请先安装，再在终端运行 agy login 登录。')}`,
@@ -231,6 +296,7 @@ const duoRows = () => {
 function render() {
   const agyOn = settings.companion?.backend === 'agy'
   const duoOn = !!settings.companion?.duo?.enabled
+  const rpcOn = !duoOn && ['codex','pi'].includes(settings.companion?.backend)
   const p = settings.proactive
   const off = !p.chapterAnnotations
   const byChapter = p.annotationMode !== 'pages'
@@ -282,15 +348,14 @@ function render() {
   </section>
   <section id="s-companion">
     <h2>${T('伴读')}</h2>
-    ${row(T('伴读后端'), T('默认用哪个开始伴读；按钮旁的角标可以临时换另一个。Claude Code 是原来的做法；Gemini 用 Google 的 Antigravity 命令行（agy），占 Google 的额度，不占 Claude 的。选 Gemini 时，整理书库、标签建议这类小功能也默认交给 Gemini。换了之后下次启动伴读才生效'), `<select data-path="companion.backend"><option value="claude"${agyOn ? '' : ' selected'}>Claude Code</option><option value="agy"${agyOn ? ' selected' : ''}>${T('Gemini（Antigravity）')}</option></select>`)}
+    ${backendRows()}
     ${duoRows()}
     ${agyOn || duoOn ? row(T('Gemini 模型'), T('Gemini 伴读只能在阅读器里聊，不能在终端里打字。第一次用要在 agy 里信任「CC伴读」文件夹（启动时弹出的窗口会教你）；没装 agy 的话先安装，再运行 agy login 登录。'), `<select data-path="companion.agyModel">${agyModelOpts()}</select>`, { sub: true }) : ''}
-    ${agyOn && !duoOn && !agy.installed ? `<div class="foot">${T('没找到 agy（Antigravity CLI）：请先安装，再在终端运行 agy login 登录。')}</div>` : ''}
+    ${agyOn && !duoOn ? `<div id="agyMissing" class="foot" ${agy.installed ? 'hidden' : ''}>${T('没找到 agy（Antigravity CLI）：请先安装，再在终端运行 agy login 登录。')}</div>` : ''}
     <div class="desc">${TA('只对「和Claude一起读」启动的伴读生效，不影响你在终端里开发、或在别的目录用 Claude Code。阅读风格、角色和对话长度改了之后，下次启动伴读才用上。')}</div>
-    ${row(TA('阅读风格'), esc((styles.styles.find(s => s.id === settings.companionStyle)?.description) ?? TA('和以前一样：不加阅读风格，语气照 CLAUDE.md 里写的')), `<select data-path="companionStyle">${styles.styles.map(s => `<option value="${s.id}"${s.id === settings.companionStyle ? ' selected' : ''}>${s.custom ? TA('我的 · ') : ''}${esc(s.label)}</option>`).join('')}<option value="${styles.none}"${settings.companionStyle === styles.none ? ' selected' : ''}>${TA('不使用（和以前一样）')}</option></select> <a class="btn" href="/styles.html">${TA('管理语气')}</a>`)}
-    ${row(TA('伴读角色'), (() => { const p = personas.personas.find(p => p.id === personas.current); return p ? TA('用角色卡「{name}」的口吻陪读', { name: esc(p.nickname || p.name) }) : TA('不用角色卡，就是 Claude') })() + TA('；可导入 SillyTavern 角色卡和世界书'), `<a class="btn" href="/personas.html">${TA('管理角色和世界书')}</a>`)}
-    ${row(TA('对话多长时自动压缩'), TA('伴读开得越久，Claude 记着的对话越长，越占用量，也容易扯回早先的话题。到这个长度就把前面的对话压缩成摘要接着聊。token 是 Claude 算长度的单位，一个汉字约 1~2 个'), `<select data-path="companion.compactWindow">${[[100000, TA('10 万 token（最省）')], [150000, TA('15 万 token')], [200000, TA('20 万 token（推荐）')], [300000, TA('30 万 token')], [0, TA('不限（和以前一样，快塞满才压缩）')]].map(([v, l]) => `<option value="${v}"${Number(settings.companion?.compactWindow ?? 200000) === v ? ' selected' : ''}>${l}</option>`).join('')}</select>`)}
-    ${row(TA('换到另一本书时'), TA('换了一本书并读了两分钟左右才算，点开看一眼不算。「压缩」把之前的对话缩成摘要；「开新会话」从头开始，靠这本书的学习摘要、批注和最近的对话接上前情。等 Claude 手上没事时才整理，伴读会重启半分钟左右，这期间发的消息不会丢'), `<select data-path="companion.onBookSwitch">${[['none', TA('不处理（和以前一样）')], ['compact', TA('压缩之前的对话')], ['new', TA('开一个新会话')]].map(([v, l]) => `<option value="${v}"${(settings.companion?.onBookSwitch ?? 'none') === v ? ' selected' : ''}>${l}</option>`).join('')}</select>`)}
+    <div id="stylePrefs">${styleRows()}</div>
+    ${rpcOn ? '' : row(TA('对话多长时自动压缩'), TA('伴读开得越久，Claude 记着的对话越长，越占用量，也容易扯回早先的话题。到这个长度就把前面的对话压缩成摘要接着聊。token 是 Claude 算长度的单位，一个汉字约 1~2 个'), `<select data-path="companion.compactWindow">${[[100000, TA('10 万 token（最省）')], [150000, TA('15 万 token')], [200000, TA('20 万 token（推荐）')], [300000, TA('30 万 token')], [0, TA('不限（和以前一样，快塞满才压缩）')]].map(([v, l]) => `<option value="${v}"${Number(settings.companion?.compactWindow ?? 200000) === v ? ' selected' : ''}>${l}</option>`).join('')}</select>`)}
+    ${row(TA('换到另一本书时'), rpcOn ? T('Codex 和 Pi 自行管理对话长度。换书后读满约两分钟，若选择「压缩」或「开新会话」，这两种后端都会开新会话。') : TA('换了一本书并读了两分钟左右才算，点开看一眼不算。「压缩」把之前的对话缩成摘要；「开新会话」从头开始，靠这本书的学习摘要、批注和最近的对话接上前情。等 Claude 手上没事时才整理，伴读会重启半分钟左右，这期间发的消息不会丢'), `<select data-path="companion.onBookSwitch">${[['none', TA('不处理（和以前一样）')], ['compact', TA('压缩之前的对话')], ['new', TA('开一个新会话')]].map(([v, l]) => `<option value="${v}"${(settings.companion?.onBookSwitch ?? 'none') === v ? ' selected' : ''}>${l}</option>`).join('')}</select>`)}
     ${row(TA('显示伴读使用的模型'), TA('阅读器顶栏「Claude 在线」旁边显示这次伴读用的模型，比如「Opus 5.5」'), sw('companion.showModel', settings.companion?.showModel !== false))}
   </section>
   ${phoneSection()}
@@ -331,19 +396,22 @@ function render() {
     <h2>${TA('Claude 记住的事')}</h2>
     ${row(TA('跨书联想'), TA('你说的话、新读到的一章里出现了你在别的书里批注过、讨论过的概念时，在发给 Claude 的消息后面附一两行出处，让 Claude 能把几本书联系起来。只用本机检索，不额外花 Claude 用量'), sw('memory.crossLinks', settings.memory?.crossLinks !== false))}
     
-    ${memoriesHtml()}
+    <div id="memoryList">${memories ? memoriesHtml() : T('正在读取…')}</div>
   </section>`
   setTagPrefs(settings.tags)
   if ($('#ccEditor')) classEditor($('#ccEditor'), async (scheme, key, i) => { ({ settings, quota } = await post({ tags: { classColors: { [scheme]: { [key]: i } } } })); render(); flash() }, esc, T)
+  renderTagColors()
+}
+function renderTagColors() {
   if ($('#tcEditor')) colorEditor($('#tcEditor'), tagList.map(t => t.name), async (name, i) => { ({ settings, quota } = await post({ tags: { colorMap: { [name]: i } } })); render(); flash() }, esc, T)
 }
 
 // 手机阅读（server/remote.js）：开关、连接状态、手机上要打开的地址
-const { renderSVG } = await import('/vendor/uqr/index.mjs')
-const qrSvg = url => renderSVG(url, { border: 2 })
+let renderSVG
+const qrSvg = url => renderSVG?.(url, { border: 2 }) ?? ''
 const mb = n => `${((n || 0) / 1e6).toFixed(1)} MB`
 let phoneOpen = true
-let phone = await fetch('/api/remote').then(r => r.json()).catch(() => ({ state: 'off' }))
+let phone = { state: 'starting' }, phoneLoading = false
 function phoneSection() {
   const on = !!settings.remote?.enabled
   const link = u => `<a href="${esc(u)}" target="_blank" rel="noreferrer" data-no-i18n>${esc(u)}</a>`
@@ -372,30 +440,36 @@ function phoneSection() {
 }
 document.addEventListener('toggle', e => { if (e.target.matches?.('.qr-steps')) phoneOpen = e.target.open }, true)
 document.addEventListener('click', async e => { if (e.target.closest('[data-phone-retry]')) { phone = await fetch('/api/remote/retry', { method: 'POST' }).then(r => r.json()).catch(() => phone); const el = $('#s-phone'); if (el) el.outerHTML = phoneSection() } })
-setInterval(async () => {
-  if (!settings.remote?.enabled || document.hidden) return
+async function refreshPhone() {
+  if (!settings.remote?.enabled || document.hidden || phoneLoading) return
+  phoneLoading = true
   const next = await fetch('/api/remote').then(r => r.json()).catch(() => null)
-  if (!next || JSON.stringify(next) === JSON.stringify(phone)) return
+  if (next?.state === 'ready' && !renderSVG) renderSVG = await import('/vendor/uqr/index.mjs').then(m => m.renderSVG).catch(() => null)
+  phoneLoading = false
+  if (!next || JSON.stringify(next) === JSON.stringify(phone) && next.state !== 'ready') return
+  if (next.state === 'ready' && phone.state === 'ready' && JSON.stringify(next) === JSON.stringify(phone) && $('#s-phone svg')) return
   phone = next
   const el = $('#s-phone')
   if (el) el.outerHTML = phoneSection()
-}, 2000)
+}
+setInterval(refreshPhone, 2000)
 
 function remindSection() {
+  const info = remind ?? {}
   const r = settings.reminders ?? {}
   const off = !r.enabled
   const fixed = r.mode === 'fixed'
-  const today = !r.enabled ? '' : remind.paused ? T('一直没理会，提醒已暂停；你下次读书时自动恢复')
-    : remind.handled === 'sent' ? T('今天已经提醒过了')
-    : remind.handled === 'read' ? T('今天读过了，不再提醒')
-    : remind.handled === 'backoff' ? T('最近的提醒都没理会，今天歇一天')
-    : remind.target && remind.target > Date.now() ? T('今天的提醒在 {time} 左右', { time: moreadLang.time(remind.target) }) : ''
+  const today = !r.enabled ? '' : info.paused ? T('一直没理会，提醒已暂停；你下次读书时自动恢复')
+    : info.handled === 'sent' ? T('今天已经提醒过了')
+    : info.handled === 'read' ? T('今天读过了，不再提醒')
+    : info.handled === 'backoff' ? T('最近的提醒都没理会，今天歇一天')
+    : info.target && info.target > Date.now() ? T('今天的提醒在 {time} 左右', { time: moreadLang.time(info.target) }) : ''
   return `<section id="s-remind">
     <h2>${T('读书提醒')}</h2>
     <div class="desc">${T('每天弹一条 Windows 通知，点一下直接打开书。通知由 Windows 的计划任务发出，不用开着阅读器。今天读过就不提醒；一直没理会，提醒会自己变少，最后停下，等你再读书时恢复。')}</div>
-    ${remind.supported === false ? `<div class="row"><div class="label muted">${T('通知只支持 Windows。')}</div></div>` : ''}
+    ${info.supported === false ? `<div class="row"><div class="label muted">${T('通知只支持 Windows。')}</div></div>` : ''}
     ${row(T('每天提醒我读书'), today, sw('reminders.enabled', !!r.enabled))}
-    ${r.enabled && remind.scheduler?.error ? `<div class="remind-try" data-no-i18n>${esc(T('计划任务没能注册，只有阅读器开着时才会提醒：{error}', { error: remind.scheduler.error }))}</div>` : ''}
+    ${r.enabled && info.scheduler?.error ? `<div class="remind-try" data-no-i18n>${esc(T('计划任务没能注册，只有阅读器开着时才会提醒：{error}', { error: info.scheduler.error }))}</div>` : ''}
     ${row(T('什么时候提醒'), fixed ? '' : T('每天在这段时间里随机挑一个时刻，猜不到才有意思'), `<select data-path="reminders.mode"><option value="random"${fixed ? '' : ' selected'}>${T('随机时刻')}</option><option value="fixed"${fixed ? ' selected' : ''}>${T('固定时刻')}</option></select>`, { sub: true, off })}
     ${fixed ? row(T('每天'), T('电脑睡着错过了，3 小时内醒来会补一条'), `<input type="time" data-path="reminders.at" value="${esc(r.at)}">`, { sub2: true, off })
       : row(T('时段'), T('电脑睡着错过了，时段结束前醒来会补一条'), `<span><input type="time" data-path="reminders.from" value="${esc(r.from)}"> ~ <input type="time" data-path="reminders.to" value="${esc(r.to)}"></span>`, { sub2: true, off })}
@@ -429,6 +503,24 @@ $('#root').addEventListener('change', async e => {
     render()
     return flash()
   }
+  if (t.classList.contains('model-field') && t.value && !/^[\w][\w./:@+-]{0,149}$/.test(t.value)) {
+    alert(T('请填写有效的模型 ID')); t.focus(); return
+  }
+  if (t.dataset.available) {
+    const hidden = [...document.querySelectorAll('[data-available]:not(:checked)')].map(el => el.dataset.available)
+    const cfg = settings.companion
+    const patch = { hidden }
+    if (hidden.includes(cfg.backend)) {
+      const first = Object.keys(backendNames).find(k => !hidden.includes(k))
+      if (first) patch.backend = first
+    }
+    const result = await post({ companion: patch })
+    if (result.error) { alert(result.error); render(); return }
+    settings = result.settings
+    moreadAi.setDefault(settings.companion.backend)
+    moreadAi.setDuo(!!settings.companion.duo?.enabled)
+    return location.reload()
+  }
   const path = t.dataset.path
   if (!path) return
   const value = t.type === 'checkbox' ? t.checked : t.type === 'number' ? Number(t.value) : 'bool' in t.dataset ? t.value === 'true' : 'num' in t.dataset ? Number(t.value) : t.value
@@ -437,9 +529,11 @@ $('#root').addEventListener('change', async e => {
   keys.reduce((o, k, i) => (o[k] = i === keys.length - 1 ? value : {}), patch)
   // duo 是一组设置：整组发过去，别的两项不会被冲掉
   if (keys[1] === 'duo') patch.companion.duo = { ...settings.companion.duo, [keys[2]]: value }
-  ;({ settings, quota } = await post(patch))
+  const saved = await post(patch)
+  if (saved.error) { alert(saved.error); render(); return }
+  ;({ settings, quota } = saved)
   if (path === 'companion.duo.enabled') { moreadAi.setDuo(value); return location.reload() }
-  if (path === 'companion.backend') { moreadAi.set(value); moreadAi.setDefault(value); return location.reload() }   // 界面里指伴读的字跟着换
+  if (path === 'companion.backend') { moreadAi.setDuo(!!settings.companion.duo?.enabled); moreadAi.set(value); moreadAi.setDefault(value); return location.reload() }   // 界面里指伴读的字跟着换
   if (keys[0] === 'reminders') remind = await fetch('/api/reminders').then(r => r.json()).catch(() => remind)
   render()
   flash()
@@ -490,6 +584,7 @@ $('#root').addEventListener('click', async e => {
   }
 })
 render()
+loadExtras()
 
 // ---------- 左侧分类目录：从页面上所有分区的标题生成（含脚本渲染的、随后端变化的标题），分区重绘后自动重建 ----------
 const tocEl = $('#toc')

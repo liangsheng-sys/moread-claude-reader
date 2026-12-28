@@ -4,15 +4,23 @@
 
 ## 1.12.0 · 2026-12-28
 
-- Read with Codex or Pi in single-companion mode. Choose which backends appear and pick a separate one for library tasks.
-- Stop managed companions from the desktop. Settings are usable while model lists and other sections load.
-- Markdown exports keep the original author when dual mode changes.
+You can now read solo with Codex or Pi, with more flexible backend controls and smoother everyday use.
+
+- **Read solo with Codex or Pi** to ask about selected passages and follow up under annotations. Install and sign in to the CLI on your computer first (and configure a working model for Pi), choose the backend in Settings → Companion, and leave the model blank to use the CLI default. Dual-companion pairing remains limited to Claude and Gemini.
+- **Hide unused backends** in Settings, and switch backends temporarily on desktop and mobile.
+- **Pick a separate backend for organizing your library**, either per run or as the default for organization and automatic tag suggestions, without affecting your everyday reading companion.
+- **Stop reader-launched companions** from the desktop library or reading view while keeping the reader open, and adjust common Settings without waiting for model lists to finish loading.
+- **Fixed Markdown exports** so turning off dual-companion mode no longer labels Gemini as Claude.
 
 ---
 
-- 单人伴读新增 Codex、Pi。设置里可隐藏不用的后端，电脑和手机都能临时切换。整理书库可另选后端，支持记住选择。
-- 在书库和阅读页直接关闭受管伴读。设置页先显示常用控件，模型列表、记忆、风格等分开加载。
-- 修复关闭双伴读后导出把 Gemini 署名写成 Claude 的问题。保留原有 Claude 与 Gemini 双伴读组合。
+本次更新支持用 Codex 或 Pi 单人伴读，并让后端切换和日常操作更顺手。
+
+- **支持 Codex 和 Pi 单人伴读**，可选段提问并在批注下继续追问。请先在电脑上安装并登录相应 CLI（Pi 需先配置好可用模型），再在设置 → 伴读选择后端，模型留空即可沿用 CLI 默认。双伴读组合目前仍限 Claude 和 Gemini。
+- **可隐藏不用的后端**，同时支持在电脑和手机上临时切换。
+- **整理书库可单独选后端**，也能设为整理与自动标签建议的默认后端，不影响日常伴读。
+- **桌面书库和阅读页可关闭由阅读器启动的伴读**，阅读器继续开着，设置页也无需等模型列表加载完就能改常用设置。
+- **修复 Markdown 导出署名问题**，关闭双伴读后不再把 Gemini 的署名写成 Claude。
 
 ## 1.11.0 · 2026-12-27
 

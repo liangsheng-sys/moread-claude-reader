@@ -1,4 +1,5 @@
 // End-to-end OCR using the configured Python on an image-only PDF. No private books or local settings.
+import { copyTestReader } from './test-reader-copy.mjs'
 import assert from 'node:assert/strict'
 import { execFileSync, spawn } from 'node:child_process'
 import { once } from 'node:events'
@@ -21,9 +22,23 @@ assert.notEqual(port, 8848)
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), '墨知 OCR '))
 const data = path.join(tmp, '记录'), library = path.join(tmp, '书库')
 const scan = path.join(library, '扫描 1.pdf')
-const deps = path.join(tmp, 'node_modules'), venv = path.join(tmp, '.venv')
-let child
+const venv = path.join(tmp, '.venv')
+let child, browser, page, unlinkDeps
+async function openReader(book, action) {
+  if (!process.argv.includes('--chromium')) return
+  if (!browser) {
+    const { default: puppeteer } = await import('puppeteer-core')
+    browser = await puppeteer.launch({ executablePath: process.env.CHROME_PATH || 'C:/Program Files/Google/Chrome/Application/chrome.exe',
+      headless: true, defaultViewport: { width: 1440, height: 930 } })
+  }
+  page = await browser.newPage()
+  page.on('pageerror', e => console.error(e.message))
+  await page.goto('http://127.0.0.1:' + port + '/reader.html?id=' + book.split('/')[1])
+  await page.waitForSelector('#ocr [data-ocr="' + action + '"]', { visible: true })
+  await page.waitForSelector('.pdfViewer .textLayer')
+}
 async function stop() {
+  if (page && !page.isClosed()) await page.close()
   if (!child || child.exitCode !== null || child.signalCode) return
   const closed = once(child, 'close')
   child.kill()
@@ -64,13 +79,7 @@ async function start(python) {
 try {
   fs.mkdirSync(data)
   fs.mkdirSync(library)
-  const names = execFileSync('git', ['ls-files', '-z', '--', 'server', 'scripts', 'web', 'vendor', 'package.json', 'config.json'],
-    { cwd: root, encoding: 'utf8' })
-  for (const f of names.split('\0').filter(Boolean)) {
-    fs.mkdirSync(path.dirname(path.join(tmp, f)), { recursive: true })
-    fs.copyFileSync(path.join(root, f), path.join(tmp, f))
-  }
-  fs.symlinkSync(path.join(root, 'node_modules'), deps, process.platform === 'win32' ? 'junction' : 'dir')
+  unlinkDeps = copyTestReader(tmp)
   if (mac) fs.symlinkSync(path.join(root, '.venv'), venv, 'dir')
   fs.writeFileSync(path.join(data, 'settings.json'), JSON.stringify({
     update: { autoCheck: false }, reminders: { enabled: false }, remote: { enabled: false },
@@ -97,19 +106,23 @@ img.save(sys.argv[1], 'PDF', resolution=144, quality=98)
     assert.ok(missing.manualOnly && missing.manual.includes('.venv/bin/python'))
     assert.ok((await api('ocr/setup/install', 'POST', 400)).error)
   }
+  await openReader(book, 'setup')
   await api(book + '/ocr', 'POST')
   await wait('missing Python', async () => (await api(book)).ocr.stage === 'error')
   assert.equal((await search()).total, 0)
   const failed = (await api(book)).ocr
   assert.match(failed.error, /missing-python/)
   assert.equal(failed.engine, null)
+  if (page) await page.waitForFunction(() => [...document.querySelectorAll('.toast')].some(t => t.textContent.includes('missing-python')))
   console.log('OK missing interpreter reported without stopping reader')
   await stop()
   assert.equal(await start(py), book)
   const setup = await api('ocr/setup')
   assert.equal(setup.ready, true, JSON.stringify(setup))
   assert.equal(setup.python.cmd, py)
-  await api(book + '/ocr', 'POST')
+  await openReader(book, 'start')
+  if (page) await page.click('#ocr [data-ocr="start"]')
+  else await api(book + '/ocr', 'POST')
   await wait('OCR', async () => {
     const { ocr } = await api(book)
     if (ocr.stage === 'error') throw Error(ocr.error)
@@ -119,6 +132,16 @@ img.save(sys.argv[1], 'PDF', resolution=144, quality=98)
   const line = layer[1]?.find(l => /Lighthouse/i.test(l.t))
   assert.ok(line && line.b.length === 4 && line.b.every(x => x >= 0 && x <= 1), JSON.stringify(layer))
   assert.ok(line.b[0] < line.b[2] && line.b[1] < line.b[3])
+  if (page) {
+    await page.waitForSelector('.textLayer .mo-ocr', { visible: true })
+    assert.match(await page.$eval('.textLayer', e => e.textContent), /Lighthouse/i)
+    await page.click('[data-tab="search"]')
+    await page.type('#searchInput', 'Lighthouse')
+    await page.keyboard.press('Enter')
+    await page.waitForSelector('[data-hit="0"]', { visible: true })
+    assert.match(await page.$eval('[data-hit="0"]', e => e.textContent), /Lighthouse/i)
+    console.log('OK browser error notice, OCR button, rendered text and search result')
+  }
   assert.deepEqual((await search()).exact.map(h => h.section), [1])
   await stop()
   assert.equal(await start(py), book)
@@ -128,6 +151,8 @@ img.save(sys.argv[1], 'PDF', resolution=144, quality=98)
   console.log('OK OCR', process.platform, process.arch, 'image-only PDF, text layer, search, restart, original intact')
 } finally {
   await stop()
-  for (const link of [deps, venv]) if (fs.lstatSync(link, { throwIfNoEntry: false })?.isSymbolicLink()) fs.unlinkSync(link)
+  await browser?.close()
+  unlinkDeps?.()
+  if (mac && fs.lstatSync(venv, { throwIfNoEntry: false })?.isSymbolicLink()) fs.unlinkSync(venv)
   fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5 })
 }

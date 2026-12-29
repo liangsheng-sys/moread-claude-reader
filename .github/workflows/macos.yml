@@ -65,9 +65,9 @@ jobs:
         with:
           go-version-file: '阅读器 Mac/remote/go.mod'
           cache: false
-      - name: Build and start native connector offline
+      - name: Native connector with local test controller and simulated phone
         working-directory: '阅读器 Mac'
-        run: node scripts/test-connectors.mjs --native
+        run: node scripts/test-connectors.mjs --loopback
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'

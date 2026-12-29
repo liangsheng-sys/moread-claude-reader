@@ -40,24 +40,28 @@
     await wait('foreground', () => !document.hidden)
     await stable()
     const doc = view()
-    const frame = doc.defaultView.frameElement.getBoundingClientRect()
-    const walker = doc.createTreeWalker(doc.body, 4)
-    let word
-    for (let n; (n = walker.nextNode());) {
-      const i = n.nodeValue.indexOf('信封')
-      if (i < 0) continue
-      const range = doc.createRange()
-      range.setStart(n, i)
-      range.setEnd(n, i + 2)
-      const rect = range.getBoundingClientRect()
-      const x = frame.left + rect.left + rect.width / 2
-      const y = frame.top + rect.top + rect.height / 2
-      if (x > 0 && x < innerWidth && y > innerHeight * 0.35 && y < innerHeight * 0.6) {
-        word = point(x, y)
-        break
+    // TXT conversion may join many copies of the phrase in one text node. Test all
+    // occurrences, including the visible part of a restored multi-column page.
+    const word = await wait('visible text after rotation', () => {
+      const frame = doc.defaultView.frameElement.getBoundingClientRect()
+      const walker = doc.createTreeWalker(doc.body, 4)
+      let best, score = Infinity
+      for (let n; (n = walker.nextNode());) {
+        for (const match of n.nodeValue.matchAll(/信封|昨天|日期|灯塔|远方/g)) {
+          const range = doc.createRange()
+          range.setStart(n, match.index)
+          range.setEnd(n, match.index + match[0].length)
+          for (const rect of range.getClientRects()) {
+            const x = frame.left + rect.left + rect.width / 2
+            const y = frame.top + rect.top + rect.height / 2
+            if (!rect.width || x < 20 || x > innerWidth - 20 || y < 65 || y > innerHeight - 100) continue
+            const distance = Math.hypot(x - innerWidth / 2, y - innerHeight * 0.45)
+            if (distance < score) { score = distance; best = point(x, y) }
+          }
+        }
       }
-    }
-    if (!word) throw Error('No visible word')
+      return best
+    }, 60)
     await signal('press', word)
     const btn = await wait('native selection', () => !doc.getSelection().isCollapsed && $('#sel:not([hidden]) [data-color]'))
     const r = btn.getBoundingClientRect()

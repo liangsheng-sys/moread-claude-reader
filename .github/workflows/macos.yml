@@ -61,6 +61,10 @@ jobs:
       - name: Isolated update and rollback
         working-directory: '阅读器 Mac'
         run: node scripts/test-update-install.mjs
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: '阅读器 Mac/remote/go.mod'
+          cache: false
       - name: Build and start native connector offline
         working-directory: '阅读器 Mac'
         run: node scripts/test-connectors.mjs --native

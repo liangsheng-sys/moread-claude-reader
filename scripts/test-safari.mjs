@@ -12,7 +12,7 @@ import { samplePdf } from './sample-pdf.mjs'
 const root = path.resolve(import.meta.dirname, '..')
 const chromium = process.argv.includes('--chromium')
 const gestures = process.argv.includes('--gestures')
-assert.ok(!gestures || (!chromium && process.platform === 'darwin'))
+assert.ok(!gestures || chromium || process.platform === 'darwin')
 const gestureFiles = path.join(import.meta.dirname, 'ios-gestures')
 let gesture = { action: 'starting' }
 const sim = (...args) => execFileSync('xcrun', ['simctl', ...args], { encoding: 'utf8', timeout: 180000 }).trim()
@@ -41,7 +41,7 @@ const reader = spawn(process.execPath, ['server/index.js'], {
 })
 
 const steps = []
-let disconnected = false, browser, udid, agent
+let disconnected = false, browser, page, udid, agent
 // Forward real UI and API requests through the fake phone connector. Only test pages receive the probe.
 const bridge = http.createServer((req, res) => {
   if (gestures && req.url === '/__gesture') {
@@ -110,7 +110,7 @@ try {
   if (chromium) {
     const { default: puppeteer } = await import('puppeteer-core')
     browser = await puppeteer.launch({ executablePath: process.env.CHROME_PATH || 'C:/Program Files/Google/Chrome/Application/chrome.exe', headless: true })
-    const page = await browser.newPage()
+    page = await browser.newPage()
     page.on('pageerror', console.error)
     await page.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true })
     await page.goto(url)
@@ -137,7 +137,30 @@ try {
   assert.ok((await json(book)).progress.fraction > 0)
   assert.equal((await json(book + '/annotations')).length, 1)
   assert.equal((await json(book + '/knowledge')).bookmarks.length, 1)
-  if (gestures) {
+  const gestureUrl = url + 'reader.html?id=' + books.find(b => b.format === 'txt').id + '&native=1'
+  if (gestures && chromium) {
+    // Local coordinate rehearsal only. Actual system long press is tested with XCTest.
+    const wait = async action => {
+      for (let i = 0; i < 100 && gesture.action !== action && !gesture.action.startsWith('FAIL'); i++) await sleep(150)
+      assert.equal(gesture.action, action)
+      return gesture
+    }
+    await page.goto(gestureUrl)
+    await wait('rotate')
+    await page.setViewport({ width: 844, height: 390, isMobile: true, hasTouch: true })
+    await wait('landscape')
+    await page.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true })
+    await wait('portrait')
+    const other = await browser.newPage()
+    await other.bringToFront()
+    await wait('hidden')
+    await page.bringToFront()
+    const word = await wait('press')
+    await page.mouse.click(word.x, word.y, { clickCount: 2 })
+    const button = await wait('highlight')
+    await page.touchscreen.tap(button.x, button.y)
+    await wait('done')
+  } else if (gestures) {
     const dir = path.join(tmp, 'ui')
     fs.mkdirSync(dir)
     for (const name of ['Gestures.swift', 'ReaderHost.swift', 'project.rb']) {
@@ -156,7 +179,7 @@ try {
       }
     }
     await xcode('build-for-testing')
-    sim('openurl', udid, url + 'reader.html?id=' + books.find(b => b.format === 'txt').id + '&native=1')
+    sim('openurl', udid, gestureUrl)
     for (let i = 0; i < 240 && gesture.action === 'starting'; i++) await sleep(250)
     assert.equal(gesture.action, 'rotate')
     await xcode('test-without-building')

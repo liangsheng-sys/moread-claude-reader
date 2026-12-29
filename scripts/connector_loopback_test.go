@@ -157,6 +157,7 @@ func TestReaderLoopback(t *testing.T) {
 	wait("mobile library", func() bool {
 		return request(mobile, base+"api/books", "", &books) == nil && len(books.Books) == 1 && books.Books[0].SectionCount > 0
 	})
+	checkHomeScreen(t, mobile, base)
 	book := "api/books/" + books.Books[0].ID
 	if err := request(mobile, base+book+"/progress", `{"section":0,"fraction":0.42,"reading":1,"label":"海岸"}`, nil); err != nil {
 		t.Fatal(err)
@@ -216,4 +217,63 @@ func TestReaderLoopback(t *testing.T) {
 	}
 	toggle(false)
 	t.Log("OK local testcontrol: native connector, mobile library, progress, stop, restart, EPUB chapter and bookmark replay")
+}
+
+// Exercise the actual redirect, proxy and compressed cache through the phone node.
+func checkHomeScreen(t *testing.T, mobile *http.Client, base string) {
+	t.Helper()
+	get := func(path, etag string, status int, mime string) ([]byte, string) {
+		t.Helper()
+		req, err := http.NewRequest("GET", base+path, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if etag != "" {
+			req.Header.Set("If-None-Match", etag)
+		}
+		res, err := mobile.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		if res.StatusCode != status || res.Header.Get("Cache-Control") != "no-cache" {
+			t.Fatalf("%s: unexpected response %s, cache %q", path, res.Status, res.Header.Get("Cache-Control"))
+		}
+		if status == 200 && !strings.HasPrefix(res.Header.Get("Content-Type"), mime) {
+			t.Fatalf("%s: unexpected content type %q", path, res.Header.Get("Content-Type"))
+		}
+		body, err := io.ReadAll(res.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return body, res.Header.Get("ETag")
+	}
+	page, _ := get("", "", 200, "text/html")
+	if !bytes.Contains(page, []byte(`href="/m/reader.webmanifest"`)) {
+		t.Fatal("missing manifest link")
+	}
+	raw, _ := get("m/reader.webmanifest", "", 200, "application/manifest+json")
+	var manifest struct {
+		Start          string `json:"start_url"`
+		Scope, Display string
+	}
+	if json.Unmarshal(raw, &manifest) != nil || manifest.Start != "/m/" || manifest.Scope != "/m/" || manifest.Display != "standalone" {
+		t.Fatal("invalid Home Screen manifest")
+	}
+	const module = "m/home.js"
+	body, tag := get(module, "", 200, "text/javascript")
+	if tag == "" || len(body) == 0 {
+		t.Fatal("missing module or ETag")
+	}
+	get(module, tag, 304, "")
+	// TEST_APP is a disposable copy. Simulate an update while the proxy is running.
+	updated := append(body, []byte("\n// updated test build\n")...)
+	if err := os.WriteFile(filepath.Join(os.Getenv("TEST_APP"), "web", module), updated, 0644); err != nil {
+		t.Fatal(err)
+	}
+	fresh, next := get(module, tag, 200, "text/javascript")
+	if !bytes.Equal(fresh, updated) || next == "" || next == tag {
+		t.Fatal("stale library module after update")
+	}
+	t.Log("OK mobile redirect, Home Screen manifest, conditional GET and updated library module")
 }

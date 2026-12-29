@@ -100,7 +100,7 @@ const bridge = http.createServer((req, res) => {
     return res.end(fs.readFileSync(req.url === '/__driver.js?native'
       ? path.join(gestureFiles, 'page.js') : path.join(import.meta.dirname, 'safari-probe.js')))
   }
-  if (disconnected && req.method === 'POST' && req.url.endsWith('/bookmarks')) return res.writeHead(503).end()
+  if (disconnected && req.method === 'POST' && req.headers['x-op-id'] && /\/(bookmarks|progress)$/.test(req.url)) return res.writeHead(503).end()
   const page = ['/m/', '/m/reader.html'].includes(req.url.split('?')[0])
   const headers = { ...req.headers }
   if (page) { headers['accept-encoding'] = 'identity'; delete headers['if-none-match'] }
@@ -161,7 +161,7 @@ try {
   for (let i = 0; i < 840 && !steps.some(s => s === 'pdf' || s.startsWith('FAIL')); i++) await sleep(250)
   console.log('Browser', agent)
   if (!chromium) assert.match(agent ?? '', /iPhone.*Safari/)
-  assert.deepEqual(steps, ['library', 'epub', 'annotation', 'progress', 'disconnect', 'reconnect', 'bookmark', 'restored', 'pdf'])
+  assert.deepEqual(steps, ['library', 'epub', 'annotation', 'progress', 'disconnect', 'reconnect', 'bookmark', 'jump', 'restored', 'pdf'])
   const book = 'books/' + books.find(b => b.format === 'txt').id
   assert.ok((await json(book)).progress.fraction > 0)
   assert.equal((await json(book + '/annotations')).length, 1)

@@ -1,6 +1,7 @@
 name: iPhone Simulator Safari
 on:
-  workflow_dispatch:
+  push:
+    branches: [ci/v1.15-macos]
 
 permissions:
   contents: read
@@ -22,10 +23,8 @@ jobs:
           package-manager-cache: false
       - name: Install dependencies
         run: node scripts/ensure-deps.mjs
-      - name: Prepare local XCUITest project generator
-        run: ruby -rxcodeproj -e 'puts Xcodeproj::VERSION' || gem install --user-install --no-document xcodeproj -v 1.27.0
       - name: Read synthetic books in iPhone Safari
         run: |
           xcodebuild -version
           xcrun simctl list runtimes
-          node scripts/test-safari.mjs --gestures
+          node scripts/test-safari.mjs

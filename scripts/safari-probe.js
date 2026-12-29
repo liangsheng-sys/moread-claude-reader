@@ -68,15 +68,36 @@
     window.moreadKey(1)
     await wait('progress saved', async () => (await get(base)).progress?.fraction > 0)
     await step('progress')
-    // The probe server temporarily returns 503 for bookmark writes.
+    const later = (await get(base)).progress
+    if (!later.cfi) throw Error('No saved CFI')
+    // Return 503 for queued phone writes. Both a bookmark and an older page
+    // must be handled in one reconnect without hiding the position choice.
     await step('disconnect')
     $('#mark').click()
     await wait('queued bookmark', () => JSON.parse(localStorage.getItem('m.outbox') || '[]').some(o => o.kind === 'bm+' && o.tried))
     if ((await get(base + '/knowledge')).bookmarks.length) throw Error('Unexpected bookmark')
+    window.moreadKey(-1)
+    await wait('queued page', () => JSON.parse(localStorage.getItem('m.outbox') || '[]')
+      .some(o => o.kind === 'pos' && o.body.fraction < later.fraction))
+    // A desktop save has no phone ID or outbox operation number.
+    const { section, fraction, cfi, label } = later
+    const desktop = await fetch(base + '/progress', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ section, fraction, cfi, label, tocLabel: 'Desktop' }) })
+    if (!(await desktop.json()).at) throw Error('Desktop position not saved')
     await step('reconnect')
     dispatchEvent(new Event('online'))
     await wait('bookmark replay', async () => (await get(base + '/knowledge')).bookmarks.length === 1)
     await step('bookmark')
+    await wait('position replay', () => !JSON.parse(localStorage.getItem('m.outbox') || '[]').length)
+    const jump = $('.m-toast button')
+    if (!jump || !jump.parentElement.textContent.includes('Desktop')) throw Error('No jump after replay')
+    if ((await get(base)).progress.cfi !== cfi) throw Error('Overwrote desktop page')
+    jump.click()
+    await wait('matching CFI', async () => {
+      const p = (await get(base)).progress
+      return p.by && p.cfi === cfi && window.moreadViewer().getPosition().cfi === cfi
+    })
+    await step('jump')
     sessionStorage.setItem('restore', 'yes')
     location.reload()
   } catch (e) {

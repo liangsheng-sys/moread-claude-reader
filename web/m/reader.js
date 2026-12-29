@@ -607,7 +607,11 @@ async function toggleKeep() {
   keeping = null; drawKeep()
 }
 onApp(e => { if (e.type === 'save' && e.id === id && e.state === 'removed') drawKeep() })
-addEventListener('outbox-sent', () => { toast(T('没联网时的进度和批注已经补上')); resync() })
+addEventListener('outbox-sent', () => {
+  // 同一批补发可能刚提示了电脑上的新位置。保留「跳过去」等需要用户选择的操作。
+  if (!$('.m-toast button')) toast(T('没联网时的进度和批注已经补上'))
+  resync()
+})
 const themeColor = () => { $('meta[name=theme-color]').content = getComputedStyle(document.body).backgroundColor }
 addEventListener('moread-theme', () => setTimeout(themeColor))
 themeColor()

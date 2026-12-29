@@ -18,7 +18,7 @@
   try {
     await wait('book', () => $('#wait')?.hidden && view()?.body?.innerText.includes('信封'))
     await signal('rotate')
-    await wait('rotate', () => innerWidth > innerHeight, 2400)
+    await wait('rotate', () => innerWidth > innerHeight, 3600)
     await stable()
     const bounds = $('#rd').getBoundingClientRect()
     const inset = name => parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--safe-' + name))
@@ -62,10 +62,17 @@
       }
       return best
     }, 60)
+    // Safari's web view can extend under browser chrome. Measure the actual
+    // touch relative to the document so the subsequent tap uses the same origin.
+    let offsetY = 0
+    doc.addEventListener('touchstart', e => {
+      const frame = doc.defaultView.frameElement.getBoundingClientRect()
+      offsetY = frame.top + e.touches[0].clientY - word.y
+    }, { once: true, passive: true })
     await signal('press', word)
     const btn = await wait('native selection', () => !doc.getSelection().isCollapsed && $('#sel:not([hidden]) [data-color]'))
     const r = btn.getBoundingClientRect()
-    await signal('highlight', point(r.left + r.width / 2, r.top + r.height / 2))
+    await signal('highlight', { ...point(r.left + r.width / 2, r.top + r.height / 2 - offsetY), offsetY })
     const id = new URLSearchParams(location.search).get('id')
     await wait('saved highlight', async () => {
       const list = await (await fetch('/api/books/' + id + '/annotations')).json()

@@ -8,7 +8,7 @@ permissions:
 jobs:
   safari:
     runs-on: macos-15-intel
-    timeout-minutes: 21
+    timeout-minutes: 30
     env:
       MOREAD_NO_EMBEDDING: '1'
       npm_config_replace_registry_host: always
@@ -22,8 +22,10 @@ jobs:
           package-manager-cache: false
       - name: Install dependencies
         run: node scripts/ensure-deps.mjs
+      - name: Prepare local XCUITest project generator
+        run: ruby -rxcodeproj -e 'puts Xcodeproj::VERSION' || gem install --user-install --no-document xcodeproj -v 1.27.0
       - name: Read synthetic books in iPhone Safari
         run: |
           xcodebuild -version
           xcrun simctl list runtimes
-          node scripts/test-safari.mjs
+          node scripts/test-safari.mjs --gestures

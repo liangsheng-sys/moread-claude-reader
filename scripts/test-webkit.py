@@ -142,6 +142,31 @@ def run(data):
             page.locator("#wait").wait_for(state="hidden")
             page.wait_for_function("!JSON.parse(localStorage.getItem('m.outbox') || '[]').length")
             assert fetch(base)["progress"]["fraction"] > before
+            # The phone turns back a page offline. On the desktop the reader returns to
+            # the later page. A replay confirmation must not replace the jump action.
+            page.wait_for_function("document.querySelector('foliate-view')?.lastLocation?.range?.toString().length > 0")
+            page.wait_for_timeout(2000)
+            later = fetch(base)["progress"]
+            page.context.set_offline(True)
+            page.touchscreen.tap(30, 370)
+            page.wait_for_function("""fraction => JSON.parse(localStorage.getItem('m.outbox') || '[]')
+                .some(o => o.kind === 'pos' && o.tried && o.body.fraction < fraction)""", arg=later["fraction"])
+            desktop = {k: later[k] for k in ("section", "fraction", "cfi", "label")}
+            desktop["tocLabel"] = "电脑记录"
+            req = urllib.request.Request(f"http://127.0.0.1:{PORT}" + base + "/progress",
+                                         data=json.dumps(desktop).encode(), headers={"Content-Type": "application/json"})
+            with urllib.request.urlopen(req, timeout=5) as response:
+                assert json.load(response)["at"]
+            page.context.set_offline(False)
+            page.wait_for_function("!JSON.parse(localStorage.getItem('m.outbox') || '[]').length")
+            assert fetch(base)["progress"]["cfi"] == later["cfi"]
+            jump = page.locator(".m-toast button").filter(has_text="跳过去")
+            assert jump.is_visible(), page.locator(".m-toast").all_text_contents()
+            jump.tap()
+            page.wait_for_function("f => Math.abs(window.moreadViewer().getPosition().fraction - f) < 0.002",
+                                   arg=later["fraction"])
+            page.wait_for_timeout(2000)
+            assert fetch(base)["progress"]["cfi"] == page.evaluate("window.moreadViewer().getPosition().cfi") == later["cfi"]
             # Rotate and add a bookmark offline. Only one write may reach the server.
             page.set_viewport_size({"width": 844, "height": 390})
             page.wait_for_function("innerWidth > innerHeight && document.documentElement.scrollWidth <= innerWidth")
@@ -176,7 +201,7 @@ def run(data):
             page.wait_for_function("document.querySelector('#loc').textContent.includes('1 / 1')")
             assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
             assert not errors, errors
-            print("OK: manifest, cache, EPUB, highlight, group chat, progress, rotation, safe areas, IME, offline bookmark replay and PDF")
+            print("OK: manifest, cache, EPUB, highlight, group chat, progress conflict and jump, rotation, safe areas, IME, offline bookmark replay and PDF")
         finally:
             if errors:
                 print(errors)

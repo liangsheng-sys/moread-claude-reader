@@ -1,7 +1,8 @@
 // Test an iOS simulator against a disposable local reader. --chromium checks the same harness on Windows.
 import assert from 'node:assert/strict'
-import { execFileSync, spawn } from 'node:child_process'
+import { execFile, execFileSync, spawn } from 'node:child_process'
 import fs from 'node:fs'
+import { promisify } from 'node:util'
 import http from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
@@ -10,6 +11,10 @@ import { samplePdf } from './sample-pdf.mjs'
 
 const root = path.resolve(import.meta.dirname, '..')
 const chromium = process.argv.includes('--chromium')
+const gestures = process.argv.includes('--gestures')
+assert.ok(!gestures || (!chromium && process.platform === 'darwin'))
+const gestureFiles = path.join(import.meta.dirname, 'ios-gestures')
+let gesture = { action: 'starting' }
 const sim = (...args) => execFileSync('xcrun', ['simctl', ...args], { encoding: 'utf8', timeout: 180000 }).trim()
 const host = '127.0.0.1'
 const listen = server => new Promise((resolve, reject) => server.once('error', reject).listen(0, host, () => resolve(server.address().port)))
@@ -39,6 +44,20 @@ const steps = []
 let disconnected = false, browser, udid, agent
 // Forward real UI and API requests through the fake phone connector. Only test pages receive the probe.
 const bridge = http.createServer((req, res) => {
+  if (gestures && req.url === '/__gesture') {
+    if (req.method === 'GET') {
+      res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' })
+      return res.end(JSON.stringify(gesture))
+    }
+    let data = ''
+    req.on('data', chunk => { data += chunk })
+    req.on('end', () => {
+      try { gesture = JSON.parse(data) } catch { return res.writeHead(400).end() }
+      console.log('Gesture', gesture)
+      res.writeHead(204).end()
+    })
+    return
+  }
   if (req.url === '/__probe' && req.method === 'POST') {
     let label = ''
     req.on('data', data => { label += data })
@@ -52,9 +71,10 @@ const bridge = http.createServer((req, res) => {
     })
     return
   }
-  if (req.url === '/__driver.js') {
+  if (req.url === '/__driver.js' || (gestures && req.url === '/__driver.js?native')) {
     res.writeHead(200, { 'Content-Type': 'text/javascript', 'Cache-Control': 'no-store' })
-    return res.end(fs.readFileSync(path.join(import.meta.dirname, 'safari-probe.js')))
+    return res.end(fs.readFileSync(req.url === '/__driver.js?native'
+      ? path.join(gestureFiles, 'page.js') : path.join(import.meta.dirname, 'safari-probe.js')))
   }
   if (disconnected && req.method === 'POST' && req.url.endsWith('/bookmarks')) return res.writeHead(503).end()
   const page = ['/m/', '/m/reader.html'].includes(req.url.split('?')[0])
@@ -69,7 +89,8 @@ const bridge = http.createServer((req, res) => {
     let body = ''
     r.setEncoding('utf8').on('data', s => { body += s }).on('end', () => {
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' })
-      res.end(body.replace('</body>', '<script src="/__driver.js"></script></body>'))
+      const suffix = gestures && req.url.endsWith('&native=1') ? '?native' : ''
+      res.end(body.replace('</body>', '<script src="/__driver.js' + suffix + '"></script></body>'))
     })
   })
   out.on('error', () => { if (!res.headersSent) res.writeHead(502); res.end() })
@@ -116,6 +137,33 @@ try {
   assert.ok((await json(book)).progress.fraction > 0)
   assert.equal((await json(book + '/annotations')).length, 1)
   assert.equal((await json(book + '/knowledge')).bookmarks.length, 1)
+  if (gestures) {
+    const dir = path.join(tmp, 'ui')
+    fs.mkdirSync(dir)
+    for (const name of ['Gestures.swift', 'ReaderHost.swift', 'project.rb']) {
+      const source = fs.readFileSync(path.join(gestureFiles, name), 'utf8')
+      fs.writeFileSync(path.join(dir, name), source.replace('OBSERVER_URL', new URL('/__gesture', url).href))
+    }
+    execFileSync('ruby', ['project.rb'], { cwd: dir, stdio: 'inherit' })
+    const args = ['-project', 'ReaderTest.xcodeproj', '-scheme', 'ReaderHost', '-destination', 'id=' + udid,
+      '-derivedDataPath', path.join(dir, 'build'), '-parallel-testing-enabled', 'NO', '-quiet']
+    const xcode = async action => {
+      try {
+        await promisify(execFile)('xcodebuild', [...args, action], { cwd: dir, timeout: 300000, maxBuffer: 8 << 20 })
+      } catch (e) {
+        console.error(e.stdout?.slice(-2000), e.stderr?.slice(-2000))
+        throw Error('UI test ' + action + ' failed at ' + gesture.action)
+      }
+    }
+    await xcode('build-for-testing')
+    sim('openurl', udid, url + 'reader.html?id=' + books.find(b => b.format === 'txt').id + '&native=1')
+    for (let i = 0; i < 240 && gesture.action === 'starting'; i++) await sleep(250)
+    assert.equal(gesture.action, 'rotate')
+    await xcode('test-without-building')
+    assert.equal(gesture.action, 'done')
+    assert.equal((await json(book + '/annotations')).length, 2)
+    console.log('OK iOS rotation, background, foreground, system long press, tap and highlight')
+  }
   console.log('OK', chromium ? 'Chromium rehearsal' : 'iOS Simulator Safari')
 } finally {
   await browser?.close()

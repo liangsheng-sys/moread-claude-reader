@@ -1,7 +1,6 @@
 name: macOS reader smoke
 on:
-  push:
-    branches: [ci/v1.15-macos]
+  workflow_dispatch:
 
 permissions:
   contents: read

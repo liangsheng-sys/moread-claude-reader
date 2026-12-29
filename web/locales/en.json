@@ -660,7 +660,6 @@
   "只开 {name}（这一次）": "Only {name} (this time)",
   "只显示到你读到的地方（{where}），后面的不会提前出现。": "Showing only up to where you’ve read ({where}); later content won’t appear early.",
   "只有 PDF 需要识别文字": "Only PDFs need text recognition",
-  "只有 Windows 上能从这里启动": "Starting from here only works on Windows",
   "只有 Windows 上能放进回收站": "Only Windows supports moving to the Recycle Bin",
   "只有 Windows 上能这样选文件": "This file picker only works on Windows",
   "只有 {name} 在线": "Only {name} is online",
@@ -1012,7 +1011,6 @@
   "手动加入": "Added manually",
   "手机装 Tailscale 并登录": "Install Tailscale on the phone and sign in",
   "手机阅读": "Phone reading",
-  "手机阅读目前只支持 Windows 电脑。": "Phone reading currently needs a Windows computer.",
   "打不开这个网页（{status}）": "Can’t open this web page ({status})",
   "打不开选文件窗口": "Couldn’t open the file picker",
   "打不开选文件窗口：{reason}": "Couldn’t open the file picker: {reason}",
@@ -1577,7 +1575,6 @@
   "等了 {n} 秒网站还没有响应": "The site hadn’t responded after {n} s",
   "等了 {n} 秒网页还没有下载完": "The page hadn’t finished downloading after {n} s",
   "等了一阵没有进展，停在「{step}」这一步。可以再等等，或者重试。": "No progress for a while. Stuck at “{step}”. Wait a little longer or retry.",
-  "等了很久还没更新完。可以看看程序文件夹里的 data/update.log，或者双击「更新.bat」再试。": "It’s taking a very long time. Check data/update.log in the program folder, or double-click “更新.bat” and try again.",
   "等待": "Waiting",
   "等待 Claude 翻译：{text}…": "Waiting for Claude to translate: {text}…",
   "等待下载…": "Waiting to download…",
@@ -1940,7 +1937,6 @@
   "进入一章": "Entering a chapter",
   "进入章节时": "On entering a chapter",
   "进展": "Progress",
-  "连不上电脑。电脑要开着并且登录了 Windows，手机上的 Tailscale 也要连着。": "Can't reach the computer. It has to be on and signed in to Windows, and Tailscale has to be connected on the phone.",
   "连不上电脑。看看电脑是不是开着、手机上的 Tailscale 有没有连上。": "Can’t reach the computer. Check that it’s on and that Tailscale is connected on your phone.",
   "连不上这个网站": "Can’t connect to this site",
   "连不上这个网站（{code}）": "Can’t connect to this site ({code})",
@@ -2130,5 +2126,10 @@
   "从下一问开始，不带旧发言": "Start with the next question only",
   "补看本书最近 {n} 条发言摘录": "Include excerpts from the last {n} messages in this book",
   "在场成员会补看讨论，@ 只决定谁回答。各自使用额度，换书时分开记录。": "Members catch up on shared messages. @ selects who replies. Each uses its own quota. Discussions stay separate by book.",
-  "让 {name} 接替 {old}": "Replace {old} with {name}"
+  "让 {name} 接替 {old}": "Replace {old} with {name}",
+  "请在终端安装 OCR 组件，再设置 ocr.python。": "Install the OCR packages in Terminal, then set ocr.python.",
+  "在浏览器里选文件加书。移除书籍请用访达。系统提醒、开机启动、快捷方式和从手机唤醒阅读器暂不支持。": "Add books in the browser and remove them in Finder. System reminders, launch at login, shortcuts and starting the reader from your phone are currently unavailable.",
+  "此平台的手机连接程序尚未发布。": "The phone connector for this platform has not been released yet.",
+  "更新尚未完成。请查看 data/update.log，或在程序目录运行 node scripts/update.mjs。": "Update still pending. Check data/update.log or run node scripts/update.mjs in the program folder.",
+  "连不上电脑。请确认电脑和阅读器已打开，手机上的 Tailscale 已连接。": "Cannot reach the computer. Check that the computer and reader are running and Tailscale is connected on your phone."
 }

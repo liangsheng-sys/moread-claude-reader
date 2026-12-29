@@ -41,7 +41,7 @@ export function resolvePython(cfgPython) {
   if (c) return { cmd: c, args: [] }
   const r = remembered()
   if (r && (r.length > 1 || fs.existsSync(r[0]))) return { cmd: r[0], args: r.slice(1) }
-  return { cmd: 'python', args: [] }
+  return { cmd: process.platform === 'darwin' ? 'python3' : 'python', args: [] }
 }
 
 function run(cmdArr, args, { timeout = 15000 } = {}) {
@@ -69,7 +69,8 @@ function candidates() {
   if (cfg) list.push([cfg])
   const r = remembered()
   if (r) list.push(r)
-  list.push(['python'], ['py', '-3'])
+  if (process.platform === 'darwin') { if (!list.length) list.push(['python3']) }
+  else list.push(['python'], ['py', '-3'])
   return list
 }
 
@@ -183,12 +184,14 @@ ocrSetupRouter.get('/api/ocr/setup', async (req, res) => {
     python: py ? { cmd: py.cmd.join(' '), version: py.version } : null,
     missing,
     ready: !!py && !missing.length,
-    manual: MANUAL,
+    manualOnly: process.platform === 'darwin',
+    manual: process.platform === 'darwin' ? 'python3 -m venv .venv && .venv/bin/python -m ' + MANUAL : MANUAL,
     installing: running || (job && Date.now() - job.finished < 10 * 60000) ? jobView() : null,
   })
 })
 
 ocrSetupRouter.post('/api/ocr/setup/install', (req, res) => {
+  if (process.platform === 'darwin') return res.status(400).json({ error: T('请在终端安装 OCR 组件，再设置 ocr.python。') })
   if (job && !job.finished) return res.json({ installing: jobView() })
   job = { stage: 'check', lines: [], startedAt: Date.now() }
   install()

@@ -1423,6 +1423,7 @@ function renderSetupPanel() {
   const lines = inst?.lines?.length ? `<pre class="log">${esc(inst.lines.slice(-3).join('\n'))}</pre>` : ''
   let body
   if (ocrSetup.ready && inst?.stage !== 'done') body = `<p>${T('识别组件已经装好了。')}</p>`
+  else if (ocrSetup.manualOnly) body = `<p>${T('请在终端安装 OCR 组件，再设置 ocr.python。')}</p><pre class="log">${cmd}</pre><p>config.local.json</p><pre class="log">{"ocr":{"python":"./.venv/bin/python"}}</pre>`
   else if (inst && !inst.finished) body = `<p class="stage"><span class="spin"></span>${SETUP_STAGES[inst.stage] ?? T('处理中')}</p>${lines}<p class="muted">${T('可以先关掉这个窗口继续读，装好后会提示。')}</p>`
   else if (inst?.stage === 'failed') body = `<p class="err">${T('没装成：{error}', { error: esc(inst.error) })}</p>${lines}<p class="muted">${T('也可以自己在命令行运行：')}<code>${cmd}</code></p><p class="row"><button class="btn primary" data-s="install">${T('再试一次')}</button></p>`
   else body = `<p>${T('扫描版要先装上本机的文字识别组件（RapidOCR），之后识别全程在本机，不联网、不上传。')}</p><p class="muted">${ocrSetup.python ? T('已找到 Python {version}，还缺 {missing}。', { version: esc(ocrSetup.python.version), missing: esc(ocrSetup.missing.join(', ')) }) : T('这台电脑还没有 Python，会先装 Python（约 30 MB）。')}${T('需要联网，大约下载 150 MB，几分钟。')}</p><p class="row"><button class="btn primary" data-s="install">${T('安装文字识别组件')}</button></p><p class="muted">${T('想自己装：')}<code>${cmd}</code></p>`

@@ -11,7 +11,9 @@ import puppeteer from 'puppeteer-core'
 
 const root = path.resolve(import.meta.dirname, '..'), shots = process.argv[2]
 const port = Number(process.env.MOREAD_TEST_PORT || 18965), rport = port + 1, dport = port + 2
+if (port <= 1024 || [port, rport, dport].includes(8848)) throw Error('Invalid test port')
 const main = `http://127.0.0.1:${port}`, gate = `http://127.0.0.1:${rport}`
+if (await fetch(main).then(() => true, () => false)) throw Error('Test port in use')
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'moread-ps-')), data = path.join(tmp, 'data'), lib = path.join(tmp, 'library')
 fs.mkdirSync(data); fs.mkdirSync(lib)
 let failed = 0
@@ -19,7 +21,12 @@ const check = (name, ok, extra = '') => { console.log(`${ok ? '✓' : '✗'} ${n
 const sleep = ms => new Promise(r => setTimeout(r, ms))
 const until = async (fn, ms = 12000) => { for (const t = Date.now(); Date.now() - t < ms;) { const v = await Promise.resolve().then(fn).catch(() => null); if (v) return v; await sleep(80) } return null }
 
-const exe = fs.readFileSync(path.join(root, 'scripts/fake-remote.mjs')), gz = zlib.gzipSync(exe)
+const mac = process.platform === 'darwin'
+const goArch = process.arch === 'x64' ? 'amd64' : 'arm64'
+const filename = mac ? 'ccreader-remote-darwin-' + goArch : 'fake.mjs'
+const fake = path.join(root, 'scripts/fake-remote.mjs')
+const exe = mac ? Buffer.from('#!/bin/sh\nexec node "$MOREAD_TEST_SCRIPT" "$@"\n') : fs.readFileSync(fake)
+const gz = zlib.gzipSync(exe)
 let mode = 'bad', hits = 0
 const dl = http.createServer((req, res) => {
   hits++
@@ -27,8 +34,9 @@ const dl = http.createServer((req, res) => {
   if (mode === 'slow') return void res.write(gz.subarray(0, 50))   // 卡住：等取消
   res.end(mode === 'bad' ? Buffer.concat([zlib.gzipSync(Buffer.from('坏的')), Buffer.alloc(gz.length)]).subarray(0, gz.length) : gz)
 }).listen(dport, '127.0.0.1')
-fs.writeFileSync(path.join(tmp, 'release.json'), JSON.stringify({ version: 1, file: 'fake.mjs', url: `http://127.0.0.1:${dport}/x.gz`, size: gz.length, sha256: createHash('sha256').update(exe).digest('hex') }))
-const server = spawn(process.execPath, [path.join(root, 'server/index.js')], { cwd: root, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, MOREAD_DATA_DIR: data, MOREAD_LIBRARY_DIR: lib, MOREAD_PORT: String(port), MOREAD_REMOTE_DIR: path.join(tmp, 'remote'), MOREAD_TEST_RELEASE: path.join(tmp, 'release.json'), MOREAD_FAKE_REMOTE_PORT: String(rport) } })
+const record = { file: filename, url: `http://127.0.0.1:${dport}/x.gz`, size: gz.length, sha256: createHash('sha256').update(exe).digest('hex') }
+fs.writeFileSync(path.join(tmp, 'release.json'), JSON.stringify(mac ? { darwin: { [goArch]: record } } : record))
+const server = spawn(process.execPath, [path.join(root, 'server/index.js')], { cwd: root, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, MOREAD_TEST_SCRIPT: fake, MOREAD_DATA_DIR: data, MOREAD_LIBRARY_DIR: lib, MOREAD_PORT: String(port), MOREAD_REMOTE_DIR: path.join(tmp, 'remote'), MOREAD_TEST_RELEASE: path.join(tmp, 'release.json'), MOREAD_FAKE_REMOTE_PORT: String(rport) } })
 let log = '', browser
 for (const s of [server.stdout, server.stderr]) s.on('data', d => { log += d })
 const watchdog = setTimeout(() => { console.log('✗ 超时', log.slice(-800)); browser?.close(); server.kill(); process.exit(1) }, 80000)
@@ -49,11 +57,21 @@ try {
   mode = 'good'
   await turn(true); await turn(false); await turn(true)
   const ok = await until(async () => { const s = await st(); return s.state === 'ready' && s })
-  check('下载好后自动连上', !!ok && fs.readdirSync(bin).join() === 'fake.mjs', JSON.stringify(ok ?? await st()))
+  check('下载好后自动连上', !!ok && fs.readdirSync(bin).join() === filename, JSON.stringify(ok ?? await st()))
+  if (mac) {
+    const local = path.join(bin, filename)
+    check('仅当前用户可执行', (fs.statSync(local).mode & 0o777) === 0o700)
+    await turn(false)
+    fs.chmodSync(local, 0o600)
+  }
   const n = hits
   await turn(false); await turn(true)
   check('再打开不用重新下载', !!(await until(async () => (await st()).state === 'ready')) && hits === n)
 
+  if (process.argv.includes('--connector-only')) {
+    await turn(false)
+    check('关闭后不再监听', await until(() => fetch(gate).then(() => false, () => true)))
+  } else {
   // 程序坏了 / 被系统拦下：spawn 会直接抛错，阅读器不能跟着退出
   const good = fs.readFileSync(path.join(tmp, 'release.json')), junk = Buffer.from('MZ 不是程序')
   await turn(false)
@@ -117,6 +135,7 @@ try {
   p = await open(`${gate}/m/`); await sleep(500)
   check('浏览器里不提示', !(await text(p, '#upd'))); await p.close()
   check('页面没有报错', !errors.length, errors.join(' | '))
+  }
 } catch (e) { failed++; console.log('✗ 中断', e.stack, log.slice(-600)) }
 clearTimeout(watchdog)
 await browser?.close(); server.kill(); dl.close(); dl.closeAllConnections()

@@ -94,7 +94,7 @@ async function apply(p) {
       }
     } catch {}   // 服务正停着
   }
-  render(p, { err: true, msg: T('等了很久还没更新完。可以看看程序文件夹里的 data/update.log，或者双击「更新.bat」再试。') })
+  render(p, { err: true, msg: T('更新尚未完成。请查看 data/update.log，或在程序目录运行 node scripts/update.mjs。') })
 }
 
 try {

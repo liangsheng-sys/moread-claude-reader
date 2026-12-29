@@ -142,7 +142,7 @@ const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '
 const post = body => fetch('/api/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then(r => r.json())
 
 const readSettings = url => fetch(url).then(r => r.json())
-let { settings, quota, agyInstalled } = await readSettings('/api/settings')
+let { settings, quota, agyInstalled, platform } = await readSettings('/api/settings')
 let styles, personas
 let memories = null
 const memUI = { editing: null, draft: null, hist: new Set(), showDeleted: false, onlyUnused: false }
@@ -419,7 +419,7 @@ function phoneSection() {
   const now = !on ? '' : {
     starting: T('正在连接…'),
     download: T('正在下载连接程序（{n} / {size}），只有第一次需要…', { n: mb(phone.n), size: mb(phone.size) }),
-    missing: T('手机阅读目前只支持 Windows 电脑。'),
+    missing: T('此平台的手机连接程序尚未发布。'),
     login: T('先让这台电脑登录 Tailscale（免费，没有账号可以当场注册）：{url}', { url: link(phone.url) }),
     ready: T('电脑这边准备好了。'),
     error: `${phone.kind === 'download' ? T('连接程序没下载成：{msg}', { msg: esc(phone.message) }) : T('连接断开了：{msg}', { msg: esc(phone.message) })} <button class="btn" data-phone-retry>${T('重试')}</button>`,
@@ -433,7 +433,7 @@ function phoneSection() {
     <h2>${T('手机阅读')}</h2>
     <div class="desc">${T('在手机上读电脑里的书，进度、批注和对话都接着电脑上的来。电脑和手机用同一个 Tailscale 账号登录，只有你自己的设备连得上；不改这台电脑的网络设置。手机上能读书、写批注、聊天、开关阅读器和伴读，不能加书删书、改设置。')}</div>
     ${row(T('允许手机连接'), T('要读的时候，电脑和阅读器得开着'), sw('remote.enabled', on))}
-    ${row(T('阅读器关着时，也能从手机打开'), T('电脑开着并登录 Windows 就行。阅读器关掉后会留一个小程序在后台等手机（约 {n} MB 内存），登录 Windows 时它也会自动启动。从手机上关阅读器也要先打开这一项', { n: 80 }), sw('remote.wake', !!settings.remote?.wake), { sub: true, off: !on })}
+    ${platform === 'darwin' ? '' : row(T('阅读器关着时，也能从手机打开'), T('电脑开着并登录 Windows 就行。阅读器关掉后会留一个小程序在后台等手机（约 {n} MB 内存），登录 Windows 时它也会自动启动。从手机上关阅读器也要先打开这一项', { n: 80 }), sw('remote.wake', !!settings.remote?.wake), { sub: true, off: !on })}
     ${now ? `<div class="foot">${now}</div>` : ''}
     ${steps}
   </section>`
@@ -455,6 +455,10 @@ async function refreshPhone() {
 setInterval(refreshPhone, 2000)
 
 function remindSection() {
+  if (platform === 'darwin') return `<section id="s-remind">
+    <h2>macOS</h2>
+    <div class="desc">${T('在浏览器里选文件加书。移除书籍请用访达。系统提醒、开机启动、快捷方式和从手机唤醒阅读器暂不支持。')}</div>
+  </section>`
   const info = remind ?? {}
   const r = settings.reminders ?? {}
   const off = !r.enabled
@@ -659,7 +663,7 @@ function renderUpdate() {
     ${i.canUpdate ? row(T('更新到 {v}', { v: esc(i.remoteVersion) }), T('大约一分钟。阅读器会短暂断开，更新完自动刷新；书、批注、设置都不受影响。出了问题会自动退回现在的版本') + (i.companionOnline ? T('。<b>伴读正在运行</b>：更新完要关掉伴读窗口、重新双击「和Claude一起读」，Claude 才会用上新版本') : ''), `<button class="btn primary" data-upd="apply"${upd.busy ? ' disabled' : ''}>${upd.busy === 'apply' ? T('正在更新…') : T('更新')}</button>`) : ''}
     ${i.reason && (i.available || i.kind !== 'git') ? `<div class="upd-msg err">${esc(i.reason)}${i.kind === 'download' ? `<br><a href="${esc(i.repoUrl)}" target="_blank" rel="noopener">${esc(i.repoUrl)}</a>` : ''}</div>` : ''}
     ${upd.lnk && !upd.lnk.error ? row(T('快捷方式'), T('桌面：{desktop} · 开始菜单：{startmenu}。「CC伴读」打开阅读器，「和Claude一起读」启动伴读；程序文件夹挪了位置后点一下重新创建即可。Win10 想要开始屏幕磁贴：在开始菜单里右键「CC伴读」，选「固定到“开始”屏幕」（Windows 不允许程序替你固定）', { desktop: upd.lnk.desktop ? T('已有') : T('没有'), startmenu: upd.lnk.startmenu ? T('已有') : T('没有') }), `<button class="btn" data-upd="lnk"${upd.busy ? ' disabled' : ''}>${upd.busy === 'lnk' ? T('正在创建…') : upd.lnk.desktop && upd.lnk.startmenu ? T('重新创建') : T('创建')}</button>`) : ''}
-    ${i.kind === 'git' ? row(T('自动检查更新'), T('每天最多一次，在后台问 GitHub 有没有新版本；有的话顶栏「设置」旁出现一个小圆点。只提示，不会自己更新。也可以双击程序文件夹里的「更新.bat」来更新'), `<label class="switch"><input type="checkbox" data-updauto${settings.update?.autoCheck !== false ? ' checked' : ''}><span></span></label>`) : ''}
+    ${i.kind === 'git' ? row(T('自动检查更新'), platform === 'darwin' ? 'node scripts/update.mjs' : T('每天最多一次，在后台问 GitHub 有没有新版本；有的话顶栏「设置」旁出现一个小圆点。只提示，不会自己更新。也可以双击程序文件夹里的「更新.bat」来更新'), `<label class="switch"><input type="checkbox" data-updauto${settings.update?.autoCheck !== false ? ' checked' : ''}><span></span></label>`) : ''}
     ${i.kind === 'git' && settings.update?.autoCheck !== false ? row(T('打开时弹出更新提醒'), T('打开书库页时，有新版本就弹一张提醒卡片（不挡操作）。24 小时最多弹一次，即使这期间出了好几个版本也只提醒一次；卡片上点「这个版本不再提醒」后，要等更新的版本出现才会再提醒。关掉后仍保留顶栏的小圆点'), `<label class="switch"><input type="checkbox" data-updpopup${settings.update?.popup !== false ? ' checked' : ''}><span></span></label>`) : ''}`
 }
 const loadUpdate = async () => {
@@ -677,7 +681,7 @@ async function waitForRestart() {
     } catch {}   // 服务正停着
   }
   upd.busy = ''
-  upd.msg = { err: true, html: T('等了很久还没更新完。可以看看程序文件夹里的 data/update.log，或者双击「更新.bat」再试。') }
+  upd.msg = { err: true, html: T('更新尚未完成。请查看 data/update.log，或在程序目录运行 node scripts/update.mjs。') }
   renderUpdate()
 }
 $('#update').addEventListener('click', async e => {

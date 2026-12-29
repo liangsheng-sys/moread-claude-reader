@@ -82,7 +82,8 @@ try {
     for (const [k, v] of Object.entries(env)) lines.push('export ' + k + '=' + quote(v))
     lines.push('exec ./' + name + ' >> ' + quote(path.join(data, 'terminal.log')) + ' 2>&1')
     fs.writeFileSync(wrapper, lines.join('\n') + '\n', { mode: 0o700 })
-    await run('/usr/bin/open', ['-a', 'Terminal', wrapper], { timeout: 15000 })
+    // Use the system handler for .command, as when opening a file in Finder.
+    await run('/usr/bin/open', [wrapper], { timeout: 15000 })
   }
   if (rehearsal) {
     await launch('--no-open')

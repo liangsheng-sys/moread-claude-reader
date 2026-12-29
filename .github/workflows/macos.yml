@@ -11,7 +11,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: macos-15
+          - os: macos-26
             arch: arm64
           - os: macos-15-intel
             arch: x64
@@ -68,3 +68,14 @@ jobs:
       - name: Build and start native connector offline
         working-directory: '阅读器 Mac'
         run: node scripts/test-connectors.mjs --native
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+          architecture: ${{ matrix.arch }}
+      - name: Install OCR in a virtual environment and search a scanned PDF
+        working-directory: '阅读器 Mac'
+        run: |
+          python3 -m venv .venv
+          .venv/bin/python -m pip install --prefer-binary rapidocr onnxruntime pypdfium2
+          node scripts/test-ocr-layout.mjs
+          node scripts/test-ocr-scan.mjs

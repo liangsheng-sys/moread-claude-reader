@@ -153,16 +153,18 @@ async function runBook(id) {
   const t0 = Date.now()
   console.log(`[识别] 开始《${book.meta.title}》${todo.length} 页`)
   const py = resolvePython(python)
-  const child = spawn(py.cmd, [...py.args, path.join(root, 'scripts/ocr.py'), book.file, todo.join(',')], { windowsHide: true, env: { ...process.env, PYTHONIOENCODING: 'utf-8' } })
+  const child = spawn(py.cmd, [...py.args, path.join(root, 'scripts/ocr.py'), book.file, todo.join(',')], { cwd: root, windowsHide: true, env: { ...process.env, PYTHONIOENCODING: 'utf-8' } })
   job.child = child
   // 让出 CPU：用户一边读书，识别在后台慢慢跑
-  try { os.setPriority(child.pid, os.constants.priority.PRIORITY_BELOW_NORMAL) } catch {}
+  if (child.pid) {
+    try { os.setPriority(child.pid, os.constants.priority.PRIORITY_BELOW_NORMAL) } catch {}
+  }
   let stderr = ''
   child.stderr.on('data', d => { stderr = (stderr + d).slice(-2000) })
-  const exited = new Promise((res, rej) => {
-    child.on('error', e => rej(new Error(e.code === 'ENOENT' ? T('找不到 Python（{cmd}）', { cmd: py.cmd }) : e.message)))
-    child.on('close', code => res(code))
-  })
+  // 启动失败的 error 可能早于 stdout 结束，等 close 后再交给队列处理，避免未捕获的拒绝让服务退出。
+  let childError
+  child.on('error', e => { childError = e })
+  const exited = new Promise(resolve => child.once('close', resolve))
   let sinceApply = 0, applied = 0, lastNotify = 0
   for await (const line of readline.createInterface({ input: child.stdout })) {
     let r
@@ -187,8 +189,9 @@ async function runBook(id) {
     console.log(`[识别] 已暂停《${book.meta.title}》${job.done}/${job.total}`)
     return
   }
-  if (code !== 0) {
-    applyOcrText(id, data, { complete: false })
+  if (childError || code !== 0) {
+    if (sinceApply) applyOcrText(id, data, { complete: false })
+    if (childError) throw new Error(childError.code === 'ENOENT' ? T('找不到 Python（{cmd}）', { cmd: py.cmd }) : childError.message)
     throw new Error(stderr.trim().split('\n').pop() || T('识别进程退出（{code}）', { code }))
   }
   console.log(`[识别] 完成《${book.meta.title}》${todo.length} 页，${Math.round((Date.now() - t0) / 1000)}s`)

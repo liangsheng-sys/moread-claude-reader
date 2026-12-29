@@ -34,12 +34,14 @@ node scripts/launch.mjs
 
 ### 扫描版 PDF
 
-OCR 可选。准备好 Python 3 后，在程序目录运行以下命令。将 `"ocr": {"python": "./.venv/bin/python"}` 作为一个字段合并进 `config.local.json`，保留已有设置，然后重启阅读器。Python 包的可用性取决于本机环境。
+OCR 可选。建议安装匹配本机芯片的 Python 3.12。准备好 Python 后，在程序目录运行以下命令。将 `"ocr": {"python": "./.venv/bin/python"}` 作为一个字段合并进 `config.local.json`，保留已有设置，然后重启阅读器。如果提示找不到 Python，请先检查该路径是否指向创建好的虚拟环境。相对路径以程序目录为准。
 
 ```sh
 python3 -m venv .venv
-.venv/bin/python -m pip install rapidocr onnxruntime pypdfium2
+.venv/bin/python -m pip install --prefer-binary rapidocr onnxruntime pypdfium2
 ```
+
+打开扫描版 PDF 后点「识别文字（OCR）」。识别完成后，在书内搜索一段原文，检查能否跳回对应页面。
 
 ### 手机与系统功能
 

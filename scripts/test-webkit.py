@@ -47,6 +47,26 @@ def run(data):
             page.wait_for_url("**/m/reader.html*")
             page.locator("#wait").wait_for(state="hidden")
             page.wait_for_function("document.querySelector('foliate-view')?.lastLocation?.range?.toString().length > 0")
+            # Programmatic selection exercises the WebKit range and real touch toolbar.
+            page.evaluate("""() => {
+                const doc = document.querySelector('foliate-view').renderer.getContents()[0].doc
+                const walker = doc.createTreeWalker(doc.body, 4)
+                for (let n; (n = walker.nextNode());) {
+                    const i = n.nodeValue.indexOf('信封上写着')
+                    if (i < 0) continue
+                    const range = doc.createRange()
+                    range.setStart(n, i)
+                    range.setEnd(n, i + 9)
+                    doc.getSelection().removeAllRanges()
+                    doc.getSelection().addRange(range)
+                    return
+                }
+                throw Error('Missing fixture paragraph')
+            }""")
+            page.locator("#sel:not([hidden]) [data-color]").first.tap()
+            page.locator("#sel").wait_for(state="hidden")
+            page.wait_for_function("async url => (await (await fetch(url)).json()).length === 1",
+                                   arg="/api/books/" + txt["id"] + "/annotations")
             page.touchscreen.tap(355, 370)
             page.wait_for_function("parseInt(document.querySelector('#pct').textContent) > 0")
             page.wait_for_timeout(2300)
@@ -131,7 +151,7 @@ def run(data):
             page.wait_for_function("document.querySelector('#loc').textContent.includes('1 / 1')")
             assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
             assert not errors, errors
-            print("OK: EPUB, group chat, progress, rotation, offline bookmark replay and PDF")
+            print("OK: EPUB, highlight, group chat, progress, rotation, offline bookmark replay and PDF")
         finally:
             if errors:
                 print(errors)

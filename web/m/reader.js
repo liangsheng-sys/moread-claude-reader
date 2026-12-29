@@ -272,6 +272,20 @@ function hideSel(clear) {
   if (clear) viewer.clearSelection()
 }
 selEl.addEventListener('pointerdown', e => e.preventDefault())
+// WebKit 在 pointerdown 保留选区后可能不再发 click。只把单指轻点交给同一个按钮处理。
+let toolbarTap
+selEl.addEventListener('touchstart', e => {
+  toolbarTap = e.touches.length === 1 ? e.touches[0] : null
+}, { passive: true })
+selEl.addEventListener('touchcancel', () => { toolbarTap = null })
+selEl.addEventListener('touchend', e => {
+  const start = toolbarTap, end = e.changedTouches[0], button = e.target.closest('button')
+  toolbarTap = null
+  if (!start || !button || !end || start.identifier !== end.identifier || selEl.hidden) return
+  if (Math.hypot(end.clientX - start.clientX, end.clientY - start.clientY) > 10) return
+  e.preventDefault()
+  button.click()
+}, { passive: false })
 selEl.onclick = async e => {
   const s = S.sel, color = e.target.closest('[data-color]')?.dataset.color, act = e.target.closest('[data-act]')?.dataset.act
   if (!s || (!color && !act)) return

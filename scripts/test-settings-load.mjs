@@ -38,11 +38,12 @@ try {
     localStorage.setItem('moread.aiDef','agy')
   })
   const hold=new Map()
-  let online=false, stops=0
+  let online=false, stops=0, mac=false
   await page.setRequestInterception(true)
   const json=(r,x)=>r.respond({status:200,contentType:'application/json',body:JSON.stringify(x)})
   page.on('request',async r=>{
     const p=new URL(r.url()).pathname
+    if (mac && p==='/api/settings' && r.method()==='GET') return json(r,{...await (await fetch(base+p)).json(),platform:'darwin'})
     if (['/api/agy/models','/api/memories','/api/styles'].includes(p)) { hold.set(p,r); return }
     if (p==='/api/status' && online) return json(r,{canLaunch:true,online:true,ai:'codex',backend:'codex',defaultBackend:'agy'})
     if (p==='/api/companion/stop') { stops++; online=false; return json(r,{ok:true}) }
@@ -107,6 +108,27 @@ try {
   assert.equal(stops,1)
   assert.deepEqual(errors,[])
   console.log('✓ backend visibility, desktop stop and return to launcher')
+  mac=true
+  await page.goto(base+'/settings.html',{waitUntil:'domcontentloaded'})
+  await page.waitForFunction(()=>document.querySelector('#s-remind')?.textContent.includes('访达'))
+  assert.equal(await page.$('[data-path="remote.wake"],[data-autostart],[data-path="reminders.enabled"]'), null)
+  await page.goto(base+'/',{waitUntil:'domcontentloaded'})
+  await page.waitForFunction(()=>document.querySelector('#libPath')?.textContent.trim())
+  await page.click('#addBtn')
+  await page.waitForSelector('#addPick')
+  const [chooser]=await Promise.all([page.waitForFileChooser({timeout:5000}),page.click('#addPick')])
+  const book=path.join(work,'添加 新书.txt')
+  fs.writeFileSync(book,'第一章 海岸\n远处的灯塔亮了。'.repeat(12))
+  await chooser.accept([book])
+  await page.waitForSelector('#selBtn',{visible:true,timeout:15000})
+  assert.equal(fs.readFileSync(path.join(library,path.basename(book)),'utf8'),fs.readFileSync(book,'utf8'))
+  await page.click('#addClose')
+  await page.click('#selBtn')
+  await page.waitForSelector('[data-bulk="move"]')
+  assert.equal(await page.$('[data-bulk="trash"]'), null)
+  await page.click('[data-bulk="exit"]')
+  assert.deepEqual(errors,[])
+  console.log('✓ simulated macOS settings, bulk controls and browser file picker')
 } catch (err) {
   console.error(err)
   throw err

@@ -65,11 +65,15 @@
     await wait('annotation saved', async () => (await get(base + '/annotations'))[0]?.note === editor.value)
     await step('annotation')
     await wait('dismiss note', () => $('#sheetWrap').hidden)
-    window.moreadKey(1)
-    await wait('progress saved', async () => (await get(base)).progress?.fraction > 0)
+    // Safari can report a non-zero fraction for the opening page after a
+    // selection. Wait for a distinct, committed page with room to turn back.
+    const viewer = window.moreadViewer()
+    await viewer.goToFraction(0.65)
+    const later = await wait('progress saved', async () => {
+      const p = (await get(base)).progress
+      return p?.fraction > 0.4 && p.cfi && p.cfi === viewer.getPosition()?.cfi && p
+    })
     await step('progress')
-    const later = (await get(base)).progress
-    if (!later.cfi) throw Error('No saved CFI')
     // Return 503 for queued phone writes. Both a bookmark and an older page
     // must be handled in one reconnect without hiding the position choice.
     await step('disconnect')
@@ -77,6 +81,7 @@
     await wait('queued bookmark', () => JSON.parse(localStorage.getItem('m.outbox') || '[]').some(o => o.kind === 'bm+' && o.tried))
     if ((await get(base + '/knowledge')).bookmarks.length) throw Error('Unexpected bookmark')
     window.moreadKey(-1)
+    await wait('previous page visible', () => viewer.getPosition()?.fraction < later.fraction)
     await wait('queued page', () => JSON.parse(localStorage.getItem('m.outbox') || '[]')
       .some(o => o.kind === 'pos' && o.body.fraction < later.fraction))
     // A desktop save has no phone ID or outbox operation number.
@@ -101,6 +106,9 @@
     sessionStorage.setItem('restore', 'yes')
     location.reload()
   } catch (e) {
-    await step('FAIL ' + e.message)
+    const pending = JSON.parse(localStorage.getItem('m.outbox') || '[]')
+      .map(o => [o.kind, o.body?.fraction, o.tried])
+    await step('FAIL ' + e.message + ' position=' + window.moreadViewer?.()?.getPosition()?.fraction +
+      ' queue=' + JSON.stringify(pending))
   }
 })()

@@ -1,4 +1,6 @@
 import fs from 'node:fs'
+import { execFileSync, spawnSync } from 'node:child_process'
+import os from 'node:os'
 import path from 'node:path'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
@@ -36,4 +38,26 @@ for (const [os, arch, expected, cpu] of [
     } else assert.equal(body.toString('ascii', 0, 2), 'MZ')
   }
   console.log('OK', os, arch, expected, checkFiles ? 'binary and archive' : 'selection')
+}
+
+// Build and execute the native entry point. -h exits in the flag parser, before any network or login.
+if (process.argv.includes('--native')) {
+  const cwd = path.resolve(import.meta.dirname, '../remote')
+  const r = connectorRelease(manifest, process.platform, process.arch)
+  assert.ok(r, 'Unsupported native platform')
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), '本机 connector '))
+  try {
+    const exe = path.join(dir, r.file)
+    const env = { ...process.env, CGO_ENABLED: '0', GOOS: process.platform === 'win32' ? 'windows' : 'darwin',
+      GOARCH: process.arch === 'x64' ? 'amd64' : 'arm64' }
+    execFileSync('go', ['build', '-mod=readonly', '-trimpath', '-buildvcs=false', '-ldflags', '-s -w', '-o', exe, '.'],
+      { cwd, env, stdio: 'inherit', timeout: 600000 })
+    const help = spawnSync(exe, ['-h'], { cwd: dir, encoding: 'utf8', timeout: 10000, windowsHide: true })
+    assert.equal(help.status, 0, help.error?.message || help.stderr)
+    for (const option of ['-dir', '-target', '-hostname']) assert.ok(help.stderr.includes(option))
+    assert.deepEqual(fs.readdirSync(dir), [r.file])
+    console.log('OK native connector build and offline startup', process.platform, process.arch)
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 })
+  }
 }

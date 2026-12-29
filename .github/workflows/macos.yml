@@ -58,3 +58,9 @@ jobs:
           node scripts/test-connectors.mjs
           node scripts/test-phone-setup.mjs --connector-only
           node scripts/i18n-check.mjs
+      - name: Isolated update and rollback
+        working-directory: '阅读器 Mac'
+        run: node scripts/test-update-install.mjs
+      - name: Build and start native connector offline
+        working-directory: '阅读器 Mac'
+        run: node scripts/test-connectors.mjs --native

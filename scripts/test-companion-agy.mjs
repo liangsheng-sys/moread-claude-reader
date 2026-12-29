@@ -70,8 +70,10 @@ setTimeout(() => {
   logf({ type: 'init', conv }); out({ event: 'init', conversation_id: conv, init: { model, agent: 'moread-companion' } })
 }, initDelay)
 // dieAfterInit：init 之后马上退出（前几次）
-if (mode.dieAfterInit && Number(fs.existsSync(path.join(dir, 'count-die')) ? fs.readFileSync(path.join(dir, 'count-die'), 'utf8') : 0) < mode.dieAfterInit) {
-  fs.writeFileSync(path.join(dir, 'count-die'), String(Number(fs.existsSync(path.join(dir, 'count-die')) ? fs.readFileSync(path.join(dir, 'count-die'), 'utf8') : 0) + 1))
+const dieAfterInit = mode.dieAfterInit && countDeaths() < mode.dieAfterInit
+function countDeaths() { return fs.existsSync(path.join(dir, 'count-die')) ? Number(fs.readFileSync(path.join(dir, 'count-die'), 'utf8')) : 0 }
+if (dieAfterInit) {
+  fs.writeFileSync(path.join(dir, 'count-die'), String(countDeaths() + 1))
   setTimeout(() => { logf({ type: 'die' }); process.exit(0) }, 260)
 }
 const count = k => { const f = path.join(dir, 'count-' + k); const n = fs.existsSync(f) ? Number(fs.readFileSync(f, 'utf8')) : 0; fs.writeFileSync(f, String(n + 1)); return n }
@@ -96,6 +98,8 @@ process.stdin.on('data', d => {
 process.stdin.on('end', () => { logf({ type: 'eof' }); queue.then(() => process.exit(0)) })
 let lastText = ''
 async function handle(text, ascii) {
+  // The process scheduled to die must never answer before its timer fires on a fast Mac.
+  if (dieAfterInit) return
   logf({ type: 'recv', text, ascii })
   const book = /book_id=(\\w+)/.exec(text)?.[1]
   if (text.includes('HANG1') && !text.includes('中断了') && count('hang') === 0) return   // 卡住：什么都不输出
@@ -434,8 +438,13 @@ try {
   await api(`/api/books/${A.id}/ask`, { section: 1, text: 'Q16 BIG' })   // 顺便让下一条开新会话，新进程会 init 后马上退出
   await until(async () => (await api(`/api/books/${A.id}/messages`)).some(m => m.text === 'fake reply to Q16'), 15000, 'Q16')
   await api(`/api/books/${A.id}/ask`, { section: 1, text: 'Q17 进程刚退' })
+  const died = await until(() => fakeLog().find(e => e.type === 'die'), 10000, 'init 后立刻退出')
   await until(async () => (await api(`/api/books/${A.id}/messages`)).some(m => m.text === 'fake reply to Q17'), 25000, 'Q17 送达')
-  assert.ok(fakeLog().filter(e => e.type === 'die').length >= 1, '确实有 init 后立刻退出的进程')
+  const delivered = fakeLog().filter(e => e.type === 'recv' && e.text.includes('Q17'))
+  assert.equal(delivered.length, 1)
+  assert.notEqual(delivered[0].pid, died.pid)
+  assert.ok(delivered[0].t >= died.t)
+  assert.equal((await api(`/api/books/${A.id}/messages`)).filter(m => m.text === 'fake reply to Q17').length, 1)
   assert.equal(d.exitCode, null, '驱动还活着')
   setMode({})
   console.log('✓ init 后立刻退出：驱动不崩')

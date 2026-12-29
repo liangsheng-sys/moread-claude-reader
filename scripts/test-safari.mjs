@@ -7,12 +7,16 @@ import http from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
+import { copyTestReader } from './test-reader-copy.mjs'
 import { samplePdf } from './sample-pdf.mjs'
 
 const root = path.resolve(import.meta.dirname, '..')
 const chromium = process.argv.includes('--chromium')
 const gestures = process.argv.includes('--gestures')
-assert.ok(!gestures || chromium || process.platform === 'darwin')
+const home = process.argv.includes('--home-screen')
+assert.ok(!home || !gestures, 'Choose one native UI scenario per fresh device')
+const nativeUI = gestures || home
+assert.ok(chromium || process.platform === 'darwin')
 const gestureFiles = path.join(import.meta.dirname, 'ios-gestures')
 let gesture = { action: 'starting' }
 const sim = (...args) => execFileSync('xcrun', ['simctl', ...args], { encoding: 'utf8', timeout: 180000 }).trim()
@@ -33,8 +37,15 @@ fs.mkdirSync(library)
 fs.writeFileSync(path.join(library, '来信.txt'), '第一章 来信\n' + '信封上写着昨天的日期。灯塔在远方。\n'.repeat(160))
 fs.writeFileSync(path.join(library, '大页.pdf'), samplePdf(2400, 3200))
 fs.writeFileSync(path.join(tmp, 'settings.json'), JSON.stringify({ remote: { enabled: true }, reminders: { enabled: false }, update: { autoCheck: false } }))
+// Change a real module at its original URL in the test copy only. Leave
+// the gateway's ETag, cache and compression handling intact for that asset.
+const app = home ? path.join(tmp, 'reader') : root
+const unlinkDeps = home ? copyTestReader(app) : null
+const homeModule = path.join(app, 'web/m/home.js')
+const stamp = version => fs.appendFileSync(homeModule, '\ndocument.documentElement.dataset.build = "' + version + '"\n')
+if (home) stamp('original')
 const reader = spawn(process.execPath, ['server/index.js'], {
-  cwd: root, stdio: ['ignore', 'inherit', 'inherit'], windowsHide: true,
+  cwd: app, stdio: ['ignore', 'inherit', 'inherit'], windowsHide: true,
   env: { ...process.env, MOREAD_PORT: String(port), MOREAD_DATA_DIR: tmp, MOREAD_LIBRARY_DIR: library,
     MOREAD_REMOTE_DIR: path.join(tmp, 'remote'), MOREAD_NO_EMBEDDING: '1',
     MOREAD_TEST_REMOTE: path.join(root, 'scripts/fake-remote.mjs'), MOREAD_FAKE_REMOTE_PORT: String(gate) },
@@ -46,8 +57,9 @@ function prepareUI(url, udid) {
   const dir = path.join(tmp, 'ui')
   fs.mkdirSync(dir)
   for (const name of ['Gestures.swift', 'ReaderHost.swift', 'project.rb']) {
-    const source = fs.readFileSync(path.join(gestureFiles, name), 'utf8')
-    fs.writeFileSync(path.join(dir, name), source.replace('OBSERVER_URL', new URL('/__gesture', url).href))
+    const file = home && name === 'Gestures.swift' ? 'HomeScreen.swift' : name
+    const source = fs.readFileSync(path.join(gestureFiles, file), 'utf8')
+    fs.writeFileSync(path.join(dir, name), source.replaceAll('OBSERVER_URL', new URL('/__gesture', url).href))
   }
   execFileSync('ruby', ['project.rb'], { cwd: dir, stdio: 'inherit' })
   const args = ['-project', 'ReaderTest.xcodeproj', '-scheme', 'ReaderHost', '-destination', 'id=' + udid,
@@ -64,18 +76,26 @@ function prepareUI(url, udid) {
 }
 
 const steps = []
-let disconnected = false, browser, page, udid, agent, xcode
+let disconnected = false, browser, page, udid, agent, xcode, homeBook
+const traces = [], actions = []
 // Forward real UI and API requests through the fake phone connector. Only test pages receive the probe.
 const bridge = http.createServer((req, res) => {
-  if (gestures && req.url === '/__gesture') {
+  if (home && req.url.startsWith('/__gesture?step=')) {
+    const step = req.url.split('=')[1]
+    console.log('Home Screen', step)
+    traces.push(step)
+    return res.writeHead(200).end('ok')
+  }
+  if (nativeUI && req.url === '/__gesture') {
     if (req.method === 'GET') {
       res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' })
-      return res.end(JSON.stringify(gesture))
+      return res.end(JSON.stringify({ ...gesture, ...homeBook, rehearsal: chromium }))
     }
     let data = ''
     req.on('data', chunk => { data += chunk })
     req.on('end', () => {
       try { gesture = JSON.parse(data) } catch { return res.writeHead(400).end() }
+      actions.push(gesture)
       console.log('Gesture', gesture)
       res.writeHead(204).end()
     })
@@ -90,13 +110,18 @@ const bridge = http.createServer((req, res) => {
       agent = req.headers['user-agent']
       steps.push(label)
       console.log('Safari step', label)
-      if (gestures && label === 'pdf') res.writeHead(200, { 'Content-Type': 'text/plain' }).end('gestures')
+      if (home && label === 'library') res.writeHead(200).end('home')
+      else if (home && label === 'pdf') {
+        stamp('updated')
+        res.writeHead(200, { 'Content-Type': 'text/plain' }).end('home')
+      } else if (gestures && label === 'pdf') res.writeHead(200, { 'Content-Type': 'text/plain' }).end('gestures')
       else res.writeHead(204).end()
     })
     return
   }
   if (req.url === '/__driver.js' || (gestures && req.url === '/__driver.js?native')) {
     res.writeHead(200, { 'Content-Type': 'text/javascript', 'Cache-Control': 'no-store' })
+    if (home && steps.includes('pdf')) return res.end(fs.readFileSync(path.join(gestureFiles, 'home-page.js')))
     return res.end(fs.readFileSync(req.url === '/__driver.js?native'
       ? path.join(gestureFiles, 'page.js') : path.join(import.meta.dirname, 'safari-probe.js')))
   }
@@ -130,6 +155,7 @@ try {
     await sleep(250)
   }
   assert.ok(books?.length === 2 && books.every(b => b.sectionCount), 'Test books not ready')
+  if (home) homeBook = { id: books.find(b => b.format === 'txt').id }
   const url = 'http://' + host + ':' + await listen(bridge) + '/m/'
   if (chromium) {
     const { default: puppeteer } = await import('puppeteer-core')
@@ -147,7 +173,7 @@ try {
     const device = devices.find(d => d.name.startsWith('iPhone'))
     console.log('Creating simulator', runtime, device.name)
     udid = sim('create', 'Reader-' + process.pid, device.deviceTypeIdentifier, runtime)
-    if (gestures) {
+    if (nativeUI) {
       xcode = prepareUI(url, udid)
       await xcode('build-for-testing')
     }
@@ -166,7 +192,29 @@ try {
   assert.ok((await json(book)).progress.fraction > 0)
   assert.equal((await json(book + '/annotations')).length, 1)
   assert.equal((await json(book + '/knowledge')).bookmarks.length, 1)
-  if (gestures && chromium) {
+  if (home) {
+    homeBook.cfi = (await json(book)).progress.cfi
+    const wait = async action => {
+      for (let i = 0; i < 400 && gesture.action !== action && !gesture.action.startsWith('FAIL'); i++) await sleep(250)
+      assert.equal(gesture.action, action)
+    }
+    await wait('share')
+    if (chromium) {
+      const context = await browser.createBrowserContext()
+      const isolated = await context.newPage()
+      await isolated.setViewport({ width: 390, height: 900, isMobile: true, hasTouch: true })
+      await isolated.goto(url)
+    } else {
+      await xcode('test-without-building')
+      assert.deepEqual(traces, ['share', 'choose-home', 'confirm', 'launch'])
+    }
+    await wait('done')
+    assert.deepEqual(actions.map(a => a.action), ['share', 'library', 'done'])
+    if (!chromium) assert.deepEqual(actions.map(a => a.standalone), [false, true, true])
+    assert.equal((await json(book)).progress.fraction, gesture.fraction)
+    console.log('OK', chromium ? 'isolated browser context' : 'iPhone Home Screen standalone',
+      'updated module, library, resume, annotations, bookmark and new progress')
+  } else if (gestures && chromium) {
     // Local coordinate rehearsal only. Actual system long press is tested with XCTest.
     const wait = async action => {
       for (let i = 0; i < 100 && gesture.action !== action && !gesture.action.startsWith('FAIL'); i++) await sleep(150)
@@ -209,5 +257,6 @@ try {
     reader.kill()
     await exited
   }
+  unlinkDeps?.()
   fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5 })
 }

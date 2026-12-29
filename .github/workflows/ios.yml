@@ -1,6 +1,7 @@
 name: iPhone Simulator Safari
 on:
-  workflow_dispatch:
+  push:
+    branches: [ci/v1.15-macos]
 
 permissions:
   contents: read
@@ -11,6 +12,7 @@ jobs:
     timeout-minutes: 30
     env:
       MOREAD_NO_EMBEDDING: '1'
+      MOREAD_IOS_HOME: 'true'
       npm_config_replace_registry_host: always
     steps:
       - uses: actions/checkout@v6
@@ -28,4 +30,8 @@ jobs:
         run: |
           xcodebuild -version
           xcrun simctl list runtimes
-          node scripts/test-safari.mjs --gestures
+          if [[ "$MOREAD_IOS_HOME" == true ]]; then
+            node scripts/test-safari.mjs --home-screen
+          else
+            node scripts/test-safari.mjs --gestures
+          fi

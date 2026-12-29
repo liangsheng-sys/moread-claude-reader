@@ -203,7 +203,8 @@ function onTap({ x }) {
   if (wantFull) { wantFull = false; if (!document.fullscreenElement) goFull() }
   if (!selEl.hidden) return hideSel(true)
   if (rd.classList.contains('menu')) return menu(false)
-  const w = innerWidth
+  const { left, width: w } = rd.getBoundingClientRect()
+  x -= left
   if (x > w * 0.3 && x < w * 0.7) return menu(true)
   turn(x < w / 2 ? -1 : 1)
 }
@@ -555,7 +556,7 @@ function showSearch() {
       sheetBody.innerHTML = S.hits.map((h, i) => `<button class="li" data-h="${i}"><small>${esc(where(h.section))}${h.exact ? '' : ` · ${T('意思相近')}`}</small>${esc(h.context ?? h.text ?? '')}</button>`).join('') || `<div class="empty-m">${T('没有找到')}</div>`
     } catch { sheetBody.innerHTML = ''; offline() }
   }
-  q.onkeydown = e => { if (e.key === 'Enter') run() }
+  q.onkeydown = e => { if (e.key === 'Enter' && !e.isComposing && e.keyCode !== 229) run() }
   sheetBody.onclick = e => {
     const h = S.hits?.[e.target.closest('[data-h]')?.dataset.h]
     if (h) jump(() => viewer.locate(h.section, h.exact ? S.lastQ : h.text.slice(0, 40), h.exact ? h.nth ?? undefined : undefined))

@@ -18,7 +18,7 @@ const mapUrl = url => url.replace(/tmp-[\w-]+/g, realId)
 const bookOf = url => /^\/api\/books\/([\w-]+)/.exec(url)?.[1]
 
 // 手机应用的外壳在后台重新连上了：马上补发，不等下一轮
-onApp(e => { if (e.type === 'online') { failedAt = 0; kick() } })
+onApp(e => { if (e.type === 'online') reconnect() })
 
 class Offline extends Error {}
 let failedAt = 0
@@ -184,8 +184,14 @@ export function flush() {
 }
 const kick = () => { if (!document.hidden && pending().length) flush() }
 setInterval(kick, 20000)
-addEventListener('online', () => { failedAt = 0; kick() })
-document.addEventListener('visibilitychange', () => { if (!document.hidden) { failedAt = 0; kick() } })
+// 恢复联网时上次请求可能还没收到断网错误。等它结束后再试，避免错过这次重连。
+async function reconnect() {
+  if (flushing) await flushing
+  failedAt = 0
+  kick()
+}
+addEventListener('online', reconnect)
+document.addEventListener('visibilitychange', () => { if (!document.hidden) reconnect() })
 
 /** 把还没补发的操作叠到取回来的数据上（断网时取到的是上次存的） */
 export function overlay(bookId, { annotations, messages, bookmarks }) {

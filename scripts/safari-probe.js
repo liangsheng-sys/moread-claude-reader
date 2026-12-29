@@ -25,7 +25,8 @@
     if (!id) {
       const card = await wait('library card', () => $('.bk[href*="' + txt.id + '"]'))
       if (document.documentElement.scrollWidth > innerWidth) throw Error('Library overflows')
-      await step('library')
+      if (await step('library') === 'home')
+        await wait('initial home module', () => document.documentElement.dataset.build === 'original')
       return card.click()
     }
     await wait('reader', () => $('#wait')?.hidden && window.moreadViewer?.())
@@ -33,7 +34,9 @@
     if (id === pdf.id) {
       await wait('PDF render', () => $('.pdfViewer .page canvas')?.width > 0 && $('#loc').textContent.includes('1 / 1'))
       // Keep the same Safari tab and browser state when moving to the native gesture test.
-      if (await step('pdf') === 'gestures') location.href = '/m/reader.html?id=' + txt.id + '&native=1'
+      const next = await step('pdf')
+      if (next === 'home') location.href = '/m/'
+      if (next === 'gestures') location.href = '/m/reader.html?id=' + txt.id + '&native=1'
       return
     }
     const view = await wait('EPUB text', () => $('foliate-view')?.lastLocation?.range?.toString()?.trim() && $('foliate-view'))

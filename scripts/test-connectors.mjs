@@ -1,3 +1,4 @@
+import { copyTestReader } from './test-reader-copy.mjs'
 import fs from 'node:fs'
 import { execFileSync, spawnSync } from 'node:child_process'
 import os from 'node:os'
@@ -41,7 +42,8 @@ for (const [os, arch, expected, cpu] of [
 }
 
 // Build and execute the native entry point. -h exits in the flag parser, before any network or login.
-if (process.argv.includes('--native')) {
+const loopback = process.argv.includes('--loopback')
+if (loopback || process.argv.includes('--native')) {
   const cwd = path.resolve(import.meta.dirname, '../remote')
   const r = connectorRelease(manifest, process.platform, process.arch)
   assert.ok(r, 'Unsupported native platform')
@@ -57,6 +59,24 @@ if (process.argv.includes('--native')) {
     for (const option of ['-dir', '-target', '-hostname']) assert.ok(help.stderr.includes(option))
     assert.deepEqual(fs.readdirSync(dir), [r.file])
     console.log('OK native connector build and offline startup', process.platform, process.arch)
+    if (loopback) {
+      // Compile the upstream local coordination/relay helpers in a throwaway
+      // module. Keep test dependencies out of the distributed connector.
+      for (const file of ['go.mod', 'go.sum']) fs.copyFileSync(path.join(cwd, file), path.join(dir, file))
+      fs.copyFileSync(path.join(import.meta.dirname, 'connector_loopback_test.go'), path.join(dir, 'connector_loopback_test.go'))
+      const test = path.join(dir, process.platform === 'win32' ? 'pair.test.exe' : 'pair.test')
+      execFileSync('go', ['test', '-c', '-mod=mod', '-trimpath', '-o', test, '.'],
+        { cwd: dir, env, stdio: 'inherit', timeout: 600000 })
+      const app = path.join(dir, 'reader')
+      const unlinkDeps = copyTestReader(app)
+      const clean = { TEST_APP: app, TEST_CONNECTOR: exe, TEST_NODE: process.execPath }
+      for (const key of ['PATH', 'SystemRoot', 'ComSpec', 'TEMP', 'TMP', 'TMPDIR', 'HOME', 'USERPROFILE', 'LOCALAPPDATA', 'APPDATA']) {
+        if (process.env[key]) clean[key] = process.env[key]
+      }
+      try {
+        execFileSync(test, ['-test.v', '-test.timeout=140s'], { cwd: dir, env: clean, stdio: 'inherit', timeout: 160000 })
+      } finally { unlinkDeps() }
+    }
   } finally {
     fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 })
   }

@@ -1,6 +1,7 @@
 // Run on a disposable macOS runner. Windows --chromium rehearses the browser assertions only.
+import { copyTestReader } from './test-reader-copy.mjs'
 import assert from 'node:assert/strict'
-import { execFile, execFileSync } from 'node:child_process'
+import { execFile } from 'node:child_process'
 import fs from 'node:fs'
 import http from 'node:http'
 import os from 'node:os'
@@ -10,10 +11,9 @@ import { promisify } from 'node:util'
 
 const rehearsal = process.argv.includes('--chromium')
 assert.ok(rehearsal || (process.platform === 'darwin' && process.env.GITHUB_ACTIONS === 'true'), 'Use an isolated macOS runner')
-const root = path.resolve(import.meta.dirname, '..')
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), '墨知 Desktop '))
 const app = path.join(tmp, '阅读器'), data = path.join(tmp, '记录'), library = path.join(tmp, '合成书库')
-const deps = path.join(app, 'node_modules')
+let unlinkDeps
 const run = promisify(execFile)
 const listen = server => new Promise((resolve, reject) => server.once('error', reject).listen(0, '127.0.0.1', () => resolve(server.address().port)))
 const steps = []
@@ -29,15 +29,7 @@ const wait = async (label, cond, ms = 30000) => {
 }
 try {
   for (const dir of [app, data, library]) fs.mkdirSync(dir)
-  // Only tracked program files, never the user's config, data, books, or credentials.
-  const tracked = execFileSync('git', ['ls-files', '-z', '--', 'server', 'web', 'vendor', 'scripts',
-    'package.json', 'package-lock.json', 'config.json', '*.command'], { cwd: root, encoding: 'utf8' })
-  for (const file of tracked.split('\0').filter(Boolean)) {
-    const dest = path.join(app, file)
-    fs.mkdirSync(path.dirname(dest), { recursive: true })
-    fs.copyFileSync(path.join(root, file), dest)
-  }
-  fs.symlinkSync(path.join(root, 'node_modules'), deps, process.platform === 'win32' ? 'junction' : 'dir')
+  unlinkDeps = copyTestReader(app)
   fs.writeFileSync(path.join(data, 'settings.json'), JSON.stringify({
     update: { autoCheck: false }, reminders: { enabled: false }, remote: { enabled: false },
     companion: { backend: 'claude', duo: { enabled: false } }, proactive: { chapterAnnotations: false },
@@ -143,6 +135,6 @@ try {
   observer?.close()
   observer?.closeAllConnections()
   if (launch) await launch('--stop')
-  if (fs.existsSync(deps)) fs.unlinkSync(deps)
+  unlinkDeps?.()
   fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5 })
 }

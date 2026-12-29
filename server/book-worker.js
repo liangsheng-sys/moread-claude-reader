@@ -4,11 +4,13 @@ import fs from 'node:fs'
 import { serveJobs } from './child-job.js'
 import { initStore, setReadOnly } from './store.js'
 import { extractBook } from './extract.js'
+import { comicImages } from './comic.js'
 import { convertToEpub } from './convert.js'
 
 setReadOnly(true)   // 只为报错文字读界面语言，绝不写数据
 serveJobs(async ({ op, file, out, dataDir }) => {
   initStore(dataDir)
+  if (op === 'checkComic') return (await comicImages(file)).length
   if (op === 'extract') return extractBook(file)
   // 转换结果可能很大（漫画）：直接写到 out，不经进程间传
   const { epub, format } = await convertToEpub(file)

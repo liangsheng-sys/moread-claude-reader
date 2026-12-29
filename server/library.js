@@ -88,7 +88,7 @@ export function initLibrary(dir) {
 export const getLibraryDir = () => libraryDir
 
 /** 书库认的文件扩展名（扫描、加书共用）。 */
-export const BOOK_EXT = /\.(pdf|epub|txt|md|markdown|mobi|azw3|azw|fb2|fbz|cbz)$/i
+export const BOOK_EXT = /\.(pdf|epub|txt|md|markdown|mobi|azw3|azw|fb2|fbz|cbz|cbr)$/i
 
 /**
  * 只读地载入已知的书（data/paths.json 里、文件还在书库里的），不解析、不排队、不写文件。
@@ -479,6 +479,7 @@ const whenFree = () => holds.size ? new Promise(r => resumeWaiters.push(r)) : nu
 // 解析、转换在子进程里做（book-worker.js），闲一分钟就退出
 const runBookJob = childJobs('book-worker.js', { idleMs: 60_000 })
 // 坏文件可能让解析一直不返回：给个很宽的上限（正常最慢的一两分钟），免得堵住后面所有的书
+export const checkComic = file => bookJob({ op: 'checkComic', file, dataDir: dataFile('') })
 const bookJob = job => runBookJob(job, { timeoutMs: 20 * 60_000 })
 
 async function runQueue() {

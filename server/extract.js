@@ -239,7 +239,13 @@ export async function readEpubImage(filePath, innerPath) {
 }
 
 /** EPUB 的封面图：OPF 里 properties="cover-image"，或 <meta name="cover" content="id"> 指向的 manifest 项。没有就返回 null。 */
-export async function readEpubCover(filePath) {
+export async function readEpubCover(filePath, comic = false) {
+  if (comic) {
+    // 漫画转换时封面固定为 p01，只解压这一张，也兼容旧版没有封面标记的 CBZ。
+    const first = safeUnzip(new Uint8Array(await fs.readFile(filePath)), f => /^OEBPS\/img\/p0*1\.(jpe?g|png|gif|webp)$/i.test(f.name))
+    const bytes = Object.values(first)[0]
+    return bytes ? Buffer.from(bytes) : null
+  }
   const zip = safeUnzip(new Uint8Array(await fs.readFile(filePath)), f => f.name.endsWith('.opf') || f.name === 'META-INF/container.xml' || /\.(jpe?g|png|gif|webp)$/i.test(f.name))
   const read = name => { const e = zip[name] ?? zip[decodeURIComponent(name)]; return e ? strFromU8(e) : null }
   const opfPath = parseHtml(read('META-INF/container.xml') ?? '').querySelector('rootfile')?.getAttribute('full-path')

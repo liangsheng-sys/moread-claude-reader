@@ -36,12 +36,12 @@ async function shrink(buf) {
   } catch { return { buf, ext: sniff(buf) } }
 }
 
-async function generate(file) {
+async function generate(file, comic) {
   if (/\.pdf$/i.test(file)) {
     const r = await renderPdfPage(file, 1, { maxSide: Math.round(WIDTH * 4 / 3), quality: 80 })
     return { buf: Buffer.from(r.data, 'base64'), ext: 'jpg' }
   }
-  const raw = await readEpubCover(file)
+  const raw = await readEpubCover(file, comic)
   return raw ? shrink(raw) : null
 }
 
@@ -51,15 +51,16 @@ export async function coverFor(book) {
   const dir = bookDir(book.id), metaFile = path.join(dir, 'cover.json')
   let m = null
   try { m = JSON.parse(fs.readFileSync(metaFile, 'utf8')) } catch {}
-  if (!m || m.mtime !== book.mtime) {
+  const comic = /\.cb[rz]$/i.test(book.file)
+  if (!m || m.mtime !== book.mtime || (comic && !m.comic)) {
     if (!pending.has(book.id)) {
       pending.set(book.id, slot(async () => {
         let out = null
-        try { out = await generate(readableFile(book)) } catch {}
+        try { out = await generate(readableFile(book), comic) } catch {}
         fs.mkdirSync(dir, { recursive: true })
         for (const e of Object.keys(MIME)) fs.rmSync(path.join(dir, `cover.${e}`), { force: true })
         if (out) fs.writeFileSync(path.join(dir, `cover.${out.ext}`), out.buf)
-        fs.writeFileSync(metaFile, JSON.stringify({ mtime: book.mtime, ok: !!out, ext: out?.ext }))
+        fs.writeFileSync(metaFile, JSON.stringify({ mtime: book.mtime, comic, ok: !!out, ext: out?.ext }))
       }).finally(() => pending.delete(book.id)))
     }
     await pending.get(book.id)

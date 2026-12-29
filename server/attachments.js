@@ -35,7 +35,7 @@ export function imageSize(buf, mime) {
   return null
 }
 
-const sniff = buf => {
+export const sniff = buf => {
   if (buf.length < 12) return null
   if (buf[0] === 0x89 && buf.toString('ascii', 1, 4) === 'PNG') return 'image/png'
   if (buf[0] === 0xff && buf[1] === 0xd8) return 'image/jpeg'

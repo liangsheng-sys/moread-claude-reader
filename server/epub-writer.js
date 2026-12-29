@@ -17,7 +17,7 @@ const MEDIA = { jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', gif: 'i
  * @param {{ title: string, chapter: number, anchor?: string, depth?: number }[]} [book.toc] 多层目录（指向章节序号，可带锚点）；不给就一章一条
  * @returns {Uint8Array} EPUB 文件内容
  */
-export function buildEpub({ title, author = '', language = 'zh-CN', identifier, source, chapters, images = [], toc }) {
+export function buildEpub({ title, author = '', language = 'zh-CN', identifier, source, chapters, images = [], toc, comic = false }) {
   const id = identifier ?? `moread-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
   const items = chapters.map((c, i) => ({ id: `c${i}`, href: `c${i}.xhtml`, title: c.title || `第 ${i + 1} 节`, html: c.html }))
   const files = {
@@ -27,12 +27,13 @@ export function buildEpub({ title, author = '', language = 'zh-CN', identifier, 
   for (const it of items) {
     files[`OEBPS/${it.href}`] = strToU8(`<?xml version="1.0" encoding="utf-8"?><!DOCTYPE html><html xmlns="http://www.w3.org/1999/xhtml" xml:lang="${escXml(language)}"><head><meta charset="utf-8"/><title>${escXml(it.title)}</title></head><body>${it.html}</body></html>`)
   }
-  for (const img of images) files[`OEBPS/img/${img.name}`] = img.data
+  if (comic) files['OEBPS/sizes.json'] = strToU8(JSON.stringify(images.map(i => i.width / i.height)))
+  for (const img of images) files[`OEBPS/img/${img.name}`] = comic ? [img.data, { level: 0 }] : img.data
   files['OEBPS/nav.xhtml'] = strToU8(`<?xml version="1.0" encoding="utf-8"?><!DOCTYPE html><html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><head><meta charset="utf-8"/><title>目录</title></head><body><nav epub:type="toc">${navList(toc?.length ? toc.filter(t => items[t.chapter]).map(t => ({ title: t.title, href: items[t.chapter].href + (t.anchor ? '#' + t.anchor : ''), depth: t.depth ?? 0 })) : items.map(i => ({ title: i.title, href: i.href, depth: 0 })))}</nav></body></html>`)
   const manifest = [
     '<item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>',
     ...items.map(i => `<item id="${i.id}" href="${i.href}" media-type="application/xhtml+xml"/>`),
-    ...images.map((img, k) => `<item id="img${k}" href="img/${escXml(img.name)}" media-type="${MEDIA[img.name.split('.').pop().toLowerCase()] ?? 'application/octet-stream'}"/>`),
+    ...images.map((img, k) => `<item id="img${k}"${comic && k === 0 ? ' properties="cover-image"' : ''} href="img/${escXml(img.name)}" media-type="${MEDIA[img.name.split('.').pop().toLowerCase()] ?? 'application/octet-stream'}"/>`),
   ].join('')
   const modified = new Date().toISOString().replace(/\.\d+Z$/, 'Z')
   files['OEBPS/content.opf'] = strToU8(`<?xml version="1.0" encoding="utf-8"?><package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="id"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="id">${escXml(id)}</dc:identifier><dc:title>${escXml(title)}</dc:title>${author ? `<dc:creator>${escXml(author)}</dc:creator>` : ''}<dc:language>${escXml(language)}</dc:language>${source ? `<dc:source>${escXml(source)}</dc:source>` : ''}<meta property="dcterms:modified">${modified}</meta></metadata><manifest>${manifest}</manifest><spine>${items.map(i => `<itemref idref="${i.id}"/>`).join('')}</spine></package>`)

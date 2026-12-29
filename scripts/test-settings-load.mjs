@@ -57,6 +57,21 @@ try {
   assert.deepEqual(await page.$$eval(backend+' option',els=>els.map(e=>e.value)),['claude','agy','codex','pi'])
   await page.waitForSelector('[data-path="companion.agyModel"]')
   const first=Date.now()-start
+  const daily = '[data-path="proactive.dailyEventMax"]'
+  assert.equal(await page.$$(daily).then(nodes=>nodes.length),1)
+  assert.deepEqual(await page.$$eval('#s-proactive [data-path]',nodes=>nodes.slice(0,3).map(n=>n.dataset.path)),
+    ['proactive.dailyMax','proactive.dailyEventMax','proactive.chapterAnnotations'])
+  for (const width of [390,1280]) {
+    await page.setViewport({width,height:900})
+    const rows=await page.$$eval('.daily-limits .row',nodes=>nodes.map(n=>({top:n.offsetTop,overflow:n.scrollWidth-n.clientWidth})))
+    assert.equal(rows.length,2)
+    assert(rows.every(row=>row.overflow<=1))
+    assert.equal(rows[0].top===rows[1].top,width===1280)
+  }
+  const changed=page.waitForResponse(r=>r.url().endsWith('/api/settings')&&r.request().method()==='POST')
+  await page.$eval(daily,el=>{el.value='9';el.dispatchEvent(new Event('change',{bubbles:true}))})
+  assert.equal((await (await changed).json()).quota.eventMax,9)
+  await page.waitForFunction(s=>document.querySelector(s)?.defaultValue==='9',{},daily)
   const setting='[data-path="companion.showModel"]'
   const saved=page.waitForResponse(r=>r.url().endsWith('/api/settings')&&r.request().method()==='POST')
   await page.$eval(setting,el=>el.click())

@@ -40,8 +40,31 @@ const reader = spawn(process.execPath, ['server/index.js'], {
     MOREAD_TEST_REMOTE: path.join(root, 'scripts/fake-remote.mjs'), MOREAD_FAKE_REMOTE_PORT: String(gate) },
 })
 
+// Compile with the device shut down. An Intel runner can otherwise run out of
+// resources when the Swift compiler, SpringBoard and Safari are active together.
+function prepareUI(url, udid) {
+  const dir = path.join(tmp, 'ui')
+  fs.mkdirSync(dir)
+  for (const name of ['Gestures.swift', 'ReaderHost.swift', 'project.rb']) {
+    const source = fs.readFileSync(path.join(gestureFiles, name), 'utf8')
+    fs.writeFileSync(path.join(dir, name), source.replace('OBSERVER_URL', new URL('/__gesture', url).href))
+  }
+  execFileSync('ruby', ['project.rb'], { cwd: dir, stdio: 'inherit' })
+  const args = ['-project', 'ReaderTest.xcodeproj', '-scheme', 'ReaderHost', '-destination', 'id=' + udid,
+    '-derivedDataPath', path.join(dir, 'build'), '-parallel-testing-enabled', 'NO', '-quiet']
+  return async action => {
+    console.log('Xcode', action)
+    try {
+      await promisify(execFile)('xcodebuild', [...args, action], { cwd: dir, timeout: 480000, maxBuffer: 8 << 20 })
+    } catch (e) {
+      console.error(e.code, e.signal, e.stdout?.slice(-2000), e.stderr?.slice(-2000))
+      throw Error('UI test ' + action + ' failed at ' + gesture.action)
+    }
+  }
+}
+
 const steps = []
-let disconnected = false, browser, page, udid, agent
+let disconnected = false, browser, page, udid, agent, xcode
 // Forward real UI and API requests through the fake phone connector. Only test pages receive the probe.
 const bridge = http.createServer((req, res) => {
   if (gestures && req.url === '/__gesture') {
@@ -124,6 +147,10 @@ try {
     const device = devices.find(d => d.name.startsWith('iPhone'))
     console.log('Creating simulator', runtime, device.name)
     udid = sim('create', 'Reader-' + process.pid, device.deviceTypeIdentifier, runtime)
+    if (gestures) {
+      xcode = prepareUI(url, udid)
+      await xcode('build-for-testing')
+    }
     // A fresh iOS runtime may spend several minutes migrating system apps on Intel.
     console.log('Booting iPhone simulator')
     execFileSync('xcrun', ['simctl', 'bootstatus', udid, '-b'], { timeout: 600000, stdio: 'inherit' })
@@ -161,24 +188,6 @@ try {
     await page.touchscreen.tap(button.x, button.y)
     await wait('done')
   } else if (gestures) {
-    const dir = path.join(tmp, 'ui')
-    fs.mkdirSync(dir)
-    for (const name of ['Gestures.swift', 'ReaderHost.swift', 'project.rb']) {
-      const source = fs.readFileSync(path.join(gestureFiles, name), 'utf8')
-      fs.writeFileSync(path.join(dir, name), source.replace('OBSERVER_URL', new URL('/__gesture', url).href))
-    }
-    execFileSync('ruby', ['project.rb'], { cwd: dir, stdio: 'inherit' })
-    const args = ['-project', 'ReaderTest.xcodeproj', '-scheme', 'ReaderHost', '-destination', 'id=' + udid,
-      '-derivedDataPath', path.join(dir, 'build'), '-parallel-testing-enabled', 'NO', '-quiet']
-    const xcode = async action => {
-      try {
-        await promisify(execFile)('xcodebuild', [...args, action], { cwd: dir, timeout: 300000, maxBuffer: 8 << 20 })
-      } catch (e) {
-        console.error(e.stdout?.slice(-2000), e.stderr?.slice(-2000))
-        throw Error('UI test ' + action + ' failed at ' + gesture.action)
-      }
-    }
-    await xcode('build-for-testing')
     for (let i = 0; i < 240 && gesture.action === 'starting'; i++) await sleep(250)
     assert.equal(gesture.action, 'rotate')
     await xcode('test-without-building')

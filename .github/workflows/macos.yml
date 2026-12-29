@@ -1,7 +1,6 @@
 name: macOS reader smoke
 on:
-  push:
-    branches: [ci/v1.15-macos]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -23,13 +22,14 @@ jobs:
       MOREAD_CLI_LANG: zh
       npm_config_replace_registry_host: always
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           persist-credentials: false
           path: '阅读器 Mac'
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
           node-version: '24'
+          package-manager-cache: false
       - name: Check architecture and install native dependencies
         working-directory: '阅读器 Mac'
         run: |

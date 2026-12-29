@@ -1,9 +1,9 @@
-export function samplePdf() {
+export function samplePdf(width = 612, height = 792) {
   const stream = 'BT /F1 22 Tf 48 725 Td (Lighthouse near the shore) Tj ET\n'
   const objects = [
     '<< /Type /Catalog /Pages 2 0 R >>',
     '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
-    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>',
+    `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${width} ${height}] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>`,
     '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
     '<< /Length ' + stream.length + ' >>\nstream\n' + stream + 'endstream',
   ]

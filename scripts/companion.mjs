@@ -10,6 +10,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { spawn, execFileSync } from 'node:child_process'
 import { findWt, relaunchInWt, wantWt as wantWtFor } from './companion-term.mjs'
+import { launchTerminal, canLaunch } from '../server/companion-terminal.js'
 import { randomUUID } from 'node:crypto'
 import { loadConfig, root } from '../server/config.js'
 import { BACKENDS, isBridge, preferred, shown } from '../server/backends.js'
@@ -51,18 +52,17 @@ let backend = argBackend ?? preferred(settings.companion)
 if (!shown(settings.companion).includes(backend)) { console.error('[CC] Enable a backend in Settings first.'); process.exit(1) }
 
 // 双伴读（1.11）：双击 .bat（没指定后端）时两位都要。这个窗口给 Claude，另开一个给 Gemini（已经在线、没装 agy 就不开）
-if (!argBackend && !dryRun && settings.companion?.duo?.enabled === true && process.platform === 'win32') {
+if (!argBackend && !dryRun && settings.companion?.duo?.enabled === true && canLaunch) {
   const { hasAgy } = await import('../server/agy.js')
   const there = await fetch(`http://127.0.0.1:${port}/api/status`, { signal: AbortSignal.timeout(1500) }).then(r => r.json()).then(s => s.duo?.companions ?? [], () => [])
   const on = w => there.some(c => c.backend === w && c.online)
   if (hasAgy()) {
     backend = on('claude') && !on('agy') ? 'agy' : 'claude'
     if (backend === 'claude' && !on('agy')) {
-      const bat = process.env.MOREAD_TEST_COMPANION_BAT || path.join(root, '和Claude一起读.bat')
       const env = { ...process.env }
       delete env.MOREAD_IN_WT   // 那个窗口自己决定用哪种终端
       delete env.WT_SESSION
-      spawn(process.env.ComSpec || 'cmd.exe', ['/d', '/c', `start "CC伴读 · 和Gemini一起读" /d "${root}" cmd /d /c ""${bat}" --backend agy"`], { cwd: root, detached: true, stdio: 'ignore', windowsVerbatimArguments: true, env }).on('error', () => {}).unref()
+      launchTerminal('agy', 'agy', console.error, env)
     }
   } else { backend = 'claude'; console.log('[墨知] 双伴读开着，但没找到 agy（Antigravity CLI），这次只有 Claude') }
   process.argv.push('--backend', backend)   // 换到 Windows Terminal 里重跑时照这个来，不再开第二个
@@ -137,7 +137,7 @@ function startInteractive(args) {
   return c
 }
 child = startInteractive(startArgs(sessionId))
-for (const sig of ['SIGINT', 'SIGTERM', 'SIGBREAK']) process.on(sig, () => {})   // Ctrl+C 交给 claude 自己处理
+for (const sig of isWin ? ['SIGINT', 'SIGTERM', 'SIGBREAK'] : ['SIGINT']) process.on(sig, () => {})   // Ctrl+C 交给 claude 自己处理
 
 // ---------- A. 换书时整理上下文（守护循环） ----------
 // 服务端（server/companion-context.js）判断伴读换到了另一本书、伴读也空闲时，GET /api/companion/context 返回 pending + ready。
@@ -163,6 +163,14 @@ async function killTree(c) {
   const t = setTimeout(() => { try { c.kill('SIGKILL') } catch {} }, 5000)
   await Promise.race([exited, sleep(8000)])
   clearTimeout(t)
+}
+if (!isWin) {
+  for (const sig of ['SIGHUP', 'SIGTERM']) process.once(sig, async () => {
+    exiting = true
+    child.restarting = true
+    await killTree(child)
+    done(0)
+  })
 }
 // 被强制结束的界面可能把终端留在备用屏幕 / 隐藏光标 / 鼠标上报里，恢复一下
 const resetTerminal = () => process.stdout.write('\x1b[?1049l\x1b[?1000l\x1b[?1002l\x1b[?1006l\x1b[?2004l\x1b[?25h\x1b[0m\n')
@@ -222,7 +230,7 @@ async function switchBook() {
     // 还没动 claude 就出错了：旧会话还在，马上恢复投递（不然要等 HOLD_MS 才自己恢复）
     if (!child.restarting) await api('/api/companion/context/end', { ok: false }).catch(() => {})
   } finally {
-    if (child.restarting) {
+    if (child.restarting && !exiting) {
       // 压缩：--resume 同一个会话；开新会话：新的 --session-id。阅读风格 / 角色（--settings）每次都要重新带上
       const args = nextId === sessionId ? ['--resume', sessionId, ...launch.args, '/companion 换书续接'] : ['--session-id', nextId, ...launch.args, '/companion 换书续接']
       sessionId = nextId

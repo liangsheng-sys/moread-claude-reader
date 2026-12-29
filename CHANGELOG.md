@@ -5,13 +5,13 @@
 ## 1.14.0 · 2026-12-28
 
 - **Ask once or keep reading together.** Add Claude, Gemini, Codex and multiple Pi profiles to a book chat on desktop or mobile. Mention individual speakers with @ or let everyone take turns. Remove one member while the others continue.
-- **Use multiple Pi profiles.** Each can have its own model and configuration directory. New members join on the next question, with separate context when switching books.
+- **Use multiple Pi profiles and hand off between them.** Each keeps a separate session and catches up on shared discussion by book. Preview recent excerpts before a new member joins or replaces another.
 - **Improved touch selection for mentions and progress saving on quick reloads.** Tested with mobile WebKit emulation and a local gateway. Physical iPhone testing is still pending.
 
 ---
 
 - **临时问一句，或邀请新成员一起读下去**。在书内对话或批注里邀请 Claude、Gemini、Codex 和多个 Pi 一起读。输入 @ 可指定谁回答，也可以让大家轮流说。请其中一位离开，其他人继续。
-- **Pi 可以同时使用多个套餐**。在电脑上为每张名片选择模型和已配置好的 Pi 目录。新成员从下一问开始参与，换书后另开上下文。
+- **Pi 多套餐可以同场，也能接替**。每位单独保留会话，按书补看未读讨论。新成员加入或接替时，可以预览并选择要带的发言摘录。
 - **修复手机触屏点名和快速刷新时的进度保存问题**。已用模拟手机入口和 WebKit 验证，尚未在 iPhone 真机上测试。
 
 ## 1.13.0 · 2026-12-28

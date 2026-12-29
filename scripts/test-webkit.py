@@ -20,7 +20,7 @@ def fetch(path):
         return json.load(response)
 
 
-def run():
+def run(data):
     deadline = time.monotonic() + 55
     while time.monotonic() < deadline:
         try:
@@ -69,6 +69,26 @@ def run():
             page.locator("[data-remove-member]").wait_for(state="detached")
             page.locator(".guest-dialog [data-close]").tap()
             assert not fetch("/api/group")["members"]
+            page.wait_for_function("!document.querySelector('[data-group]').textContent.includes('Pi')")
+            # A returning Pi can explicitly catch up with the selected excerpts.
+            page.locator("[data-group]").tap()
+            page.locator("[data-choose]").select_option("pi")
+            page.locator("[data-catchup]").select_option("2")
+            page.locator("[data-excerpts]").filter(has_text="Pi-1").wait_for()
+            assert page.locator(".guest-dialog").evaluate("e => e.scrollWidth <= e.clientWidth")
+            page.locator("[data-add-member]").tap()
+            page.locator("[data-remove-member]").wait_for()
+            page.locator(".guest-dialog [data-close]").tap()
+            page.locator("[data-group]").filter(has_text="Pi").wait_for()
+            question.fill("@Pi again")
+            page.locator(".sheet .send").tap()
+            page.locator(".bub").filter(has_text="Pi-1").nth(1).wait_for()
+            last = json.loads((data / "calls").read_text(encoding="utf-8").splitlines()[-1])
+            assert [entry["text"] for entry in last["primer"]] == ["@Pi hello", "Pi-1"]
+            page.locator("[data-group]").tap()
+            page.locator("[data-remove-member]").tap()
+            page.locator("[data-remove-member]").wait_for(state="detached")
+            page.locator(".guest-dialog [data-close]").tap()
             page.wait_for_function("!document.querySelector('[data-group]').textContent.includes('Pi')")
             page.locator(".sheet .ask textarea").fill("Test question")
             page.locator(".sheet .send").tap()
@@ -120,7 +140,7 @@ if __name__ == "__main__":
         server = subprocess.Popen(["node", "server/index.js"], cwd=ROOT, env=env,
                                   stdout=subprocess.DEVNULL, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         try:
-            run()
+            run(data)
         finally:
             server.terminate()
             server.wait(timeout=10)

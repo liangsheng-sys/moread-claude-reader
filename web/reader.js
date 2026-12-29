@@ -422,7 +422,7 @@ function renderDuoStatus() {
 }
 const audience = () => groupAudience(S.status)
 function renderStatus() {
-  groupButton($('[data-group]'), S.status, false)
+  groupButton($('[data-group]'), S.status, false, base)
   $('#chatInput').placeholder = S.status.group ? T('输入 @ 点名，不点名则依次回答') : TA('和 Claude 说点什么…（Ctrl+Enter 发送；可粘贴图片）')
   if (S.status.duo?.enabled) return renderDuoStatus()
   const online = S.status.online

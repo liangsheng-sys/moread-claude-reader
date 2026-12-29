@@ -21,18 +21,18 @@ export function groupAudience(status) {
   return (status.group?.members || []).map(({ id, name, paused }) => ({ id, name, paused }))
 }
 
-export function groupButton(button, status, mobile) {
+export function groupButton(button, status, mobile, base) {
   groupNames(status.group)
   if (!button) return
   const added = status.group?.members ?? []
   button.textContent = added.length ? added.map(m => m.name + (m.paused ? ' ‖' : m.error ? ' !' : m.busy ? ' …' : '')).join(' · ') + ' ＋'
     : '＋ ' + T('加入伴读')
   button.title = T('加入伴读')
-  button.onclick = () => openGuests(null, null, mobile)
+  button.onclick = () => openGuests(base, null, mobile)
 }
 
 export async function openGuests(base, id, mobile = false, group = !id) {
-  const url = group ? '/api/group' : base + '/annotations/' + encodeURIComponent(id) + '/guests'
+  const url = group ? '/api/group?book=' + base.split('/').at(-1) : base + '/annotations/' + encodeURIComponent(id) + '/guests'
   const box = document.createElement('dialog')
   box.className = 'guest-dialog'
   box.setAttribute('data-no-i18n', '')
@@ -63,6 +63,9 @@ export async function openGuests(base, id, mobile = false, group = !id) {
     const choices = cards.filter(c => !members.some(m => m.card.id === c.id || m.card.name === c.name) && !base.some(b => b.name === c.name))
     if (!choices.some(c => c.id === selected)) selected = choices[0]?.id
     const c = byId(selected)
+    const recent = state.recent || []
+    const sizes = [...new Set([Math.min(4, recent.length), recent.length])]
+    const others = members.filter(m => m.card.backend === 'pi' && !m.busy)
     const row = (text, key, attr) => `<div class="guest-row"><span>${esc(text)}</span><button ${attr}="${esc(key)}">${T('离开')}</button></div>`
     body.innerHTML = `<small>${T('持续参与各本书的新对话和批注，直到离开。可用 @ 点名。')}</small>
       ${base.map(b => row(b.name, b.backend, 'data-stop-base')).join('')}
@@ -71,9 +74,34 @@ export async function openGuests(base, id, mobile = false, group = !id) {
       ${c ? `<select data-choose aria-label="${T('选择名片')}">${choices.map(v => option(v.id,label(v),v.id === c.id)).join('')}</select>
         <div class="guest-preview">${esc([c.model || T('默认模型'), c.role].filter(Boolean).join('\n'))}</div>` : ''}
       ${mobile || !cards.length ? '' : `<div class="guest-tools"><button data-new>＋ ${T('新建名片')}</button>${custom(c) ? `<button data-edit>${T('编辑名片')}</button><button data-copy>${T('复制名片')}</button>` : ''}</div>`}
-      <small>${T('新成员从下一问开始接收文字、选段和同轮回复。每位分别使用额度，换书后另开上下文。')}</small>
-      ${c ? `<button class="guest-submit" data-add-member>${esc(T('让 {name} 加入伴读', { name: c.name }))}</button>` : ''}`
-    if (c) $('[data-choose]').onchange = e => { selected = e.target.value; displayGroup() }
+      ${c?.backend === 'pi' && others.length ? `<select data-replace aria-label="${T('Pi 套餐')}">
+        ${option('',T('保留现有成员'),true)}${others.map(m => option(m.id,T('接替 {name}', {name:m.card.name}),false)).join('')}</select>` : ''}
+      ${c && recent.length ? `<select data-catchup aria-label="${T('发送预览')}">
+        ${option(0,T('从下一问开始，不带旧发言'),true)}${sizes.map(n => option(n,T('补看本书最近 {n} 条发言摘录',{n}),false)).join('')}</select>
+        <div data-excerpts class="guest-preview" hidden></div>` : ''}
+      <small>${T('在场成员会补看讨论，@ 只决定谁回答。各自使用额度，换书时分开记录。')}</small>
+      ${c ? '<button class="guest-submit" data-add-member></button>' : ''}`
+    if (!c) return
+    $('[data-choose]').onchange = e => { selected = e.target.value; displayGroup() }
+    const replacement = $('[data-replace]')
+    const catchup = $('[data-catchup]')
+    const update = () => {
+      const former = others.find(m => m.id === replacement?.value)
+      $('[data-add-member]').textContent = former
+        ? T('让 {name} 接替 {old}', { name: c.name, old: former.card.name })
+        : T('让 {name} 加入伴读', { name: c.name })
+      if (!catchup) return
+      const area = $('[data-excerpts]')
+      area.hidden = !Number(catchup.value)
+      area.innerHTML = area.hidden ? '' : recent.slice(-Number(catchup.value)).map(r =>
+        `<div><small>${esc(r.reader ? T('我') : r.name)}</small>${r.quote ? esc('「' + r.quote + '」') + '<br>' : ''}${esc(r.text)}</div>`).join('')
+    }
+    if (replacement) replacement.onchange = () => {
+      if (catchup) catchup.value = replacement.value ? recent.length : 0
+      update()
+    }
+    if (catchup) catchup.onchange = update
+    update()
   }
   function display() {
     if (group) return displayGroup()
@@ -162,7 +190,11 @@ export async function openGuests(base, id, mobile = false, group = !id) {
     if (pending) return
     const d = e.target.closest('button')?.dataset
     if (!d) return
-    if ('addMember' in d) return run({ action: 'join', card: byId(selected) })
+    if ('addMember' in d) {
+      const n = Number($('[data-catchup]')?.value)
+      return run({ action: 'join', card: byId(selected), replace: $('[data-replace]')?.value,
+        ...(n && { preview: state.recent.slice(-n) }) })
+    }
     if (d.removeMember) return run({ action: 'leave', id: d.removeMember })
     if (d.stopBase && confirm(T('关闭这位正在运行的伴读？'))) return run({ action: 'stop-base', id: d.stopBase })
     if (d.pick) { showError(); selectCard(d.pick); display() }

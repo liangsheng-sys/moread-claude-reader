@@ -508,7 +508,7 @@ function duoState(busy) {
   return T('{name} 在线', { name: (d.companions ?? []).filter(c => c.online).map(c => moreadAi.nameOf(c.backend)).join(T('、')) })
 }
 function drawChat() {
-  groupButton($('[data-group]'), S.status, true)
+  groupButton($('[data-group]'), S.status, true, base)
   $('.sheet .ask textarea').placeholder = S.status.group ? T('输入 @ 点名，不点名则依次回答') : TA('和 Claude 说点什么…')
   const away = net.offline || lately(), online = S.status.online && !away, { busy } = S.status
   const duo = S.status.duo?.enabled ? S.status.duo : null

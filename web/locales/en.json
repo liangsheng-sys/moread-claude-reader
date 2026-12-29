@@ -2120,10 +2120,15 @@
   "持续参与各本书的新对话和批注，直到离开。可用 @ 点名。": "Members take part in new chats and annotation replies across books until they leave. Use @ to choose who answers.",
   "已暂停": "Paused",
   "上次未答复，下次提问时重试": "No reply last time. Will retry on the next question.",
-  "新成员从下一问开始接收文字、选段和同轮回复。每位分别使用额度，换书后另开上下文。": "From your next question, new members receive text, selections and replies in that round. Each uses its own quota and starts fresh when you switch books.",
   "让 {name} 加入伴读": "Invite {name} to join",
   "关闭这位正在运行的伴读？": "Stop this running companion?",
   "Pi 套餐": "Pi profile",
   "成员已变化，请重新打开确认": "Members have changed. Reopen to check.",
-  "已发到讨论": "Posted to the discussion"
+  "已发到讨论": "Posted to the discussion",
+  "保留现有成员": "Keep current members",
+  "接替 {name}": "Replace {name}",
+  "从下一问开始，不带旧发言": "Start with the next question only",
+  "补看本书最近 {n} 条发言摘录": "Include excerpts from the last {n} messages in this book",
+  "在场成员会补看讨论，@ 只决定谁回答。各自使用额度，换书时分开记录。": "Members catch up on shared messages. @ selects who replies. Each uses its own quota. Discussions stay separate by book.",
+  "让 {name} 接替 {old}": "Replace {old} with {name}"
 }

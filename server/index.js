@@ -402,7 +402,7 @@ app.post('/api/books/:id/annotations/:ann/replies', (req, res) => {
   if (!text.trim() && !images.length) return res.status(400).json({ error: T('没有内容') })
   const item = store.replyAnnotation(book.id, req.params.ann, 'me', text, { images, ...writtenAt(req, 'at') })
   if (!item) return res.status(404).end()
-  sendDiscussion({ bookId: book.id, kind: 'reply', section: item.section, quote: item.quote, text, annotationId: item.id, ...(images.length && { images }), replyAt: item.replies.at(-1).at }, req.body.audience)
+  sendDiscussion({ bookId: book.id, kind: 'reply', section: item.section, quote: item.quote, text, annotationId: item.id, ...(images.length && { images }), replyAt: item.replies.at(-1).at }, req.body.audience, item.replies.at(-1))
   store.logExchange({ role: 'user', kind: 'chat', source: 'reader', bookId: book.id, chars: chars(text), ...(images.length && { images: images.length }) })
   res.json(withBy(item))
 })
@@ -427,7 +427,7 @@ app.post('/api/books/:id/ask', (req, res) => {
   const { section, quote, text } = req.body
   const images = cleanImages(book.id, req.body.images)
   const msg = store.addMessage(book.id, 'user', text || (images.length ? '' : '（请看这段）'), { section, quote, ...(images.length && { images }), ...writtenAt(req, 'at') })
-  sendDiscussion({ bookId: book.id, kind: quote ? 'ask' : 'message', section, quote, text, ...(images.length && { images }), ...(duoOn() && { messageId: msg.id }) }, req.body.audience)
+  sendDiscussion({ bookId: book.id, kind: quote ? 'ask' : 'message', section, quote, text, ...(images.length && { images }), ...(duoOn() && { messageId: msg.id }) }, req.body.audience, msg)
   store.logExchange({ role: 'user', kind: 'chat', source: 'reader', bookId: book.id, chars: chars(text || quote), ...(images.length && { images: images.length }) })
   res.json(msg)
 })

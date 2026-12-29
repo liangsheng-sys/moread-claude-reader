@@ -102,7 +102,10 @@ try {
     const device = devices.find(d => d.name.startsWith('iPhone'))
     console.log('Creating simulator', runtime, device.name)
     udid = sim('create', 'Reader-' + process.pid, device.deviceTypeIdentifier, runtime)
-    sim('bootstatus', udid, '-b')
+    // A fresh iOS runtime may spend several minutes migrating system apps on Intel.
+    console.log('Booting iPhone simulator')
+    execFileSync('xcrun', ['simctl', 'bootstatus', udid, '-b'], { timeout: 600000, stdio: 'inherit' })
+    console.log('Opening the test library in Safari')
     sim('openurl', udid, url)
   }
   for (let i = 0; i < 480 && !steps.some(s => s === 'pdf' || s.startsWith('FAIL')); i++) await sleep(250)

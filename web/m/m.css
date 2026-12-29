@@ -2,10 +2,10 @@
 html, body { height: 100%; overscroll-behavior: none; -webkit-tap-highlight-color: transparent; }
 body { font-size: 15px; -webkit-text-size-adjust: 100%; }
 button { background: none; border: 0; padding: 0; touch-action: manipulation; }
-:root { --safe-t: env(safe-area-inset-top, 0px); --safe-b: env(safe-area-inset-bottom, 0px); --kb: 0px; }
+:root { --safe-t: env(safe-area-inset-top, 0px); --safe-b: env(safe-area-inset-bottom, 0px); --safe-l: env(safe-area-inset-left, 0px); --safe-r: env(safe-area-inset-right, 0px); --kb: 0px; }
 
 /* 书库 */
-.lib { max-width: 720px; margin: 0 auto; padding: calc(14px + var(--safe-t)) 16px calc(32px + var(--safe-b)); }
+.lib { max-width: 720px; margin: 0 auto; padding: calc(14px + var(--safe-t)) max(16px, var(--safe-r)) calc(32px + var(--safe-b)) max(16px, var(--safe-l)); }
 .lib-head { display: flex; align-items: center; gap: 4px; }
 .lib-head h1 { font: 600 24px/1.4 var(--serif); margin: 0; flex: 1; }
 .ib { min-width: 44px; height: 44px; display: grid; place-items: center; color: var(--ink-2); border-radius: 10px; }
@@ -34,7 +34,7 @@ button { background: none; border: 0; padding: 0; touch-action: manipulation; }
 
 /* 阅读页 */
 /* clip 而不是 hidden：pdf.js 翻页时会去滚外层，hidden 会被它推上去一截 */
-.rd { position: fixed; inset: 0; overflow: hidden; overflow: clip; }
+.rd { position: fixed; inset: 0 var(--safe-r) 0 var(--safe-l); overflow: hidden; overflow: clip; }
 #stage { position: absolute; inset: var(--safe-t) 0 var(--safe-b); }
 .pdf #stage { top: 0; bottom: 0; }
 /* 全屏：不显示页眉，正文上移，只让开摄像头那一条（书页自带 46px 上边距） */
@@ -76,7 +76,7 @@ button { background: none; border: 0; padding: 0; touch-action: manipulation; }
 /* 底部面板 */
 #sheetWrap { position: fixed; inset: 0; z-index: 40; }
 .shade { position: absolute; inset: 0; background: rgba(20, 16, 10, .38); }
-.sheet { position: absolute; left: 0; right: 0; bottom: var(--kb); max-height: min(78%, calc(100% - var(--kb) - 24px)); display: flex; flex-direction: column; background: var(--surface); border-radius: 20px 20px 0 0; animation: up .2s ease-out; max-width: 720px; margin: 0 auto; }
+.sheet { position: absolute; left: var(--safe-l); right: var(--safe-r); bottom: var(--kb); max-height: min(78%, calc(100% - var(--kb) - 24px)); display: flex; flex-direction: column; background: var(--surface); border-radius: 20px 20px 0 0; animation: up .2s ease-out; max-width: 720px; margin: 0 auto; }
 .sheet.tall { height: calc(min(88%, 100% - var(--kb) - 24px)); max-height: none; }
 @keyframes up { from { transform: translateY(40%); opacity: .4; } }
 @media (prefers-reduced-motion: reduce) { .sheet { animation: none; } .bar { transition: none; } }

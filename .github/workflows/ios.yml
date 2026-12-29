@@ -1,6 +1,7 @@
 name: iPhone Simulator Safari
 on:
-  workflow_dispatch:
+  push:
+    branches: [ci/v1.15-macos]
 
 permissions:
   contents: read
@@ -8,7 +9,7 @@ permissions:
 jobs:
   safari:
     runs-on: macos-15-intel
-    timeout-minutes: 15
+    timeout-minutes: 21
     env:
       MOREAD_NO_EMBEDDING: '1'
       npm_config_replace_registry_host: always

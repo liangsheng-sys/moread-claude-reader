@@ -353,6 +353,12 @@ export async function initLang(ctx) {
   applyGlosses()
 
   return {
+    async refreshLanguage() {
+      const info = await api(`${base}/lang`).catch(()=>null)
+      if (!info || info.effective === L.info.effective) return
+      L.info = info
+      if (S.tab === 'lang') renderPanel()
+    },
     active, buttons, act, onDblClick, onGlossClick, hideCard, renderLangPanel, bindLangPanel, applyGlosses,
     glossData: () => L.glosses, reload: async () => { L.glosses = await api(`${base}/glosses`).catch(() => ({})) },
   }

@@ -257,7 +257,7 @@ function onSelect(s) {
   menu(false)
   selEl.hidden = false
   selEl.innerHTML = `<div class="row1">${swatches(S.prefs.colors).slice(0, 7).map(c => `<button class="sw" data-color="${c.id}" aria-label="${esc(c.title)}"><i style="background:${lineColor(c.id)}"></i></button>`).join('')}</div>
-    <div class="row2"><button data-act="copy">${T('复制')}</button><button data-act="wavy">${TA('波浪线')}</button><button data-act="note">${T('写批注')}</button><button data-act="ask">${TA('问 Claude')}</button></div>`
+    <div class="row2">${comic ? '<button data-act="dict">'+T('查词')+'</button>' : ''}<button data-act="copy">${T('复制')}</button>${comic ? '' : '<button data-act="wavy">'+TA('波浪线')+'</button>'}<button data-act="note">${T('写批注')}</button><button data-act="ask">${TA('问 Claude')}</button></div>`
   placeSel(s.rect)
 }
 /** 工具条平时在屏幕底部；选的字就在那儿时，挪到字的上方，不盖住 */
@@ -295,10 +295,44 @@ selEl.onclick = async e => {
   if (!s || (!color && !act)) return
   hideSel(true)
   if (color) return void addAnn(s, color)
+  if (act === 'dict') return void comicLookup(s)
   if (act === 'copy') return void copy(s.text)
   if (act === 'wavy') return void addAnn(s, 'blue', '', 'wavy')
   if (act === 'ask') { S.cite = { section: s.section, quote: s.text }; return showChat(true) }
   composeNote(s)
+}
+async function comicLookup(s) {
+  const word=s.text.trim().replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu,'').slice(0,80)
+  if (!word) return
+  const el=openSheet({name:'dictionary',title:esc(word),body:esc(T('查询中…'))})
+  try {
+    const data=await api('/api/lang/lookup?book='+encodeURIComponent(id)+'&word='+encodeURIComponent(word))
+    if (sheetName()!=='dictionary' || el.querySelector('.sheet-title')?.textContent!==word) return
+    sheetBody.textContent=''
+    for (const result of data.results) {
+      const title=document.createElement('strong')
+      title.textContent=result.title
+      const frame=document.createElement('iframe')
+      frame.setAttribute('sandbox','')
+      frame.style.cssText='border:0;width:100%;height:30vh;background:white'
+      frame.srcdoc=result.doc
+      sheetBody.append(title,frame)
+    }
+    if (!data.results.length) sheetBody.textContent=data.ai?.definition ?? T('没有找到词条')
+    const save=document.createElement('button')
+    save.className='primary-m'
+    save.style.cssText='display:block;width:100%;margin-top:16px'
+    save.textContent=data.vocab ? T('已在生词本') : T('加入生词本')
+    save.disabled=!!data.vocab
+    save.onclick=async()=>{
+      save.disabled=true
+      try {
+        await post('/api/vocab',{ word:data.results[0]?.lemma ? data.results[0].matched : word,language:data.language,bookId:id,section:s.section,context:s.context?.slice(0,600) })
+        save.textContent=T('已在生词本')
+      } catch { save.disabled=false; toast(T('连接失败，请重试')) }
+    }
+    sheetBody.append(save)
+  } catch { if (sheetName()==='dictionary') sheetBody.textContent=T('连接失败，请重试') }
 }
 async function copy(text) {
   // http 地址下没有 navigator.clipboard，退回老办法
@@ -311,7 +345,7 @@ async function copy(text) {
 }
 async function addAnn(s, color, note = '', style = 'highlight') {
   try {
-    const body = { section: s.section, quote: s.text, cfi: s.cfi, style, color, note }
+    const body = { section: s.section, quote: s.text, pin:s.pin, cfi: s.cfi, style, color, note }
     const item = await write('ann+', 'POST', `${base}/annotations`, body, { ...body, id: tmpId(), author: 'me', replies: [], createdAt: new Date().toISOString() })
     if (!S.annotations.some(a => a.id === item.id)) S.annotations.push(item)
     viewer.refreshAnnotations()
@@ -588,7 +622,10 @@ function showLook() {
     if ('look' in b.dataset) return openDeviceStyle()
     if (b.dataset.theme) moreadTheme.set(b.dataset.theme)
     else if (b.dataset.zoom) viewer.zoom(Number(b.dataset.zoom))
-    else if (b.dataset.set) viewer.setDisplay(b.dataset.set, b.dataset.v)
+    else if (b.dataset.set) {
+      viewer.setDisplay(b.dataset.set, b.dataset.v)
+      if (b.dataset.set==='pins' && b.dataset.v==='add') { closeSheet(); menu(false); return }
+    }
     else if (b.dataset.vol) { volumeKeys = b.dataset.vol === '1'; app.volume(volumeKeys); try { localStorage.setItem('m.volume', volumeKeys ? '1' : '0') } catch {} }
     else if ('keep' in b.dataset) return void toggleKeep()
     const top = sheetBody.scrollTop
@@ -756,7 +793,7 @@ try {
     viewer = await (await import('/pdf-view.js')).createPdfViewer({ ...common, url: `${base}/file`, getOcrPage: n => ocr[n] })
   } else {
     const url = await fetchBook()
-    viewer = comic ? await (await import('./comic.js')).createComicViewer({ ...common, url, id, toast })
+    viewer = comic ? await (await import('./comic.js')).createComicViewer({ ...common, url, id, toast, initialOcr:book.comicOcr, action:toast, onCreate:composeNote })
       : await (await import('/epub-view.js')).createEpubViewer({ ...common, url, onStep: step })
   }
   step(null)

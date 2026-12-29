@@ -1,4 +1,4 @@
-// node scripts/test-comic.mjs [可选的本地 CBR 文件]。只在临时书库和数据目录中运行。
+// node scripts/test-comic.mjs [--ocr 或本地 CBR 文件]。--ocr 需要本机 RapidOCR。只在临时书库和数据目录中运行。
 import { spawn } from 'node:child_process'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
@@ -7,12 +7,28 @@ import os from 'node:os'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { zipSync } from 'fflate'
 import puppeteer from 'puppeteer-core'
+import { adler32 } from '../server/mdict.js'
 import { comicImages } from '../server/comic.js'
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(),'comic-check-'))
 const lib = path.join(tmp,'lib')
 fs.mkdirSync(lib)
+// 一条自写的无压缩 MDX 1.2 词条。测试查词时既不读取个人词典也不联网。
+const dict = path.join(tmp,'dict')
+fs.mkdirSync(dict)
+const int = n => { const b=Buffer.alloc(4); b.writeUInt32BE(n); return b }
+const pack = b => Buffer.concat([int(0),int(adler32(b)),b])
+const header = Buffer.from('<Dictionary GeneratedByEngineVersion="1.2" Encoding="UTF-8" Title="试验词典"/>\0','utf16le')
+const key = Buffer.from('hello')
+const keys = Buffer.concat([int(0),key,Buffer.alloc(1)])
+const word = Buffer.concat([Buffer.from([key.length]),key])
+const idx = Buffer.concat([int(1),word,word,int(keys.length+8),int(keys.length)])
+const record = Buffer.from('<p>你好，见面时的招呼。</p>\0')
+fs.writeFileSync(path.join(dict,'fixture.mdx'),Buffer.concat([int(header.length),header,int(adler32(header)).reverse(),
+  int(1),int(1),int(idx.length),int(keys.length+8),idx,pack(keys),
+  int(1),int(1),int(8),int(record.length+8),int(record.length+8),int(record.length),pack(record)]))
 const port = 19392, url = 'http://127.0.0.1:' + port
-const server = spawn(process.execPath,['server/index.js'],{stdio:'inherit',windowsHide:true,env:{...process.env,MOREAD_PORT:String(port),MOREAD_LIBRARY_DIR:lib,MOREAD_DATA_DIR:path.join(tmp,'data'),MOREAD_TEST_ADD_GRACE:'20'}})
+if (await fetch(url+'/api/status').then(()=>true,()=>false)) throw Error('测试端口已占用 '+port)
+const server = spawn(process.execPath,['server/index.js'],{stdio:'inherit',windowsHide:true,env:{...process.env,MOREAD_DICT_DIR:dict,MOREAD_PORT:String(port),MOREAD_LIBRARY_DIR:lib,MOREAD_DATA_DIR:path.join(tmp,'data'),MOREAD_TEST_ADD_GRACE:'20'}})
 let browser
 try {
   browser = await puppeteer.launch({executablePath:process.env.CHROME_PATH || 'C:/Program Files/Google/Chrome/Application/chrome.exe',headless:true})
@@ -24,9 +40,13 @@ try {
     const c=document.createElement('canvas');c.width=450;c.height=780
     const ctx=c.getContext('2d');ctx.fillStyle='#abcdef';ctx.fillRect(0,0,450,780)
     ctx.font='72px sans-serif';ctx.fillStyle='#112233';ctx.fillText(String(i+1),90,140)
+    ctx.font='bold 42px Arial';ctx.fillText('HELLO WORLD',50,280)
+    ctx.fillStyle='#b02b40';ctx.beginPath();ctx.arc(207,311,10,0,Math.PI*2);ctx.fill()
     return c.toDataURL().split(',')[1]
   }))
-  const input = process.argv[2]
+  const ocr = process.argv.includes('--ocr')
+  const input = ocr ? null : process.argv[2]
+  const shot = name => ocr && p.screenshot({path:path.join(os.tmpdir(),'moread-'+name+'.png')})
   const file = path.join(tmp,'test.cbz')
   const data = Object.fromEntries(png.map((b,i)=>[(i+1)+'.png',Buffer.from(b,'base64')]).reverse())
   for(const invalid of [{'../1.png':data['1.png']},{'1.zip':data['1.png']},{'foo.txt':new Uint8Array()},{'bad.jpg':new Uint8Array(10)}]) {
@@ -131,13 +151,47 @@ try {
     const saved = p.waitForResponse(r=>r.url()===url+'/api/settings' && r.request().method()==='POST')
     await p.$eval(interval,el=>{el.value='3';el.dispatchEvent(new Event('change',{bubbles:true}))})
     assert.equal((await (await saved).json()).settings.proactive.comicPages,3)
+    const recognize = (mode,pages=[2])=>post('/api/books/'+book.id+'/comic-ocr',{pages,mode})
+    if (ocr) {
+      assert.equal((await recognize()).mode,'off')
+      await recognize('demand')
+      for (let i=0;i<80;i++) {
+        await sleep(500)
+        const status=await recognize()
+        assert(!status.error)
+        if (!status.busy) break
+      }
+      const result=await recognize()
+      assert.equal(result.done,3)
+      assert(result.lines[2].some(l=>/HELLO/.test(l.t)),JSON.stringify(result.lines[2]))
+      console.log('PASS local OCR and adjacent cache')
+    }
     await progress(0)
     await progress(2,0) // 非相邻的双页数据只计当前页
     assert.equal((await tasks()).length,0)
     await progress(1,1)
     const [task] = await tasks()
     assert.match(task.content,/第1–3页/)
-    assert.match(task.content,/get_image/)
+    assert.match(task.content,/locate_comic/)
+    if (ocr) assert.match(task.content,/HELLO/)
+    for (const cell of [undefined,'D4','D4.F2','D4.F2.A1',...(ocr?['L1']:[])]) {
+      const preview=await call('locate_comic',{section:2,cell})
+      assert.equal(preview.content[0].type,'image',preview.content[0].text)
+      if (ocr) fs.writeFileSync(path.join(os.tmpdir(),'moread-grid-'+(cell||'whole')+'.jpg'),Buffer.from(preview.content[0].data,'base64'))
+    }
+    assert.equal((await call('locate_comic',{section:2,pin:{x:.25,y:.4}})).content[0].type,'image')
+    assert((await call('locate_comic',{section:2,pin:{x:1.2,y:.4}})).isError)
+    assert((await call('locate_comic',{section:2,pin:{x:.25,y:.4},cell:'C2'})).isError)
+    assert((await call('locate_comic',{section:9})).isError)
+    assert((await call('locate_comic',{section:2,cell:'Z5'})).isError)
+    const mark=cell=>call('add_annotation',{section:2,quote:'第3页',note:'这里有一颗小红点，你看到了吗？',cell})
+    assert((await mark('A9')).isError)
+    const marked=await mark('D4.F2')
+    assert(!marked.isError,marked.content[0].text)
+    const annotations = async()=> (await fetch(url+'/api/books/'+book.id+'/annotations')).json()
+    const first=(await annotations()).find(a=>a.pin)
+    assert.deepEqual(first.pin,{x:29.5/64,y:25.5/64})
+    console.log('PASS locator and validated annotation coordinates')
     const page = await call('get_image',{section:2})
     assert.equal(page.content[0].type,'image',page.content[0].text)
     assert.equal((await call('get_image',{section:9})).isError,true)
@@ -161,11 +215,104 @@ try {
     await channel.body.cancel()
     await p.setViewport({width:1450,height:900,isMobile:false,hasTouch:false})
     await go(false)
+    await p.waitForSelector('.comic-dot',{timeout:6000})
+    await p.click('#display')
+    if (ocr) assert.equal(await p.$eval('[data-key=ocr].on',b=>b.dataset.value),'demand')
+    await shot('menu')
+    await p.click('[data-key=pins][data-value=add]')
+    await p.mouse.click(390,640)
+    await p.waitForSelector('#popover:not([hidden]) #replyInput',{timeout:3500})
+    await p.type('#replyInput','我在画面上的笔记')
+    await p.click('[data-savenote]')
+    await p.waitForFunction(()=>document.querySelectorAll('.comic-dot').length===2,{timeout:4500})
+    await p.keyboard.press('Escape')
+    const manual=(await annotations()).find(a=>a.author==='me' && a.pin)
+    assert.equal(manual.note,'我在画面上的笔记')
+    await fetch(url+'/api/books/'+book.id+'/annotations/'+manual.id,{method:'DELETE'})
+    await p.waitForFunction(()=>document.querySelectorAll('.comic-dot').length===1)
+    await p.evaluate(()=>moreadViewer().zoom(1))
+    await p.waitForFunction(()=>moreadViewer().visible().every(im=>im.naturalWidth) && !!document.querySelector('.comic-dot'))
+    await p.evaluate(()=>moreadViewer().zoom(0))
+    await p.waitForFunction(()=>moreadViewer().visible().every(im=>im.naturalWidth) && !!document.querySelector('.comic-dot'))
+    console.log('PASS manual pin, saved comment, remove, zoom')
+    await p.click('.comic-dot')
+    await p.waitForSelector('.comic-bubble')
+    await shot('spread')
+    const dot=await (await p.$('.comic-dot')).boundingBox()
+    const plane=await (await p.$('.comic-plane[data-page="2"]')).boundingBox()
+    assert(Math.abs(plane.x+plane.width*first.pin.x-dot.x-dot.width/2)<2)
+    await p.mouse.move(dot.x+16,dot.y+16);await p.mouse.down()
+    await p.mouse.move(dot.x+48,dot.y+50,{steps:6});await p.mouse.up()
+    await sleep(450)
+    assert((await annotations()).find(a=>a.pin).pin.x>first.pin.x)
+    if (ocr) {
+      await p.waitForFunction(()=>[...document.querySelectorAll('.comic-plane[data-page="2"] span')].some(e=>e.textContent.includes('HELLO')),{timeout:6000})
+      const text = await p.evaluateHandle(()=>[...document.querySelectorAll('.comic-plane[data-page="2"] span')].find(e=>e.textContent.includes('HELLO')))
+      const r = await text.boundingBox()
+      await p.mouse.click(r.x+r.width*.18,r.y+r.height/2,{clickCount:2})
+      await p.waitForSelector('#dictcard:not([hidden])',{timeout:4000})
+      await p.waitForFunction(()=>document.querySelector('#dictcard iframe')?.srcdoc.includes('你好'),{timeout:4000})
+      await shot('dictionary')
+      assert.match(await p.$eval('.dc-word',e=>e.textContent),/HELLO/)
+      await p.click('[data-dc=vocab]')
+      await p.waitForSelector('[data-dc=vocab].on',{timeout:3500})
+      await p.click('[data-dc=close]')
+    }
+    await p.evaluate(()=>getSelection().removeAllRanges())
+    const long=await call('add_annotation',{section:2,quote:'第3页',pin:{x:.67,y:.43},note:'试试长批注，点击后可以继续讨论。'.repeat(32)})
+    assert(!long.isError,long.content[0].text)
+    await p.waitForFunction(()=>document.querySelectorAll('.comic-dot').length===2,{timeout:3500})
+    await p.evaluate(()=>moreadViewer().setDisplay('pins','all'))
+    await p.waitForFunction(()=>document.querySelectorAll('.comic-bubble').length===2)
+    await shot('bubbles')
+    const rects=await p.$$eval('.comic-bubble',els=>els.map(b=>b.getBoundingClientRect().toJSON()))
+    assert(rects.every(r=>r.x>=0 && r.right<1450 && r.height<240))
+    assert(rects[0].right<=rects[1].left || rects[1].right<=rects[0].left || rects[0].bottom<=rects[1].top || rects[1].bottom<=rects[0].top)
+    await p.evaluate(()=>moreadViewer().setDisplay('pins','hide'))
+    await p.waitForFunction(()=>!document.querySelector('.comic-dot'))
+    await p.evaluate(()=>moreadViewer().setDisplay('pins','dots'))
     await p.waitForSelector('.comic-notes button')
     await p.click('.comic-notes button')
     await p.waitForFunction(()=>document.body.innerText.includes('读图测试'))
     await p.setViewport({width:390,height:800,isMobile:true,hasTouch:true})
     await go(true)
+    await p.waitForSelector('.comic-dot',{timeout:5000})
+    const originalDot=await p.$('.comic-dot')
+    await p.evaluate(()=>moreadViewer().refreshAnnotations())
+    await p.evaluate(()=>new Promise(ok=>requestAnimationFrame(()=>requestAnimationFrame(()=>ok()))))
+    assert(await originalDot.evaluate(el=>el.isConnected))
+    await p.tap('.comic-dot')
+    await p.waitForSelector('.comic-bubble',{timeout:4000})
+    await shot('mobile-pin')
+    await p.tap('.comic-dot')
+    if (ocr) {
+      await p.waitForSelector('.comic-text',{timeout:4500})
+      await p.evaluate(()=>{
+        const text=[...document.querySelectorAll('.comic-text')].find(e=>e.textContent.includes('HELLO')).firstChild
+        getSelection().setBaseAndExtent(text,0,text,5)
+      })
+      await p.waitForSelector('#sel [data-act=dict]',{timeout:4000})
+      await p.tap('#sel [data-act=dict]')
+      await p.waitForSelector('.sheet[data-name=dictionary] .primary-m',{timeout:4000})
+      assert((await p.$eval('.sheet-body iframe',e=>e.srcdoc)).includes('你好'))
+      await sleep(350)
+      await shot('mobile-dictionary')
+      await p.touchscreen.tap(45,165)
+      await p.waitForSelector('.shade',{hidden:true,timeout:2500})
+      await sleep(300)
+      await recognize('all')
+      for(let i=0;i<80;i++){
+        const s=await recognize()
+        assert(!s.error)
+        if (!s.busy) break
+        await sleep(450)
+      }
+      assert.equal((await recognize()).done,book.sectionCount)
+      await recognize('off')
+      assert.deepEqual((await recognize()).lines[2],[])
+      assert(!(await call('locate_comic',{section:2})).content[1].text.includes('HELLO'))
+      console.log('PASS desktop and mobile lookup, vocabulary and OCR off')
+    }
     await p.waitForSelector('.comic-notes button',{timeout:5000})
     await p.click('.comic-notes button')
     await p.waitForFunction(()=>document.body.innerText.includes('读图测试'),{timeout:5000})

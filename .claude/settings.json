@@ -63,6 +63,7 @@
       "mcp__moread__search_book",
       "mcp__moread__grep_book",
       "mcp__moread__get_image",
+      "mcp__moread__locate_comic",
       "mcp__moread__list_annotations",
       "mcp__moread__list_notes",
       "mcp__moread__get_questions",

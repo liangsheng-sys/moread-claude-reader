@@ -34,6 +34,8 @@ import { BACKENDS, shown, preferred, isBridge } from './backends.js'
 import { asWho, duoOn, NAMES, withBy } from './speakers.js'
 import { buildId } from './build.js'
 import { coverFor, MIME as COVER_MIME } from './cover.js'
+import { requestComicOcr, comicStatus, comicLines } from './comic-ocr.js'
+import { validPin } from './comic-map.js'
 import { cancelOcr, initOcr, ocrLayer, startOcr } from './ocr.js'
 import { loadConfig, root } from './config.js'
 import { startImport, getJob, parseBookmarks, extractUrls } from './web-import.js'
@@ -136,7 +138,7 @@ app.get('/api/books/:id', (req, res) => {
   if (!book) return
   const chapters = book.meta ? proactive.chaptersOf(book.meta) : []
   const si = book.meta?.format === 'pdf' ? null : sectionInfo(book.id)
-  res.json({ ...summary(book), sectionChars: si?.sectionChars, cjk: si?.cjk, toc: book.meta?.toc ?? [], tocSource: book.meta?.tocSource ?? 'book', tocUsable: !chapters.fallback, chapters, state: readerState(store.getState(book.id)) })
+  res.json({ ...summary(book), ...(proactive.isComic(book.meta) && { comicOcr:comicStatus(book.id) }), sectionChars: si?.sectionChars, cjk: si?.cjk, toc: book.meta?.toc ?? [], tocSource: book.meta?.tocSource ?? 'book', tocUsable: !chapters.fallback, chapters, state: readerState(store.getState(book.id)) })
 })
 
 /** 给阅读器的 state：每一段阅读的记录和撤销用的快照阅读器用不到，不发。 */
@@ -145,6 +147,18 @@ function readerState(st) {
   return st.pastReadings ? { ...rest, pastReadings: st.pastReadings.map(({ saved, ...r }) => r) } : rest
 }
 
+// 漫画只返回可见页的文字。预读相邻页的结果保留在本机。
+app.post('/api/books/:id/comic-ocr', (req,res) => {
+  const book = bookOr404(req,res)
+  if (!book) return
+  const { pages, mode } = req.body
+  if (!proactive.isComic(book.meta) || !Array.isArray(pages) || !pages.length || pages.length > 2 ||
+      !pages.every(n => Number.isInteger(n) && n >= 0 && n < book.meta.sectionCount) ||
+      (pages.length === 2 && pages[1] !== pages[0]+1) ||
+      (mode !== undefined && !['off','demand','all'].includes(mode))) return res.sendStatus(400)
+  requestComicOcr(book,pages,mode)
+  res.json({ ...comicStatus(book.id), lines:Object.fromEntries(pages.map(n=>[n,comicLines(book.id,n)])) })
+})
 // 扫描版 PDF：本机文字识别（排队、暂停、取透明文字层）
 app.post('/api/books/:id/ocr', (req, res) => {
   const book = bookOr404(req, res)
@@ -367,7 +381,8 @@ app.post('/api/books/:id/annotations', (req, res) => {
   const book = bookOr404(req, res)
   if (!book) return
   const { section, quote, note, style, color, cfi } = req.body
-  const item = store.addAnnotation(book.id, { section, quote, note: note ?? '', style, color, cfi, author: 'me', ...writtenAt(req, 'createdAt') })
+  const pin = proactive.isComic(book.meta) && validPin(req.body.pin) ? { x:req.body.pin.x, y:req.body.pin.y } : null
+  const item = store.addAnnotation(book.id, { section, quote, ...(pin && { pin }), note: note ?? '', style, color, cfi, author: 'me', ...writtenAt(req, 'createdAt') })
   if (item.note && duoOn()) duo.annotated('me', { bookId: book.id, section, annotationId: item.id })
   res.json(item)
 })
@@ -375,9 +390,14 @@ app.patch('/api/books/:id/annotations/:ann', (req, res) => {
   const book = bookOr404(req, res)
   if (!book) return
   const patch = {}
+  if ('pin' in req.body) {
+    const { pin } = req.body
+    if (!proactive.isComic(book.meta) || !validPin(pin)) return res.sendStatus(400)
+    patch.pin = { x:pin.x, y:pin.y }
+  }
   for (const k of ['note', 'style', 'color', 'cfi']) if (k in req.body) patch[k] = req.body[k]
   const noted = duoOn() && patch.note && store.listAnnotations(book.id).find(a => a.id === req.params.ann && a.author === 'me')?.note
-  const item = store.updateAnnotation(book.id, req.params.ann, patch)
+  const item = store.updateAnnotation(book.id, req.params.ann, patch, { quiet: !!patch.pin && Object.keys(patch).length === 1 })
   if (item?.author === 'me' && patch.note && duoOn() && noted !== patch.note) duo.annotated('me', { bookId: book.id, section: item.section, annotationId: item.id })
   item ? res.json(withBy(item)) : res.status(404).end()
 })

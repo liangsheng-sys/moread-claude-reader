@@ -15,6 +15,8 @@ import { callFor, duoGuide, duoOn, NAMES, speakerOf } from './speakers.js'
 import { recordUse } from './memory-usage.js'
 import { CORE_MAX, coreMemories, deleteMemory, getBookSummary, getMemory, MEMORY_KINDS, recallMemories, saveBookSummary, saveMemory, updateMemory } from './memory.js'
 import { listOutlines, listTerms, saveOutline, saveTerm } from './knowledge.js'
+import { drawComicMap, comicTarget, validPin } from './comic-map.js'
+import { comicContext, comicLines } from './comic-ocr.js'
 import { renderPdfPage } from './render.js'
 import { formatInboxItem } from './inbox.js'
 import fs from 'node:fs'
@@ -61,6 +63,16 @@ function resolve(bookId) {
   if (!book) return { error: `找不到书籍 ${id}` }
   if (!book.meta) return { error: `《${summary(book).title}》还在解析中（${book.status.stage}），稍后再试。` }
   return { id, book, meta: book.meta }
+}
+
+const comicPosition = {
+  cell: z.string().max(8).optional().describe('漫画格号如 D4.F2 或 OCR 行号 L1；与 pin 二选一'),
+  pin: z.object({ x:z.number().min(0).max(1), y:z.number().min(0).max(1) }).optional()
+    .describe('直接定位。原图左上角为 (0,0)，右下角为 (1,1)，例如横向36%纵向42%填 x=0.36,y=0.42。先用 locate_comic 核对。'),
+}
+function resolveTarget(id,section,cell,pin) {
+  if (cell != null && pin) return null
+  return pin ? { ...pin, direct:true, span:0 } : comicTarget(cell,comicLines(id,section))
 }
 
 const sectionName = (meta, s) => isComic(meta) ? `第${s + 1}页` : meta.format === 'pdf' ? `第${s}页` : `第${s}节`
@@ -506,6 +518,26 @@ export function createMcpServer(as = 'claude') {
       res.hits.map(h => `- ${sectionName(r.meta, h.section)}：…${h.context}…`).join('\n'))
   })
 
+  server.registerTool('locate_comic', {
+    description: '看漫画单页并为批注定位。先省略 cell 看全图，按 A–H 列、1–8 行选格，再传 D4 放大核对，红圈为当前落点。需要更精细时在局部网格继续选 D4.F2，最多三级。也可传本页 OCR 行号 L1。也可直接传 pin 核对落点。最终把 cell 或 pin 原样传给 add_annotation。',
+    inputSchema: { ...bookArg, section:z.number().int().min(0).describe('漫画页码减一'), ...comicPosition },
+  }, async ({book_id,section,cell,pin}) => {
+    const r = resolve(book_id)
+    if (r.error) return fail(r.error)
+    if (!isComic(r.meta)) return fail('只适用于漫画。')
+    if (section > scopeOf(r.id,r.meta,false).max || store.knownFurthest(store.getState(r.id)) == null) return fail('这页还没读到。')
+    const p = loadBook(r.id).sections[section]?.imagePaths?.[0]
+    if (!p) return fail('没有这一页。')
+    const target = cell == null && !pin ? null : resolveTarget(r.id,section,cell,pin)
+    if ((cell != null || pin) && !target) return fail('格号或行号无效，或与 pin 重复。先省略定位参数查看整页。')
+    try {
+      const img = await readEpubImage(readableFile(r.book),p)
+      const map = await drawComicMap(Buffer.from(img.data,'base64'),cell,target)
+      const label = pin ? '红圈为指定坐标。核对后将 pin 原样传给 add_annotation。' : cell ? '红圈为 '+cell+' 的落点。'+(target.line || cell.split('.').length === 3 ? '确认后使用该编号。' : '细化时追加英文点和新的格号。') : '选字母列和数字行，例如 D4。'
+      return { content:[map,{ type:'text',text:sectionName(r.meta,section)+'，section='+section+'。'+label+'\n'+comicContext(r.id,section,section,true) }] }
+    } catch { return fail('定位图不可用，请改用 get_image 并留整页批注。') }
+  })
+
   server.registerTool('get_image', {
     description: 'EPUB：返回某一节里的第 n 张图片，供你直接看图。（PDF 请用 view_page。）',
     inputSchema: { ...bookArg, section: z.number().int(), n: z.number().int().min(1).optional().describe('第几张，默认 1') },
@@ -584,7 +616,7 @@ export function createMcpServer(as = 'claude') {
     return text(list.map(a => ({
       id: a.id, where: sectionName(r.meta, a.section), by: called(a),
       unread: ahead(a) ? '用户还没读到这里，不要跟他提这条的内容' : undefined,
-      quote: a.quote, note: a.note || undefined, style: a.style, favorite: a.favoritedAt ? true : undefined,
+      quote: a.quote, pin: a.pin, note: a.note || undefined, style: a.style, favorite: a.favoritedAt ? true : undefined,
       replies: a.replies.length ? a.replies.map(x => `${called(x)}：${x.text}${x.images?.length ? `（附了 ${x.images.length} 张图，用 get_attachment 看，attachment_id：${x.images.map(im => im.id).join(' / ')}）` : ''}`) : undefined,
     })))
   })
@@ -594,13 +626,14 @@ export function createMcpServer(as = 'claude') {
     inputSchema: {
       ...bookArg,
       section: z.number().int().describe('页码（PDF）或节号（EPUB）'),
-      quote: z.string().min(2).describe('逐字原文'),
+      quote: z.string().min(2).describe('逐字原文，漫画填第N页'),
+      ...comicPosition,
       note: z.string().describe('你的批注'),
       style: z.enum(['highlight', 'underline', 'wavy']).optional(),
       color: z.enum(['yellow', 'green', 'blue', 'pink', 'purple']).optional(),
       task_id: z.string().optional().describe('主动陪读任务带来的 task_id（有就必须带上，用于额度控制）'),
     },
-  }, async ({ book_id, section, quote, note, style = 'wavy', color = 'purple', task_id }) => {
+  }, async ({ book_id, section, quote, note, cell, pin:point, style = 'wavy', color = 'purple', task_id }) => {
     const r = resolve(book_id)
     if (r.error) return fail(r.error)
     const s = loadBook(r.id).sections.find(x => x.index === section)
@@ -611,6 +644,9 @@ export function createMcpServer(as = 'claude') {
     const squash = t => normalizeChars(t).replace(/\s+/g, '')
     const comic = isComic(r.meta)
     if (comic && squash(quote) !== sectionName(r.meta, section)) return fail(`漫画批注请用 quote="${sectionName(r.meta, section)}"。`)
+    const target = comic && (cell != null || point) && resolveTarget(r.id,section,cell,point)
+    if ((cell != null || point) && !validPin(target)) return fail('请仅在漫画使用 cell 或 pin，一次只选一种。')
+    const pin = target ? { x:target.x, y:target.y } : null
     if (comic) quote = sectionName(r.meta, section)
     if (!comic && !squash(s.text).includes(squash(quote))) return fail(`${sectionName(r.meta, section)}里找不到这段原文，请用 read_book_section 核对后逐字引用。`)
     const dup = store.listAnnotations(r.id).find(a => a.author === 'claude' && a.section === section && squash(a.quote) === squash(quote) && (!comic || (task_id ? a.taskId === task_id : a.note === note)))
@@ -622,7 +658,7 @@ export function createMcpServer(as = 'claude') {
       if (!q.ok) return fail(q.reason)
       batch = { taskId: task_id, taskAt: q.taskAt, ...(q.taskType && { taskType: q.taskType }) }
     }
-    const item = store.addAnnotation(r.id, { section, quote, note, style, color, author: 'claude', proactive: !!task_id, ...batch, ...modelTag(as) })
+    const item = store.addAnnotation(r.id, { section, quote, note, style, color, ...(pin && { pin }), author: 'claude', proactive: !!task_id, ...batch, ...modelTag(as) })
     if (two) duo.annotated(as, { bookId: r.id, section, annotationId: item.id })
     store.logExchange({ role: 'claude', kind: 'annotation', bookId: r.id, section, chars: chars(note), proactive: !!task_id })
     return text(`已在${sectionName(r.meta, section)}留下批注（id: ${item.id}）。`)

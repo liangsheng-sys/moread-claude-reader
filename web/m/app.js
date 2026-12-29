@@ -55,7 +55,7 @@ const FOLIATE = ['view', 'epub', 'epubcfi', 'progress', 'overlayer', 'text-walke
 const PDF = ['/pdf-view.js', '/vendor/pdfjs/build/pdf.mjs', '/vendor/pdfjs/build/pdf.worker.mjs', '/vendor/pdfjs/web/pdf_viewer.mjs', '/vendor/pdfjs/web/pdf_viewer.css']
 export async function keepForOffline(book) {
   const b = `/api/books/${book.id}`
-  const urls = [...COMMON, ...(book.format === 'pdf' ? PDF : ['/epub-view.js', '/m/comic.js', ...FOLIATE]), b, ...['annotations', 'messages', 'knowledge', 'lang'].map(k => `${b}/${k}`)]
+  const urls = [...COMMON, ...(book.format === 'pdf' ? PDF : ['/epub-view.js', '/m/comic.js', '/m/comic-layer.js', ...FOLIATE]), b, ...['annotations', 'messages', 'knowledge', 'lang'].map(k => `${b}/${k}`)]
   if (book.ocr && book.ocr.stage !== 'none') urls.push(`${b}/ocr`)
   let bad = 0
   await Promise.all([0, 1, 2, 3].map(async () => { for (let u; (u = urls.shift());) { const r = await fetch(u).catch(() => null); if (!r?.ok || r.headers.get('x-cc-offline')) bad++; else await r.arrayBuffer().catch(() => { bad++ }) } }))

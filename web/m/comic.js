@@ -1,7 +1,8 @@
 // 位置沿用转换后 EPUB 的零基节号。双页只是显示方式，切换时保留选中的原页。
+import { createComicLayer } from './comic-layer.js'
 import { configure, ZipReader, BlobReader, BlobWriter, TextWriter } from '/vendor/foliate/vendor/zip.js'
 const clamp = (v, min, max) => Math.min(max, Math.max(min, v))
-export async function createComicViewer({ stage, url, initial, onRelocate, getAnnotations, onAnnotationClick, onTap, keysBlocked, touch, id, toast }) {
+export async function createComicViewer({ stage, url, initial, initialOcr, onRelocate, getAnnotations, onAnnotationClick, onSelect, onWordDblClick, onLanguage, onCreate, onTap, keysBlocked, touch, id, toast, action }) {
   configure({ useWebWorkers: false })
   const file = typeof url === 'string' ? await (await fetch(url)).blob() : url
   const reader = new ZipReader(new BlobReader(file))
@@ -12,7 +13,7 @@ export async function createComicViewer({ stage, url, initial, onRelocate, getAn
   const sizes = entries.find(e => e.filename === 'OEBPS/sizes.json')
   const ratios = sizes ? JSON.parse(await sizes.getData(new TextWriter())) : []
   const key = 'comic.' + (touch ? 'mobile.' : 'desktop.') + id
-  const opt = { layout: touch ? 'scroll' : 'single', direction: 'ltr', cover: 'alone', margin: touch ? '0' : '8' }
+  const opt = { pins:'dots', layout: touch ? 'scroll' : 'single', direction: 'ltr', cover: 'alone', margin: touch ? '0' : '8' }
   try { Object.assign(opt, JSON.parse(localStorage.getItem(key))) } catch {}
   let section = clamp(initial?.section || 0, 0, total - 1), zoom = 1
   const spread = () => opt.layout === 'double'
@@ -32,10 +33,12 @@ export async function createComicViewer({ stage, url, initial, onRelocate, getAn
   notes.style.cssText = 'position:absolute;right:16px;bottom:calc(32px + env(safe-area-inset-bottom));display:flex;gap:6px;max-width:85%;overflow-x:auto'
   stage.after(notes)
   function refreshAnnotations() {
+    layer.refresh()
     const start = first(section)
     notes.replaceChildren()
+    if (opt.pins === 'hide') return
     for (const a of getAnnotations()) {
-      if (a.section < start || a.section >= start + count(start)) continue
+      if (a.pin || a.section < start || a.section >= start + count(start)) continue
       const btn = document.createElement('button')
       btn.className = 'btn'
       btn.style.cssText = 'background:var(--surface);border:1px solid var(--line);border-radius:20px;padding:7px 12px;white-space:nowrap'
@@ -45,13 +48,17 @@ export async function createComicViewer({ stage, url, initial, onRelocate, getAn
       notes.append(btn)
     }
   }
-  const report = () => { refreshAnnotations(); onRelocate(position()) }
+  const active = new Set()
+  const layer = createComicLayer({ stage, id, opt, touch, total, initialOcr, getAnnotations, onAnnotationClick, onSelect, onWordDblClick, onLanguage, onCreate, toast, action,
+    images: () => active,
+    current: () => { const a = first(section); return count(a) === 2 ? [a,a+1] : [a] },
+  })
+  const report = () => { refreshAnnotations(); layer.relocate(); onRelocate(position()) }
   stage.style.cssText = 'overflow:auto;overscroll-behavior:contain;user-select:none;overflow-anchor:none'
   if (touch) {
     document.querySelector('meta[name=viewport]').content = 'width=device-width,initial-scale=1,maximum-scale=5,viewport-fit=cover'
     stage.addEventListener('click', e => { if ((visualViewport?.scale ?? 1) <= 1) onTap({ x: e.clientX }) })
   }
-  const active = new Set()
   function release(img) {
     active.delete(img)
     if (img.src) URL.revokeObjectURL(img.src)
@@ -68,6 +75,7 @@ export async function createComicViewer({ stage, url, initial, onRelocate, getAn
       if (img._job !== job) return
       img.src = URL.createObjectURL(blob)
       await img.decode()
+      layer.refresh()
       if (img._job === job && !ratios[img.dataset.page] && scrolling()) img.style.aspectRatio = img.naturalWidth + '/' + img.naturalHeight
     } catch { if (img._job === job) toast(T('漫画文件损坏或格式不支持，请检查压缩包和图片')) }
   }
@@ -149,15 +157,35 @@ export async function createComicViewer({ stage, url, initial, onRelocate, getAn
   return {
     total, goTo, goToToc: goTo, locate: goTo, getPosition: position, restore: p => goTo(p.section),
     goToFraction: f => goTo(Math.round(f * (total - 1))), prev: () => turn(-direction()), next: () => turn(direction()),
-    clearSelection() {}, refreshAnnotations,
+    clearSelection() { getSelection()?.removeAllRanges() }, refreshAnnotations,
+    goToAnn(a) {
+      goTo(a.section)
+      if (a.pin && scrolling()) {
+        const img = frame.children[a.section]
+        stage.scrollTop = img.offsetTop + a.pin.y*img.clientHeight - stage.clientHeight/2
+      }
+    },
     zoom(d) { zoom = d ? clamp(zoom + d * .25, .5, 4) : 1; render() },
     displayGroups: () => [
+      group('pins', T('画面批注'), [['dots',T('圆点')], ['all',T('全部展开')], ['hide',T('隐藏')], ['add',T('写批注')]]),
+      { ...group('ocr', T('本机 OCR'), [['off',T('关')],['demand',T('按需识别')],['all',T('全书识别')]]), value:layer.mode() },
       group('layout', T('漫画排版'), [['single', T('单页')], ...(!touch ? [['double', T('双页')]] : []), ['scroll', T('连续滚动')]]),
       group('direction', T('翻页方向'), [['ltr', T('从左到右')], ['rtl', T('从右到左')]]),
       group('cover', T('封面'), [['alone', T('封面独页')], ['pair', T('与下页并排')]], !spread()),
       group('margin', T('页边距'), [['0', T('无')], ['8', T('窄')], ['24', T('宽')]]),
     ],
-    setDisplay(k, v) { opt[k] = v; try { localStorage.setItem(key, JSON.stringify(opt)) } catch {}; zoom = 1; render(); report() },
+    setDisplay(k, v) {
+      if (k === 'ocr') return layer.recognize(v)
+      if (k === 'pins' && v === 'add') {
+        if (opt.pins === 'hide') opt.pins = 'dots'
+        layer.add()
+        return
+      }
+      opt[k] = v
+      try { localStorage.setItem(key, JSON.stringify(opt)) } catch {}
+      if (k === 'pins') return refreshAnnotations()
+      zoom = 1; render(); report()
+    },
     visible: () => [...frame.children].filter(im => !scrolling() || +im.dataset.page === section),
   }
 }

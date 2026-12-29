@@ -3,6 +3,7 @@
 // Claude 只在真正需要它的时候被叫醒。所有触发都受设置开关、每日上限和「Claude 是否在线」约束。
 import { isFiction, listsWithBook, nextLabel, placeLabel } from './shelf.js'
 import { fictionChapterLines, fictionSessionLines, fictionStuckLine, fictionWelcomeLines, NO_SPOILER } from './fiction-tasks.js'
+import { comicContext } from './comic-ocr.js'
 import { getBook } from './library.js'
 import { sectionInfo } from './eta.js'
 import { getSettings } from './settings.js'
@@ -357,7 +358,9 @@ function chapterTask(type, bookId, meta, ch, extra = '', part2 = null) {
   if (isComic(meta)) {
     const lines = [
       `[主动陪读·漫画] 用户已读完《${meta.title}》${ch.title}。只看这一组，不读后文，不剧透。`,
-      `用 get_image（book_id="${bookId}"，section 在 ${ch.start} 到 ${ch.end} 之间，含两端）选看最多 ${n} 页。看不到图片就跳过，不猜测。`,
+      `用 locate_comic（book_id="${bookId}"，section 在 ${ch.start} 到 ${ch.end} 之间，含两端）选看最多 ${n} 页。看不到图片就跳过，不猜测。`,
+      '标注画面细节时选格号（如 D4），再用 locate_comic 传 cell 放大核对，细化为 D4.F2。能判断相对坐标时也可传 pin={x:0.36,y:0.42} 核对。对白可选 OCR 行号 L1。把最终 cell 或 pin 交给 add_annotation；没把握就省略 cell 留整页批注。工具不可用时用 get_image。',
+      comicContext(bookId,ch.start,ch.end),
       `只在实际看过的页用 add_annotation，最多 ${n} 条，每页一条。section 从 0 开始，quote 填对应页码，例如 section=${ch.start} 时 quote="第${ch.start + 1}页"。note 指出具体哪一格，再聊构图、动作或对白。不必凑数。`,
       QUIET,
     ]

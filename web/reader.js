@@ -1110,11 +1110,11 @@ selbar.addEventListener('click', async e => {
   const color = e.target.closest('[data-color]')?.dataset.color
   const act = e.target.closest('[data-act]')?.dataset.act
   if (color || act === 'wavy') {
-    await api(`${base}/annotations`, { method: 'POST', body: { section: sel.section, quote: sel.text, cfi: sel.cfi, style: color ? 'highlight' : 'wavy', color: color ?? 'blue' } })
+    await api(`${base}/annotations`, { method: 'POST', body: { section: sel.section, quote: sel.text, pin:sel.pin, cfi: sel.cfi, style: color ? 'highlight' : 'wavy', color: color ?? 'blue' } })
     viewer.clearSelection(); hideSelbar()
   } else if (act === 'note') {
     // 一步到位：按第一种颜色划线，直接打开批注输入框（参考 Kindle 的「笔记」）
-    const item = await api(`${base}/annotations`, { method: 'POST', body: { section: sel.section, quote: sel.text, cfi: sel.cfi, style: 'highlight', color: swatches(S.colors)[0]?.id ?? 'yellow' } })
+    const item = await api(`${base}/annotations`, { method: 'POST', body: { section: sel.section, quote: sel.text, pin:sel.pin, cfi: sel.cfi, style: 'highlight', color: swatches(S.colors)[0]?.id ?? 'yellow' } })
     if (!S.annotations.some(a => a.id === item.id)) S.annotations.push(item)
     viewer.clearSelection(); hideSelbar()
     viewer.refreshAnnotations()
@@ -1669,7 +1669,17 @@ const common = {
   saveCfi: (annId, cfi) => api(`${base}/annotations/${annId}`, { method: 'PATCH', body: { cfi } }).catch(() => {}),
 }
 try {
-  viewer = comic ? await (await import('./m/comic.js')).createComicViewer({ ...common, id, toast }) : isPdf
+  viewer = comic ? await (await import('./m/comic.js')).createComicViewer({ ...common, id, toast, initialOcr:book.comicOcr, action:toastAction,
+    onLanguage: () => lang.refreshLanguage(),
+    onCreate: async sel => {
+      try {
+        const item = await api(`${base}/annotations`, { method:'POST', body:{ section:sel.section, quote:sel.text, pin:sel.pin, color:'blue',style:'highlight' } })
+        if (!S.annotations.some(a=>a.id===item.id)) S.annotations.push(item)
+        viewer.refreshAnnotations()
+        showPopover(item.id,sel.rect,{compose:true})
+      } catch { toast(T('连接失败，请重试')) }
+    },
+  }) : isPdf
     ? await (await import('./pdf-view.js')).createPdfViewer(common)
     : await (await import('./epub-view.js')).createEpubViewer(common)
 } catch (e) {
@@ -1751,6 +1761,7 @@ menu.onclick = e => {
   }
   if (b.dataset.key === 'fontSize') { viewer.zoom({ dec: -1, inc: 1, reset: 0 }[b.dataset.value]); return }
   viewer.setDisplay(b.dataset.key, b.dataset.value)
+  if (b.dataset.key === 'pins' && b.dataset.value === 'add') { menu.hidden=true; return }
   renderDisplayMenu()
 }
 // 点面板里的按钮会重画面板，被点的按钮已经不在 DOM 里：不算点在外面

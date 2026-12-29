@@ -7,6 +7,7 @@ import path from 'node:path'
 import { promisify } from 'node:util'
 import { macTerminalScript } from '../server/companion-terminal.js'
 import { rpcCommand } from '../server/reader-rpc.js'
+import { initPersonas, writeCompanionSession, readCompanionSession, clearCompanionSession } from '../server/persona.js'
 import { hasAgy } from '../server/agy.js'
 
 const win = process.platform === 'win32'
@@ -50,5 +51,23 @@ try {
       else assert.deepEqual(rpcCommand(k), [bin])
     }
   }
-  console.log('OK terminal scripts, argument boundaries, concurrent launch and cleanup')
+  // A short sharing violation must not take down the driver. Permanent errors leave the last session intact.
+  initPersonas(tmp)
+  const rename = fs.renameSync
+  let blocked = win ? 2 : 0
+  try {
+    fs.renameSync = (...args) => {
+      if (blocked > 0) { blocked--; throw Object.assign(new Error('busy'), { code: 'EBUSY' }) }
+      return rename(...args)
+    }
+    writeCompanionSession({ sessionId: 'original' }, 'agy')
+    assert.equal(blocked, 0)
+    blocked = 20
+    assert.throws(() => writeCompanionSession({ sessionId: 'new' }, 'agy'), { code: 'EBUSY' })
+    assert.equal(readCompanionSession('agy').sessionId, 'original')
+    assert.ok(!fs.readdirSync(tmp).some(name => name.endsWith('.tmp')))
+  } finally { fs.renameSync = rename }
+  clearCompanionSession('original', 'agy')
+  assert.equal(readCompanionSession('agy'), null)
+  console.log('OK terminal scripts, argument boundaries, concurrent launch, session writes and cleanup')
 } finally { fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 3 }) }

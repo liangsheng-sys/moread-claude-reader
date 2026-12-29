@@ -27,6 +27,13 @@ export function depsFingerprint() {
 
 export const writeStamp = () => { try { fs.writeFileSync(STAMP, depsFingerprint()) } catch {} }
 
+// 更新和首次安装都应在写入依赖指纹前验证本机二进制能加载。
+export function checkMacNativeDeps() {
+  if (process.platform !== 'darwin') return
+  const check = spawnSync(process.execPath, ['-e', "require('@napi-rs/canvas').createCanvas(1,1); require('sharp'); require('onnxruntime-node')"], { cwd: root, stdio: 'inherit' })
+  if (check.status !== 0) throw Error(L('原生组件加载失败。请在此 Mac 上用 Node.js 24 运行 npm ci --include=optional。', 'Native modules failed to load. Run npm ci --include=optional on this Mac with Node.js 24.'))
+}
+
 /** 还缺哪些直接依赖（node_modules 里没有它的 package.json） */
 function missingDeps() {
   const pkg = readJson(path.join(root, 'package.json')) ?? {}
@@ -52,10 +59,7 @@ export function ensureDeps({ log = console.log } = {}) {
     ? spawnSync('npm', ['install', '--include=optional', '--no-audit', '--no-fund'], { cwd: root, stdio: 'inherit' })
     : spawnSync('npm install --no-audit --no-fund', { cwd: root, shell: true, stdio: 'inherit', windowsHide: true })
   if (r.status !== 0) throw new Error(L(`npm install 没有成功（退出码 ${r.status ?? r.error?.code}）`, `npm install failed (exit code ${r.status ?? r.error?.code})`))
-  if (mac) {
-    const check = spawnSync(process.execPath, ['-e', "require('@napi-rs/canvas').createCanvas(1,1); require('sharp'); require('onnxruntime-node')"], { cwd: root, stdio: 'inherit' })
-    if (check.status !== 0) throw Error(L('原生组件加载失败。请在此 Mac 上用 Node.js 24 运行 npm ci --include=optional。', 'Native modules failed to load. Run npm ci --include=optional on this Mac with Node.js 24.'))
-  }
+  checkMacNativeDeps()
   writeStamp()
   log(L('组件装好了。', 'Components installed.'))
   return 'installed'

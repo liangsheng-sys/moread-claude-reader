@@ -43,6 +43,15 @@ def run(data):
         page.set_default_timeout(15000)
         try:
             page.goto(URL + "/")
+            manifest = page.locator('link[rel="manifest"]').get_attribute("href")
+            assert manifest == "/m/reader.webmanifest"
+            response = page.request.get(URL + manifest)
+            assert response.ok and response.headers["content-type"].startswith("application/manifest+json")
+            assert response.json()["start_url"] == "/m/" and response.json()["display"] == "standalone"
+            # A stale shell must revalidate on return. Matching versions can use a 304.
+            shell = page.request.get(URL + "/m/reader.js", headers={"If-None-Match": '"previous-build"'})
+            assert shell.status == 200 and shell.headers["cache-control"] == "no-cache"
+            assert page.request.get(URL + "/m/reader.js", headers={"If-None-Match": shell.headers["etag"]}).status == 304
             page.locator(f".bk[href*='{txt['id']}']").tap()
             page.wait_for_url("**/m/reader.html*")
             page.locator("#wait").wait_for(state="hidden")
@@ -136,6 +145,10 @@ def run(data):
             # Rotate and add a bookmark offline. Only one write may reach the server.
             page.set_viewport_size({"width": 844, "height": 390})
             page.wait_for_function("innerWidth > innerHeight && document.documentElement.scrollWidth <= innerWidth")
+            # Simulate asymmetric camera cutouts on landscape screens.
+            page.add_style_tag(content=":root { --safe-l: 58px; --safe-r: 48px; }")
+            bounds = page.locator("#rd").bounding_box()
+            assert bounds["x"] == 58 and bounds["width"] == 844 - 58 - 48, bounds
             page.touchscreen.tap(422, 195)
             page.locator("#mark").wait_for()
             page.context.set_offline(True)
@@ -145,13 +158,25 @@ def run(data):
             page.context.set_offline(False)
             page.wait_for_function("!JSON.parse(localStorage.getItem('m.outbox') || '[]').length")
             assert len(fetch(base + "/knowledge")["bookmarks"]) == 1
+            page.locator("#search").tap()
+            search = page.locator("#sq")
+            search.fill("日期")
+            panel = page.locator(".sheet").bounding_box()
+            assert panel["x"] >= 58 and panel["x"] + panel["width"] <= 844 - 48, panel
+            search.evaluate("""el => el.dispatchEvent(new KeyboardEvent('keydown',
+                {key: 'Enter', bubbles: true, isComposing: true}))""")
+            assert search.evaluate("el => document.activeElement === el"), "IME commit submitted search"
+            with page.expect_response(lambda res: "/search?q=" in res.url, timeout=5000) as sent:
+                search.press("Enter")
+            assert sent.value.ok and sent.value.json()["exact"], (sent.value.url, sent.value.status, sent.value.text()[:150])
+            page.locator(".sheet [data-h]").first.wait_for()
             page.set_viewport_size({"width": 390, "height": 844})
             page.goto(URL + "/m/reader.html?id=" + pdf["id"])
             page.locator(".pdfViewer .page canvas").first.wait_for(timeout=25000)
             page.wait_for_function("document.querySelector('#loc').textContent.includes('1 / 1')")
             assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
             assert not errors, errors
-            print("OK: EPUB, highlight, group chat, progress, rotation, offline bookmark replay and PDF")
+            print("OK: manifest, cache, EPUB, highlight, group chat, progress, rotation, safe areas, IME, offline bookmark replay and PDF")
         finally:
             if errors:
                 print(errors)

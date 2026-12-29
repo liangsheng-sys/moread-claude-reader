@@ -17,7 +17,19 @@ const base = `http://127.0.0.1:${port}`
 const work = fs.mkdtempSync(path.join(os.tmpdir(), 'moread-agy-'))
 const dataDir = path.join(work, 'data'), libDir = path.join(work, 'library'), ws = path.join(work, 'ws'), fake = path.join(work, 'fake')
 for (const d of [dataDir, libDir, ws, fake]) fs.mkdirSync(d, { recursive: true })
-for (const f of fs.readdirSync(path.join(root, '书库', '示例'))) fs.copyFileSync(path.join(root, '书库', '示例', f), path.join(libDir, f))
+const synthetic = process.argv.includes('--synthetic')
+if (synthetic) {
+  const { buildEpub } = await import('../server/epub-writer.js')
+  for (const title of ['灯塔', '渔船']) {
+    const chapters = Array.from({ length: 10 }, (_, i) => ({
+      title: '第' + (i + 1) + '章 ' + title,
+      html: '<p>一段原文，海风吹动了帆，船长在码头读信。</p>'.repeat(80),
+    }))
+    fs.writeFileSync(path.join(libDir, title + '.epub'), buildEpub({ title, chapters }))
+  }
+  fs.writeFileSync(path.join(dataDir, 'settings.json'), JSON.stringify({ update: { autoCheck: false } }))
+  process.env.MOREAD_NO_EMBEDDING = '1'
+} else for (const f of fs.readdirSync(path.join(root, '书库', '示例'))) fs.copyFileSync(path.join(root, '书库', '示例', f), path.join(libDir, f))
 const sleep = ms => new Promise(r => setTimeout(r, ms))
 
 // ---- 假 agy ----
@@ -156,7 +168,8 @@ try {
   for (const b of books) await api(`/api/books/${b.id}/sections?from=1&to=1`).catch(() => {})
 
   // 等示例书解析、建完向量索引（服务这时很忙，别让超时干扰后面的判断）
-  await until(() => (serverOut.match(/向量索引完成/g) ?? []).length >= 2, 90000, '索引').catch(() => {})
+  if (synthetic) await until(async () => (await api('/api/books')).books.every(b => b.sectionCount), 30000, '解析合成书')
+  else await until(() => (serverOut.match(/向量索引完成/g) ?? []).length >= 2, 90000, '索引').catch(() => {})
 
   // ---- 设置项 ----
   let s = (await api('/api/settings')).settings
@@ -193,7 +206,8 @@ try {
     const d = spawn(process.execPath, [path.join(root, 'scripts/companion.mjs')], { cwd: root, env: { ...env, MOREAD_IN_WT: '1', MOREAD_TEST_AGY: path.join(fake, 'no-such-agy.exe'), MOREAD_AGY_WORKSPACE: ws }, stdio: ['pipe', 'pipe', 'pipe'] })
     let o = ''
     d.stdout.on('data', x => { o += x })
-    const code = await new Promise(r => d.on('exit', r))
+    d.stderr.on('data', x => { o += x })
+    const code = await new Promise(r => d.on('close', r))
     assert.ok(!o.includes('FAKE CLAUDE'), '选了 agy 却起了 claude：' + o)
     assert.equal(code, 1, o)
     assert.match(o, /没找到 agy/)
@@ -228,7 +242,7 @@ try {
   assert.deepEqual(spawnArgs.slice(0, 4), ['--model', 'fake-model-1', '--agent', 'moread-companion'])
   const setFile = spawnArgs[spawnArgs.indexOf('--settings') + 1]
   assert.deepEqual(JSON.parse(fs.readFileSync(setFile, 'utf8')), { permissions: { allow: ['mcp(moread/*)'], deny: ['read_url(localhost)', 'read_url(127.0.0.1)', 'read_url(0.0.0.0)', 'read_url([::1])'] } })
-  assert.equal(fakeLog().filter(e => e.type === 'spawn').at(-1).cwd.toLowerCase(), ws.toLowerCase())
+  assert.equal(fs.realpathSync.native(fakeLog().filter(e => e.type === 'spawn').at(-1).cwd), fs.realpathSync.native(ws))
 
   // ---- 状态：在线、后端 agy、模型 ----
   let st = await until(async () => { const x = await api('/api/status'); return x.model === 'fake-model-1' && x }, 5000, '模型上报')
@@ -245,6 +259,9 @@ try {
   const pend = await api('/api/inbox/pending')
   assert.ok(!pend.some(i => i.content.includes('Q1')), 'Q1 写进去就 ack 了')
   assert.ok(pend.some(i => i.content.includes('Q2')), 'Q2 还没交出去，留在收件箱')
+  const q2 = (await api('/api/inbox/pending?for=agy&as=agy')).find(i => i.content.includes('Q2'))
+  assert.equal(q2.messageCursor, (await api(`/api/books/${A.id}/messages`)).at(-1).id)
+  assert.ok(!('messageCursor' in q2.meta))
   st = await api('/api/status')
   assert.ok(st.busy, '交给 agy 后显示忙')
   await until(() => fakeLog().some(e => e.type === 'recv' && e.text.includes('Q2')), 10000, '收到 Q2')

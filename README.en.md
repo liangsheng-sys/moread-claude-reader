@@ -82,15 +82,15 @@ The interface is available in English, 简体中文, 繁體中文, 日本語 and
 
 ## Requirements
 
-- **Windows** (tested on Windows 10/11 only; the launchers are `.bat` files, see [Known limitations](#known-limitations))
+- **Windows 10/11** or the [macOS preview](docs/macos.md#macos-quick-start) with Node.js 24
 - For Claude, sign in to [Claude Code](https://docs.claude.com/claude-code) with Monitor support.
 - A modern browser (Chrome / Edge)
-- git and [Node.js](https://nodejs.org/) 18+: the one-line installer below installs them with winget if missing
-- Optional: OCR for scanned PDFs needs Python 3 and a few packages; the reader offers a one-click install when you open a scanned book
+- Windows requires git and [Node.js](https://nodejs.org/) 18+. The one-line installer below installs them with winget if missing.
+- Optional: OCR for scanned PDFs needs Python 3 and a few packages. Windows offers a one-click install. On Mac, set up OCR manually.
 
 ## Install
 
-Pick one; all three end up the same.
+For Mac, see [macOS quick start](docs/macos.md#macos-quick-start). The three options below are for **Windows**.
 
 **1. One line (recommended).** Open PowerShell (search "PowerShell" in the Start menu), paste, press Enter:
 
@@ -273,7 +273,7 @@ Not a git install (downloaded zip)? Download the new version from GitHub and unz
 
 ## Known limitations
 
-- **Windows only for now.** The launchers are `.bat` files and opening the browser uses Windows commands. On macOS / Linux you could run `node scripts/launch.mjs` and `claude "/companion"` by hand, but that's untested. PRs welcome.
+- **macOS preview.** Reminders, login startup, shortcuts, moving books to Trash and waking the reader from a phone are unavailable. Phone access requires a matching connector. See the [Mac guide](docs/macos.md#macos-quick-start).
 - In companion mode Claude restarts the listener every 30 minutes (Monitor's time limit), which uses a tiny bit of your quota.
 - Scanned PDFs can't be searched or highlighted before OCR, though Claude can still look at page images with `view_page`.
 - DRM-free books only.

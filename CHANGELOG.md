@@ -2,6 +2,18 @@
 
 版本号规则：`主版本.功能版本.修复版本`。加了新功能升中间一位，只修 bug 升最后一位。
 
+## 1.15 预览 · 未发布
+
+- **Try the desktop reader on a Mac.** See the [Mac guide](docs/macos.md#macos-quick-start) for startup, companion setup and feature limits. The Mac phone connector still needs a separate release.
+- **On phones**, the reading area respects landscape cutouts. Confirming Chinese text no longer submits a search early. Touch selection and queued writes on reconnect are more reliable.
+- **Companions** handle a missing Gemini CLI and interrupted replies more reliably on Windows.
+
+---
+
+- **Mac 桌面试用**。双击「启动阅读器.command」打开书库。安装、伴读和限制见 [Mac 使用说明](docs/macos.md)。Mac 手机连接程序仍待单独发布。
+- **手机阅读**。横屏时避开两侧安全区，中文选词时回车不会提前搜索。修复了 WebKit 轻点划线工具无响应和快速重连后补发延迟。
+- **伴读**。修复 Windows 缺少 Gemini 命令时异常退出的问题。中断后依据已保存的消息与批注回复检查是否需要重发。
+
 ## 1.14.0 · 2026-12-28
 
 - **Ask once or keep reading together.** Add Claude, Gemini, Codex and multiple Pi profiles to a book chat on desktop or mobile. Mention individual speakers with @ or let everyone take turns. Remove one member while the others continue.

@@ -1,6 +1,7 @@
 name: macOS reader smoke
 on:
-  workflow_dispatch:
+  push:
+    branches: [ci/v1.15-macos]
 
 permissions:
   contents: read
@@ -11,10 +12,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: macos-15
+          - os: macos-26
             arch: arm64
-          - os: macos-15-intel
-            arch: x64
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     env:

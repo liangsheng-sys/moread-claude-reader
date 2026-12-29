@@ -12,7 +12,7 @@ import path from 'node:path'
 import { execFile, spawn } from 'node:child_process'
 import express from 'express'
 import { bookDir } from './store.js'
-import { loadConfig } from './config.js'
+import { loadConfig, root } from './config.js'
 import { recordError } from './errors.js'
 import { T } from './i18n.js'
 
@@ -46,7 +46,7 @@ export function resolvePython(cfgPython) {
 
 function run(cmdArr, args, { timeout = 15000 } = {}) {
   return new Promise(resolve => {
-    execFile(cmdArr[0], [...cmdArr.slice(1), ...args], { timeout, windowsHide: true, encoding: 'utf8', env: { ...process.env, PYTHONIOENCODING: 'utf-8' } },
+    execFile(cmdArr[0], [...cmdArr.slice(1), ...args], { cwd: root, timeout, windowsHide: true, encoding: 'utf8', env: { ...process.env, PYTHONIOENCODING: 'utf-8' } },
       (err, stdout, stderr) => resolve({ ok: !err, code: err?.code, out: String(stdout ?? ''), err: String(stderr ?? '') }))
   })
 }
@@ -66,7 +66,8 @@ function candidates() {
   const list = []
   if (hook?.python) { const r = remembered(); return r ? [...hook.python, r] : hook.python }
   const cfg = loadConfig().ocr?.python
-  if (cfg) list.push([cfg])
+  // 实际识别优先使用显式配置，不要用另一个环境的包误报已就绪。
+  if (cfg) return [[cfg]]
   const r = remembered()
   if (r) list.push(r)
   if (process.platform === 'darwin') { if (!list.length) list.push(['python3']) }
@@ -107,7 +108,7 @@ const log = line => { job.lines = [...job.lines, line].slice(-6) }
 function runLogged(cmd, args) {
   return new Promise(resolve => {
     let child
-    try { child = spawn(cmd[0], [...cmd.slice(1), ...args], { windowsHide: true, env: { ...process.env, PYTHONIOENCODING: 'utf-8' } }) }
+    try { child = spawn(cmd[0], [...cmd.slice(1), ...args], { cwd: root, windowsHide: true, env: { ...process.env, PYTHONIOENCODING: 'utf-8' } }) }
     catch (e) { return resolve({ code: -1, error: e }) }
     let tail = ''
     const feed = d => {
@@ -144,6 +145,8 @@ async function install() {
     job.stage = 'check'
     let py = await findPython()
     if (!py) {
+      const configured = loadConfig().ocr?.python
+      if (configured) throw new Error(T('找不到 Python（{cmd}）', { cmd: configured }))
       job.stage = 'python'
       log(T('没有找到 Python，先用 winget 安装 Python 3.12'))
       const hook = testHook()
@@ -185,7 +188,7 @@ ocrSetupRouter.get('/api/ocr/setup', async (req, res) => {
     missing,
     ready: !!py && !missing.length,
     manualOnly: process.platform === 'darwin',
-    manual: process.platform === 'darwin' ? 'python3 -m venv .venv && .venv/bin/python -m ' + MANUAL : MANUAL,
+    manual: process.platform === 'darwin' ? 'python3 -m venv .venv && .venv/bin/python -m pip install --prefer-binary ' + PACKAGES.map(([name]) => name).join(' ') : MANUAL,
     installing: running || (job && Date.now() - job.finished < 10 * 60000) ? jobView() : null,
   })
 })

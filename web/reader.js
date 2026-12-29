@@ -1370,6 +1370,7 @@ $('#ocr').onclick = async e => {
 }
 let ocrFetched = 0
 async function onOcrStatus(o) {
+  if (o?.stage === 'error' && o.error) toast(o.error)
   book.ocr = o ? { ...book.ocr, ...o } : book.ocr
   renderOcr()
   // 每多识别 10 页（或识别结束）就把新的文字层拿过来，翻到的页立刻能选中文字

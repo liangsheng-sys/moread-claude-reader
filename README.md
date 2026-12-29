@@ -82,15 +82,15 @@ Codex 和 Pi 的模型栏留空时使用命令行默认模型。也可填写 Cod
 
 ## 环境要求
 
-- **Windows**（目前只在 Windows 10/11 上测试过；启动脚本是 `.bat`，见[已知限制](#已知限制)）
+- **Windows 10/11** 或 [macOS 试用版](docs/macos.md)（Mac 用 Node.js 24 和 `.command` 启动）
 - 使用 Claude 后端时请登录 [Claude Code](https://docs.claude.com/claude-code)，确认支持 Monitor 工具。
 - 一个现代浏览器（Chrome / Edge）
-- git 和 [Node.js](https://nodejs.org/) 18 或更高：没有的话下面的一键安装会用 winget 帮你装
-- 可选：扫描版 PDF 文字识别要 Python 3 和几个组件，打开扫描书时阅读器里点一下就能装好
+- Windows 需要 git 和 [Node.js](https://nodejs.org/) 18 或更高版本，下面的一键安装会用 winget 补齐缺少的程序
+- 可选：扫描版 PDF 文字识别要 Python 3 和几个组件。Windows 可在阅读器内安装，Mac 需手动配置
 
 ## 安装
 
-三种方法任选一种，都会装到同一个样子：
+**Mac** 请先看 [macOS 安装和故障处理](docs/macos.md)。以下三种安装方法适用于 **Windows**。
 
 **① 一行命令（推荐）**：打开 PowerShell（开始菜单搜「PowerShell」），粘贴回车：
 
@@ -265,7 +265,7 @@ Claude 怎么用这些工具（什么时候看图、批注写什么、语气）�
 
 ## 已知限制
 
-- **目前只支持 Windows**：启动脚本是 `.bat`，打开浏览器用的是 Windows 命令。macOS / Linux 理论上可以手动运行 `node scripts/launch.mjs` 和 `claude "/companion"`，但没有测试过，欢迎 PR。
+- **Mac 试用版**：提醒、开机启动、快捷方式、回收站和手机唤醒暂不支持。手机远程需要对应的连接程序，详见 [平台说明](docs/macos.md)。
 - 伴读模式下 Claude 每 30 分钟重启一次监听（Monitor 的时长上限），会占用极少量用量。
 - 扫描版 PDF 识别之前不能检索、划线，但 Claude 仍可以用 `view_page` 看页面图片。
 - 只支持无 DRM 的书。

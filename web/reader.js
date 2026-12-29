@@ -341,7 +341,7 @@ setInterval(() => {
 addEventListener('pagehide', () => {
   if (comic && progressTimer && !switching && viewer && S.pos) {
     clearTimeout(progressTimer)
-    fetch(`${base}/progress`, { method: 'POST', keepalive: true, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...viewer.getPosition(), ...readingStamp() }) }).catch(() => {})
+    fetch(`${base}/progress`, { method: 'POST', keepalive: true, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...viewer.getPosition(), ...readingStamp(), leaving: true }) }).catch(() => {})
   }
   const { active, idle } = takeSecs(true)
   if (active < 1 && idle < 1) return

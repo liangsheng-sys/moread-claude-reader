@@ -1428,6 +1428,8 @@
   "每次回复前牢记": "Always keep in mind before each reply",
   "每次最多附上": "Attach at most",
   "每段条数": "Items per segment",
+  "漫画批注间隔": "Comic annotation interval",
+  "0 关闭，建议 5 页。每组读完后，伴读可查看组内图片并按页批注。末组不足也触发。": "0 turns this off. Try 5 pages. After you read each group, including a shorter final group, your companion can view its images and annotate individual pages.",
   "每段页数": "Pages per segment",
   "每章最多": "At most per chapter",
   "比如关键词 tea 不匹配 teapot；中文不受影响": "For example, the keyword tea doesn’t match teapot; Chinese isn’t affected",

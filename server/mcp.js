@@ -7,7 +7,7 @@ import { grep } from './search.js'
 import { readEpubImage, normalizeChars } from './extract.js'
 import * as store from './store.js'
 import { getSettings } from './settings.js'
-import { chapterAt, chaptersOf, channelOnline, quotaStatus, useAnnotationQuota } from './proactive.js'
+import { chapterAt, chaptersOf, channelOnline, isComic, quotaStatus, useAnnotationQuota } from './proactive.js'
 import { EPS, offsetAt, quoteFrac, readPermit } from './read-pos.js'
 import { currentBackend, currentModel } from './companion-status.js'
 import * as duo from './duo.js'
@@ -63,7 +63,7 @@ function resolve(bookId) {
   return { id, book, meta: book.meta }
 }
 
-const sectionName = (meta, s) => meta.format === 'pdf' ? `第${s}页` : `第${s}节`
+const sectionName = (meta, s) => isComic(meta) ? `第${s + 1}页` : meta.format === 'pdf' ? `第${s}页` : `第${s}节`
 
 function tocItemFor(meta, section) {
   let hit = null
@@ -513,6 +513,7 @@ export function createMcpServer(as = 'claude') {
     const r = resolve(book_id)
     if (r.error) return fail(r.error)
     if (r.meta.format !== 'epub') return fail(`PDF 请用 view_page，page: ${section}。`)
+    if (isComic(r.meta) && section > scopeOf(r.id, r.meta, false).max) return fail('这页漫画还没读到。')
     const s = loadBook(r.id).sections[section]
     const p = s?.imagePaths?.[n - 1]
     if (!p) return fail(`第 ${section} 节没有第 ${n} 张图（共 ${s?.imagePaths?.length ?? 0} 张）。`)
@@ -589,7 +590,7 @@ export function createMcpServer(as = 'claude') {
   })
 
   server.registerTool('add_annotation', {
-    description: '在书页上留下你的批注：给一段原文划线并写下评论，用户翻到这里就能看到。quote 必须是该页 / 节里逐字存在的原文（10~80 字为宜）。',
+    description: '在书页上留下你的批注：给一段原文划线并写下评论，用户翻到这里就能看到。漫画按整页批注，section 从 0 开始，quote 填对应的第N页。其他书的 quote 必须是该页 / 节里逐字存在的原文（10~80 字为宜）。',
     inputSchema: {
       ...bookArg,
       section: z.number().int().describe('页码（PDF）或节号（EPUB）'),
@@ -608,8 +609,11 @@ export function createMcpServer(as = 'claude') {
     const pos = quoteFrac(s, quote, { end: true }), reach = scopeOf(r.id, r.meta, false).reach
     if (pos != null && reach != null && section + pos > reach + EPS) return fail(`这句原文（或它的后半句）在${sectionName(r.meta, section)}里用户还没读到的地方，不能在那里留批注。`)
     const squash = t => normalizeChars(t).replace(/\s+/g, '')
-    if (!squash(s.text).includes(squash(quote))) return fail(`${sectionName(r.meta, section)}里找不到这段原文，请用 read_book_section 核对后逐字引用。`)
-    const dup = store.listAnnotations(r.id).find(a => a.author === 'claude' && a.section === section && squash(a.quote) === squash(quote))
+    const comic = isComic(r.meta)
+    if (comic && squash(quote) !== sectionName(r.meta, section)) return fail(`漫画批注请用 quote="${sectionName(r.meta, section)}"。`)
+    if (comic) quote = sectionName(r.meta, section)
+    if (!comic && !squash(s.text).includes(squash(quote))) return fail(`${sectionName(r.meta, section)}里找不到这段原文，请用 read_book_section 核对后逐字引用。`)
+    const dup = store.listAnnotations(r.id).find(a => a.author === 'claude' && a.section === section && squash(a.quote) === squash(quote) && (!comic || (task_id ? a.taskId === task_id : a.note === note)))
     if (dup) return fail(called(dup) === '你' ? '你已经在这段原文上留过批注了。' : `${called(dup)} 已经在这段原文上留过批注了。换一处；想接着那条说，就用 reply_annotation 回在它下面（annotation_id: ${dup.id}）。`)
     // taskId / taskAt（任务派出的时间）：阅读器据此判断「同一批」主动批注，下一批来了之前的「新」标记就消失
     let batch = {}

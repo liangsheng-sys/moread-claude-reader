@@ -41,7 +41,7 @@ const comic = ['cbz', 'cbr'].includes(book.format)
 rd.classList.toggle('pdf', isPdf || comic)
 document.title = $('#name').textContent = book.title
 const tocAt = s => book.toc.filter(t => t.section != null && t.section <= s).pop()?.title
-const where = s => isPdf ? T('第{n}页', { n: s }) : (tocAt(s) ?? T('第{n}节', { n: s }))
+const where = s => comic ? T('第{n}页', { n: s + 1 }) : isPdf ? T('第{n}页', { n: s }) : (tocAt(s) ?? T('第{n}节', { n: s }))
 const aiName = () => moreadAi.duo() ? T('伴读') : moreadAi.name()
 
 // ---------- 位置、进度、阅读时长 ----------
@@ -62,12 +62,12 @@ function showPos() {
   $('#mark').innerHTML = icon('bookmark', { size: 22, fill: on })
   $('#mark').classList.toggle('on', on)
 }
-async function save() {
+async function save(leaving = false) {
   clearTimeout(saveTimer); saveTimer = null
   if (stale || !S.pos) return
   const { updatedAt, ...p } = S.pos
   try {
-    const r = await writePosition(id, { ...p, ...stamp(), basedOn: knownAt, moved })
+    const r = await writePosition(id, { ...p, ...stamp(), basedOn: knownAt, moved, ...(comic && leaving && { leaving: true }) })
     if (r.at) knownAt = r.at
     if (r.stale) { stale = true; return toast(T('电脑上换了一遍重读，这一页要重新打开'), T('重新打开'), () => location.reload(), 60000) }
     if (r.finished) { book.finished = { by: 'auto' }; toast(T('读完了这本书 🎉')) }
@@ -116,7 +116,7 @@ document.addEventListener('visibilitychange', () => {
     const now = Date.now()
     active += Math.max(0, Math.min(now, lastTouch + 180000) - at); at = now
     beat(true, true)
-    if (saveTimer) save()
+    if (saveTimer) save(true)
   } else { at = lastTouch = Date.now(); resync() }
 })
 
@@ -211,7 +211,7 @@ function onTap({ x }) {
   if (x > w * zone && x < w * (1-zone)) return menu(true)
   turn((x < w / 2 ? -1 : 1) * (setting('reverse') ? -1 : 1))
 }
-$('#home').onclick = () => { save(); beat(true, true); location.href = '/m/' }
+$('#home').onclick = () => { save(true); beat(true, true); location.href = '/m/' }
 $('#mark').onclick = async () => {
   const b = S.k.bookmarks.find(b => b.section === S.pos?.section)
   try {

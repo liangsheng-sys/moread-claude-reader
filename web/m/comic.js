@@ -1,7 +1,7 @@
 // 位置沿用转换后 EPUB 的零基节号。双页只是显示方式，切换时保留选中的原页。
 import { configure, ZipReader, BlobReader, BlobWriter, TextWriter } from '/vendor/foliate/vendor/zip.js'
 const clamp = (v, min, max) => Math.min(max, Math.max(min, v))
-export async function createComicViewer({ stage, url, initial, onRelocate, onTap, keysBlocked, touch, id, toast }) {
+export async function createComicViewer({ stage, url, initial, onRelocate, getAnnotations, onAnnotationClick, onTap, keysBlocked, touch, id, toast }) {
   configure({ useWebWorkers: false })
   const file = typeof url === 'string' ? await (await fetch(url)).blob() : url
   const reader = new ZipReader(new BlobReader(file))
@@ -22,11 +22,30 @@ export async function createComicViewer({ stage, url, initial, onRelocate, onTap
   const direction = () => opt.direction === 'rtl' ? -1 : 1
   const position = () => {
     const start = first(section)
-    return { section, fraction: total === 1 ? 1 : section / (total - 1), secEnd: true,
+    return { section, spreadStart: count(start) === 2 ? start : null, fraction: total === 1 ? 1 : section / (total - 1), secEnd: true,
       label: (count(start) === 2 ? (start + 1) + '–' + (start + 2) : String(section + 1)) + ' / ' + total }
   }
   const frame = document.createElement('div')
   stage.append(frame)
+  const notes = document.createElement('div')
+  notes.className = 'comic-notes'
+  notes.style.cssText = 'position:absolute;right:16px;bottom:calc(32px + env(safe-area-inset-bottom));display:flex;gap:6px;max-width:85%;overflow-x:auto'
+  stage.after(notes)
+  function refreshAnnotations() {
+    const start = first(section)
+    notes.replaceChildren()
+    for (const a of getAnnotations()) {
+      if (a.section < start || a.section >= start + count(start)) continue
+      const btn = document.createElement('button')
+      btn.className = 'btn'
+      btn.style.cssText = 'background:var(--surface);border:1px solid var(--line);border-radius:20px;padding:7px 12px;white-space:nowrap'
+      btn.textContent = T('第{n}页', { n: a.section + 1 }) + ' · ' + T('批注')
+      btn.title = a.note
+      btn.onclick = e => { e.stopPropagation(); onAnnotationClick(a.id, btn.getBoundingClientRect()) }
+      notes.append(btn)
+    }
+  }
+  const report = () => { refreshAnnotations(); onRelocate(position()) }
   stage.style.cssText = 'overflow:auto;overscroll-behavior:contain;user-select:none;overflow-anchor:none'
   if (touch) {
     document.querySelector('meta[name=viewport]').content = 'width=device-width,initial-scale=1,maximum-scale=5,viewport-fit=cover'
@@ -88,7 +107,7 @@ export async function createComicViewer({ stage, url, initial, onRelocate, onTap
       while (n && frame.children[n].offsetTop > y) --n
       while (n < total - 1 && frame.children[n + 1].offsetTop <= y) ++n
       if (stage.scrollHeight - stage.clientHeight - stage.scrollTop < 1 && stage.scrollTop > 0) n = total - 1
-      if (n !== section) { section = n; onRelocate(position()) }
+      if (n !== section) { section = n; report() }
     })
   })
   let width = stage.clientWidth
@@ -102,7 +121,7 @@ export async function createComicViewer({ stage, url, initial, onRelocate, onTap
     section = clamp(n, 0, total - 1)
     if (scrolling()) anchor()
     else render()
-    onRelocate(position())
+    report()
   }
   const turn = d => {
     const a = first(section), dest = d > 0 ? a + count(a) : first(Math.max(0, a - 1))
@@ -125,12 +144,12 @@ export async function createComicViewer({ stage, url, initial, onRelocate, onTap
     }, { passive: false })
   }
   render()
-  onRelocate(position())
+  report()
   const group = (key, title, options, hidden = false) => ({ key, title, options, hidden, inline: true, value: opt[key] })
   return {
     total, goTo, goToToc: goTo, locate: goTo, getPosition: position, restore: p => goTo(p.section),
     goToFraction: f => goTo(Math.round(f * (total - 1))), prev: () => turn(-direction()), next: () => turn(direction()),
-    clearSelection() {}, refreshAnnotations() {},
+    clearSelection() {}, refreshAnnotations,
     zoom(d) { zoom = d ? clamp(zoom + d * .25, .5, 4) : 1; render() },
     displayGroups: () => [
       group('layout', T('漫画排版'), [['single', T('单页')], ...(!touch ? [['double', T('双页')]] : []), ['scroll', T('连续滚动')]]),
@@ -138,7 +157,7 @@ export async function createComicViewer({ stage, url, initial, onRelocate, onTap
       group('cover', T('封面'), [['alone', T('封面独页')], ['pair', T('与下页并排')]], !spread()),
       group('margin', T('页边距'), [['0', T('无')], ['8', T('窄')], ['24', T('宽')]]),
     ],
-    setDisplay(k, v) { opt[k] = v; try { localStorage.setItem(key, JSON.stringify(opt)) } catch {}; zoom = 1; render(); onRelocate(position()) },
+    setDisplay(k, v) { opt[k] = v; try { localStorage.setItem(key, JSON.stringify(opt)) } catch {}; zoom = 1; render(); report() },
     visible: () => [...frame.children].filter(im => !scrolling() || +im.dataset.page === section),
   }
 }

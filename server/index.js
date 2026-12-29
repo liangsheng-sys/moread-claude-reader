@@ -197,11 +197,15 @@ app.post('/api/books/:id/progress', (req, res) => {
     const prevReach = reachOf(before)
     // offset：PDF 页内滚到的位置（0~1，页顶为 0），重开时回到页内同一处；老数据没有就停在页顶
     const off = typeof offset === 'number' && offset >= 0 && offset <= 1 ? Math.round(offset * 1000) / 1000 : undefined
-    store.updateProgress(book.id, { section, fraction, label, tocLabel, cfi, offset: off, inFrom, inTo, ...(typeof req.body.by === 'string' && { by: req.body.by.slice(0, 40) }) })
+    // 双页阅读保留用户选中的页作书签，已读范围覆盖并排显示的两页。
+    const a = req.body.spreadStart
+    const spread = proactive.isComic(book.meta) && Number.isInteger(a) && a >= 0 && a + 1 < book.meta.sectionCount && (section === a || section === a + 1)
+    const pages = spread ? [a, a + 1] : [section]
+    store.updateProgress(book.id, { section, fraction, label, tocLabel, cfi, offset: off, inFrom, inTo, ...(typeof req.body.by === 'string' && { by: req.body.by.slice(0, 40) }) }, pages.at(-1))
     // 搁置的书又翻页了，就回到「在读」
     if (before.shelved && prev != null && section !== prev) setShelved(book.id, false)
     // 主动陪读出错不能连累进度保存
-    try { proactive.onProgress(book.id, prevPos, section + (inFrom ?? 0)) } catch (e) { recordError('proactive', e, { where: 'onProgress', bookId: book.id }) }
+    try { proactive.onProgress(book.id, prevPos, section + (inFrom ?? 0), req.body.leaving ? [] : pages) } catch (e) { recordError('proactive', e, { where: 'onProgress', bookId: book.id }) }
     // 书单里指向这本书某一部分的条目（合集分册）：读到那一段的结尾就算这一条读完，问一句下一本
     try { partsDone = shelf.notePartProgress(book.id, prev, section, secEnd).map(p => ({ ...p, next: shelf.nextBookInLists(book.id, p.itemId) })) } catch (e) { recordError('shelf', e, { where: 'notePartProgress', bookId: book.id }) }
     if (checkFinished(book.id, prevReach)) {

@@ -180,7 +180,7 @@ export function readingInfo(state) {
   }
 }
 
-export function updateProgress(id, p) {
+export function updateProgress(id, p, visibleEnd = p.section) {
   const state = getState(id)
   state.progress = { ...p, updatedAt: now() }
   touchRun(state, p.section, null)
@@ -188,10 +188,10 @@ export function updateProgress(id, p) {
   // furthestIn：最远那一节里看到了多少（0~1，EPUB 才有；没有 = 按整节读过算，见 read-pos.js）。
   // 1.8.0 及以前的记录没有它：没读完的书在最远那一节再次翻动时开始记，已读完的书不动（整本都算读过）
   const seen = typeof p.inTo === 'number' ? Math.max(0, Math.min(1, p.inTo)) : null
-  if (state.furthest == null || p.section > state.furthest) {
-    state.furthest = p.section
+  if (state.furthest == null || visibleEnd > state.furthest) {
+    state.furthest = visibleEnd
     if (seen != null) state.furthestIn = seen; else delete state.furthestIn
-  } else if (p.section === state.furthest && seen != null && (state.furthestIn != null || !state.finished)) state.furthestIn = Math.max(state.furthestIn ?? 0, seen)
+  } else if (visibleEnd === state.furthest && seen != null && (state.furthestIn != null || !state.finished)) state.furthestIn = Math.max(state.furthestIn ?? 0, seen)
   state.lastOpened = now()
   save(id, 'state', state)
   const g = load(null, 'global', {})

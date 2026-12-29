@@ -1,0 +1,29 @@
+name: iPhone Simulator Safari
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  safari:
+    runs-on: macos-15-intel
+    timeout-minutes: 15
+    env:
+      MOREAD_NO_EMBEDDING: '1'
+      npm_config_replace_registry_host: always
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Install dependencies
+        run: node scripts/ensure-deps.mjs
+      - name: Read synthetic books in iPhone Safari
+        run: |
+          xcodebuild -version
+          xcrun simctl list runtimes
+          node scripts/test-safari.mjs

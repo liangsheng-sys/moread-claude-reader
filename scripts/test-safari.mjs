@@ -67,7 +67,8 @@ const bridge = http.createServer((req, res) => {
       agent = req.headers['user-agent']
       steps.push(label)
       console.log('Safari step', label)
-      res.writeHead(204).end()
+      if (gestures && label === 'pdf') res.writeHead(200, { 'Content-Type': 'text/plain' }).end('gestures')
+      else res.writeHead(204).end()
     })
     return
   }
@@ -127,9 +128,10 @@ try {
     console.log('Booting iPhone simulator')
     execFileSync('xcrun', ['simctl', 'bootstatus', udid, '-b'], { timeout: 600000, stdio: 'inherit' })
     console.log('Opening the test library in Safari')
-    sim('openurl', udid, url)
+    // Serve the browser while simctl waits for LaunchServices to finish.
+    await promisify(execFile)('xcrun', ['simctl', 'openurl', udid, url], { timeout: 180000 })
   }
-  for (let i = 0; i < 480 && !steps.some(s => s === 'pdf' || s.startsWith('FAIL')); i++) await sleep(250)
+  for (let i = 0; i < 840 && !steps.some(s => s === 'pdf' || s.startsWith('FAIL')); i++) await sleep(250)
   console.log('Browser', agent)
   if (!chromium) assert.match(agent ?? '', /iPhone.*Safari/)
   assert.deepEqual(steps, ['library', 'epub', 'annotation', 'progress', 'disconnect', 'reconnect', 'bookmark', 'restored', 'pdf'])
@@ -137,7 +139,6 @@ try {
   assert.ok((await json(book)).progress.fraction > 0)
   assert.equal((await json(book + '/annotations')).length, 1)
   assert.equal((await json(book + '/knowledge')).bookmarks.length, 1)
-  const gestureUrl = url + 'reader.html?id=' + books.find(b => b.format === 'txt').id + '&native=1'
   if (gestures && chromium) {
     // Local coordinate rehearsal only. Actual system long press is tested with XCTest.
     const wait = async action => {
@@ -145,7 +146,6 @@ try {
       assert.equal(gesture.action, action)
       return gesture
     }
-    await page.goto(gestureUrl)
     await wait('rotate')
     await page.setViewport({ width: 844, height: 390, isMobile: true, hasTouch: true })
     await wait('landscape')
@@ -179,7 +179,6 @@ try {
       }
     }
     await xcode('build-for-testing')
-    sim('openurl', udid, gestureUrl)
     for (let i = 0; i < 240 && gesture.action === 'starting'; i++) await sleep(250)
     assert.equal(gesture.action, 'rotate')
     await xcode('test-without-building')

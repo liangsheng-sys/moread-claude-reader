@@ -4,6 +4,7 @@
   const step = async label => {
     const r = await fetch('/__probe', { method: 'POST', body: label })
     if (!r.ok) throw Error('Could not report ' + label)
+    return r.text()
   }
   const get = async url => (await fetch(url, { cache: 'no-store' })).json()
   const wait = async (label, predicate) => {
@@ -31,7 +32,9 @@
     if (document.documentElement.scrollWidth > innerWidth) throw Error('Reader overflows')
     if (id === pdf.id) {
       await wait('PDF render', () => $('.pdfViewer .page canvas')?.width > 0 && $('#loc').textContent.includes('1 / 1'))
-      return await step('pdf')
+      // Keep the same Safari tab and browser state when moving to the native gesture test.
+      if (await step('pdf') === 'gestures') location.href = '/m/reader.html?id=' + txt.id + '&native=1'
+      return
     }
     const view = await wait('EPUB text', () => $('foliate-view')?.lastLocation?.range?.toString()?.trim() && $('foliate-view'))
     if (sessionStorage.getItem('restore')) {

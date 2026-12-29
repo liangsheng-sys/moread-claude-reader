@@ -176,7 +176,10 @@ function charRange(bookId, u) {
 /** 这一段该留几条：按章节模式按篇幅算（每 10 页 density 条；EPUB 每 6000 字算 10 页），按页数分段模式用固定条数。 */
 function annotationRange(bookId, meta, ch) {
   const s = getSettings().proactive
-  if (isComic(meta)) return { min: 0, max: Math.min(2, s.maxPerChapter, ch.end - ch.start + 1) }
+  if (isComic(meta)) {
+    const max = Math.min(s.comicMax, ch.end - ch.start + 1)
+    return { min: Math.min(s.comicMin, max), max }
+  }
   if (s.annotationMode === 'pages' || chaptersOf(meta).fallback) return { min: s.minPerChapter, max: s.maxPerChapter, basis: '' }
   let tens
   if (meta.format === 'pdf') tens = (ch.end - ch.start + 1) / 10
@@ -356,12 +359,13 @@ function chapterTask(type, bookId, meta, ch, extra = '', part2 = null) {
   }
   const n = Math.min(want.max, left)
   if (isComic(meta)) {
+    const range = want.min >= n ? String(n) : `${want.min}–${n}`
     const lines = [
       `[主动陪读·漫画] 用户已读完《${meta.title}》${ch.title}。只看这一组，不读后文，不剧透。`,
       `用 locate_comic（book_id="${bookId}"，section 在 ${ch.start} 到 ${ch.end} 之间，含两端）选看最多 ${n} 页。看不到图片就跳过，不猜测。`,
       '标注画面细节时选格号（如 D4），再用 locate_comic 传 cell 放大核对，细化为 D4.F2。能判断相对坐标时也可传 pin={x:0.36,y:0.42} 核对。对白可选 OCR 行号 L1。把最终 cell 或 pin 交给 add_annotation；没把握就省略 cell 留整页批注。工具不可用时用 get_image。',
       comicContext(bookId,ch.start,ch.end),
-      `只在实际看过的页用 add_annotation，最多 ${n} 条，每页一条。section 从 0 开始，quote 填对应页码，例如 section=${ch.start} 时 quote="第${ch.start + 1}页"。note 指出具体哪一格，再聊构图、动作或对白。不必凑数。`,
+      `只在实际看过的页用 add_annotation，本组建议 ${range} 条，每页最多一条。section 从 0 开始，quote 填对应页码，例如 section=${ch.start} 时 quote="第${ch.start + 1}页"。note 指出具体哪一格，再聊构图、动作或对白。不必凑数。`,
       QUIET,
     ]
     if (part2?.i) lines.push('先用 list_annotations 查看已有批注，避开同一页。')

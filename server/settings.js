@@ -42,6 +42,8 @@ export const DEFAULTS = {
     maxPerUnit: 40,
     segmentPages: 10,
     comicPages: 0,           // CBZ / CBR 独立分组。开启后伴读可主动看图。
+    comicMin: 0,             // 每组建议条数，最多每页一条，日额度与普通书共享。
+    comicMax: 2,
     minPerChapter: 1,
     maxPerChapter: 5,
     dailyMax: 10,             // 每日主动批注上限
@@ -124,8 +126,18 @@ export function updateSettings(patch) {
   // 与 MoRead ProactiveAnnotationLimits.normalized 同样的约束：下限不超过上限，数值落在合理范围
   const clamp = (v, lo, hi, d) => Number.isFinite(+v) ? Math.min(hi, Math.max(lo, Math.round(+v))) : d
   for (const [k, lo, hi] of [['density', 1, 20], ['maxPerUnit', 1, 100], ['segmentPages', 3, 60], ['comicPages', 0, 100], ['maxPerChapter', 1, 30], ['minPerChapter', 0, 30], ['dailyMax', 0, 500], ['chapterMinMinutes', 0, 120], ['minMinutesPer10Pages', 0, 30],
+    ['comicMin', 0, 100], ['comicMax', 1, 100],
     ['stuckMinutes', 2, 120], ['welcomeGapHours', 1, 168], ['sessionMinMinutes', 5, 240], ['breakMinutes', 10, 240], ['dailyEventMax', 0, 300]]) {
     if (k in p) p[k] = clamp(p[k], lo, hi, DEFAULTS.proactive[k])
+  }
+  if ('comicMin' in p || 'comicMax' in p) {
+    const { comicMin, comicMax } = getSettings().proactive
+    const min = p.comicMin ?? comicMin, max = p.comicMax ?? comicMax
+    // 单独编辑一端跨过另一端时，让另一端跟随。一次提交两端时优先上限。
+    if (min > max) {
+      if (patch.proactive?.comicMin != null && patch.proactive?.comicMax == null) p.comicMax = min
+      else p.comicMin = max
+    }
   }
   if ('minPerChapter' in p || 'maxPerChapter' in p) {
     const max = p.maxPerChapter ?? getSettings().proactive.maxPerChapter

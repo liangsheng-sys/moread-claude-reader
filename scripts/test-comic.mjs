@@ -143,14 +143,48 @@ try {
     await progress(0)
     await progress(1,1)
     assert.equal((await tasks()).length,0)
-    await post('/api/settings',{proactive:{timing:'entry',sessionMemory:false}})
+    const prefs = async proactive => (await post('/api/settings',{proactive})).settings.proactive
+    const defaults = await prefs({timing:'entry',sessionMemory:false,maxPerChapter:1,dailyMax:3})
+    assert.deepEqual([defaults.comicMin,defaults.comicMax],[0,2])
+    const invalid = await prefs({comicMin:12,comicMax:4})
+    assert.deepEqual([invalid.comicMin,invalid.comicMax],[4,4])
+    assert.equal((await prefs({comicMin:5})).comicMax,5)
+    assert.equal((await prefs({comicMax:2})).comicMin,2)
+    await prefs({comicMin:0})
+    await p.setViewport({width:1280,height:900,isMobile:false,hasTouch:false})
     await p.goto(url+'/settings.html#s-proactive')
     const interval = '[data-path="proactive.comicPages"]'
     await p.waitForSelector(interval)
     assert.equal(await p.$eval(interval,el=>el.value),'0')
-    const saved = p.waitForResponse(r=>r.url()===url+'/api/settings' && r.request().method()==='POST')
-    await p.$eval(interval,el=>{el.value='3';el.dispatchEvent(new Event('change',{bubbles:true}))})
-    assert.equal((await (await saved).json()).settings.proactive.comicPages,3)
+    const change = async (key,value)=>{
+      const saved = p.waitForResponse(r=>r.url()===url+'/api/settings' && r.request().method()==='POST')
+      const selector = '[data-path="proactive.'+key+'"]'
+      await p.$eval(selector,(el,x)=>{el.value=x;el.dispatchEvent(new Event('change',{bubbles:true}))},value)
+      assert.equal((await (await saved).json()).settings.proactive[key],value)
+      await p.waitForFunction((s,x)=>document.querySelector(s).defaultValue===String(x),{},selector,value)
+    }
+    await change('comicPages',3)
+    await change('comicMax',3)
+    await change('comicMin',2)
+    await p.reload()
+    await p.waitForSelector(interval)
+    assert.equal(await p.$eval('[data-path="proactive.comicMin"]',el=>el.value),'2')
+    assert.equal(await p.$eval('[data-path="proactive.comicMax"]',el=>el.value),'3')
+    assert.equal(await p.$$eval('[data-path="proactive.dailyMax"]',els=>els.length),1)
+    await p.waitForSelector('#stylePrefs select')
+    for (const width of [1280,390]) {
+      await p.setViewport({width,height:900})
+      await p.waitForSelector('.model-row')
+      const hints = await p.$$eval('.model-row small',els=>els.map(e=>e.clientWidth))
+      assert(hints.length===2 && hints.every(w=>w>180),JSON.stringify({width,hints}))
+      assert(await p.$$eval('#s-companion .label',els=>els.every(e=>e.clientWidth>=160)))
+      assert(await p.$$eval('.model-row,.range-row',rows=>rows.every(r=>r.scrollWidth<=r.clientWidth+1)))
+      if (ocr) for (const id of ['s-proactive','s-companion']) {
+        await p.$eval('#'+id,e=>e.scrollIntoView())
+        await shot(id+'-'+width)
+      }
+    }
+    console.log('PASS settings layout, shared daily limit and independent comic range')
     const recognize = (mode,pages=[2])=>post('/api/books/'+book.id+'/comic-ocr',{pages,mode})
     if (ocr) {
       assert.equal((await recognize()).mode,'off')
@@ -172,6 +206,7 @@ try {
     await progress(1,1)
     const [task] = await tasks()
     assert.match(task.content,/第1–3页/)
+    assert.match(task.content,/建议 2–3 条/)
     assert.match(task.content,/locate_comic/)
     if (ocr) assert.match(task.content,/HELLO/)
     for (const cell of [undefined,'D4','D4.F2','D4.F2.A1',...(ocr?['L1']:[])]) {
@@ -210,7 +245,9 @@ try {
     await progress(9)
     const all = await tasks()
     assert.equal(all.length,4)
+    assert.match(all[1].content,/建议 2 条/)
     assert.match(all.at(-1).content,/第10页/)
+    assert.match(all.at(-1).content,/建议 1 条/)
     await progress(2)
     await channel.body.cancel()
     await p.setViewport({width:1450,height:900,isMobile:false,hasTouch:false})

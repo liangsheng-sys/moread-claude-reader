@@ -91,7 +91,7 @@ export function attach({ textarea, strip, base, toast, onChange = () => {} }) {
   }
   bind(textarea, strip)
   return {
-    bind,
+    bind, add,
     ready: () => items.filter(i => i.meta).map(i => i.meta),
     count: () => items.length,
     pending: () => items.filter(i => !i.meta).length,

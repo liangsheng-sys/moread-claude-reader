@@ -1,5 +1,6 @@
 // 手机版阅读页。渲染和电脑版共用 /epub-view.js、/pdf-view.js，这里只管手机上的操作：
 // 点两侧翻页、点中间出菜单，目录 / 批注 / 伴读 / 显示都从底部滑出。
+import { openDeviceStyle, setting } from './device-style.js'
 import { marked } from '/vendor/marked/marked.esm.js'
 import { icon } from '/icons.js'
 import { fillColor, lineColor, swatches } from '/anchor.js'
@@ -36,7 +37,8 @@ try {
   throw e
 }
 const isPdf = book.format === 'pdf'
-rd.classList.toggle('pdf', isPdf)
+const comic = ['cbz', 'cbr'].includes(book.format)
+rd.classList.toggle('pdf', isPdf || comic)
 document.title = $('#name').textContent = book.title
 const tocAt = s => book.toc.filter(t => t.section != null && t.section <= s).pop()?.title
 const where = s => isPdf ? T('第{n}页', { n: s }) : (tocAt(s) ?? T('第{n}节', { n: s }))
@@ -52,10 +54,10 @@ function showPos() {
   const pc = `${Math.round((p.fraction ?? 0) * 100)}%`
   const chap = p.tocLabel ?? tocAt(p.section) ?? ''
   $('#chap').textContent = chap || book.title
-  $('#loc').textContent = isPdf ? `${p.section} / ${book.sectionCount ?? viewer?.total ?? '?'}` : ''
+  $('#loc').textContent = comic ? p.label : isPdf ? `${p.section} / ${book.sectionCount ?? viewer?.total ?? '?'}` : ''
   $('#pct').textContent = pc
   $('#slide').value = Math.round((p.fraction ?? 0) * 1000)
-  $('#slideText').textContent = [chap, isPdf ? T('第{n}页', { n: p.section }) : pc].filter(Boolean).join(' · ')
+  $('#slideText').textContent = [chap, comic ? p.label : isPdf ? T('第{n}页', { n: p.section }) : pc].filter(Boolean).join(' · ')
   const on = S.k.bookmarks.some(b => b.section === p.section)
   $('#mark').innerHTML = icon('bookmark', { size: 22, fill: on })
   $('#mark').classList.toggle('on', on)
@@ -205,8 +207,9 @@ function onTap({ x }) {
   if (rd.classList.contains('menu')) return menu(false)
   const { left, width: w } = rd.getBoundingClientRect()
   x -= left
-  if (x > w * 0.3 && x < w * 0.7) return menu(true)
-  turn(x < w / 2 ? -1 : 1)
+  const zone = (Number(setting('tap')) || 30) / 100
+  if (x > w * zone && x < w * (1-zone)) return menu(true)
+  turn((x < w / 2 ? -1 : 1) * (setting('reverse') ? -1 : 1))
 }
 $('#home').onclick = () => { save(); beat(true, true); location.href = '/m/' }
 $('#mark').onclick = async () => {
@@ -228,7 +231,7 @@ const offline = () => toast(T('没有发出去，连上电脑后再试'))
 const slide = $('#slide')
 slide.oninput = () => {
   const f = slide.value / 1000
-  $('#slideText').textContent = isPdf ? T('第{n}页', { n: 1 + Math.round(f * (viewer.total - 1)) }) : `${Math.round(f * 100)}%`
+  $('#slideText').textContent = isPdf || comic ? T('第{n}页', { n: 1 + Math.round(f * (viewer.total - 1)) }) : `${Math.round(f * 100)}%`
 }
 slide.onchange = () => {
   const f = slide.value / 1000
@@ -572,7 +575,8 @@ function showLook() {
     const groups = viewer.displayGroups().filter(g => !g.hidden && !['cols', 'width', 'spread'].includes(g.key) && !(g.key === 'flip'))
     const names = { flow: T('翻页方式'), scale: T('页面大小') }
     sheetBody.innerHTML = `<div class="opt"><div class="themes">${THEMES.map(([k, l, c]) => `<button data-theme="${k}" class="${moreadTheme.get() === k ? 'on' : ''}"><i style="background:${c}"></i>${l}</button>`).join('')}</div></div>
-      <div class="opt"><label>${isPdf ? T('缩放') : T('字号')}</label><div class="seg"><button data-zoom="-1" aria-label="${T('缩小')}">${icon('a-arrow-down', { size: 20 })}</button><button data-zoom="0">${T('默认')}</button><button data-zoom="1" aria-label="${T('放大')}">${icon('a-arrow-up', { size: 20 })}</button></div></div>
+      <div class="opt"><label>${isPdf || comic ? T('缩放') : T('字号')}</label><div class="seg"><button data-zoom="-1" aria-label="${T('缩小')}">${icon('a-arrow-down', { size: 20 })}</button><button data-zoom="0">${T('默认')}</button><button data-zoom="1" aria-label="${T('放大')}">${icon('a-arrow-up', { size: 20 })}</button></div></div>
+      <button class="li" data-look>${T('字体与布局')}</button>
       ${groups.map(g => `<div class="opt"><label>${g.title ?? names[g.key] ?? ''}</label><div class="${g.options.length > 3 ? 'many' : 'seg'}">${g.options.map(([v, l]) => `<button data-set="${g.key}" data-v="${v}" class="${g.value === v ? 'on' : ''}">${l}</button>`).join('')}</div></div>`).join('')}
       ${app ? `<div class="opt"><label>${T('音量键翻页')}</label><div class="seg">${[['0', T('关')], ['1', T('开')]].map(([v, l]) => `<button data-vol="${v}" class="${volumeKeys === (v === '1') ? 'on' : ''}">${l}</button>`).join('')}</div></div>
       <div class="opt"><label>${T('没联网时也能读')}</label><div class="seg"><button data-keep id="keep">${keepText()}</button></div></div>` : ''}`
@@ -581,6 +585,7 @@ function showLook() {
   sheetBody.onclick = e => {
     const b = e.target.closest('button')
     if (!b) return
+    if ('look' in b.dataset) return openDeviceStyle()
     if (b.dataset.theme) moreadTheme.set(b.dataset.theme)
     else if (b.dataset.zoom) viewer.zoom(Number(b.dataset.zoom))
     else if (b.dataset.set) viewer.setDisplay(b.dataset.set, b.dataset.v)
@@ -751,7 +756,8 @@ try {
     viewer = await (await import('/pdf-view.js')).createPdfViewer({ ...common, url: `${base}/file`, getOcrPage: n => ocr[n] })
   } else {
     const url = await fetchBook()
-    viewer = await (await import('/epub-view.js')).createEpubViewer({ ...common, url, onStep: step })
+    viewer = comic ? await (await import('./comic.js')).createComicViewer({ ...common, url, id, toast })
+      : await (await import('/epub-view.js')).createEpubViewer({ ...common, url, onStep: step })
   }
   step(null)
   wait.hidden = true
@@ -768,4 +774,4 @@ if (net.offline) toast(T('没连上电脑，先用手机里存的。进度和批
 window.moreadViewer = () => viewer   // 自动化测试用
 window.moreadTestAnns = list => { list.forEach(put); refresh(); refreshNew() }   // 同上
 // 第一次用：说一下怎么操作
-try { if (!localStorage.getItem('m.tip')) { localStorage.setItem('m.tip', '1'); toast(T('点两侧翻页，点中间打开菜单，长按选字'), T('知道了'), () => {}, 9000) } } catch {}
+try { if (!comic && !localStorage.getItem('m.tip')) { localStorage.setItem('m.tip', '1'); toast(T('点两侧翻页，点中间打开菜单，长按选字'), T('知道了'), () => {}, 9000) } } catch {}

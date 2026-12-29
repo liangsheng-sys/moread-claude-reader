@@ -1,3 +1,4 @@
+import { openDeviceStyle } from './m/device-style.js'
 import { marked } from '/vendor/marked/marked.esm.js'
 import { icon } from './icons.js'
 import { fillColor, lineColor, swatches } from './anchor.js'
@@ -58,9 +59,10 @@ let book = await api(base)
 document.title = `${book.title} · ${T('CC伴读')}`
 $('#title').textContent = book.title
 const isPdf = book.format === 'pdf'
+const comic = ['cbz', 'cbr'].includes(book.format)
 
 const tocTitleAt = s => book.toc.filter(t => t.section != null && t.section <= s).pop()?.title
-const where = s => isPdf ? T('第{n}页', { n: s }) : (tocTitleAt(s) ?? T('第{n}节', { n: s }))
+const where = s => comic ? T('第{n}页', { n: s + 1 }) : isPdf ? T('第{n}页', { n: s }) : (tocTitleAt(s) ?? T('第{n}节', { n: s }))
 
 // ---------- 第 n 遍（用户手动开启的正式重读，server/readings.js） ----------
 const readingNo = () => book.reading?.n ?? 1
@@ -151,7 +153,7 @@ function linkPages(html) {
   }
   return t.innerHTML
 }
-const mdp = s => isPdf ? linkPages(md(s)) : md(s)
+const mdp = s => isPdf || comic ? linkPages(md(s)) : md(s)
 
 const settingsRes = await api('/api/settings')
 const S = {
@@ -337,6 +339,10 @@ setInterval(() => {
 // 离开阅读器（回书库、关标签页）时补报最后不到 30 秒，书库的「刚才读了多久」才对得上；
 // 没在读（不在前台 / 好久没动 / 朗读中）的这一段补报成「开着没读」
 addEventListener('pagehide', () => {
+  if (comic && progressTimer && !switching && viewer && S.pos) {
+    clearTimeout(progressTimer)
+    fetch(`${base}/progress`, { method: 'POST', keepalive: true, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...viewer.getPosition(), ...readingStamp() }) }).catch(() => {})
+  }
   const { active, idle } = takeSecs(true)
   if (active < 1 && idle < 1) return
   const body = { ...(active > 0 && { activeSeconds: active, ...(timeSection != null && { activeSection: timeSection, ...readingStamp() }) }), ...(idle > 0 && { idleSeconds: idle }) }
@@ -701,7 +707,7 @@ const cardAtt = annId => {
 // 卡片展开后的样子（原地展开和「全部展开」共用）：完整原文、讨论、回复入口
 const expandBody = a => {
   const mine = a.author === 'me'
-  const more = `<button class="link-btn" data-cardmore="${a.id}" title="${esc(T('打开批注面板：改颜色、删除、存为想法'))}">${T('更多…')}</button>`
+  const more = `${a.replies.length || a.note ? `<button class="link-btn" data-export="${a.id}">${T('导出讨论')}</button>` : ''}<button class="link-btn" data-cardmore="${a.id}" title="${esc(T('打开批注面板：改颜色、删除、存为想法'))}">${T('更多…')}</button>`
   const replies = a.replies.length ? `<div class="fav-replies">${a.replies.map(replyRow).join('')}</div>` : ''
   const foot = S.replyOpen.has(a.id)
     ? `<div class="attach-strip" data-replystrip="${a.id}" hidden></div><textarea rows="2" data-mention data-replyfor="${a.id}" placeholder="${esc(mine ? TA('写点想法，或问问 Claude…（Ctrl+Enter 发送，可粘贴图片）') : TA('回复 Claude…（Ctrl+Enter 发送，可粘贴图片）'))}">${esc(S.drafts.get(a.id) ?? '')}</textarea><div class="card-actions">${guestButton(a.id)}${more}<span style="flex:1"></span><button class="btn" data-cardcancel="${a.id}">${TA('取消')}</button><button class="btn primary" data-cardsend="${a.id}">${mine ? TA('问 Claude') : TA('回复')}</button></div>`
@@ -914,8 +920,9 @@ async function request(text) {
 panel.addEventListener('load', e => { if (e.target.classList?.contains('att') && S.tab === 'chat' && panel.scrollHeight - panel.scrollTop - panel.clientHeight < e.target.offsetHeight + 80) panel.scrollTop = panel.scrollHeight }, true)
 panel.addEventListener('click', async e => {
   const t = e.target
+  if (t.closest('[data-export]')) return openExport(t.closest('[data-export]').dataset.export)
   const pl = t.closest('.pagelink')
-  if (pl) { e.preventDefault(); e.stopPropagation(); return viewer?.goTo(Number(pl.dataset.page)) }
+  if (pl) { e.preventDefault(); e.stopPropagation(); return viewer?.goTo(Number(pl.dataset.page) - Number(comic)) }
   if (fic && S.tab === 'people' && await fic.onClick(e)) return
   const hit = t.closest('[data-hit]')
   if (hit) {
@@ -996,7 +1003,7 @@ panel.addEventListener('click', async e => {
   const bm = t.closest('[data-bookmark]')
   if (bm) {
     const b = S.k.bookmarks.find(x => x.id === bm.dataset.bookmark)
-    return b && viewer?.goTo(!isPdf && b.cfi ? b.cfi : b.section)
+    return b && viewer?.goTo(!isPdf && !comic && b.cfi ? b.cfi : b.section)
   }
   if (t.closest('summary')) return
   const loc = t.closest('[data-locate]')
@@ -1047,15 +1054,25 @@ window.addEventListener('moread:ai', () => {
   renderStatus()
   if (!panel.querySelector('textarea')?.value && !document.activeElement?.closest?.('#panel')) renderPanel()   // 正在写字时不重画，免得丢草稿
 })
-const chatAtt = attach({ textarea: $('#chatInput'), strip: $('#chatStrip'), base, toast })
+let comicPage = null
+async function openExport(key) {
+  const { openDiscussionExport } = await import('./discussion-export.js')
+  openDiscussionExport(book, S.messages, S.annotations, key)
+}
+$('#exportChat').onclick = () => openExport('chat')
+const chatAtt = attach({ textarea: $('#chatInput'), strip: $('#chatStrip'), base, toast, onChange: () => {
+  if ($('#chatStrip').hidden) comicPage = null
+} })
 async function sendChat() {
   await chatAtt.wait()
   const text = $('#chatInput').value.trim()
   const images = chatAtt.ready()
+  const section = images.length && comicPage != null ? comicPage : S.pos?.section
   if (!text && !images.length) return
   $('#chatInput').value = ''
   chatAtt.clear()
-  try { await api(`${base}/ask`, { method: 'POST', body: { text, images, audience: audience(), section: S.pos?.section } }) } catch {
+  comicPage = null
+  try { await api(`${base}/ask`, { method: 'POST', body: { text, images, audience: audience(), section } }) } catch {
     // 没发出去（比如阅读器被关掉了）：写的字放回去
     const ta = $('#chatInput')
     ta.value = [text, ta.value].filter(Boolean).join('\n')
@@ -1195,7 +1212,7 @@ async function deleteAnnotation(a) {
 }
 pop.addEventListener('click', async e => {
   const pl = e.target.closest('.pagelink')
-  if (pl) { e.preventDefault(); hidePopover(); return viewer?.goTo(Number(pl.dataset.page)) }
+  if (pl) { e.preventDefault(); hidePopover(); return viewer?.goTo(Number(pl.dataset.page) - Number(comic)) }
   const a = S.annotations.find(x => x.id === popId)
   if (!a) return
   const text = $('#replyInput')?.value.trim()
@@ -1444,7 +1461,7 @@ let backShownAt = 0, backMoves = 0, backTimer
 const posLabel = () => {
   const p = S.pos
   if (!p) return ''
-  return [p.tocLabel ?? (isPdf ? tocTitleAt(p.section) : ''), isPdf ? T('第{n}页', { n: p.section }) : `${Math.round((p.fraction ?? 0) * 100)}%`].filter(Boolean).join(' · ')
+  return [p.tocLabel ?? (isPdf ? tocTitleAt(p.section) : ''), comic ? where(p.section) : isPdf ? T('第{n}页', { n: p.section }) : `${Math.round((p.fraction ?? 0) * 100)}%`].filter(Boolean).join(' · ')
 }
 const samePlace = (a, b) => !!a && !!b && a.section === b.section &&
   (isPdf ? Math.abs((a.offset ?? 0) - (b.offset ?? 0)) < 0.1 : a.cfi === b.cfi)
@@ -1502,7 +1519,7 @@ let escSnap = null
 document.addEventListener('keydown', e => { if (e.key === 'Escape') escSnap = { e, open: overlaysOpen() } }, true)
 const overlaysOpen = () => [pop, selbar, $('#displayMenu'), $('#dictcard'), helpBox].some(el => el && !el.hidden)
 function hotkey(e) {
-  if (e.isComposing || e.defaultPrevented) return false
+  if (e.isComposing || e.defaultPrevented || document.querySelector('dialog[open]')) return false
   const k = e.key
   const mod = e.ctrlKey || e.metaKey || e.altKey
   const field = inField(e.target)
@@ -1591,14 +1608,14 @@ helpBox.onclick = e => {
 // ---------- 跳页：点顶栏的位置文字，PDF 填页码，EPUB 填百分比 ----------
 
 const whereEl = $('#where')
-whereEl.title = isPdf ? T('点击输入页码跳转') : T('点击输入百分比跳转')
+whereEl.title = isPdf || comic ? T('点击输入页码跳转') : T('点击输入百分比跳转')
 whereEl.onclick = () => {
   if (!viewer || whereEl.hidden) return
   const box = document.createElement('span')
   box.className = 'jump-box'
   const total = viewer.total
-  box.innerHTML = isPdf
-    ? T('第 {input} / {total} 页', { input: `<input type="number" min="1" max="${total}" value="${S.pos?.section ?? 1}">`, total })
+  box.innerHTML = isPdf || comic
+    ? T('第 {input} / {total} 页', { input: `<input type="number" min="1" max="${total}" value="${comic ? (S.pos?.section ?? 0) + 1 : S.pos?.section ?? 1}">`, total })
     : T('跳到 {input} %', { input: `<input type="number" min="0" max="100" step="any" value="${Math.round((S.pos?.fraction ?? 0) * 100)}">` })
   whereEl.hidden = true
   whereEl.after(box)
@@ -1614,7 +1631,7 @@ whereEl.onclick = () => {
       const empty = input.value.trim() === ''
       close()
       if (empty || !Number.isFinite(v)) return
-      if (isPdf) viewer?.goTo(Math.max(1, Math.min(total, Math.round(v))))
+      if (isPdf || comic) viewer?.goTo(Math.max(1, Math.min(total, Math.round(v))) - Number(comic))
       else viewer?.goToFraction(Math.max(0, Math.min(100, v)) / 100)
     }
   })
@@ -1652,7 +1669,7 @@ const common = {
   saveCfi: (annId, cfi) => api(`${base}/annotations/${annId}`, { method: 'PATCH', body: { cfi } }).catch(() => {}),
 }
 try {
-  viewer = isPdf
+  viewer = comic ? await (await import('./m/comic.js')).createComicViewer({ ...common, id, toast }) : isPdf
     ? await (await import('./pdf-view.js')).createPdfViewer(common)
     : await (await import('./epub-view.js')).createEpubViewer(common)
 } catch (e) {
@@ -1671,6 +1688,23 @@ for (const k of ['goTo', 'locate', 'goToFraction', ...(isPdf ? [] : ['goToAnn', 
 }
 
 lang.applyGlosses()
+if (comic) {
+  const ask = document.createElement('button')
+  ask.className = 'btn'
+  ask.id = 'comicAsk'
+  ask.textContent = T('问这一页')
+  $('#zoomOut').before(ask)
+  ask.onclick = async () => {
+    const { choosePanel } = await import('./comic-ask.js')
+    choosePanel(viewer.visible(), S.pos.section, toast, (blob, page) => {
+      if (chatAtt.count()) return toast(T('请先发送或移除已有附图'))
+      setChrome(false); side.hidden = false; setTab('chat')
+      comicPage = page
+      chatAtt.add([blob])
+      $('#chatInput').focus()
+    })
+  }
+}
 if (!isPdf) {
   for (const [cls, fn] of [['left', () => viewer.prev()], ['right', () => viewer.next()]]) {
     const b = document.createElement('button')
@@ -1681,7 +1715,7 @@ if (!isPdf) {
   }
 }
 // 「Aa」显示面板：字号、版式（pdf-view / epub-view 各自提供）、书的类型、主题。inline 的选项排成一行
-const sizeGroup = () => ({ key: 'fontSize', title: isPdf ? T('缩放') : T('字号'), inline: true, value: null, options: [['dec', icon('a-arrow-down', { size: 18 })], ['reset', isPdf ? T('适应') : T('默认')], ['inc', icon('a-arrow-up', { size: 18 })]] })
+const sizeGroup = () => ({ key: 'fontSize', title: isPdf || comic ? T('缩放') : T('字号'), inline: true, value: null, options: [['dec', icon('a-arrow-down', { size: 18 })], ['reset', isPdf || comic ? T('适应') : T('默认')], ['inc', icon('a-arrow-up', { size: 18 })]] })
 const focusGroup = () => ({ key: 'focus', title: T('专注模式（按 F 随时收起 / 展开）'), inline: true, value: focusPref, options: [['off', T('关')], ['on', T('进书时收起顶栏和侧栏')]] })
 const themeGroup = () => ({ key: 'theme', title: T('主题'), inline: true, theme: true, value: moreadTheme.get(), options: THEMES.map(t => [t[0], t[2]]) })
 function renderDisplayMenu() {
@@ -1691,7 +1725,7 @@ function renderDisplayMenu() {
     const title = g.title ? `<div class="menu-title">${esc(g.title)}</div>` : ''
     if (g.inline) return `${title}<div class="seg">${g.options.map(([v, label]) => `<button class="${g.value === v ? 'on' : ''}${g.theme ? ' sw-' + v : ''}" data-key="${g.key}" data-value="${v}">${label}</button>`).join('')}</div>`
     return title + g.options.map(([v, label]) => `<button class="${g.value === v ? 'on' : ''}" data-key="${g.key}" data-value="${v}">${label}</button>`).join('')
-  }).join('<hr>') + note
+  }).join('<hr>') + note + `<hr><button data-key="look">${T('字体与布局')}</button>`
 }
 $('#display').onclick = e => {
   e.stopPropagation()
@@ -1699,12 +1733,13 @@ $('#display').onclick = e => {
   renderDisplayMenu()
   const r = $('#display').getBoundingClientRect()
   menu.style.top = `${r.bottom + 4}px`
-  menu.style.left = `${Math.max(8, Math.min(r.left, innerWidth - 220))}px`
+  menu.style.left = `${Math.max(8, Math.min(r.left, innerWidth - 282))}px`
   menu.hidden = false
 }
 menu.onclick = e => {
   const b = e.target.closest('button')
   if (!b) return
+  if (b.dataset.key === 'look') { menu.hidden = true; return openDeviceStyle() }
   if (b.dataset.key === 'bookKind') return b.dataset.value !== book.kind && setKind(api, base, b.dataset.value)
   if (b.dataset.key === 'theme') { moreadTheme.set(b.dataset.value); renderTheme(); return renderDisplayMenu() }
   if (b.dataset.key === 'focus') {

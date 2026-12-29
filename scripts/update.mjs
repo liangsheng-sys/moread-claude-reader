@@ -12,7 +12,7 @@ const log = line => console.log(`[${stamp()}] ${line}`)
 // 不能更新的原因：updater 给的是中文，英文系统按 reasonCode 换成英文
 const EN_REASON = {
   download: () => 'This copy was not installed with git clone, so it cannot update itself. Download the new version from GitHub and unzip it over this folder (your books, notes and settings in data, 书库 and config.local.json are kept).',
-  nogit: () => 'git was not found. Install Git for Windows (https://git-scm.com) and try again.',
+  nogit: () => 'git was not found. Install Git (https://git-scm.com) and try again.',
   detached: () => 'Not on any branch (detached HEAD), so no automatic update.',
   noUpstream: v => `Branch ${v?.branch} has no remote branch to update from.`,
   ahead: v => `You have ${v?.n} local commit(s) that diverge from GitHub. One-click update only fast-forwards; merge with git pull yourself.`,

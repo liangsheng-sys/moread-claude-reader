@@ -885,7 +885,7 @@ app.post('/api/errors', (req, res) => {
 const updateText = (code, vars, zh) => {
   switch (code) {
     case 'download': return T('这份 CC伴读 不是用 git clone 装的，没法一键更新。到 GitHub 下载新版本，解压后覆盖到这个文件夹即可（书、批注、设置都在 data、书库 文件夹和 config.local.json 里，不会被覆盖）。')
-    case 'nogit': return T('没找到 git 命令。装好 Git for Windows（https://git-scm.com）后重开阅读器再试。')
+    case 'nogit': return T('没找到 git 命令。装好 Git（https://git-scm.com）后重开阅读器再试。')
     case 'detached': return T('当前没有停在任何分支上（detached HEAD），不自动更新。')
     case 'noUpstream': return T('分支 {branch} 没有对应的远程分支，不知道去哪儿取新版本。', vars)
     case 'ahead': return T('你在本地做过 {n} 个提交，和 GitHub 上的新版本分叉了，一键更新只做快进，不帮你合并。请自己用 git pull 合并。', vars)

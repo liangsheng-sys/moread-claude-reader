@@ -445,7 +445,9 @@ export async function runAgyCompanion({ settings, dryRun = false } = {}) {
         log('没找到 agy（Antigravity CLI）。请先安装它，装好后在终端运行 agy login 登录，再重新开始伴读；或者在阅读器设置里把伴读换回 Claude。',
           'agy (Antigravity CLI) was not found. Install it, run agy login in a terminal, then start the companion again — or switch the companion back to Claude in the reader settings.')
         cleanup()
-        process.exit(1)
+        // Windows 下强退可能打断 spawn 失败后的管道清理，等事件循环自然结束。
+        process.exitCode = 1
+        return false
       }
       if (r.kind === 'untrusted') { await trustFlow(); continue }
       if (r.kind === 'auth') { await loginFlow(); continue }
@@ -527,15 +529,19 @@ export async function runAgyCompanion({ settings, dryRun = false } = {}) {
     const m = it.meta, book = m.book_id
     const fresh = at => Date.parse(at) >= since
     try {
-      // 驱动一次只交一轮（见 kick / deliver），这一轮开始后这本书上新出现的伴读消息只可能出自这一轮，
-      // 所以 ask / message 有新的伴读消息就算已经回复过了。
+      // 只认本窗口的回复。旧服务没有游标时才按时间判断。
+      const mine = x => !x.participant && (x.by ?? 'agy') === 'agy'
       if ((m.kind === 'ask' || m.kind === 'message') && book) {
-        return (await api(`/api/books/${book}/messages`)).some(x => x.role === 'claude' && (x.by ?? 'agy') === 'agy' && fresh(x.at))
+        const list = await api(`/api/books/${book}/messages`)
+        const cursor = it.messageCursor ? list.findIndex(x => x.id === it.messageCursor) : -1
+        const useCursor = cursor >= 0 || it.messageCursor === null
+        return list.some((x, i) => x.role === 'claude' && mine(x) && (useCursor ? i > cursor : fresh(x.at)))
       }
-      // 回复批注：只认目标批注下的新回复（回到侧栏的 say 不算，用户在批注下等着）
+      // 只认目标批注下的新回复，回到侧栏的 say 不算。
       if (m.kind === 'reply' && book && m.annotation_id) {
         const a = (await api(`/api/books/${book}/annotations`)).find(x => x.id === m.annotation_id)
-        return a?.replies?.some(r => r.author === 'claude' && (r.by ?? 'agy') === 'agy' && fresh(r.at)) ? true : null
+        return a?.replies?.some((r, i) => r.author === 'claude' && mine(r) &&
+          (it.replyCount == null ? fresh(r.at) : i >= it.replyCount)) ? true : null
       }
       // 主动任务（段评常要写好几条）：写了一条也看不出做没做完，一律当判断不了，带「上次中断」前缀重投，
       // 让它先 list_annotations 看自己写过什么再补（带 task_id 的批注有每日额度，重复也有上限）
@@ -775,7 +781,7 @@ export async function runAgyCompanion({ settings, dryRun = false } = {}) {
   log(label)
   log(compactWindow > 0 ? `对话超过约 ${compactWindow / 10000} 万 token 时开新会话；关掉这个窗口就停止伴读。` : '关掉这个窗口就停止伴读。',
     compactWindow > 0 ? `A new conversation starts after ~${compactWindow / 1000}k tokens. Close this window to stop.` : 'Close this window to stop.')
-  if (!await ensureServer()) { log('阅读器服务没能启动，请先打开阅读器再试。', 'The reader service did not start; open the reader and try again.'); cleanup(); process.exit(1) }
+  if (!await ensureServer()) { log('阅读器服务没能启动，请先打开阅读器再试。', 'The reader service did not start; open the reader and try again.'); cleanup(); process.exitCode = 1; return }
   newSession('start')
   if (!await ensureProc()) return
   pollContext()

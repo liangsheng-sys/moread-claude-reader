@@ -47,6 +47,7 @@ jobs:
         run: |
           node scripts/test-terminal.mjs
           node scripts/test-reader-rpc.mjs
+          node scripts/test-companion-agy.mjs --synthetic
           node scripts/test-duo.mjs --synthetic
       - name: Local phone connector
         working-directory: '阅读器 Mac'

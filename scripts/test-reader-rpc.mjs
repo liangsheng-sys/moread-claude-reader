@@ -18,6 +18,12 @@ async function mock(k) {
   for await (const line of createInterface({ input: process.stdin })) {
     const r = JSON.parse(line)
     const ok = data => send(k === 'pi' ? { type:'response', success:true, id:r.id, data } : { id:r.id, result:data })
+    if (process.env.MOREAD_TEST_SIGNED_OUT === k) {
+      assert.notEqual(path.resolve(process.cwd()), root)
+      if (k === 'codex') send({id:r.id,error:{code:-1,message:'Login required'}})
+      else ok({model:null})
+      continue
+    }
     if (r.method === 'initialize') ok({})
     if (r.method === 'thread/start') {
       assert.ok(r.params.isolatedDynamicTools && r.params.ephemeral)
@@ -109,6 +115,23 @@ const server=run('server/index.js')
 let driver
 try {
   const book=await until(async()=> (await api('books').catch(()=>null))?.books.find(b=>(live || b.meta?.title==='fixture' || b.title==='fixture') && ['ready','embedding'].includes(b.status?.stage)),'books')
+  if (!live) {
+    for (const k of ['codex','pi']) {
+      env.MOREAD_TEST_SIGNED_OUT=k
+      const denied=run('scripts/companion.mjs','--backend',k)
+      delete env.MOREAD_TEST_SIGNED_OUT
+      let output=''
+      denied.stderr.on('data',chunk=>{ output+=chunk })
+      try {
+        await until(()=>denied.exitCode != null,k+' login required')
+        assert.notEqual(denied.exitCode,0)
+        assert.match(output,k==='codex' ? /Login required/ : /No model available/)
+        assert.equal((await api('status')).online,false)
+        assert.ok(!fs.existsSync(path.join(work,'data','companion.json')))
+      } finally { if (denied.exitCode == null) denied.kill() }
+      console.log(k+' ✓ denied login, no online status or saved session')
+    }
+  }
   const id='books/'+book.id
   await api(id+'/progress',{section:0, fraction:0.9, inFrom:0, inTo:1, activeSeconds:1})
   const original = (await api('settings')).settings

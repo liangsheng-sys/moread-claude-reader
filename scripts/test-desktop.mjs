@@ -40,6 +40,13 @@ const api = async (p, body) => {
 const json = async (...args) => (await api(...args)).json()
 let started = false
 try {
+  if (process.platform === 'darwin' && process.getuid() !== 0) {
+    fs.chmodSync(data, 0o500)
+    try {
+      await assert.rejects(launch('--no-open'), e => /EACCES|EPERM/.test(e.stderr))
+    } finally { fs.chmodSync(data, 0o700) }
+    await assert.rejects(fetch(base))
+  }
   await launch('--no-open')
   started = true
   await launch('--no-open')
@@ -60,6 +67,36 @@ try {
     assert.ok((await json(url + '/search?q=Lighthouse')).total, b.format)
     assert.ok((await json(url + '/progress', { section: b.format === 'pdf' ? 1 : 0, fraction: 0.37, label: '海岸', reading: 1 })).at)
   }
+  // The CLI owns sign-in. Exercise its failure and normal exit without using an account.
+  const cli = path.join(tmp, 'fake-claude.mjs')
+  const record = path.join(tmp, 'called.json')
+  fs.writeFileSync(cli, `
+    import fs from 'node:fs'
+    fs.writeFileSync(process.env.MOCK_RECORD, JSON.stringify({ cwd: process.cwd(), args: process.argv.slice(2) }))
+    if (process.env.MOCK_DENIED === '1') { console.error('Login required'); process.exitCode = 7 }
+  `)
+  const mock = { ...env, MOREAD_IN_WT: '1', MOCK_RECORD: record }
+  if (process.platform === 'win32') {
+    mock.MOREAD_TEST_CLAUDE = '"'+process.execPath+'" "'+cli+'"'
+  } else {
+    delete mock.MOREAD_TEST_CLAUDE
+    mock.PATH = tmp
+    mock.MOCK_NODE = process.execPath
+    mock.MOCK_CLI = cli
+    fs.writeFileSync(path.join(tmp, 'claude'), '#!/bin/sh\nexec "$MOCK_NODE" "$MOCK_CLI" "$@"\n', { mode: 0o700 })
+  }
+  const companion = denied => promisify(execFile)(process.execPath, [path.join(import.meta.dirname, 'companion.mjs'), '--backend', 'claude'],
+    { env: { ...mock, MOCK_DENIED: denied }, cwd: tmp, timeout: 15000 })
+  const session = path.join(data, 'companion.json')
+  await assert.rejects(companion('1'), e => e.code === 7 && e.stderr.includes('Login required'))
+  assert.ok(!fs.existsSync(session))
+  fs.unlinkSync(record)
+  await companion('0')
+  const call = JSON.parse(fs.readFileSync(record, 'utf8'))
+  assert.equal(fs.realpathSync(call.cwd), fs.realpathSync(path.resolve(import.meta.dirname, '..')))
+  assert.ok(call.args.includes('--session-id') && call.args.includes('/companion'))
+  assert.ok(!fs.existsSync(session))
+  console.log('OK simulated Claude login failure, working directory, exit and session cleanup')
   await launch('--stop')
   started = false
   await assert.rejects(fetch(base))

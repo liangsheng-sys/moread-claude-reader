@@ -1018,10 +1018,17 @@ app.get('/api/inbox/pending', (req, res) => {
   if (duo.isDismissed(as)) return res.json([])
   // 换书后正在重启伴读：先不投递，留在收件箱里等新会话的监听连上来取
   if (companionContext.holding(duoWho(as))) return res.json([])
-  if (duoOn()) return res.json(duo.pending(as))
   // ?for=agy（Gemini 驱动）：用户的话、引文、世界书包进资料区块（server/inbox.js 的 fenceText）
   const fence = req.query.for === 'agy'
-  res.json(store.pendingInbox().map(i => ({ id: i.id, ...itemView(i, { fence }) })))
+  const items = duoOn() ? duo.pending(as) : store.pendingInbox().map(i => ({ id: i.id, ...itemView(i, { fence }) }))
+  // 进程中断后按投递前的记录检查是否已回。游标单独给驱动，不放进模型读到的 meta。
+  if (fence && as === 'agy') for (const item of items) {
+    const { kind, book_id: book, annotation_id: ann } = item.meta
+    if (!book) continue
+    if (kind === 'message' || kind === 'ask') item.messageCursor = store.listMessages(book).at(-1)?.id ?? null
+    if (kind === 'reply' && ann) item.replyCount = store.listAnnotations(book).find(a => a.id === ann)?.replies?.length ?? 0
+  }
+  res.json(items)
 })
 function itemView(i, { fence, viewer }) {
   const meta = { kind: i.kind, book_id: i.bookId ?? '' }

@@ -554,7 +554,7 @@ try {
   driver = spawn(process.execPath, [path.join(root, 'scripts/companion-agy.mjs')], { cwd: root, env: { ...env, MOREAD_TEST_QUIT: '1' }, stdio: ['pipe', 'pipe', 'pipe'] })
   let dlog = ''
   driver.stdout.on('data', d => { dlog += d }); driver.stderr.on('data', d => { dlog += d })
-  await until(async () => (await api('/api/status')).duo.companions[1].online, 15000, '驱动上线')
+  await until(async () => (await api('/api/status')).duo.companions[1].online, 15000, '驱动上线').catch(e => { throw new Error(e.message + '\n' + dlog.slice(-1200)) })
   const agent = fs.readFileSync(path.join(ws, '.agents/agents/moread-companion.md'), 'utf8')
   assert.match(agent, /# 两位伴读/); assert.match(agent, /你是 Gemini，另一位是 Claude/); assert.match(agent, /\*\*pass_turn\*\*/); assert.match(agent, /mcp\?as=agy/)
   assert.ok(fs.existsSync(path.join(dataDir, 'companion-agy.json'))); assert.equal(JSON.parse(fs.readFileSync(path.join(dataDir, 'companion.json'), 'utf8')).sessionId, 'sess-c', '不碰 Claude 的会话文件')

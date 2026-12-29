@@ -1,0 +1,55 @@
+name: macOS reader smoke
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            arch: arm64
+          - os: macos-15-intel
+            arch: x64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    env:
+      MOREAD_NO_EMBEDDING: '1'
+      MOREAD_CLI_LANG: zh
+      npm_config_replace_registry_host: always
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          path: '阅读器 Mac'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Check architecture and install native dependencies
+        working-directory: '阅读器 Mac'
+        run: |
+          test "$(node -p process.arch)" = "${{ matrix.arch }}"
+          test -x ./启动阅读器.command
+          test -x ./和Claude一起读.command
+          node scripts/ensure-deps.mjs
+      - name: Local reading
+        working-directory: '阅读器 Mac'
+        run: |
+          node scripts/test-desktop.mjs
+          node scripts/test-book-ids.mjs
+      - name: Terminal and mock companions
+        working-directory: '阅读器 Mac'
+        run: |
+          node scripts/test-terminal.mjs
+          node scripts/test-reader-rpc.mjs
+          node scripts/test-duo.mjs --synthetic
+      - name: Local phone connector
+        working-directory: '阅读器 Mac'
+        run: |
+          node scripts/test-connectors.mjs
+          node scripts/test-phone-setup.mjs --connector-only
+          node scripts/i18n-check.mjs

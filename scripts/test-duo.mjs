@@ -288,7 +288,14 @@ const base = `http://127.0.0.1:${port}`
 const work = fs.mkdtempSync(path.join(os.tmpdir(), 'moread-duo-'))
 const dataDir = path.join(work, 'data'), libDir = path.join(work, 'library'), ws = path.join(work, 'ws'), fake = path.join(work, 'fake')
 for (const d of [dataDir, libDir, ws, fake]) fs.mkdirSync(d, { recursive: true })
-for (const f of fs.readdirSync(path.join(root, '书库', '示例'))) fs.copyFileSync(path.join(root, '书库', '示例', f), path.join(libDir, f))
+if (process.argv.includes('--synthetic')) {
+  const { buildEpub } = await import('../server/epub-writer.js')
+  const chapters = Array.from({ length: 8 }, (_, i) => ({
+    title: '第' + (i + 1) + '章 海上的信',
+    html: Array.from({ length: 60 }, (_, j) => '<p>第' + (i + 1) + '章第' + (j + 1) + '封信，信封里有一张画着港口和灯塔的明信片。</p>').join(''),
+  }))
+  fs.writeFileSync(path.join(libDir, '来信.epub'), buildEpub({ title: '来信', chapters }))
+} else for (const f of fs.readdirSync(path.join(root, '书库', '示例'))) fs.copyFileSync(path.join(root, '书库', '示例', f), path.join(libDir, f))
 const sleep = ms => new Promise(r => setTimeout(r, ms))
 const bat = path.join(fake, 'fake.bat'), batLog = path.join(fake, 'bat.txt')
 fs.writeFileSync(bat, `@echo off\r\necho [%*]>>"${batLog}"\r\nexit\r\n`)

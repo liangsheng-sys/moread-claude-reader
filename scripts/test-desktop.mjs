@@ -10,22 +10,7 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { buildEpub } from '../server/epub-writer.js'
 import { browserCommand } from '../server/desktop.js'
 
-export function samplePdf() {
-  const stream = 'BT /F1 22 Tf 48 725 Td (Lighthouse near the shore) Tj ET\n'
-  const objects = [
-    '<< /Type /Catalog /Pages 2 0 R >>',
-    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
-    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>',
-    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
-    '<< /Length ' + stream.length + ' >>\nstream\n' + stream + 'endstream',
-  ]
-  let doc = '%PDF-1.4\n', xref = 'xref\n0 6\n0000000000 65535 f \n'
-  objects.forEach((o, i) => {
-    xref += String(doc.length).padStart(10, '0') + ' 00000 n \n'
-    doc += (i + 1) + ' 0 obj\n' + o + '\nendobj\n'
-  })
-  return doc + xref + 'trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n' + doc.length + '\n%%EOF\n'
-}
+import { samplePdf } from './sample-pdf.mjs'
 
 const probe = net.createServer()
 await new Promise((resolve, reject) => probe.on('error', reject).listen(0, '127.0.0.1', resolve))
@@ -43,7 +28,10 @@ fs.writeFileSync(path.join(lib, '丙 3.txt'), '第一章 海岸\n' + '岸边的 
 const env = { ...process.env, MOREAD_DATA_DIR: data, MOREAD_LIBRARY_DIR: lib, MOREAD_PORT: String(port), MOREAD_NO_EMBEDDING: '1' }
 const base = 'http://127.0.0.1:' + port
 assert.deepEqual(browserCommand(base, 'darwin'), ['/usr/bin/open', [base]])
-const launch = flag => promisify(execFile)(process.execPath, [path.join(import.meta.dirname, 'launch.mjs'), flag], { env, cwd: tmp, timeout: 35000 })
+const entry = process.platform === 'darwin'
+  ? [path.resolve(import.meta.dirname, '../启动阅读器.command')]
+  : [process.execPath, path.join(import.meta.dirname, 'launch.mjs')]
+const launch = flag => promisify(execFile)(entry[0], [...entry.slice(1), flag], { env, cwd: tmp, timeout: 35000 })
 const api = async (p, body) => {
   const res = await fetch(base + '/api/' + p, { signal: AbortSignal.timeout(12000), ...(body && { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }) })
   assert.equal(res.status, 200, p)

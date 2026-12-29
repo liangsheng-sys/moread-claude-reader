@@ -25,13 +25,15 @@ def run(data):
     while time.monotonic() < deadline:
         try:
             books = fetch("/api/books")["books"]
-            if books and books[0]["sectionCount"]:
+            if len(books) == 2 and all(b.get("sectionCount") for b in books):
                 break
         except (OSError, KeyError):
             pass
         time.sleep(0.25)
     else:
         raise RuntimeError("Phone gateway or test book not ready")
+    txt = next(b for b in books if b["format"] == "txt")
+    pdf = next(b for b in books if b["format"] == "pdf")
     with sync_playwright() as pw:
         browser = pw.webkit.launch(executable_path=os.getenv("MOREAD_WEBKIT") or None)
         print("WebKit", browser.version, flush=True)
@@ -41,14 +43,14 @@ def run(data):
         page.set_default_timeout(15000)
         try:
             page.goto(URL + "/")
-            page.locator(".bk").first.tap()
+            page.locator(f".bk[href*='{txt['id']}']").tap()
             page.wait_for_url("**/m/reader.html*")
             page.locator("#wait").wait_for(state="hidden")
             page.wait_for_function("document.querySelector('foliate-view')?.lastLocation?.range?.toString().length > 0")
             page.touchscreen.tap(355, 370)
             page.wait_for_function("parseInt(document.querySelector('#pct').textContent) > 0")
             page.wait_for_timeout(2300)
-            assert fetch("/api/books/" + books[0]["id"])["progress"]["fraction"] > 0
+            assert fetch("/api/books/" + txt["id"])["progress"]["fraction"] > 0
             page.touchscreen.tap(195, 370)
             page.locator("[data-key=chat]").tap()
             page.locator("[data-group]").tap()
@@ -93,7 +95,7 @@ def run(data):
             page.locator(".sheet .ask textarea").fill("Test question")
             page.locator(".sheet .send").tap()
             page.locator(".bub").filter(has_text="Test question").wait_for()
-            base = "/api/books/" + books[0]["id"]
+            base = "/api/books/" + txt["id"]
             assert fetch(base + "/messages")[-1]["text"] == "Test question"
             assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
             page.go_back()
@@ -111,8 +113,25 @@ def run(data):
             page.locator("#wait").wait_for(state="hidden")
             page.wait_for_function("!JSON.parse(localStorage.getItem('m.outbox') || '[]').length")
             assert fetch(base)["progress"]["fraction"] > before
+            # Rotate and add a bookmark offline. Only one write may reach the server.
+            page.set_viewport_size({"width": 844, "height": 390})
+            page.wait_for_function("innerWidth > innerHeight && document.documentElement.scrollWidth <= innerWidth")
+            page.touchscreen.tap(422, 195)
+            page.locator("#mark").wait_for()
+            page.context.set_offline(True)
+            page.locator("#mark").tap()
+            page.wait_for_function("JSON.parse(localStorage.getItem('m.outbox') || '[]').some(x => x.kind === 'bm+' || x.url.endsWith('/bookmarks'))")
+            assert not fetch(base + "/knowledge")["bookmarks"]
+            page.context.set_offline(False)
+            page.wait_for_function("!JSON.parse(localStorage.getItem('m.outbox') || '[]').length")
+            assert len(fetch(base + "/knowledge")["bookmarks"]) == 1
+            page.set_viewport_size({"width": 390, "height": 844})
+            page.goto(URL + "/m/reader.html?id=" + pdf["id"])
+            page.locator(".pdfViewer .page canvas").first.wait_for(timeout=25000)
+            page.wait_for_function("document.querySelector('#loc').textContent.includes('1 / 1')")
+            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
             assert not errors, errors
-            print("OK: library, EPUB, touch menu, join, mention, signed reply, leave, chat, storage, back and quick reload")
+            print("OK: EPUB, group chat, progress, rotation, offline bookmark replay and PDF")
         finally:
             if errors:
                 print(errors)
@@ -128,11 +147,15 @@ if __name__ == "__main__":
         lib = data / "library"
         lib.mkdir()
         (lib / "test.txt").write_text("第一章 来信\n" + "信封上写着昨天的日期。\n" * 120, encoding="utf-8")
+        pdf = subprocess.check_output(["node", "--input-type=module", "-e",
+                        "import { samplePdf } from './scripts/sample-pdf.mjs'; process.stdout.write(samplePdf())"],
+                       cwd=ROOT)
+        (lib / "page.pdf").write_bytes(pdf)
         (data / "settings.json").write_text(json.dumps({
             "remote": {"enabled": True}, "reminders": {"enabled": False},
             "update": {"autoCheck": False}, "proactive": {"chapterAnnotations": False}
         }), encoding="utf-8")
-        env = dict(os.environ, MOREAD_DATA_DIR=tmp, MOREAD_LIBRARY_DIR=str(lib),
+        env = dict(os.environ, MOREAD_NO_EMBEDDING="1", MOREAD_DATA_DIR=tmp, MOREAD_LIBRARY_DIR=str(lib),
                    MOREAD_PORT=str(PORT), MOREAD_REMOTE_DIR=str(data / "remote"),
                    MOREAD_TEST_REMOTE=str(ROOT / "scripts/fake-remote.mjs"),
                    MOREAD_TEST_PI=str(ROOT / "scripts/test-group.mjs"), MOREAD_TEST_CALLS=str(data / "calls"),

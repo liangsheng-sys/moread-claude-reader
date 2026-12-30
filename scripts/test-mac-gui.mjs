@@ -62,20 +62,23 @@ try {
     fs.writeFileSync(f, fs.readFileSync(f, 'utf8').replace('</body>', script + '</body>'))
   }
   fs.copyFileSync(path.join(import.meta.dirname, 'desktop-probe.js'), path.join(app, 'web/desktop-probe.js'))
-  const env = { MOREAD_PORT: String(port), MOREAD_DATA_DIR: data, MOREAD_LIBRARY_DIR: library,
-    MOREAD_NO_EMBEDDING: '1', MOREAD_CLI_LANG: 'zh', PATH: path.dirname(process.execPath) + path.delimiter + process.env.PATH }
+  // A fresh Terminal does not inherit the CI shell. Use the same on-disk
+  // configuration as a separate installation; leave both .command files intact.
+  fs.writeFileSync(path.join(app, 'config.local.json'), JSON.stringify({
+    port, dataDir: data, libraryDir: library, embedding: { enabled: false },
+  }), { flag: 'wx' })
+  const env = { ...process.env }
+  for (const key of ['MOREAD_PORT', 'MOREAD_LIBRARY_DIR', 'MOREAD_DATA_DIR']) delete env[key]
   const driver = path.join(app, 'scripts/launch.mjs')
-  launch = flag => run(process.execPath, [driver, flag], { cwd: app, env: { ...process.env, ...env }, timeout: 35000 })
+  launch = flag => run(process.execPath, [driver, flag], { cwd: tmp, env, timeout: 35000 })
   const mocked = path.join(data, 'claude.jsonl')
+  const helper = path.join(tmp, 'finder-test')
   const open = async name => {
-    const wrapper = path.join(tmp, name)
-    const quote = s => "'" + s.replaceAll("'", "'\\''") + "'"
-    const lines = ['#!/bin/bash', 'set -e', 'cd ' + quote(app)]
-    for (const [k, v] of Object.entries(env)) lines.push('export ' + k + '=' + quote(v))
-    lines.push('exec ./' + name + ' >> ' + quote(path.join(data, 'terminal.log')) + ' 2>&1')
-    fs.writeFileSync(wrapper, lines.join('\n') + '\n', { mode: 0o700 })
-    // Use the system handler for .command, as when opening a file in Finder.
-    await run('/usr/bin/open', [wrapper], { timeout: 15000 })
+    const target = path.join(app, name)
+    assert.deepEqual(fs.readFileSync(target), fs.readFileSync(path.join(import.meta.dirname, '..', name)))
+    fs.accessSync(target, fs.constants.X_OK)
+    const { stdout } = await run(helper, [target], { timeout: 32000 })
+    console.log(name, stdout.trim())
   }
   if (rehearsal) {
     await launch('--no-open')
@@ -85,20 +88,24 @@ try {
     page.on('pageerror', e => console.error(e.message))
     await page.goto(base)
   } else {
-    env.MOREAD_TEST_CLAUDE = '"' + process.execPath + '" scripts/mock-claude.mjs'
+    await run('xcrun', ['swiftc', path.join(import.meta.dirname, 'finder-test.swift'), '-o', helper], { timeout: 120000 })
+    // Only the disposable companion driver gets the fake CLI override. A
+    // launch from Finder must never fall through to an installed account.
+    const cli = path.join(app, 'scripts/companion.mjs')
+    fs.writeFileSync(cli, `process.env.MOREAD_TEST_CLAUDE = '"' + process.execPath + '" scripts/mock-claude.mjs'\n` + fs.readFileSync(cli, 'utf8'))
     fs.writeFileSync(path.join(app, 'scripts/mock-claude.mjs'), `
       import fs from 'node:fs'
-      import path from 'node:path'
       const args = process.argv.slice(2)
       const cwd = fs.realpathSync(process.cwd())
-      fs.appendFileSync(path.join(process.env.MOREAD_DATA_DIR, 'claude.jsonl'), JSON.stringify({ args, cwd }) + '\\n')
+      fs.appendFileSync(${JSON.stringify(mocked)}, JSON.stringify({ args, cwd }) + '\\n')
     `)
     await open('启动阅读器.command')
   }
   await wait('default browser', () => steps.includes('search'), 110000)
   assert.deepEqual(steps, ['library', 'import', 'reader', 'turn', 'search'])
   assert.ok(fs.readFileSync(path.join(library, '来信 甲.txt'), 'utf8').includes('停泊的渔船'))
-  const books = (await api('books')).books
+  const { books, libraryDir } = await api('books')
+  assert.equal(fs.realpathSync(libraryDir), fs.realpathSync(library))
   assert.equal(books.length, 1)
   const book = 'books/' + books[0].id
   if (!rehearsal) {
@@ -125,10 +132,8 @@ try {
   assert.equal(restored.cfi, saved.cfi)
   console.log('OK', rehearsal ? 'Chromium rehearsal' : 'macOS Terminal and default browser', 'import, turn, search, restart')
 } catch (e) {
-  for (const name of ['terminal.log', 'server.log']) {
-    const file = path.join(data, name)
-    if (fs.existsSync(file)) console.error(fs.readFileSync(file, 'utf8').slice(-1200))
-  }
+  const file = path.join(data, 'server.log')
+  if (fs.existsSync(file)) console.error(fs.readFileSync(file, 'utf8').slice(-1200))
   throw e
 } finally {
   await browser?.close()

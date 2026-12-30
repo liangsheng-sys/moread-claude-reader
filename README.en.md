@@ -2,7 +2,7 @@
 
 [简体中文](README.md) · **English**
 
-> A local desktop reader for PDF, EPUB, TXT, MOBI and other formats. Read on your own or invite a companion to discuss a passage, reply to annotations and take notes.
+> A local desktop reader for PDF, EPUB, TXT, MOBI, CBZ, CBR and other formats. Read on your own or invite a companion to discuss a passage, reply to annotations and take notes.
 
 ## Choose a companion
 
@@ -131,7 +131,7 @@ The first time you open a book, a semantic-search model (about 118 MB, stored in
 
 These steps use Windows and Claude. The two Mac launchers end in `.command`. See the [Mac guide](docs/macos.md#macos-quick-start) before your first launch.
 
-1. Put books (PDF, EPUB, TXT, Markdown, MOBI, AZW3, FB2, CBZ) in the library folder. Subfolders become categories. A sample book (*Git 图解入门*, PDF and EPUB, generated Chinese text) is included to try things out. To keep your library elsewhere, see [Configuration](#configuration).
+1. Put books (PDF, EPUB, TXT, Markdown, MOBI, AZW3, FB2, CBZ, CBR) in the library folder. Subfolders become categories. A sample book (*Git 图解入门*, PDF and EPUB, generated Chinese text) is included to try things out. To keep your library elsewhere, see [Configuration](#configuration).
 2. Double-click **CC Reader** on the desktop (or `启动阅读器.bat`). The library opens in your browser; books are parsed and indexed in the background the first time.
 3. Start Claude:
    - **Companion mode (recommended):** double-click **Read with Claude** (`和Claude一起读.bat`). It starts Claude Code with `/companion`; once Claude is listening, your questions and the proactive tasks arrive in real time and the answers show up in the reader's sidebar. With Windows Terminal installed it opens in a new Terminal window; to stay in the classic console, set `"terminal": "console"` in `config.local.json`.
@@ -150,14 +150,21 @@ You can also connect to the session with Remote Control in the Claude app and fo
 - **Images:** paste or drop images into the question box, the companion panel or a note reply; Claude looks at them before answering.
 - **Read it again:** start "read #2" of a finished book; margin notes start over for the new read-through and your old notes stay. Spoiler protection still uses the furthest point you've ever reached.
 - **Sidebar:** contents (marks what you've read and where Claude commented, plus outline / terms / bookmarks), notes (mine / Claude's), favorites, notebook, companion chat, search (exact + by meaning; if you can't find something, ask Claude to look).
-- **Formats:** PDF and EPUB, plus TXT, Markdown, MOBI / AZW3, FB2 and CBZ (comics), which are converted to EPUB when added. TXT encoding is detected and chapters are split at headings.
+- **Formats:** PDF and EPUB, plus TXT, Markdown, MOBI / AZW3, FB2 and CBZ / CBR (comics), which generate EPUB reading copies when added. TXT encoding is detected and chapters are split at headings.
 - **Display:** PDF single / double page, fit width / page / actual size; EPUB paginated / scrolling, one / two columns, font, size, line height and width (**Aa** in the top bar); light, cream, soft green and dark themes, with PDFs inverted or dimmed in dark mode.
 - **Time left in chapter**, estimated from your own reading speed.
 - **Reading time** only counts while the window is focused and you've been active in the last 3 minutes.
 - **Finished:** reaching the end of the main text (no need to page through references and index) marks the book finished; you can also mark it by hand.
 - **Broken table of contents** (e.g. a scanned PDF with one bookmark per page): ask Claude to rebuild it from the contents pages printed in the book; the original is kept.
-- **Export** a book's summary, outline, terms, highlights, notes and chats as one Markdown file.
+- **Export** a book's summary, outline, terms, highlights, notes and chats as one Markdown file. On desktop, *Export discussion* also lets you select rounds or annotation threads with Markdown or JSON preview. Exports record image counts only and omit selected quotes by default. In compatible browsers, manually select a local Markdown file (such as an Obsidian note) for one-way updates of the marked section, leaving handwritten text outside the section untouched.
 - **On your phone.** Enable *Phone reading* on Windows and sign in to the same Tailscale account on both devices. Open the library URL in [Safari on iPhone](docs/macos.md#iphone-safari-quick-start) or scan the Android app code. Progress, notes and chats sync with the computer. The Android app also supports volume keys and offline books.
+
+### Manga and comics
+
+- **Import:** Add CBZ or CBR directly, or use *Add books → Import comics* to confirm a regular RAR archive. CBR and RAR require a local `7z` command. Original files stay untouched and the reader uses a converted copy.
+- **Reading and discussion:** Single page, long scroll, left or right page turning, with two-page spreads and a standalone cover on desktop. On desktop, choose *Ask about page* to select a panel and preview the attachment before sending. Drop a note on the image, drag its dot and expand the bubble for discussion. Companions with vision and tool support can use `locate_comic` to zoom in and check positions.
+- **Local OCR:** In each comic's display menu, select off (the default), on demand or whole book. Recognition uses RapidOCR on your computer. Look up words with an installed MDX dictionary. Once companion mode is enabled, images and recognized text may go to the selected model and consume its quota.
+- **Fonts and layout:** Save font and layout preferences separately on desktop and phone, including adjustable phone page-turn tap zones.
 
 ### Fiction
 
@@ -206,7 +213,7 @@ Only in companion mode. Defaults:
 
 **The companion doesn't grow forever:** past a set length (200k tokens by default) the conversation is compacted automatically, and when you switch books you can choose to compact the old conversation or start a fresh session (off by default). The top bar shows the companion's model and whether Claude is busy.
 
-"Finished a chapter" means you moved on to the next chapter after spending enough time on this one (1 minute per 10 pages by default). Margin notes that couldn't be delivered are marked in the contents and can be resent. All proactive behaviors together are capped at 20 per day. They use your Claude subscription; switch off anything that's too much in Settings.
+"Finished a chapter" means you moved on to the next chapter after spending enough time on this one (1 minute per 10 pages by default). Margin notes that couldn't be delivered are marked in the contents and can be resent. The daily defaults are 300 proactive notes and 200 proactive events shared across all books. Manga defaults to grouping every 5 finished pages; set the interval to 0 to disable it. Existing saved settings are kept. These are caps, not targets. They use the selected companion service's quota, so reduce the limits or turn off unwanted behaviors in Settings → Proactive companion.
 
 ### Claude's tools (`moread` MCP)
 
@@ -220,7 +227,8 @@ Only in companion mode. Defaults:
 | `search_book` | Hybrid semantic + BM25 search (RRF fusion) |
 | `grep_book` | Exact / regex search |
 | `view_page` | Render a PDF page (or a region of it) as an image for Claude |
-| `get_image` / `get_attachment` | Look at an EPUB image / an image you pasted |
+| `get_image` / `get_attachment` | Look at an EPUB or comic image / an image you pasted |
+| `locate_comic` | Inspect a comic page or zoom in by grid cell or relative coordinates |
 | `list_annotations` / `add_annotation` / `reply_annotation` | Notes and discussions |
 | `list_notes` / `write_note` | Chapter notes |
 | `say` / `get_questions` | Talk in the sidebar / fetch messages from the reader |

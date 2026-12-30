@@ -1,5 +1,6 @@
 // 手机版阅读页。渲染和电脑版共用 /epub-view.js、/pdf-view.js，这里只管手机上的操作：
 // 点两侧翻页、点中间出菜单，目录 / 批注 / 伴读 / 显示都从底部滑出。
+import { openDeviceStyle, setting } from './device-style.js'
 import { marked } from '/vendor/marked/marked.esm.js'
 import { icon } from '/icons.js'
 import { fillColor, lineColor, swatches } from '/anchor.js'
@@ -36,10 +37,11 @@ try {
   throw e
 }
 const isPdf = book.format === 'pdf'
-rd.classList.toggle('pdf', isPdf)
+const comic = ['cbz', 'cbr'].includes(book.format)
+rd.classList.toggle('pdf', isPdf || comic)
 document.title = $('#name').textContent = book.title
 const tocAt = s => book.toc.filter(t => t.section != null && t.section <= s).pop()?.title
-const where = s => isPdf ? T('第{n}页', { n: s }) : (tocAt(s) ?? T('第{n}节', { n: s }))
+const where = s => comic ? T('第{n}页', { n: s + 1 }) : isPdf ? T('第{n}页', { n: s }) : (tocAt(s) ?? T('第{n}节', { n: s }))
 const aiName = () => moreadAi.duo() ? T('伴读') : moreadAi.name()
 
 // ---------- 位置、进度、阅读时长 ----------
@@ -52,20 +54,20 @@ function showPos() {
   const pc = `${Math.round((p.fraction ?? 0) * 100)}%`
   const chap = p.tocLabel ?? tocAt(p.section) ?? ''
   $('#chap').textContent = chap || book.title
-  $('#loc').textContent = isPdf ? `${p.section} / ${book.sectionCount ?? viewer?.total ?? '?'}` : ''
+  $('#loc').textContent = comic ? p.label : isPdf ? `${p.section} / ${book.sectionCount ?? viewer?.total ?? '?'}` : ''
   $('#pct').textContent = pc
   $('#slide').value = Math.round((p.fraction ?? 0) * 1000)
-  $('#slideText').textContent = [chap, isPdf ? T('第{n}页', { n: p.section }) : pc].filter(Boolean).join(' · ')
+  $('#slideText').textContent = [chap, comic ? p.label : isPdf ? T('第{n}页', { n: p.section }) : pc].filter(Boolean).join(' · ')
   const on = S.k.bookmarks.some(b => b.section === p.section)
   $('#mark').innerHTML = icon('bookmark', { size: 22, fill: on })
   $('#mark').classList.toggle('on', on)
 }
-async function save() {
+async function save(leaving = false) {
   clearTimeout(saveTimer); saveTimer = null
   if (stale || !S.pos) return
   const { updatedAt, ...p } = S.pos
   try {
-    const r = await writePosition(id, { ...p, ...stamp(), basedOn: knownAt, moved })
+    const r = await writePosition(id, { ...p, ...stamp(), basedOn: knownAt, moved, ...(comic && leaving && { leaving: true }) })
     if (r.at) knownAt = r.at
     if (r.stale) { stale = true; return toast(T('电脑上换了一遍重读，这一页要重新打开'), T('重新打开'), () => location.reload(), 60000) }
     if (r.finished) { book.finished = { by: 'auto' }; toast(T('读完了这本书 🎉')) }
@@ -114,7 +116,7 @@ document.addEventListener('visibilitychange', () => {
     const now = Date.now()
     active += Math.max(0, Math.min(now, lastTouch + 180000) - at); at = now
     beat(true, true)
-    if (saveTimer) save()
+    if (saveTimer) save(true)
   } else { at = lastTouch = Date.now(); resync() }
 })
 
@@ -205,10 +207,11 @@ function onTap({ x }) {
   if (rd.classList.contains('menu')) return menu(false)
   const { left, width: w } = rd.getBoundingClientRect()
   x -= left
-  if (x > w * 0.3 && x < w * 0.7) return menu(true)
-  turn(x < w / 2 ? -1 : 1)
+  const zone = (Number(setting('tap')) || 30) / 100
+  if (x > w * zone && x < w * (1-zone)) return menu(true)
+  turn((x < w / 2 ? -1 : 1) * (setting('reverse') ? -1 : 1))
 }
-$('#home').onclick = () => { save(); beat(true, true); location.href = '/m/' }
+$('#home').onclick = () => { save(true); beat(true, true); location.href = '/m/' }
 $('#mark').onclick = async () => {
   const b = S.k.bookmarks.find(b => b.section === S.pos?.section)
   try {
@@ -228,7 +231,7 @@ const offline = () => toast(T('没有发出去，连上电脑后再试'))
 const slide = $('#slide')
 slide.oninput = () => {
   const f = slide.value / 1000
-  $('#slideText').textContent = isPdf ? T('第{n}页', { n: 1 + Math.round(f * (viewer.total - 1)) }) : `${Math.round(f * 100)}%`
+  $('#slideText').textContent = isPdf || comic ? T('第{n}页', { n: 1 + Math.round(f * (viewer.total - 1)) }) : `${Math.round(f * 100)}%`
 }
 slide.onchange = () => {
   const f = slide.value / 1000
@@ -254,7 +257,7 @@ function onSelect(s) {
   menu(false)
   selEl.hidden = false
   selEl.innerHTML = `<div class="row1">${swatches(S.prefs.colors).slice(0, 7).map(c => `<button class="sw" data-color="${c.id}" aria-label="${esc(c.title)}"><i style="background:${lineColor(c.id)}"></i></button>`).join('')}</div>
-    <div class="row2"><button data-act="copy">${T('复制')}</button><button data-act="wavy">${TA('波浪线')}</button><button data-act="note">${T('写批注')}</button><button data-act="ask">${TA('问 Claude')}</button></div>`
+    <div class="row2">${comic ? '<button data-act="dict">'+T('查词')+'</button>' : ''}<button data-act="copy">${T('复制')}</button>${comic ? '' : '<button data-act="wavy">'+TA('波浪线')+'</button>'}<button data-act="note">${T('写批注')}</button><button data-act="ask">${TA('问 Claude')}</button></div>`
   placeSel(s.rect)
 }
 /** 工具条平时在屏幕底部；选的字就在那儿时，挪到字的上方，不盖住 */
@@ -292,10 +295,44 @@ selEl.onclick = async e => {
   if (!s || (!color && !act)) return
   hideSel(true)
   if (color) return void addAnn(s, color)
+  if (act === 'dict') return void comicLookup(s)
   if (act === 'copy') return void copy(s.text)
   if (act === 'wavy') return void addAnn(s, 'blue', '', 'wavy')
   if (act === 'ask') { S.cite = { section: s.section, quote: s.text }; return showChat(true) }
   composeNote(s)
+}
+async function comicLookup(s) {
+  const word=s.text.trim().replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu,'').slice(0,80)
+  if (!word) return
+  const el=openSheet({name:'dictionary',title:esc(word),body:esc(T('查询中…'))})
+  try {
+    const data=await api('/api/lang/lookup?book='+encodeURIComponent(id)+'&word='+encodeURIComponent(word))
+    if (sheetName()!=='dictionary' || el.querySelector('.sheet-title')?.textContent!==word) return
+    sheetBody.textContent=''
+    for (const result of data.results) {
+      const title=document.createElement('strong')
+      title.textContent=result.title
+      const frame=document.createElement('iframe')
+      frame.setAttribute('sandbox','')
+      frame.style.cssText='border:0;width:100%;height:30vh;background:white'
+      frame.srcdoc=result.doc
+      sheetBody.append(title,frame)
+    }
+    if (!data.results.length) sheetBody.textContent=data.ai?.definition ?? T('没有找到词条')
+    const save=document.createElement('button')
+    save.className='primary-m'
+    save.style.cssText='display:block;width:100%;margin-top:16px'
+    save.textContent=data.vocab ? T('已在生词本') : T('加入生词本')
+    save.disabled=!!data.vocab
+    save.onclick=async()=>{
+      save.disabled=true
+      try {
+        await post('/api/vocab',{ word:data.results[0]?.lemma ? data.results[0].matched : word,language:data.language,bookId:id,section:s.section,context:s.context?.slice(0,600) })
+        save.textContent=T('已在生词本')
+      } catch { save.disabled=false; toast(T('连接失败，请重试')) }
+    }
+    sheetBody.append(save)
+  } catch { if (sheetName()==='dictionary') sheetBody.textContent=T('连接失败，请重试') }
 }
 async function copy(text) {
   // http 地址下没有 navigator.clipboard，退回老办法
@@ -308,7 +345,7 @@ async function copy(text) {
 }
 async function addAnn(s, color, note = '', style = 'highlight') {
   try {
-    const body = { section: s.section, quote: s.text, cfi: s.cfi, style, color, note }
+    const body = { section: s.section, quote: s.text, pin:s.pin, cfi: s.cfi, style, color, note }
     const item = await write('ann+', 'POST', `${base}/annotations`, body, { ...body, id: tmpId(), author: 'me', replies: [], createdAt: new Date().toISOString() })
     if (!S.annotations.some(a => a.id === item.id)) S.annotations.push(item)
     viewer.refreshAnnotations()
@@ -572,7 +609,8 @@ function showLook() {
     const groups = viewer.displayGroups().filter(g => !g.hidden && !['cols', 'width', 'spread'].includes(g.key) && !(g.key === 'flip'))
     const names = { flow: T('翻页方式'), scale: T('页面大小') }
     sheetBody.innerHTML = `<div class="opt"><div class="themes">${THEMES.map(([k, l, c]) => `<button data-theme="${k}" class="${moreadTheme.get() === k ? 'on' : ''}"><i style="background:${c}"></i>${l}</button>`).join('')}</div></div>
-      <div class="opt"><label>${isPdf ? T('缩放') : T('字号')}</label><div class="seg"><button data-zoom="-1" aria-label="${T('缩小')}">${icon('a-arrow-down', { size: 20 })}</button><button data-zoom="0">${T('默认')}</button><button data-zoom="1" aria-label="${T('放大')}">${icon('a-arrow-up', { size: 20 })}</button></div></div>
+      <div class="opt"><label>${isPdf || comic ? T('缩放') : T('字号')}</label><div class="seg"><button data-zoom="-1" aria-label="${T('缩小')}">${icon('a-arrow-down', { size: 20 })}</button><button data-zoom="0">${T('默认')}</button><button data-zoom="1" aria-label="${T('放大')}">${icon('a-arrow-up', { size: 20 })}</button></div></div>
+      <button class="li" data-look>${T('字体与布局')}</button>
       ${groups.map(g => `<div class="opt"><label>${g.title ?? names[g.key] ?? ''}</label><div class="${g.options.length > 3 ? 'many' : 'seg'}">${g.options.map(([v, l]) => `<button data-set="${g.key}" data-v="${v}" class="${g.value === v ? 'on' : ''}">${l}</button>`).join('')}</div></div>`).join('')}
       ${app ? `<div class="opt"><label>${T('音量键翻页')}</label><div class="seg">${[['0', T('关')], ['1', T('开')]].map(([v, l]) => `<button data-vol="${v}" class="${volumeKeys === (v === '1') ? 'on' : ''}">${l}</button>`).join('')}</div></div>
       <div class="opt"><label>${T('没联网时也能读')}</label><div class="seg"><button data-keep id="keep">${keepText()}</button></div></div>` : ''}`
@@ -581,9 +619,13 @@ function showLook() {
   sheetBody.onclick = e => {
     const b = e.target.closest('button')
     if (!b) return
+    if ('look' in b.dataset) return openDeviceStyle()
     if (b.dataset.theme) moreadTheme.set(b.dataset.theme)
     else if (b.dataset.zoom) viewer.zoom(Number(b.dataset.zoom))
-    else if (b.dataset.set) viewer.setDisplay(b.dataset.set, b.dataset.v)
+    else if (b.dataset.set) {
+      viewer.setDisplay(b.dataset.set, b.dataset.v)
+      if (b.dataset.set==='pins' && b.dataset.v==='add') { closeSheet(); menu(false); return }
+    }
     else if (b.dataset.vol) { volumeKeys = b.dataset.vol === '1'; app.volume(volumeKeys); try { localStorage.setItem('m.volume', volumeKeys ? '1' : '0') } catch {} }
     else if ('keep' in b.dataset) return void toggleKeep()
     const top = sheetBody.scrollTop
@@ -751,7 +793,8 @@ try {
     viewer = await (await import('/pdf-view.js')).createPdfViewer({ ...common, url: `${base}/file`, getOcrPage: n => ocr[n] })
   } else {
     const url = await fetchBook()
-    viewer = await (await import('/epub-view.js')).createEpubViewer({ ...common, url, onStep: step })
+    viewer = comic ? await (await import('./comic.js')).createComicViewer({ ...common, url, id, toast, initialOcr:book.comicOcr, action:toast, onCreate:composeNote })
+      : await (await import('/epub-view.js')).createEpubViewer({ ...common, url, onStep: step })
   }
   step(null)
   wait.hidden = true
@@ -768,4 +811,4 @@ if (net.offline) toast(T('没连上电脑，先用手机里存的。进度和批
 window.moreadViewer = () => viewer   // 自动化测试用
 window.moreadTestAnns = list => { list.forEach(put); refresh(); refreshNew() }   // 同上
 // 第一次用：说一下怎么操作
-try { if (!localStorage.getItem('m.tip')) { localStorage.setItem('m.tip', '1'); toast(T('点两侧翻页，点中间打开菜单，长按选字'), T('知道了'), () => {}, 9000) } } catch {}
+try { if (!comic && !localStorage.getItem('m.tip')) { localStorage.setItem('m.tip', '1'); toast(T('点两侧翻页，点中间打开菜单，长按选字'), T('知道了'), () => {}, 9000) } } catch {}

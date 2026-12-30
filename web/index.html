@@ -15,7 +15,8 @@
   .wrap { max-width: 1080px; margin: 0 auto; padding: 32px 24px 64px; }
   header { display: flex; align-items: baseline; gap: 16px; flex-wrap: wrap; margin-bottom: 8px; }
   h1 { font: 600 26px var(--serif); margin: 0; letter-spacing: .05em; }
-  .lib-path { font-size: 12px; }
+  .lib-path { font-size: 12px; overflow-wrap: anywhere; min-width: 0; }
+  .lib-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-left: auto; }
   .continue { display: flex; gap: 20px; align-items: center; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 18px 20px; margin: 20px 0 28px; cursor: pointer; }
   .continue:hover { box-shadow: var(--shadow); }
   .continue .cover { width: 72px; flex: none; padding: .6em 0; }
@@ -178,6 +179,7 @@
   .tcpop { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 8px 12px; max-height: 40vh; overflow: auto; }
 </style>
 <style id="tagCss"></style>
+<script type="module" src="/m/device-style.js"></script>
 </head>
 <body>
 <div class="wrap">
@@ -186,12 +188,15 @@
     <span class="lib-path muted" id="libPath"></span>
     <span style="flex:1"></span>
     <nav class="topnav" id="topnav"></nav>
-    <button class="launch-btn" data-launch hidden></button>
-    <button class="btn" id="addBtn">加书</button>
-    <button class="btn" id="importBtn">导入网页</button>
+    <div class="lib-actions">
+      <button class="launch-btn" data-launch hidden></button>
+      <button class="btn" id="openLook">字体与布局</button>
+      <button class="btn" id="addBtn">加书</button>
+      <button class="btn" id="importBtn">导入网页</button>
+    </div>
   </header>
   <div class="add-panel" id="add" hidden></div>
-  <input type="file" id="addFiles" multiple hidden accept=".pdf,.epub,.txt,.md,.markdown,.mobi,.azw3,.azw,.fb2,.fbz,.cbz">
+  <input type="file" id="addFiles" multiple hidden accept=".pdf,.epub,.txt,.md,.markdown,.mobi,.azw3,.azw,.fb2,.fbz,.cbz,.cbr,.rar">
   <div class="imp" id="imp" hidden></div>
   <div id="recap"></div>
   <div id="continue"></div>
@@ -218,7 +223,7 @@ const palette = ['#6b4f3a', '#3d5a6c', '#5b4a7a', '#4a6b52', '#7a4a4a', '#5a5a3d
 const hue = s => palette[[...s].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7) % palette.length]
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c])
 
-const cover = (b, badge = '') => `<div class="cover" style="background:linear-gradient(160deg, ${hue(b.title)}, #222 160%)"><span class="t">${esc(b.title.replace(/\.(pdf|epub|txt|md|markdown|mobi|azw3?|fb2|fbz|cbz)$/i, '').slice(0, 24))}</span><span class="fmt">${b.format}</span>${b.id ? `<img src="/api/books/${b.id}/cover?v=${b.coverV ?? ''}" loading="lazy" alt="" onerror="this.remove()">` : ''}${marksSpine(b)}${badge}</div>`
+const cover = (b, badge = '') => `<div class="cover" style="background:linear-gradient(160deg, ${hue(b.title)}, #222 160%)"><span class="t">${esc(b.title.replace(/\.(pdf|epub|txt|md|markdown|mobi|azw3?|fb2|fbz|cbz|cbr)$/i, '').slice(0, 24))}</span><span class="fmt">${b.format}</span>${b.id ? `<img src="/api/books/${b.id}/cover?v=${b.coverV ?? ''}" loading="lazy" alt="" onerror="this.remove()">` : ''}${marksSpine(b)}${badge}</div>`
 const pct = b => Math.round((b.progress?.fraction ?? 0) * 100)
 // 读完之后重翻：进度条保持满格，文字写「已读完 · 重读到 x%」
 const rereading = b => b.finished && b.progress && Date.parse(b.progress.updatedAt) > Date.parse(b.finished.at) + 60000 && pct(b) < 100
@@ -665,7 +670,7 @@ $('#imp').addEventListener('change', async e => {
 })
 
 // ---------- 加书：「选择文件…」由服务端弹出 Windows 选文件窗口、在本机复制；拖进来的文件上传。任务在服务端，离开页面不中断 ----------
-const EXT = /\.(pdf|epub|txt|md|markdown|mobi|azw3|azw|fb2|fbz|cbz)$/i
+const EXT = /\.(pdf|epub|txt|md|markdown|mobi|azw3|azw|fb2|fbz|cbz|cbr)$/i
 let addItems = []          // 服务端的加书任务（/api/library/add，type: 'add' 推送）
 const pendingUp = []       // 本页还没开始上传的文件 { key, f, category }
 let curUp = null           // 本页正在上传的 { key, xhr }
@@ -713,9 +718,10 @@ async function renderAddPanel() {
   catsStale = !got
   const cats = got ?? []
   p.innerHTML = `<div class="acts"><button class="btn primary" id="addPick"${catsStale ? ' disabled' : ''}>${T('选择文件…')}</button>
+    <button class="btn" id="addComic"${catsStale ? ' disabled' : ''}>${T('导入漫画（RAR / CBR / CBZ）')}</button>
     <label>${T('放进')} <select id="addCat" data-catsel data-no-i18n>${catOptions(cats, cur)}</select></label>
     <span class="sp"></span><button class="btn" id="addClose">${T('收起')}</button></div>
-    <div class="hint">${T('也可以把文件直接拖到这个页面上。支持 PDF、EPUB、TXT、Markdown、MOBI、AZW3、FB2、CBZ。同名同大小的文件会跳过，同名不同大小的会加序号。')}</div>
+    <div class="hint">${T('也可以把文件直接拖到这个页面上。支持 PDF、EPUB、TXT、Markdown、MOBI、AZW3、FB2、CBZ、CBR。同名同大小的文件会跳过，同名不同大小的会加序号。')}</div>
     ${catsStale ? `<div class="hint" style="color:var(--danger, #b42318)">${T('分类列表读不出来，先不能加书。收起面板再打开会重试。')}</div>` : ''}
     <div class="add-head" id="addHead"></div>
     <div class="add-jobs" id="addJobs"></div>`
@@ -821,7 +827,9 @@ function sendFile(job) {
 }
 let uploading = false
 async function addFiles(files) {
-  files = [...files]
+  files = [...files].flatMap(f => /\.rar$/i.test(f.name)
+    ? confirm(T('将「{name}」作为漫画导入？书库会保存一份 CBR 副本，原文件不变。', { name: f.name })) ? [new File([f], f.name.replace(/\.rar$/i, '.cbr'))] : []
+    : [f])
   if (!files.length) return
   await openAdd()
   if (catsStale) { shelfToast(T('分类列表读不出来，先不能加书。收起面板再打开会重试。')); return }
@@ -845,6 +853,12 @@ async function addFiles(files) {
 const cancelAdd = id => fetch('/api/library/add/cancel', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(id == null ? {} : { id }) }).catch(() => {})
 $('#addBtn').onclick = () => { const p = $('#add'); if (!p.hidden) { p.hidden = true; return } openAdd() }
 $('#add').addEventListener('click', e => {
+  if (e.target.id === 'addComic') {
+    const input = document.createElement('input')
+    input.type = 'file'; input.multiple = true; input.accept = '.rar,.cbr,.cbz'
+    input.onchange = () => addFiles(input.files)
+    input.click()
+  }
   if (e.target.id === 'addPick') pickFiles()
   if (e.target.id === 'addClose') $('#add').hidden = true
   const c = e.target.closest('[data-cancel]')

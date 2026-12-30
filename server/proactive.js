@@ -3,6 +3,7 @@
 // Claude 只在真正需要它的时候被叫醒。所有触发都受设置开关、每日上限和「Claude 是否在线」约束。
 import { isFiction, listsWithBook, nextLabel, placeLabel } from './shelf.js'
 import { fictionChapterLines, fictionSessionLines, fictionStuckLine, fictionWelcomeLines, NO_SPOILER } from './fiction-tasks.js'
+import { comicContext } from './comic-ocr.js'
 import { getBook } from './library.js'
 import { sectionInfo } from './eta.js'
 import { getSettings } from './settings.js'
@@ -34,6 +35,19 @@ export function setChannelClient(delta, who) {
 export const channelOnline = () => channelClients > 0 || inGrace()
 
 // ---------- 章节划分 ----------
+
+export const isComic = meta => ['cbz', 'cbr'].includes(meta?.sourceFormat)
+
+function comicUnits(meta, step) {
+  const out = []
+  if (!Number.isInteger(step) || step < 1) return out
+  for (let start = 0; start < meta.sectionCount; start += step) {
+    const end = Math.min(start + step, meta.sectionCount) - 1
+    const title = start === end ? `第${start + 1}页` : `第${start + 1}–${end + 1}页`
+    out.push({ index: out.length, start, end, title })
+  }
+  return out
+}
 
 // 章下面的小节：「第一节」「一、」「（一）」
 const SECTION_RE = /^\s*(第\s*[0-9０-９一二三四五六七八九十百零〇两]+\s*节|[一二三四五六七八九十百]+\s*[、．.]|[（(][一二三四五六七八九十百]+[)）])/
@@ -105,8 +119,9 @@ export const chapterAt = (meta, section) => chaptersOf(meta).filter(c => c.start
  * 每节的第一段 start 总是整数，所以 1.8.0 及以前按节记下的陪读记录照样对得上。
  */
 export function unitsOf(bookId, meta) {
-  const chapters = chaptersOf(meta)
   const s = getSettings().proactive
+  if (isComic(meta)) return comicUnits(meta, s.comicPages)
+  const chapters = chaptersOf(meta)
   // 没有可用目录时一律按页数分段：chaptersOf 已经按「每段页数」切好了（0.7 起；以前固定每 10 页一段、条数按密度算）
   if (!chapters.fallback && s.annotationMode !== 'pages') return chapters
   if (chapters.fallback && meta.format === 'pdf') return chapters
@@ -134,7 +149,7 @@ export function unitsOf(bookId, meta) {
 const unitAt = (bookId, meta, pos) => unitsOf(bookId, meta).filter(c => c.start <= pos + EPS).pop() ?? null
 
 /** 这一段属于哪一章（双伴读按章轮流：同一章的几段归同一位） */
-const chapterKey = (bookId, meta, u) => `${bookId}:${chapterAt(meta, Math.floor(u.start))?.start ?? u.start}`
+const chapterKey = (bookId, meta, u) => `${bookId}:${isComic(meta) ? u.start : chapterAt(meta, Math.floor(u.start))?.start ?? u.start}`
 
 const sectionOf = (bookId, index) => sectionsOf(bookId)?.find(x => x.index === index) ?? null
 /** 批注在不在这个单元里：整节的单元看节号，切开的再看原文在这一节的哪个位置（找不到就算在节首）。 */
@@ -161,6 +176,10 @@ function charRange(bookId, u) {
 /** 这一段该留几条：按章节模式按篇幅算（每 10 页 density 条；EPUB 每 6000 字算 10 页），按页数分段模式用固定条数。 */
 function annotationRange(bookId, meta, ch) {
   const s = getSettings().proactive
+  if (isComic(meta)) {
+    const max = Math.min(s.comicMax, ch.end - ch.start + 1)
+    return { min: Math.min(s.comicMin, max), max }
+  }
   if (s.annotationMode === 'pages' || chaptersOf(meta).fallback) return { min: s.minPerChapter, max: s.maxPerChapter, basis: '' }
   let tens
   if (meta.format === 'pdf') tens = (ch.end - ch.start + 1) / 10
@@ -200,6 +219,14 @@ export function useAnnotationQuota(taskId, bookId, section, quote) {
   const p = ledger()
   const task = p.tasks[taskId]
   if (!task || task.bookId !== bookId) return { ok: false, reason: '没有这个陪读任务（task_id 无效或已过期）' }
+  if (task.comic) {
+    if (section < task.start || section > task.end) return { ok: false, reason: `这次漫画批注只针对${task.label}` }
+    const state = store.getState(bookId)
+    if (task.reading !== store.readingStartedAt(state)) return { ok: false, reason: '阅读遍次已改变，旧任务已失效。' }
+    // 双伴读和手动补发有各自的 task_id，同一遍内一页仍只收一条主动批注。
+    if (store.listAnnotations(bookId).some(a => a.proactive && a.section === section && store.inCurrentReading(state, a.createdAt)))
+      return { ok: false, reason: '本遍已在这一页留过主动批注，请换一页。' }
+  }
   if (section < Math.floor(task.start) || section > task.end) return { ok: false, reason: `这个任务只针对第 ${Math.floor(task.start)}–${task.end} ${task.unit}` }
   if (!inUnit(bookId, task, { section, quote })) return { ok: false, reason: `这个任务只针对${task.label ?? '这一节里的一段'}，这句原文不在里面` }
   const s = getSettings().proactive
@@ -271,6 +298,7 @@ export function onReadingChange(bookId, { removed } = {}) {
   const p = ledger()
   const mine = k => k.startsWith(`${bookId}:`) || k.startsWith(`${bookId}~`)
   for (const k of Object.keys(p.resend ?? {})) if (mine(k)) delete p.resend[k]
+  if (removed && p.comicSeen) delete p.comicSeen[`${bookId}~${removed}`]
   if (removed) for (const m of ['done', 'missed', 'dismissed']) for (const k of Object.keys(p[m] ?? {})) if (k.startsWith(`${bookId}~${removed}:`)) delete p[m][k]
   commit(p)
   const r = rt.get(bookId)
@@ -286,6 +314,7 @@ const once = (key, fn) => {
 
 /** 这本书实际用的段评时机：小说默认不用「进入章节时」（要先读本章未读部分，容易剧透），设置里可以放开。 */
 export function timingOf(bookId) {
+  if (isComic(getBook(bookId)?.meta)) return 'after'
   const all = getSettings()
   return all.proactive.timing === 'entry' && (!isFiction(bookId) || all.fiction?.allowEntry) ? 'entry' : 'after'
 }
@@ -336,6 +365,19 @@ function chapterTask(type, bookId, meta, ch, extra = '', part2 = null) {
     want.min = Math.min(want.max, half(want.min / 2))
   }
   const n = Math.min(want.max, left)
+  if (isComic(meta)) {
+    const range = want.min >= n ? String(n) : `${want.min}–${n}`
+    const lines = [
+      `[主动陪读·漫画] 用户已读完《${meta.title}》${ch.title}。只看这一组，不读后文，不剧透。`,
+      `用 locate_comic（book_id="${bookId}"，section 在 ${ch.start} 到 ${ch.end} 之间，含两端）选看最多 ${n} 页。看不到图片就跳过，不猜测。`,
+      '标注画面细节时选格号（如 D4），再用 locate_comic 传 cell 放大核对，细化为 D4.F2。能判断相对坐标时也可传 pin={x:0.36,y:0.42} 核对。对白可选 OCR 行号 L1。把最终 cell 或 pin 交给 add_annotation；没把握就省略 cell 留整页批注。工具不可用时用 get_image。',
+      comicContext(bookId,ch.start,ch.end),
+      `只在实际看过的页用 add_annotation，本组建议 ${range} 条，每页最多一条。section 从 0 开始，quote 填对应页码，例如 section=${ch.start} 时 quote="第${ch.start + 1}页"。note 指出具体哪一格，再聊构图、动作或对白。不必凑数。`,
+      QUIET,
+    ]
+    if (part2?.i) lines.push('先用 list_annotations 查看已有批注，避开同一页。')
+    return { section: ch.end, content: lines.join('\n'), task: n ? { start: ch.start, end: ch.end, max: n, unit: '页', comic: true, reading: store.readingStartedAt(store.getState(bookId)), label: ch.title } : null }
+  }
   const part = charRange(bookId, ch)
   const range = part ? `第 ${part.from} ${unit}第 ${part.start}–${part.end} 字` : `第 ${ch.start}–${ch.end} ${unit}`
   const what = ch.chapter ? '一段' : '一章'
@@ -386,7 +428,7 @@ function crossLinkLines(bookId, ch) {
 // ---------- 触发 ----------
 
 /** 进度变化（停留 1.5 秒后才上报）。位置 = 节号 + 屏幕顶端在这一节的比例（PDF 就是页码）。 */
-export function onProgress(bookId, prevPos, pos) {
+export function onProgress(bookId, prevPos, pos, pages = [Math.floor(pos)]) {
   const book = getBook(bookId)
   const meta = book?.meta
   if (!meta) return
@@ -398,6 +440,18 @@ export function onProgress(bookId, prevPos, pos) {
   if (r.session) {
     r.session.from = Math.min(r.session.from, section)
     r.session.to = Math.max(r.session.to, section)
+  }
+  if (isComic(meta)) {
+    if (!s.chapterAnnotations || !s.comicPages || !pages.length) return
+    // 跳页不能替用户读完中间的页。按阅读遍次记录停留过的页，重开后可以接着读。
+    const p = ledger()
+    const seen = (p.comicSeen ??= {})[rk(bookId)] ??= {}
+    for (const i of pages) if (i >= 0 && i < meta.sectionCount) seen[i] = true
+    commit(p)
+    for (const ch of unitsOf(bookId, meta)) {
+      if (pages.some(i => i >= ch.start && i <= ch.end)) maybeComplete(bookId, meta, ch)
+    }
+    return
   }
   if (prevPos == null || prevPos === pos) return
   const oldCh = unitAt(bookId, meta, prevPos)
@@ -418,7 +472,7 @@ export function onProgress(bookId, prevPos, pos) {
 const TINY_CHARS = 150, TINY_BOOK_CHARS = 3000
 const prefixCache = new WeakMap()
 export function isTinyUnit(bookId, meta, ch) {
-  if (isPartial(ch)) return false
+  if (isComic(meta) || isPartial(ch)) return false
   const pages = ch.end - ch.start + 1
   // PDF 只看单页：扫描页没识别时没有文字，两页以上的章可能是正文
   if (meta.format === 'pdf' && pages !== 1) return false
@@ -435,6 +489,7 @@ export function isTinyUnit(bookId, meta, ch) {
 
 /** 一段至少要认真读多少秒才算「读完」：按篇幅（默认每 10 页 1 分钟）或固定时长（0.6.5 及以前）。 */
 function minActiveSeconds(bookId, meta, ch) {
+  if (isComic(meta)) return 0
   const s = getSettings().proactive
   if (s.minReadBasis === 'fixed') return s.chapterMinMinutes * MIN
   let tens
@@ -469,11 +524,18 @@ function clearMissed(bookId, ch) {
   store.events.emit('change', { type: 'companion', bookId })
 }
 
+function comicGroupRead(bookId, ch) {
+  const seen = ledger().comicSeen?.[rk(bookId)]
+  for (let i = ch.start; i <= ch.end; i++) if (!seen?.[i]) return false
+  return true
+}
+
 /**
  * 这一段读完了吗、该不该派段评。
  * fromDwell：在一段的最后一页停了 90 秒触发（人可能还在读这一页），这时时间不够只是还没读完，不记「读得快」。
  */
 function maybeComplete(bookId, meta, ch, { fromDwell = false } = {}) {
+  if (isComic(meta) && !comicGroupRead(bookId, ch)) return
   const s = getSettings().proactive
   const reach = reachOf(store.getState(bookId)) ?? -1
   const active = store.getState(bookId).chapterActive?.[ch.start] ?? 0
@@ -490,12 +552,16 @@ function maybeComplete(bookId, meta, ch, { fromDwell = false } = {}) {
   if (!s.chapterAnnotations || timingOf(bookId) !== 'after') return
   // 读完整本书之后的重翻不再派段评（重建目录后章节起点变了，也不会对旧章重复留言）
   const fin = store.getState(bookId).finished
-  if (fin && Date.now() - Date.parse(fin.at) > 60000) return
+  if (!isComic(meta) && fin && Date.now() - Date.parse(fin.at) > 60000) return
   once(`${rk(bookId)}:complete:${ch.start}`, () => {
     // 改过分段方式（每段页数、按章节 / 按页数）后，新的段起点可能落在已经评过的页里：Claude 在这一段已有随读批注就不再派
     // （重读时只看这一遍开始之后的批注）
     if (thisReading(bookId, store.listAnnotations(bookId)).some(a => a.author === 'claude' && a.proactive && inUnit(bookId, ch, a))) { clearMissed(bookId, ch); return true }
     const offline = !channelOnline()
+    if (isComic(meta) && ledger().annotations >= s.dailyMax) {
+      noteMissed(bookId, ch, 'quota')
+      return false
+    }
     const capped = ledger().events >= s.dailyEventMax
     const ok = emit('chapter_complete', bookId, part => chapterTask('chapter_complete', bookId, meta, ch, `，认真读了约 ${Math.max(1, Math.round(active / MIN))} 分钟`, part), chapterKey(bookId, meta, ch))
     if (ok) clearMissed(bookId, ch)
@@ -731,7 +797,7 @@ export function companionStatus(bookId) {
   const unitStarts = new Set(units.map(u => u.start))
   const keyed = [...new Set([...complete.keys(), ...chapterdone.keys()])]
   const matching = keyed.filter(k => unitStarts.has(k)).sort((a, b) => a - b)
-  const infer = s.chapterAnnotations && timingOf(bookId) === 'after' && matching.length >= 2 && matching.length >= keyed.length * 0.6
+  const infer = !isComic(meta) && s.chapterAnnotations && timingOf(bookId) === 'after' && matching.length >= 2 && matching.length >= keyed.length * 0.6
   const fin = state.finished ? Date.parse(state.finished.at) : null
   const lo = matching[0], hi = fin ? matching.at(-1) : furthest
   // 「读得快」还要看当时的划分是不是现在这样：认真阅读秒数按单元起点记，范围内大半单元都有记录才算对得上
@@ -744,7 +810,7 @@ export function companionStatus(bookId) {
     const base = { start: u.start, end: u.end, title: u.title, count }
     if (complete.has(u.start) || entry.has(u.start)) return { ...base, state: 'done' }
     if (p.resend?.[key]) return { ...base, state: 'queued' }
-    if (reach < endOf(u) - EPS) return { ...base, state: count ? 'done' : 'unread' }
+    if (reach < endOf(u) - EPS || (isComic(meta) && !comicGroupRead(bookId, u))) return { ...base, state: count ? 'done' : 'unread' }
     if (isTinyUnit(bookId, meta, u)) return { ...base, state: count ? 'done' : 'read' }
     if (p.dismissed?.[key]) return { ...base, state: 'read' }
     const m = p.missed?.[key]
@@ -759,7 +825,7 @@ export function companionStatus(bookId) {
     }
     return { ...base, state: count ? 'done' : 'read' }
   })
-  return { units: out, online: channelOnline(), enabled: s.chapterAnnotations && timingOf(bookId) === 'after' }
+  return { units: out, online: channelOnline(), enabled: s.chapterAnnotations && timingOf(bookId) === 'after' && (!isComic(meta) || s.comicPages > 0) }
 }
 
 /** 补发：现在派这一段的 chapter_complete。不管读得快不快，但仍受每日次数约束；Claude 不在线就记下，上线后自动补。 */
@@ -768,6 +834,7 @@ export function resendUnit(bookId, start) {
   if (!meta) return { ok: false, error: '书不存在' }
   const ch = unitsOf(bookId, meta).find(u => u.start === start)
   if (!ch) return { ok: false, error: '这一段已经不在目录里了（目录或分段方式变过）' }
+  if (isComic(meta) && (!getSettings().proactive.chapterAnnotations || !comicGroupRead(bookId, ch))) return { ok: false, error: '请开启随读段评并读完这组漫画' }
   if ((reachOf(store.getState(bookId)) ?? -1) < endOf(ch) - EPS) return { ok: false, error: '这一段还没读完' }
   if (isTinyUnit(bookId, meta, ch)) return { ok: false, error: '这一段几乎没字，不派段评' }
   const s = getSettings().proactive

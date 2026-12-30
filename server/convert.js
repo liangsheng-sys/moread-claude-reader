@@ -6,6 +6,7 @@ import fsSync from 'node:fs'
 import path from 'node:path'
 import { resolveObjectURL } from 'node:buffer'
 import { unzlibSync, strFromU8 } from 'fflate'
+import { comicImages } from './comic.js'
 import { safeUnzip } from './safe-unzip.js'
 import { parse as parseHtml, TextNode, NodeType } from 'node-html-parser'
 import { marked } from 'marked'
@@ -18,7 +19,7 @@ import { T } from './i18n.js'
 export const CONVERT_FORMATS = {
   '.txt': 'txt', '.md': 'md', '.markdown': 'md',
   '.mobi': 'mobi', '.azw3': 'azw3', '.azw': 'azw',
-  '.fb2': 'fb2', '.fbz': 'fb2', '.cbz': 'cbz',
+  '.fb2': 'fb2', '.fbz': 'fb2', '.cbz': 'cbz', '.cbr': 'cbr',
 }
 export const needsConvert = file => path.extname(file).toLowerCase() in CONVERT_FORMATS
 
@@ -27,6 +28,7 @@ export async function convertToEpub(file) {
   const ext = path.extname(file).toLowerCase()
   const format = CONVERT_FORMATS[ext]
   const base = path.basename(file, ext)
+  if (['cbr', 'cbz'].includes(format)) return { epub: cbzToEpub(await comicImages(file), base), format }
   const buf = await fs.readFile(file)
   let epub
   if (format === 'txt') {
@@ -34,7 +36,6 @@ export async function convertToEpub(file) {
     epub = buildEpub({ title: t.title, author: t.author, chapters: t.chapters })
   } else if (format === 'md') epub = markdownToEpub(buf, base, path.dirname(file))
   else if (format === 'fb2') epub = fb2ToEpub(ext === '.fbz' ? unzipFb2(buf) : buf, base)
-  else if (format === 'cbz') epub = cbzToEpub(buf, base)
   else epub = await mobiToEpub(buf, base)
   return { epub, format }
 }
@@ -144,19 +145,12 @@ function markdownToEpub(buf, base, dir) {
   return buildEpub({ title, author: meta.author, chapters: out, images })
 }
 
-// ---------- CBZ（漫画）：一页一节，没有文字 ----------
+// ---------- CBZ / CBR（漫画）：一页一节，没有文字 ----------
 
-const IMG_RE = /\.(jpe?g|png|gif|webp)$/i
-const natural = (a, b) => a.localeCompare(b, 'en', { numeric: true })
-function cbzToEpub(buf, base) {
-  const zip = safeUnzip(new Uint8Array(buf), f => IMG_RE.test(f.name) && !/(^|\/)(__MACOSX|\.)/.test(f.name))
-  const names = Object.keys(zip).sort(natural)
-  if (!names.length) throw new Error(T('CBZ 里没有图片'))
-  const pad = String(names.length).length
-  const images = names.map((n, i) => ({ name: `p${String(i + 1).padStart(pad, '0')}.${n.split('.').pop().toLowerCase().replace('jpeg', 'jpg')}`, data: zip[n] }))
+function cbzToEpub(images, base) {
   const style = 'display:block;margin:0 auto;max-width:100%;max-height:96vh;object-fit:contain'
   const chapters = images.map((im, i) => ({ title: `第 ${i + 1} 页`, html: `<div style="text-align:center"><img src="img/${im.name}" alt="第 ${i + 1} 页" style="${style}"/></div>` }))
-  return buildEpub({ title: base, chapters, images, toc: [{ title: base, chapter: 0 }] })
+  return buildEpub({ title: base, chapters, images, comic: true, toc: [{ title: base, chapter: 0 }] })
 }
 
 // ---------- FB2 ----------

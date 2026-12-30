@@ -15,7 +15,7 @@ import { spawn } from 'node:child_process'
 import { Transform } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import express from 'express'
-import { BOOK_EXT, getLibraryDir, holdProcessing, processingHeld, releaseProcessing, scan } from './library.js'
+import { checkComic, BOOK_EXT, getLibraryDir, holdProcessing, processingHeld, releaseProcessing, scan } from './library.js'
 import { categoryDir, freeName, maxUploadBytes, safeSegment } from './library-ops.js'
 import { events } from './store.js'
 import { recordError } from './errors.js'
@@ -75,7 +75,11 @@ function finish(it, state, error) {
 }
 
 /** 把写好的 .part 放到位：同名同大小 → 跳过；同名不同大小 → 加序号。返回 'exists' | 'added' | 'renamed'。 */
-function place(it, dir, tmp) {
+async function place(it, dir, tmp) {
+  if (/\.cb[rz]$/i.test(it.name)) {
+    await checkComic(tmp)
+    if (it.cancelling) throw new Error('cancelled')
+  }
   const size = fs.statSync(tmp).size
   const target = path.join(dir, it.name)
   if (fs.existsSync(target) && fs.statSync(target).size === size) {
@@ -144,7 +148,7 @@ async function copyOne(it) {
     // 复制期间源文件被改过（还在下载、同步软件在写）：复制到的可能前后不是一份，不收
     const now = fs.statSync(it.src)
     if (now.size !== st.size || now.mtimeMs !== st.mtimeMs || fs.statSync(tmp).size !== st.size) throw Object.assign(new Error('changed'), { changed: true })
-    finish(it, place(it, dir, tmp))
+    finish(it, await place(it, dir, tmp))
   } catch (e) {
     await dropPart(ws, tmp)
     if (it.cancelling || ac.signal.aborted) finish(it, 'cancelled')
@@ -211,7 +215,7 @@ $r = $d.ShowDialog($owner)
 $owner.Close()
 if ($r -eq [System.Windows.Forms.DialogResult]::OK) { foreach ($f in $d.FileNames) { [Console]::Out.WriteLine('F ' + $f) } } else { [Console]::Out.WriteLine('CANCEL') }
 `
-const EXT_LIST = '*.pdf;*.epub;*.txt;*.md;*.markdown;*.mobi;*.azw3;*.azw;*.fb2;*.fbz;*.cbz'
+const EXT_LIST = '*.pdf;*.epub;*.txt;*.md;*.markdown;*.mobi;*.azw3;*.azw;*.fb2;*.fbz;*.cbz;*.cbr'
 let picking = false
 let lastDir = ''   // 上次选文件的文件夹；第一次从「下载」开始
 const startDir = () => [lastDir, path.join(os.homedir(), 'Downloads')].find(d => d && fs.existsSync(d)) ?? ''
@@ -329,7 +333,7 @@ export function addBooksRouter() {
     try {
       await pipeline(req, cap, ws)
       if (req.aborted || req.destroyed && !req.complete || it.cancelling) throw new Error('aborted')
-      const status = place(it, dir, tmp)
+      const status = await place(it, dir, tmp)
       finish(it, status)
       res.json({ status, name: it.finalName, id: it.id })
     } catch (e) {
@@ -339,7 +343,7 @@ export function addBooksRouter() {
         if (!res.headersSent) res.status(413).set('Connection', 'close').json({ error: tooBig(), id: it.id })
         return
       }
-      if (it.cancelling || req.aborted || req.destroyed) { finish(it, 'cancelled'); if (!res.headersSent && !res.destroyed) res.status(499).json({ error: T('已取消'), id: it.id }); return }
+      if (it.cancelling || req.aborted || (req.destroyed && !req.complete)) { finish(it, 'cancelled'); if (!res.headersSent && !res.destroyed) res.status(499).json({ error: T('已取消'), id: it.id }); return }
       finish(it, 'failed', T('保存失败：{reason}', { reason: e.message }))
       if (!res.headersSent) res.status(500).json({ error: T('保存失败：{reason}', { reason: e.message }), id: it.id })
     }

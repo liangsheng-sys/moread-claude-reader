@@ -34,6 +34,8 @@ import { BACKENDS, shown, preferred, isBridge } from './backends.js'
 import { asWho, duoOn, NAMES, withBy } from './speakers.js'
 import { buildId } from './build.js'
 import { coverFor, MIME as COVER_MIME } from './cover.js'
+import { requestComicOcr, comicStatus, comicLines } from './comic-ocr.js'
+import { validPin } from './comic-map.js'
 import { cancelOcr, initOcr, ocrLayer, startOcr } from './ocr.js'
 import { loadConfig, root } from './config.js'
 import { startImport, getJob, parseBookmarks, extractUrls } from './web-import.js'
@@ -136,7 +138,7 @@ app.get('/api/books/:id', (req, res) => {
   if (!book) return
   const chapters = book.meta ? proactive.chaptersOf(book.meta) : []
   const si = book.meta?.format === 'pdf' ? null : sectionInfo(book.id)
-  res.json({ ...summary(book), sectionChars: si?.sectionChars, cjk: si?.cjk, toc: book.meta?.toc ?? [], tocSource: book.meta?.tocSource ?? 'book', tocUsable: !chapters.fallback, chapters, state: readerState(store.getState(book.id)) })
+  res.json({ ...summary(book), ...(proactive.isComic(book.meta) && { comicOcr:comicStatus(book.id) }), sectionChars: si?.sectionChars, cjk: si?.cjk, toc: book.meta?.toc ?? [], tocSource: book.meta?.tocSource ?? 'book', tocUsable: !chapters.fallback, chapters, state: readerState(store.getState(book.id)) })
 })
 
 /** 给阅读器的 state：每一段阅读的记录和撤销用的快照阅读器用不到，不发。 */
@@ -145,6 +147,18 @@ function readerState(st) {
   return st.pastReadings ? { ...rest, pastReadings: st.pastReadings.map(({ saved, ...r }) => r) } : rest
 }
 
+// 漫画只返回可见页的文字。预读相邻页的结果保留在本机。
+app.post('/api/books/:id/comic-ocr', (req,res) => {
+  const book = bookOr404(req,res)
+  if (!book) return
+  const { pages, mode } = req.body
+  if (!proactive.isComic(book.meta) || !Array.isArray(pages) || !pages.length || pages.length > 2 ||
+      !pages.every(n => Number.isInteger(n) && n >= 0 && n < book.meta.sectionCount) ||
+      (pages.length === 2 && pages[1] !== pages[0]+1) ||
+      (mode !== undefined && !['off','demand','all'].includes(mode))) return res.sendStatus(400)
+  requestComicOcr(book,pages,mode)
+  res.json({ ...comicStatus(book.id), lines:Object.fromEntries(pages.map(n=>[n,comicLines(book.id,n)])) })
+})
 // 扫描版 PDF：本机文字识别（排队、暂停、取透明文字层）
 app.post('/api/books/:id/ocr', (req, res) => {
   const book = bookOr404(req, res)
@@ -185,7 +199,8 @@ app.post('/api/books/:id/progress', (req, res) => {
   const { section, fraction, label, tocLabel, cfi, offset, activeSeconds, idleSeconds, secEnd } = req.body
   // EPUB：屏幕上显示的是这一节的哪一段（0~1，按字数）。一个文件可能有上万字，只有节号分不清读到哪
   const ratio = x => typeof x === 'number' && x >= 0 && x <= 1 ? round4(x) : undefined
-  const inFrom = ratio(req.body.inFrom), inTo = ratio(req.body.inTo)
+  // 漫画一节就是一整页。重读首节时要把 EPUB 初始的 furthestIn=0 推进到页末。
+  const inFrom = ratio(req.body.inFrom), inTo = proactive.isComic(book.meta) ? 1 : ratio(req.body.inTo)
   let finished = false, partsDone = []
   // 开启 / 撤回第 n 遍之后，还开着的旧阅读页会把旧位置写回来（立刻又判读完）：位置不是这一遍的就丢掉，时长照记
   const stale = Number.isInteger(section) && staleReading(store.getState(book.id), req.body)
@@ -197,11 +212,15 @@ app.post('/api/books/:id/progress', (req, res) => {
     const prevReach = reachOf(before)
     // offset：PDF 页内滚到的位置（0~1，页顶为 0），重开时回到页内同一处；老数据没有就停在页顶
     const off = typeof offset === 'number' && offset >= 0 && offset <= 1 ? Math.round(offset * 1000) / 1000 : undefined
-    store.updateProgress(book.id, { section, fraction, label, tocLabel, cfi, offset: off, inFrom, inTo, ...(typeof req.body.by === 'string' && { by: req.body.by.slice(0, 40) }) })
+    // 双页阅读保留用户选中的页作书签，已读范围覆盖并排显示的两页。
+    const a = req.body.spreadStart
+    const spread = proactive.isComic(book.meta) && Number.isInteger(a) && a >= 0 && a + 1 < book.meta.sectionCount && (section === a || section === a + 1)
+    const pages = spread ? [a, a + 1] : [section]
+    store.updateProgress(book.id, { section, fraction, label, tocLabel, cfi, offset: off, inFrom, inTo, ...(typeof req.body.by === 'string' && { by: req.body.by.slice(0, 40) }) }, pages.at(-1))
     // 搁置的书又翻页了，就回到「在读」
     if (before.shelved && prev != null && section !== prev) setShelved(book.id, false)
     // 主动陪读出错不能连累进度保存
-    try { proactive.onProgress(book.id, prevPos, section + (inFrom ?? 0)) } catch (e) { recordError('proactive', e, { where: 'onProgress', bookId: book.id }) }
+    try { proactive.onProgress(book.id, prevPos, section + (inFrom ?? 0), req.body.leaving ? [] : pages) } catch (e) { recordError('proactive', e, { where: 'onProgress', bookId: book.id }) }
     // 书单里指向这本书某一部分的条目（合集分册）：读到那一段的结尾就算这一条读完，问一句下一本
     try { partsDone = shelf.notePartProgress(book.id, prev, section, secEnd).map(p => ({ ...p, next: shelf.nextBookInLists(book.id, p.itemId) })) } catch (e) { recordError('shelf', e, { where: 'notePartProgress', bookId: book.id }) }
     if (checkFinished(book.id, prevReach)) {
@@ -363,7 +382,8 @@ app.post('/api/books/:id/annotations', (req, res) => {
   const book = bookOr404(req, res)
   if (!book) return
   const { section, quote, note, style, color, cfi } = req.body
-  const item = store.addAnnotation(book.id, { section, quote, note: note ?? '', style, color, cfi, author: 'me', ...writtenAt(req, 'createdAt') })
+  const pin = proactive.isComic(book.meta) && validPin(req.body.pin) ? { x:req.body.pin.x, y:req.body.pin.y } : null
+  const item = store.addAnnotation(book.id, { section, quote, ...(pin && { pin }), note: note ?? '', style, color, cfi, author: 'me', ...writtenAt(req, 'createdAt') })
   if (item.note && duoOn()) duo.annotated('me', { bookId: book.id, section, annotationId: item.id })
   res.json(item)
 })
@@ -371,9 +391,14 @@ app.patch('/api/books/:id/annotations/:ann', (req, res) => {
   const book = bookOr404(req, res)
   if (!book) return
   const patch = {}
+  if ('pin' in req.body) {
+    const { pin } = req.body
+    if (!proactive.isComic(book.meta) || !validPin(pin)) return res.sendStatus(400)
+    patch.pin = { x:pin.x, y:pin.y }
+  }
   for (const k of ['note', 'style', 'color', 'cfi']) if (k in req.body) patch[k] = req.body[k]
   const noted = duoOn() && patch.note && store.listAnnotations(book.id).find(a => a.id === req.params.ann && a.author === 'me')?.note
-  const item = store.updateAnnotation(book.id, req.params.ann, patch)
+  const item = store.updateAnnotation(book.id, req.params.ann, patch, { quiet: !!patch.pin && Object.keys(patch).length === 1 })
   if (item?.author === 'me' && patch.note && duoOn() && noted !== patch.note) duo.annotated('me', { bookId: book.id, section: item.section, annotationId: item.id })
   item ? res.json(withBy(item)) : res.status(404).end()
 })

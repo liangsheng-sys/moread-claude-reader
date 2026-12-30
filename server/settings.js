@@ -38,12 +38,15 @@ export const DEFAULTS = {
     // 'chapter' 按章节：一章一次，条数按篇幅算（每 10 页 density 条，最多 maxPerUnit）
     // 'pages' 按页数分段：长章每 segmentPages 页一次，每次 minPerChapter~maxPerChapter 条
     annotationMode: 'chapter',
-    density: 4,
+    density: 10,
     maxPerUnit: 40,
     segmentPages: 10,
+    comicPages: 5,           // CBZ / CBR 独立分组。开启后伴读可主动看图。
+    comicMin: 0,             // 每组建议条数，最多每页一条，日额度与普通书共享。
+    comicMax: 10,
     minPerChapter: 1,
-    maxPerChapter: 5,
-    dailyMax: 10,             // 每日主动批注上限
+    maxPerChapter: 30,
+    dailyMax: 300,              // 每日主动批注上限
     // 一段至少认真读了多久才算「读完」，快速翻过不触发。
     // 'pages' 按篇幅：每 10 页至少 minMinutesPer10Pages 分钟（EPUB 每 6000 字算 10 页）
     // 'fixed' 固定时长：不论长短都要 chapterMinMinutes 分钟（0.6.5 及以前的做法）
@@ -63,7 +66,7 @@ export const DEFAULTS = {
     sessionMinMinutes: 15,
     breakReminder: false,     // 连续阅读过久提醒休息
     breakMinutes: 45,
-    dailyEventMax: 20,        // 每日主动事件总上限（防止意外刷屏、占满用量）
+    dailyEventMax: 200,         // 每日主动事件总上限（防止意外刷屏、占满用量）
   },
   // 「新」批注：Claude 新留的批注、在任何批注下新写的回复，书页上那条线带一圈柔光，侧栏卡片标「新」。
   // 三种消失条件可叠加，满足任一就不再算新：clearOnOpen 点开看过 | clearOnBatch 下一批主动批注来了 | clearAfter 过 clearMinutes 分钟
@@ -122,9 +125,19 @@ export function updateSettings(patch) {
   const p = next.proactive ?? {}
   // 与 MoRead ProactiveAnnotationLimits.normalized 同样的约束：下限不超过上限，数值落在合理范围
   const clamp = (v, lo, hi, d) => Number.isFinite(+v) ? Math.min(hi, Math.max(lo, Math.round(+v))) : d
-  for (const [k, lo, hi] of [['density', 1, 20], ['maxPerUnit', 1, 100], ['segmentPages', 3, 60], ['maxPerChapter', 1, 30], ['minPerChapter', 0, 30], ['dailyMax', 0, 500], ['chapterMinMinutes', 0, 120], ['minMinutesPer10Pages', 0, 30],
+  for (const [k, lo, hi] of [['density', 1, 20], ['maxPerUnit', 1, 100], ['segmentPages', 3, 60], ['comicPages', 0, 100], ['maxPerChapter', 1, 30], ['minPerChapter', 0, 30], ['dailyMax', 0, 500], ['chapterMinMinutes', 0, 120], ['minMinutesPer10Pages', 0, 30],
+    ['comicMin', 0, 100], ['comicMax', 1, 100],
     ['stuckMinutes', 2, 120], ['welcomeGapHours', 1, 168], ['sessionMinMinutes', 5, 240], ['breakMinutes', 10, 240], ['dailyEventMax', 0, 300]]) {
     if (k in p) p[k] = clamp(p[k], lo, hi, DEFAULTS.proactive[k])
+  }
+  if ('comicMin' in p || 'comicMax' in p) {
+    const { comicMin, comicMax } = getSettings().proactive
+    const min = p.comicMin ?? comicMin, max = p.comicMax ?? comicMax
+    // 单独编辑一端跨过另一端时，让另一端跟随。一次提交两端时优先上限。
+    if (min > max) {
+      if (patch.proactive?.comicMin != null && patch.proactive?.comicMax == null) p.comicMax = min
+      else p.comicMin = max
+    }
   }
   if ('minPerChapter' in p || 'maxPerChapter' in p) {
     const max = p.maxPerChapter ?? getSettings().proactive.maxPerChapter

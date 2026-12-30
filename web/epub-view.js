@@ -1,4 +1,5 @@
 // EPUB：foliate-js 渲染。Claude 的批注只给「节号 + 逐字原文」，这里首次显示时解析成 CFI 并回存。
+import { fontStyle, setting } from './m/device-style.js'
 import '/vendor/foliate/view.js'
 import { Overlayer } from '/vendor/foliate/overlayer.js'
 import { findQuote, fillColor, lineColor, fixOldGb } from './anchor.js'
@@ -28,7 +29,9 @@ const bookCSS = ({ fontSize, gloss = false, typo = TYPO_DEFAULT }) => {
   const mode = document.documentElement.dataset.mode
   const dark = mode === 'dark'
   const th = BOOK_THEME[mode]
-  const stack = FONTS[typo.font]?.[1]
+  const body = fontStyle('book'), code = fontStyle('code')
+  const stack = body.family || FONTS[typo.font]?.[1]
+  if (body.size) fontSize *= body.size / 16
   const lh = Math.max(LINE_H[typo.lh]?.[1] ?? 1.75, gloss ? 2.15 : 0)
   return `
   @namespace epub "http://www.idpf.org/2007/ops";
@@ -39,7 +42,7 @@ const bookCSS = ({ fontSize, gloss = false, typo = TYPO_DEFAULT }) => {
   ${stack ? `html, body, p, li, blockquote, dd, dt, td, th, h1, h2, h3, h4, h5, h6, div, span { font-family: ${stack} !important; }
   pre, code, kbd, samp { font-family: ui-monospace, Consolas, "Courier New", monospace !important; }` : ''}
   p, li, blockquote, dd { line-height: ${lh}; text-align: ${typo.justify ? 'justify' : 'start'}; }
-  pre, code { white-space: pre-wrap !important; font-size: .9em; }
+  pre, code { white-space: pre-wrap !important; font-size: ${code.size ? code.size + 'px !important' : '.9em'}; ${code.family ? 'font-family:' + code.family + '!important;' : ''} }
   img, svg { max-width: 100%; height: auto; }
   aside[epub|type~="footnote"], aside[epub|type~="endnote"] { display: none; }
 `
@@ -66,7 +69,8 @@ export async function createEpubViewer({ stage, url, initial, onRelocate, onSele
   let cols = '2'  // 'auto'：窗口够宽时双栏；'1' 始终单栏
   try { cols = localStorage.getItem('moread.epubCols') === '1' ? '1' : '2' } catch {}
   r.setAttribute('max-column-count', cols)
-  r.setAttribute('gap', touch ? '11%' : '6%')
+  const gap = () => r.setAttribute('gap', touch ? '11%' : (Number(setting('gap')) || 6) + '%')
+  gap()
   if (touch) { r.setAttribute('load-fallback', ''); r.setAttribute('margin', '46px'); r.setAttribute('animated', '') }
   // 排版设置按书的语言分两套记：中文书一套，外文书一套
   const typoKey = `moread.epubTypo.${typeset === 'foreign' ? 'foreign' : 'zh'}`
@@ -77,6 +81,7 @@ export async function createEpubViewer({ stage, url, initial, onRelocate, onSele
   let glossOn = false // 词下注释：行距要拉开一点，注释才放得下
   const css = () => bookCSS({ fontSize, gloss: glossOn, typo })
   r.setStyles?.(css())
+  addEventListener('moread-device-style', () => { gap(); r.setStyles?.(css()) })
   addEventListener('moread-theme', () => r.setStyles?.(css()))
 
   const byValue = new Map()
@@ -602,7 +607,7 @@ export async function createEpubViewer({ stage, url, initial, onRelocate, onSele
     displayGroups: () => [
       { key: 'flow', value: flow, options: [['paginated', T('翻页')], ['scrolled', T('滚动')]] },
       { key: 'cols', value: cols, options: [['1', T('单栏')], ['2', T('双栏（窗口够宽时）')]], hidden: flow === 'scrolled' },
-      { key: 'font', title: T('字体'), inline: true, value: typo.font, options: Object.entries(FONTS).map(([k, v]) => [k, v[0]]) },
+      { key: 'font', title: T('字体'), inline: true, hidden: !!fontStyle('book').family, value: typo.font, options: Object.entries(FONTS).map(([k, v]) => [k, v[0]]) },
       { key: 'lh', title: T('行距'), inline: true, value: typo.lh, options: Object.entries(LINE_H).map(([k, v]) => [k, v[0]]) },
       { key: 'width', title: T('正文宽度'), inline: true, value: typo.width, options: Object.entries(WIDTHS).map(([k, v]) => [k, v[0]]) },
       { key: 'justify', title: T('对齐'), inline: true, value: typo.justify ? 'on' : 'off', options: [['on', T('两端对齐')], ['off', T('左对齐')]] },

@@ -56,10 +56,12 @@ function formatReaderItem(i, { fence = false, viewer } = {}) {
   const said = (label, t) => fence ? fenceText(label, t) : t
   const T1 = t => fence ? cleanLine(t) : t
   const b = getBook(i.bookId)
-  const unit = b?.meta?.format === 'pdf' ? '页' : '节'
-  const where = b?.meta ? `《${T1(b.meta.title)}》${i.section != null ? `第${i.section}${unit}` : ''}` : '阅读器'
+  const comic = ['cbz', 'cbr'].includes(b?.meta?.sourceFormat)
+  const unit = b?.meta?.format === 'pdf' || comic ? '页' : '节'
+  const where = b?.meta ? `《${T1(b.meta.title)}》${i.section != null ? `第${comic ? i.section + 1 : i.section}${unit}` : ''}` : '阅读器'
   const annotations = i.bookId ? store.listAnnotations(i.bookId) : []
   const lines = []
+  if (comic && Number.isInteger(i.section)) lines.push(`漫画第 ${i.section + 1} 页对应 section=${i.section}，图片问题优先看用户附的局部或整页，不主动读取其他页。`)
 
   if (i.discussion?.length) lines.push(quoted('其他伴读最近的发言，仅供讨论', i.discussion.map(r => r.name + '：' + r.text).join('\n')))
   if (i.kind === 'reply') {

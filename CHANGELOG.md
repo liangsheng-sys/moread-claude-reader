@@ -2,6 +2,22 @@
 
 版本号规则：`主版本.功能版本.修复版本`。加了新功能升中间一位，只修 bug 升最后一位。
 
+## 1.16.0 — 2026-12-30
+
+- Added CBZ and CBR manga reading with single-page, long scroll, left or right page turning, and desktop two-page spread with a standalone cover. Regular RAR files need confirmation during import, original files stay intact, and CBR or RAR needs a local `7z` command.
+- Added panel selection with image preview before sending, draggable on-page annotation dots with expandable discussion bubbles, and zoom checks for companions that support vision and tools.
+- Added local RapidOCR manga text recognition (off per book by default, on demand or full book) with MDX dictionary lookup when a dictionary is installed.
+- Raised Settings → Proactive companion defaults to 300 proactive notes and 200 proactive events per day across all books, set manga grouping to 5 finished pages by default (0 disables it while saved choices remain), and separated desktop and mobile font and layout settings.
+- Added desktop discussion export with Markdown or JSON preview and one-way Obsidian marked section updates for local Markdown files in compatible browsers, plus a fix for duplicate direct mentions after dual-companion reconnects.
+
+---
+
+- 新增 CBZ 和 CBR 漫画阅读，支持单页、长滚、向左或向右翻页，电脑端可用双页和封面独页。普通 RAR 需在加书里确认作为漫画导入并保留原件，CBR 和 RAR 需本机 `7z` 命令。
+- 新增框选分镜并预览附图发送、画面落点批注与拖动圆点气泡讨论，支持看图和工具的伴读可放大核对位置。
+- 新增基于 RapidOCR 的本机漫画 OCR，按书默认关，支持按需或全书识别，装 MDX 词典可查词。
+- 「设置 → 主动陪读」默认提高到每日 300 条主动批注和 200 次主动事件（所有书共用），漫画默认每读完 5 页一组，设 0 可关闭且已保存选项保留，字体与布局按电脑和手机分开保存。
+- 新增桌面导出讨论（支持 Markdown 或 JSON 预览）及兼容浏览器下对本地 Markdown 文件的 Obsidian 标记区单向更新，修复双伴读掉线重连可能重复派发单独点名的问题。
+
 ## 1.15.0 · 2026-12-30
 
 - **Mac desktop preview.** Read locally on Apple Silicon or Intel. Use Node.js 24 and see `docs/macos.md` before installing. This preview has no notarized installer or Mac phone connector.

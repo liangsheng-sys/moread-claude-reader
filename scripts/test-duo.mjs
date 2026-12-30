@@ -138,6 +138,22 @@ ok('点名：不分大小写、按出现先后；邮箱和别的词不算')
   ok('掉线：跳过、不补、不卡住另一位；没人答过的消息一直留着')
 }
 {
+  // 只点名一位，重试期间掉线。另一位已接替时，原收件人可能正好重连。
+  for (const first of ['claude','agy']) {
+    const t = table()
+    t.user('retry', '@gemini')
+    const turn = t.get('agy')
+    assert.ok(R.giveBack(t.s, 'agy', turn.id, t.env()))
+    t.leave('agy')
+    if (first === 'claude') t.get('claude')
+    t.join('agy')
+    if (first === 'agy') t.get('agy')
+    t.done(first)
+    t.empty()
+  }
+  ok('单独点名后重连：被点名的人或接替者答过，就不再派给另一位')
+}
+{
   const t = table()
   t.user('a'); t.get('claude'); t.wait(R.TIMES.stuck - 1000); assert.equal(t.offer('agy'), null)
   t.wait(2000); assert.deepEqual(t.get('agy').items, ['a'], '拿到后 90 秒没动静就换人')

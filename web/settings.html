@@ -36,7 +36,18 @@
   .backend-list { display:flex; flex-wrap:wrap; gap:8px 14px; max-width:60%; }
   .backend-list label { white-space:nowrap; cursor:pointer; }
   .backend-list input { accent-color:var(--accent); vertical-align:middle; }
-  .model-field { width:min(240px, 45%); color:inherit; background:transparent; font:inherit; padding:6px 8px; border:1px solid var(--line); border-radius:6px; }
+  input[type=text].model-field { min-width:0; box-sizing:border-box; width:min(240px, 45%); color:inherit; background:transparent; font:inherit; padding:6px 8px; border:1px solid var(--line); border-radius:6px; }
+  .annotation-range { display:inline-flex; gap:5px; align-items:center; white-space:nowrap; }
+  @media (max-width: 620px) {
+    #s-companion .row:not(.model-row) { flex-wrap:wrap; row-gap:6px; }
+    #s-companion .row:not(.model-row) .label { flex-basis:min(185px,100%); }
+    #s-companion select { max-width:100%; }
+    #s-companion .backend-list { max-width:100%; }
+    .row.model-row, .row.range-row, .row.duration-row { flex-direction:column; align-items:stretch; gap:6px; }
+    .row.model-row input[type=text].model-field { width:100%; }
+    .row.duration-row > span { display:flex; flex-wrap:wrap; gap:6px; }
+    .row.range-row input[type=number] { width:60px; }
+  }
   .row .label { flex: 1; min-width: 0; }
   .row .label small { display: block; color: var(--ink-3); font-size: 12px; line-height: 1.5; }
   .row.sub { padding-left: 20px; }
@@ -73,6 +84,9 @@
   .switch input:disabled { opacity: 0; }
   .quota { display: flex; gap: 20px; flex-wrap: wrap; font-size: 13px; color: var(--ink-2); padding: 8px 0 12px; }
   .quota b { font-variant-numeric: tabular-nums; color: var(--ink); }
+  .daily-limits { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,275px),1fr)); column-gap:24px; }
+  .daily-limits .row { align-items:baseline; gap:8px; }
+  .daily-limits .row > span { white-space:nowrap; }
   .status-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--ink-3); margin-right: 5px; }
   .status-dot.on { background: var(--ok); }
   .mem { display: flex; gap: 10px; align-items: baseline; padding: 8px 0; border-top: 1px solid var(--line); font-size: 13px; }
@@ -224,9 +238,9 @@ function backendRows() {
   const toggles = Object.entries(backendNames).map(([k, name]) =>
     `<label><input type="checkbox" data-available="${k}"${list.includes(k) ? ' checked' : ''}> ${name}</label>`).join('')
   const model = (k, hint) => list.includes(k) ? row(backendNames[k] + ' · ' + T('模型'), hint,
-    `<input type="text" class="model-field" aria-label="${backendNames[k]} ${T('模型')}" data-path="companion.${k}Model" maxlength="150" placeholder="${esc(T('使用命令行默认模型'))}" value="${esc(cfg[k+'Model'])}">`, { sub: true }) : ''
+    `<input type="text" class="model-field" aria-label="${backendNames[k]} ${T('模型')}" data-path="companion.${k}Model" maxlength="150" placeholder="${esc(T('使用命令行默认模型'))}" value="${esc(cfg[k+'Model'])}">`, { sub: true, cls: 'model-row' }) : ''
   return row(T('显示哪些伴读'), T('取消勾选后隐藏对应入口，保留原有配置和记录。'), `<div class="backend-list">${toggles}</div>`) +
-    row(T('伴读后端'), T('作为下次启动和整理书库的默认选择。双伴读目前只支持 Claude 和 Gemini。'),
+    row(T('伴读后端'), T('用于启动伴读和整理书库。要组合不同模型，请在阅读器的伴读面板点「＋ 加入伴读」。'),
       list.length ? `<select data-path="companion.backend">${list.map(k => `<option value="${k}"${k===cur?' selected':''}>${backendNames[k]}</option>`).join('')}</select>` : T('请在设置中启用伴读后端')) +
     model('codex', T('先在本机登录 Codex。可填模型 ID，留空跟随命令行。')) +
     model('pi', T('先在 Pi 中登录。可填 provider/model，留空跟随命令行。'))
@@ -286,7 +300,7 @@ const duoRows = () => {
   if (!duo || !['claude','agy'].every(k => visible().includes(k))) return ''
   const opt = (v, cur, label) => `<option value="${v}"${v === cur ? ' selected' : ''}>${label}</option>`
   const hint = T('Claude 和 Gemini 同时在场，轮流开口，也看得到对方写的。两边各用各的额度：Claude 占 Claude 订阅，Gemini 占 Google 的额度，总用量大约是只开一位时的 1.7～2 倍。改了之后下次启动伴读生效')
-  return row(T('两位一起陪读'), agy.installed ? hint : `${hint}<br>${T('没找到 agy（Antigravity CLI）：请先安装，再在终端运行 agy login 登录。')}`,
+  return row(T('同时启动 Claude 和 Gemini'), agy.installed ? hint : `${hint}<br>${T('没找到 agy（Antigravity CLI）：请先安装，再在终端运行 agy login 登录。')}`,
     `<label class="switch"><input type="checkbox" data-path="companion.duo.enabled"${duo.enabled ? ' checked' : ''}${!agy.installed && !duo.enabled ? ' disabled' : ''}><span></span></label>`) +
     (duo.enabled ? row(T('段评由谁写'), T('「按章轮流」一章归一位；「两位都写」两边先后各写，当天的次数各算一半'),
       `<select data-path="companion.duo.tasks">${opt('alternate', duo.tasks ?? 'alternate', T('按章轮流'))}${opt('both', duo.tasks, T('两位都写'))}</select>`, { sub: true }) +
@@ -313,20 +327,25 @@ function render() {
   ${remindSection()}
   <section id="s-proactive">
     <h2>${T('主动陪读')}</h2>
-    <div class="desc">${TA('仅伴读模式下生效，会占用 Claude 订阅用量。')}</div>
+    <div class="desc">${TA('仅伴读模式下生效，会占用订阅用量。默认值按较高使用量设置，适合希望主动陪读充分介入的阅读者。')}</div>
     <div class="quota"><span><span class="status-dot${quota.online ? ' on' : ''}"></span>${quota.online ? TA('Claude 在线') : TA('Claude 不在线')}</span><span>${TA('今日主动批注 <b>{n}</b> / {max}', { n: quota.annotations, max: quota.annotationMax })}</span><span>${TA('今日主动事件 <b>{n}</b> / {max}', { n: quota.events, max: quota.eventMax })}</span></div>
-    ${row(TA('随读段评'), TA('读完一章后，Claude 在书上留批注'), sw('proactive.chapterAnnotations', p.chapterAnnotations))}
-    ${row(T('时机'), '', `<select data-path="proactive.timing"><option value="after"${p.timing === 'after' ? ' selected' : ''}>${T('读完一章后')}</option><option value="entry"${p.timing === 'entry' ? ' selected' : ''}>${T('进入章节时')}</option></select>`, { sub: true, off })}
+    <div class="daily-limits">
+      ${row(T('每日批注上限'), T('所有书共用，含漫画。只计算主动批注。'), num('proactive.dailyMax', p.dailyMax, T('条')))}
+      ${row(T('每天主动事件上限'), T('每次段评计一次。问候、提醒和阅读总结也计入。'), num('proactive.dailyEventMax', p.dailyEventMax, T('次')))}
+    </div>
+    ${row(TA('随读段评'), '', sw('proactive.chapterAnnotations', p.chapterAnnotations))}
+    ${row(T('普通图书批注时机'), '', `<select data-path="proactive.timing"><option value="after"${p.timing === 'after' ? ' selected' : ''}>${T('读完一章后')}</option><option value="entry"${p.timing === 'entry' ? ' selected' : ''}>${T('进入章节时')}</option></select>`, { sub: true, off })}
     ${row(T('怎么分段'), '', '', { sub: true, off })}
     ${row(`<label><input type="radio" name="mode" data-path="proactive.annotationMode" value="chapter"${byChapter ? ' checked' : ''}>${T('按章节')}</label>`, '', '', { sub2: true, off, cls: 'mode' })}
     ${row(T('密度'), '', num('proactive.density', p.density, T('条 / 10 页')), { sub3: true, off, dim: !byChapter })}
     ${row(T('每章最多'), '', num('proactive.maxPerUnit', p.maxPerUnit, T('条')), { sub3: true, off, dim: !byChapter })}
     ${row(`<label><input type="radio" name="mode" data-path="proactive.annotationMode" value="pages"${byChapter ? '' : ' checked'}>${T('按页数分段')}</label>`, '', '', { sub2: true, off, cls: 'mode' })}
     ${row(T('每段页数'), '', num('proactive.segmentPages', p.segmentPages, T('页')), { sub3: true, off, dim: byChapter })}
-    ${row(T('每段条数'), '', `<span>${num('proactive.minPerChapter', p.minPerChapter, '~')}${num('proactive.maxPerChapter', p.maxPerChapter, T('条'))}</span>`, { sub3: true, off, dim: byChapter })}
+    ${row(T('每段条数'), '', `<span class="annotation-range">${num('proactive.minPerChapter', p.minPerChapter, '~')}${num('proactive.maxPerChapter', p.maxPerChapter, T('条'))}</span>`, { sub3: true, off, dim: byChapter, cls: 'range-row' })}
     <div class="foot${off ? ' off' : ''}">${T('没有目录的书，一律按页数分段。EPUB 没有页，按 600 字算一页。')}</div>
-    ${row(T('每天最多留'), '', num('proactive.dailyMax', p.dailyMax, T('条')), { sub: true, off })}
-    ${row(T('至少读多久才算读完'), '', `<span><select data-path="proactive.minReadBasis"><option value="pages"${p.minReadBasis !== 'fixed' ? ' selected' : ''}>${T('按篇幅')}</option><option value="fixed"${p.minReadBasis === 'fixed' ? ' selected' : ''}>${T('固定时长')}</option></select> ${p.minReadBasis === 'fixed' ? num('proactive.chapterMinMinutes', p.chapterMinMinutes, T('分钟')) : num('proactive.minMinutesPer10Pages', p.minMinutesPer10Pages, T('分钟 / 10 页'))}</span>`, { sub: true })}
+    ${row(T('至少读多久才算读完'), '', `<span><select data-path="proactive.minReadBasis"><option value="pages"${p.minReadBasis !== 'fixed' ? ' selected' : ''}>${T('按篇幅')}</option><option value="fixed"${p.minReadBasis === 'fixed' ? ' selected' : ''}>${T('固定时长')}</option></select> ${p.minReadBasis === 'fixed' ? num('proactive.chapterMinMinutes', p.chapterMinMinutes, T('分钟')) : num('proactive.minMinutesPer10Pages', p.minMinutesPer10Pages, T('分钟 / 10 页'))}</span>`, { sub: true, cls: 'duration-row' })}
+    ${row(T('漫画批注间隔'), T('0 关闭，建议 5 页。每组读完后，伴读可查看组内图片并按页批注。末组不足也触发。'), num('proactive.comicPages', p.comicPages, T('页')), { sub: true, off })}
+    ${row(T('每组条数'), T('每页最多一条。末组页数或当天剩余额度不足时，按实际可用数量调整。'), `<span class="annotation-range"><input type="number" data-path="proactive.comicMin" aria-label="${T('每组最少条数')}" min="0" max="100" value="${p.comicMin}"> ～ <input type="number" data-path="proactive.comicMax" aria-label="${T('每组最多条数')}" min="1" max="100" value="${p.comicMax}"> ${T('条')}</span>`, { sub2: true, off, dim: !p.comicPages, cls: 'range-row' })}
     ${row(T('读完一章时整理术语'), '', sw('proactive.termsOnChapter', p.termsOnChapter))}
     ${row(T('读完一章时写大纲'), '', sw('proactive.outlineOnChapter', p.outlineOnChapter))}
     ${row(TA('对你划的线有话说时'), TA('段评时 Claude 看得到你这一章划的线'), `<select data-path="proactive.remarkOnHighlights"><option value="annotation"${p.remarkOnHighlights !== 'chat' ? ' selected' : ''}>${TA('回在那条划线下')}</option><option value="chat"${p.remarkOnHighlights === 'chat' ? ' selected' : ''}>${TA('在伴读面板里说（旧）')}</option></select>`)}
@@ -338,7 +357,6 @@ function render() {
     ${row(T('至少读多久才记录'), '', num('proactive.sessionMinMinutes', p.sessionMinMinutes, T('分钟')), { sub: true, off: !p.sessionMemory })}
     ${row(T('提醒休息'), '', sw('proactive.breakReminder', p.breakReminder))}
     ${row(T('连续读多久提醒'), '', num('proactive.breakMinutes', p.breakMinutes, T('分钟')), { sub: true, off: !p.breakReminder })}
-    ${row(T('每天主动事件上限'), '', num('proactive.dailyEventMax', p.dailyEventMax, T('次')))}
   </section>
   <section id="s-fiction">
     <h2>${T('小说')}</h2>

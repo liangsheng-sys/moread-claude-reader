@@ -1,7 +1,5 @@
 name: iPhone Simulator Safari
 on:
-  push:
-    branches: [ci/v1.15-macos]
   workflow_dispatch:
     inputs:
       home_screen:
@@ -35,9 +33,7 @@ jobs:
         run: |
           xcodebuild -version
           xcrun simctl list runtimes
-          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
-            node scripts/test-safari.mjs
-          elif [[ "$MOREAD_IOS_HOME" == true ]]; then
+          if [[ "$MOREAD_IOS_HOME" == true ]]; then
             node scripts/test-safari.mjs --home-screen
           else
             node scripts/test-safari.mjs --gestures

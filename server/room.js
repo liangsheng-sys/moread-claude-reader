@@ -249,6 +249,8 @@ export function wrote(s, who, { to = null, ref = null } = {}, env) {
   activity(s, who, env)
   const mark = it => {
     if (!it.answered) { it.answered = who; s.lastFirst = who }
+    // 单独点名时，掉线后补位的人和原收件人只需一人答复。仍未派出的那份就此结束。
+    if (it.mention.length === 1 && waiting(it, other(who))) it.debt[other(who)] = 'skip'
     s.lastLast = who
   }
   const t = s.turns[who]

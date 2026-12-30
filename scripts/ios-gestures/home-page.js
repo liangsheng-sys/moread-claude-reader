@@ -23,8 +23,9 @@
         await signal('share', { standalone, version: 'updated' })
         return
       }
-      if (action !== 'share' || document.hidden) return
+      if (action !== 'share') return
       if (!standalone && !rehearsal) return // Safari may also restore its tab.
+      await wait('visible library', () => !document.hidden)
       const saved = (await get(base)).progress
       if (!cfi || saved.cfi !== cfi) throw Error('Safari progress missing')
       await signal('library', { standalone, version: 'updated' })

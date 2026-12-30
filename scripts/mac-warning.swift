@@ -16,7 +16,12 @@ let filter = SCContentFilter(display: display, excludingWindows: [])
 let config = SCStreamConfiguration()
 config.width = display.width
 config.height = display.height
-let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+let image: CGImage = try await withCheckedThrowingContinuation { continuation in
+    SCScreenshotManager.captureImage(contentFilter: filter, configuration: config) { frame, error in
+        if let frame { continuation.resume(returning: frame) }
+        else { continuation.resume(throwing: error ?? CocoaError(.fileReadUnknown)) }
+    }
+}
 let request = VNRecognizeTextRequest()
 request.recognitionLevel = .accurate
 request.recognitionLanguages = ["en-US", "zh-Hans"]

@@ -88,7 +88,7 @@ export function initLibrary(dir) {
 export const getLibraryDir = () => libraryDir
 
 /** 书库认的文件扩展名（扫描、加书共用）。 */
-export const BOOK_EXT = /\.(pdf|epub|txt|md|markdown|mobi|azw3|azw|fb2|fbz|cbz|cbr)$/i
+export const BOOK_EXT = /\.(pdf|epub|txt|md|markdown|mobi|azw3|azw|fb2|fbz|cbz|cbr|zip)$/i
 
 /**
  * 只读地载入已知的书（data/paths.json 里、文件还在书库里的），不解析、不排队、不写文件。

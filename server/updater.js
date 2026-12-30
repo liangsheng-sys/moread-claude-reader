@@ -22,12 +22,27 @@ export const LOG_FILE = path.join(dataDir, 'update.log')
 // npm install 可能顺手改写的文件：不算「用户改过」，更新前还原
 const GENERATED = ['package-lock.json']
 
+// Windows 里阅读器有时由桌面快捷方式启动，PATH 没带上 Git 的目录。
+// 优先使用明确配置，再检查常见安装位置，最后回退到 PATH 中的 git。
+const gitExecutable = (() => {
+  if (process.env.MOREAD_GIT && fs.existsSync(process.env.MOREAD_GIT)) return process.env.MOREAD_GIT
+  if (process.platform !== 'win32') return 'git'
+  const roots = [process.env.ProgramFiles, process.env['ProgramFiles(x86)'], process.env.LOCALAPPDATA, process.env.USERPROFILE]
+  const candidates = [
+    path.join(roots[0] ?? '', 'Git', 'cmd', 'git.exe'),
+    path.join(roots[1] ?? '', 'Git', 'cmd', 'git.exe'),
+    path.join(roots[2] ?? '', 'Programs', 'Git', 'cmd', 'git.exe'),
+    path.join(roots[3] ?? '', 'scoop', 'shims', 'git.exe'),
+  ]
+  return candidates.find(fs.existsSync) ?? 'git'
+})()
+
 const readJson = (f, d = null) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')) } catch { return d } }
 const writeJson = (f, v) => { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, JSON.stringify(v, null, 2)) }
 
 function git(args, { timeout = 20000, raw = false } = {}) {
   return new Promise((resolve, reject) => {
-    execFile('git', ['-c', 'core.quotepath=false', ...args], { cwd: root, timeout, windowsHide: true, maxBuffer: 8 << 20, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } }, (err, stdout, stderr) => {
+    execFile(gitExecutable, ['-c', 'core.quotepath=false', ...args], { cwd: root, timeout, windowsHide: true, maxBuffer: 8 << 20, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } }, (err, stdout, stderr) => {
       if (!err) return resolve(raw ? String(stdout) : String(stdout).trim())
       const msg = String(stderr ?? '').trim()
       if (msg) err.message = msg
@@ -69,23 +84,29 @@ export async function inspect() {
   if (!fs.existsSync(path.join(root, '.git'))) {
     return { ...base, kind: 'download', reasonCode: 'download', reason: '这份 CC伴读 不是用 git clone 装的，没法一键更新。到 GitHub 下载新版本，解压后覆盖到这个文件夹即可（书、批注、设置都在 data、书库 文件夹和 config.local.json 里，不会被覆盖）。' }
   }
-  try { await git(['--version']) } catch {
+  try { await git(['--version']) } catch (e) {
+    if (e.code !== 'ENOENT') return { ...base, kind: 'git-error', reasonCode: 'gitError', reason: `找到了 Git，但系统暂时不能启动它（${e.code ?? '未知错误'}）。请关闭占用阅读器的安全软件后重开。` }
     return { ...base, kind: 'nogit', reasonCode: 'nogit', reason: '没找到 git 命令。装好 Git（https://git-scm.com）后重开阅读器再试。' }
   }
   const info = { ...base, kind: 'git' }
   info.branch = await git(['symbolic-ref', '--short', '-q', 'HEAD']).catch(() => '')
   if (!info.branch) return { ...info, reasonCode: 'detached', reason: '当前没有停在任何分支上（detached HEAD），不自动更新。' }
   info.upstream = await git(['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{u}']).catch(() => '')
+  if (!info.upstream && info.branch.startsWith('local/')) {
+    const hasMain = await git(['show-ref', '--verify', '--quiet', 'refs/remotes/origin/main']).then(() => true, () => false)
+    if (hasMain) info.upstream = 'origin/main'
+  }
   if (!info.upstream) return { ...info, reasonCode: 'noUpstream', reasonVars: { branch: info.branch }, reason: `分支 ${info.branch} 没有对应的远程分支，不知道去哪儿取新版本。` }
-  const [ahead, behind] = (await git(['rev-list', '--left-right', '--count', 'HEAD...@{u}'])).split(/\s+/).map(Number)
+  const upstream = info.upstream
+  const [ahead, behind] = (await git(['rev-list', '--left-right', '--count', `HEAD...${upstream}`])).split(/\s+/).map(Number)
   Object.assign(info, { ahead, behind })
   info.dirty = (await git(['status', '--porcelain', '--untracked-files=no'], { raw: true })).split('\n').filter(Boolean)
     .map(l => l.slice(3).replace(/^"|"$/g, '')).filter(f => !GENERATED.includes(f))
-  if (!behind) return { ...info, upToDate: true }
-  info.remoteVersion = versionOf(await git(['show', '@{u}:package.json']).catch(() => '')) ?? version
-  info.notes = changelogSince(await git(['show', '@{u}:CHANGELOG.md']).catch(() => ''), version)
+  if (!behind && !ahead) return { ...info, upToDate: true }
+  info.remoteVersion = versionOf(await git(['show', `${upstream}:package.json`]).catch(() => '')) ?? version
+  info.notes = changelogSince(await git(['show', `${upstream}:CHANGELOG.md`]).catch(() => ''), version)
   // 远程有新提交但还没发新版本号（或 CHANGELOG 没写）：列出提交说明
-  info.commits = (await git(['log', '--format=%s', '-n', '30', 'HEAD..@{u}']).catch(() => '')).split('\n').filter(Boolean)
+  info.commits = (await git(['log', '--format=%s', '-n', '30', `HEAD..${upstream}`]).catch(() => '')).split('\n').filter(Boolean)
   info.available = true
   if (ahead) return { ...info, reasonCode: 'ahead', reasonVars: { n: ahead }, reason: `你在本地做过 ${ahead} 个提交，和 GitHub 上的新版本分叉了，一键更新只做快进，不帮你合并。请自己用 git pull 合并。` }
   if (info.dirty.length) return { ...info, reasonCode: 'dirty', reasonVars: { files: info.dirty.slice(0, 8).join('、'), more: info.dirty.length > 8 ? info.dirty.length : 0 }, reason: `你改过这些文件，更新可能冲掉你的改动：${info.dirty.slice(0, 8).join('、')}${info.dirty.length > 8 ? ` 等 ${info.dirty.length} 个` : ''}。先把改动挪走（git stash）或撤销后再更新。` }

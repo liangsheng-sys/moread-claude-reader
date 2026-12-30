@@ -51,7 +51,7 @@ export async function coverFor(book) {
   const dir = bookDir(book.id), metaFile = path.join(dir, 'cover.json')
   let m = null
   try { m = JSON.parse(fs.readFileSync(metaFile, 'utf8')) } catch {}
-  const comic = /\.cb[rz]$/i.test(book.file)
+  const comic = /\.cb[rz]$/i.test(book.file) || ['cbz', 'cbr'].includes(book.meta?.sourceFormat)
   if (!m || m.mtime !== book.mtime || (comic && !m.comic)) {
     if (!pending.has(book.id)) {
       pending.set(book.id, slot(async () => {

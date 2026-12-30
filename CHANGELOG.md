@@ -2,6 +2,13 @@
 
 版本号规则：`主版本.功能版本.修复版本`。加了新功能升中间一位，只修 bug 升最后一位。
 
+## 下一版本计划（未发布）
+
+- 支持把普通 `.zip` 图片压缩包作为漫画加入书库，按 CBZ 漫画转换和阅读。原 ZIP 文件保留，其他 ZIP 会在解析时提示格式错误。
+- 改善 Windows 上 Git 检测。阅读器会查找常见 Git 安装路径，并区分 Git 缺失和系统阻止启动 Git 的情况。本地 `local/*` 分支默认以 `origin/main` 作为更新参照，保留本地插件并继续接收后续版本。
+
+---
+
 ## 1.16.0 — 2026-12-30
 
 - Added CBZ and CBR manga reading with single-page, long scroll, left or right page turning, and desktop two-page spread with a standalone cover. Regular RAR files need confirmation during import, original files stay intact, and CBR or RAR needs a local `7z` command.

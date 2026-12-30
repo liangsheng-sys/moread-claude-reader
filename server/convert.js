@@ -1,4 +1,4 @@
-// 把 TXT / Markdown / MOBI / AZW3 / FB2 / CBZ 统一转成 EPUB（存成 data/books/<id>/converted.epub）。
+// 把 TXT / Markdown / MOBI / AZW3 / FB2 / CBZ / ZIP 漫画统一转成 EPUB（存成 data/books/<id>/converted.epub）。
 // 之后前端（foliate-js）、正文提取、检索、批注锚点、阅读位置全部按 EPUB 那一套走，不再区分格式。
 // 转换结果存盘后不会再变，所以同一本书的节划分是稳定的（批注不会错位）。
 import fs from 'node:fs/promises'
@@ -19,7 +19,7 @@ import { T } from './i18n.js'
 export const CONVERT_FORMATS = {
   '.txt': 'txt', '.md': 'md', '.markdown': 'md',
   '.mobi': 'mobi', '.azw3': 'azw3', '.azw': 'azw',
-  '.fb2': 'fb2', '.fbz': 'fb2', '.cbz': 'cbz', '.cbr': 'cbr',
+  '.fb2': 'fb2', '.fbz': 'fb2', '.cbz': 'cbz', '.cbr': 'cbr', '.zip': 'cbz',
 }
 export const needsConvert = file => path.extname(file).toLowerCase() in CONVERT_FORMATS
 

@@ -76,7 +76,7 @@ function finish(it, state, error) {
 
 /** 把写好的 .part 放到位：同名同大小 → 跳过；同名不同大小 → 加序号。返回 'exists' | 'added' | 'renamed'。 */
 async function place(it, dir, tmp) {
-  if (/\.cb[rz]$/i.test(it.name)) {
+  if (/\.(?:cb[rz]|zip)$/i.test(it.name)) {
     await checkComic(tmp)
     if (it.cancelling) throw new Error('cancelled')
   }
@@ -215,7 +215,7 @@ $r = $d.ShowDialog($owner)
 $owner.Close()
 if ($r -eq [System.Windows.Forms.DialogResult]::OK) { foreach ($f in $d.FileNames) { [Console]::Out.WriteLine('F ' + $f) } } else { [Console]::Out.WriteLine('CANCEL') }
 `
-const EXT_LIST = '*.pdf;*.epub;*.txt;*.md;*.markdown;*.mobi;*.azw3;*.azw;*.fb2;*.fbz;*.cbz;*.cbr'
+const EXT_LIST = '*.pdf;*.epub;*.txt;*.md;*.markdown;*.mobi;*.azw3;*.azw;*.fb2;*.fbz;*.cbz;*.cbr;*.zip'
 let picking = false
 let lastDir = ''   // 上次选文件的文件夹；第一次从「下载」开始
 const startDir = () => [lastDir, path.join(os.homedir(), 'Downloads')].find(d => d && fs.existsSync(d)) ?? ''

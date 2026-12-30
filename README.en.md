@@ -2,7 +2,7 @@
 
 [简体中文](README.md) · **English**
 
-> A local desktop reader for PDF, EPUB, TXT, MOBI, CBZ, CBR and other formats. Read on your own or invite a companion to discuss a passage, reply to annotations and take notes.
+> A local desktop reader for PDF, EPUB, TXT, MOBI, CBZ, CBR, ZIP comics and other formats. Read on your own or invite a companion to discuss a passage, reply to annotations and take notes.
 
 ## Choose a companion
 

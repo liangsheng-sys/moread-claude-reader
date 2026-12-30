@@ -145,7 +145,7 @@ try {
     assert.equal((await tasks()).length,0)
     const prefs = async proactive => (await post('/api/settings',{proactive})).settings.proactive
     const defaults = await prefs({timing:'entry',sessionMemory:false,maxPerChapter:1,dailyMax:3})
-    assert.deepEqual([defaults.comicMin,defaults.comicMax],[0,2])
+    assert.deepEqual([defaults.comicMin,defaults.comicMax],[0,10])
     const invalid = await prefs({comicMin:12,comicMax:4})
     assert.deepEqual([invalid.comicMin,invalid.comicMax],[4,4])
     assert.equal((await prefs({comicMin:5})).comicMax,5)

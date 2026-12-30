@@ -38,6 +38,44 @@ const site = http.createServer((req, res) => {
     'Content-Disposition': 'attachment; filename="' + id + '.zip"' })
   fs.createReadStream(archive).pipe(res)
 })
+async function observe(mode, attempt) {
+  const lines = (await run(prompt, mode)).split('\n')
+  const outcome = lines.pop()
+  if ([0, 5, 20].includes(attempt)) console.log('AX', mode, lines.join(' '))
+  return outcome
+}
+
+// Probe the real directory preflight independently of the downloaded copy.
+// Only read an exact synthetic file in the disposable account's Documents.
+async function checkFolder() {
+  const folder = path.join(os.homedir(), 'Documents', id)
+  const status = path.join(tmp, 'folder-status')
+  const terminal = path.join(tmp, 'folder-check.command')
+  fs.mkdirSync(folder)
+  fs.writeFileSync(path.join(folder, 'coast.txt'), '灯塔')
+  fs.writeFileSync(path.join(tmp, 'folder-check.mjs'), [
+    "import fs from 'node:fs'",
+    "import { prepareMacFolders } from './" + id + "/server/desktop.js'",
+    'const folder = ' + JSON.stringify(folder),
+    'const status = ' + JSON.stringify(status),
+    "try {",
+    "  prepareMacFolders('./records', folder)",
+    "  if (fs.readFileSync(folder + '/coast.txt', 'utf8') !== '灯塔') throw Error('missing fixture')",
+    "  fs.writeFileSync(status, 'read')",
+    "} catch (err) { fs.writeFileSync(status, err.cause?.code || err.code || 'unknown') }",
+  ].join('\n'))
+  const quote = value => "'" + value.replaceAll("'", "'\\''") + "'"
+  fs.writeFileSync(terminal, '#!/bin/bash\ncd ' + quote(tmp) + ' || exit 1\nexec ' +
+    quote(process.execPath) + ' folder-check.mjs\n', { mode: 0o700 })
+  await run('/usr/bin/open', '-a', 'Terminal', terminal)
+  for (let i = 0; i < 20; ++i) {
+    await sleep(1000)
+    if (fs.existsSync(status)) return fs.readFileSync(status, 'utf8')
+    if (await observe('folder', i) === 'folder access') return 'prompt'
+  }
+  return 'unconfirmed'
+}
+
 try {
   copyTestReader(source, { linkDeps: false })
   fs.writeFileSync(path.join(source, 'config.local.json'), JSON.stringify({
@@ -50,6 +88,8 @@ try {
   }))
   for (const [file, binary] of [['mac-prompt.swift', prompt], ['finder-test.swift', finder]])
     await run('xcrun', 'swiftc', path.join(import.meta.dirname, file), '-o', binary)
+  const folderResult = await checkFolder()
+  console.log('Documents preflight', folderResult)
   await run('/usr/bin/ditto', '-c', '-k', '--keepParent', source, archive)
   const origin = 'http://127.0.0.1:' + await listen(site)
   await run('/usr/bin/open', '-a', 'Safari', origin + '/' + id + '.zip')
@@ -79,7 +119,7 @@ try {
   console.log(result)
   assert.match(result, /Finder double click/)
   for (let i = 0; i < 40; ++i) {
-    const outcome = await run(prompt, 'observe')
+    const outcome = await observe('observe', i)
     if (outcome !== 'none') {
       console.log('Observed macOS prompt:', outcome)
       assert.notEqual(outcome, 'damage warning')
@@ -99,6 +139,7 @@ try {
     if (i === 39) throw Error('No recognized system prompt or startup')
     await sleep(2000)
   }
+  assert.ok(['read', 'EPERM', 'EACCES', 'prompt'].includes(folderResult), 'Unknown Documents access')
 } finally {
   reservation.close()
   site.close()

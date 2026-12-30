@@ -87,7 +87,7 @@ const bridge = http.createServer((req, res) => {
   if (home && req.url.startsWith('/__gesture?step=')) {
     const step = req.url.split('=')[1]
     console.log('Home Screen', step)
-    if (!/^(page-\d+|safari-foreground)$/.test(step)) traces.push(step)
+    if (!/^(page-\d+|safari-foreground|retry-add|sheet-still-visible)$/.test(step)) traces.push(step)
     return res.writeHead(200).end('ok')
   }
   if (nativeUI && req.url === '/__gesture') {

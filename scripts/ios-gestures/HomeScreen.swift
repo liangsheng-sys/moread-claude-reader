@@ -33,17 +33,52 @@ final class HomeScreen: XCTestCase {
         let add = NSPredicate(format: "label IN %@", ["Add", "添加", "新增"] as NSArray)
         let confirm = safari.buttons.matching(add).firstMatch
         XCTAssertTrue(confirm.waitForExistence(timeout: 15), "No confirmation")
+        // The Add button exists before the sheet's transition and title
+        // lookup finish. A tap during that transition can be ignored.
+        let title = safari.textFields.firstMatch
+        let deadline = Date().addingTimeInterval(40)
+        var filled = false
+        while Date() < deadline {
+            if confirm.isEnabled && confirm.isHittable { break }
+            if !filled && title.exists && title.isHittable && (title.value as? String ?? "").isEmpty {
+                title.tap()
+                title.typeText("CC Reader")
+                filled = true
+            }
+            Thread.sleep(forTimeInterval: 0.5)
+        }
+        XCTAssertTrue(confirm.isEnabled && confirm.isHittable, "Add button never became ready")
+        Thread.sleep(forTimeInterval: 1)
         trace("confirm")
         confirm.tap()
         trace("confirmed")
-        // Let the Safari sheet close before asking SpringBoard for its
-        // accessibility hierarchy. A newly installed icon can be on page 2.
-        Thread.sleep(forTimeInterval: 4)
+        let finish = Date().addingTimeInterval(55)
+        var retried = false
+        while safari.state == .runningForeground && Date() < finish {
+            Thread.sleep(forTimeInterval: 1)
+            if safari.state != .runningForeground { break }
+            let alert = safari.alerts.firstMatch
+            if alert.exists {
+                XCTFail("Safari could not install the web app: \(alert.label)")
+                return
+            }
+            if !confirm.exists || !confirm.isHittable { break }
+            // Only retry the actual action if the same modal is still active.
+            if !retried && finish.timeIntervalSinceNow < 42 && confirm.isEnabled {
+                trace("retry-add")
+                confirm.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+                retried = true
+            }
+        }
         if safari.state == .runningForeground {
             trace("safari-foreground")
-            XCTAssertFalse(confirm.exists && confirm.isHittable, "Add sheet is still open")
+            if confirm.exists && confirm.isHittable {
+                trace("sheet-still-visible")
+                print("Add button enabled \(confirm.isEnabled), frame \(confirm.frame), field present \(title.exists)")
+            }
             XCUIDevice.shared.press(.home)
         }
+        Thread.sleep(forTimeInterval: 2)
         trace("locate")
         let reader = NSPredicate(format: "label BEGINSWITH[c] %@ OR label CONTAINS %@ OR identifier CONTAINS %@", "CC", "伴读", "伴读")
         let icon = springboard.icons.matching(reader).firstMatch

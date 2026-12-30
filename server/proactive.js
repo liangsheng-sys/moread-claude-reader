@@ -219,7 +219,14 @@ export function useAnnotationQuota(taskId, bookId, section, quote) {
   const p = ledger()
   const task = p.tasks[taskId]
   if (!task || task.bookId !== bookId) return { ok: false, reason: '没有这个陪读任务（task_id 无效或已过期）' }
-  if (task.comic && (section < task.start || section > task.end)) return { ok: false, reason: `这次漫画批注只针对${task.label}` }
+  if (task.comic) {
+    if (section < task.start || section > task.end) return { ok: false, reason: `这次漫画批注只针对${task.label}` }
+    const state = store.getState(bookId)
+    if (task.reading !== store.readingStartedAt(state)) return { ok: false, reason: '阅读遍次已改变，旧任务已失效。' }
+    // 双伴读和手动补发有各自的 task_id，同一遍内一页仍只收一条主动批注。
+    if (store.listAnnotations(bookId).some(a => a.proactive && a.section === section && store.inCurrentReading(state, a.createdAt)))
+      return { ok: false, reason: '本遍已在这一页留过主动批注，请换一页。' }
+  }
   if (section < Math.floor(task.start) || section > task.end) return { ok: false, reason: `这个任务只针对第 ${Math.floor(task.start)}–${task.end} ${task.unit}` }
   if (!inUnit(bookId, task, { section, quote })) return { ok: false, reason: `这个任务只针对${task.label ?? '这一节里的一段'}，这句原文不在里面` }
   const s = getSettings().proactive
@@ -369,7 +376,7 @@ function chapterTask(type, bookId, meta, ch, extra = '', part2 = null) {
       QUIET,
     ]
     if (part2?.i) lines.push('先用 list_annotations 查看已有批注，避开同一页。')
-    return { section: ch.end, content: lines.join('\n'), task: n ? { start: ch.start, end: ch.end, max: n, unit: '页', comic: true, label: ch.title } : null }
+    return { section: ch.end, content: lines.join('\n'), task: n ? { start: ch.start, end: ch.end, max: n, unit: '页', comic: true, reading: store.readingStartedAt(store.getState(bookId)), label: ch.title } : null }
   }
   const part = charRange(bookId, ch)
   const range = part ? `第 ${part.from} ${unit}第 ${part.start}–${part.end} 字` : `第 ${ch.start}–${ch.end} ${unit}`

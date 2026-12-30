@@ -434,7 +434,7 @@
   "主读": "Core",
   "主题": "Theme",
   "主题：{label}（点击切换）": "Theme: {label} (click to switch)",
-  "也可以把文件直接拖到这个页面上。支持 PDF、EPUB、TXT、Markdown、MOBI、AZW3、FB2、CBZ。同名同大小的文件会跳过，同名不同大小的会加序号。": "You can also drag files onto this page. Supported: PDF, EPUB, TXT, Markdown, MOBI, AZW3, FB2, CBZ. A file with the same name and size is skipped; the same name with a different size gets a number added.",
+  "也可以把文件直接拖到这个页面上。支持 PDF、EPUB、TXT、Markdown、MOBI、AZW3、FB2、CBZ、CBR。同名同大小的文件会跳过，同名不同大小的会加序号。": "You can also drag files onto this page. Supported: PDF, EPUB, TXT, Markdown, MOBI, AZW3, FB2, CBZ, CBR. A file with the same name and size is skipped; the same name with a different size gets a number added.",
   "也可以自己在命令行运行：": "You can also run this yourself in a terminal:",
   "习惯": "Habits",
   "书上的色标": "Color marks on books",

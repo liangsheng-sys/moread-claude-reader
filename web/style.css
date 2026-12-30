@@ -81,8 +81,6 @@ html[data-duo] .avatar.by-agy { background: var(--who-agy); color: var(--who-on)
 #exportDiscussion pre { white-space:pre-wrap; overflow-wrap:anywhere; background:var(--paper); padding:12px; border-radius:8px; }
 .export-rows label { display:block; padding:5px; overflow-wrap:anywhere; }
 #exportDiscussion [data-source] { max-width:60%; }
-#composer .row { flex-wrap:wrap; justify-content:flex-end; }
-#composer #chatHint { flex:1 1 130px; }
 .reader-dialog :is(select,input:not([type=checkbox])) { background:var(--paper); color:var(--ink); border:1px solid var(--line); border-radius:6px; padding:6px; }
 #deviceStyle .fontRows span { overflow-wrap:anywhere; }
 @media(max-width:760px) { body:has(#stage) > header { overflow-x:auto; } }

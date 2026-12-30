@@ -199,7 +199,8 @@ app.post('/api/books/:id/progress', (req, res) => {
   const { section, fraction, label, tocLabel, cfi, offset, activeSeconds, idleSeconds, secEnd } = req.body
   // EPUB：屏幕上显示的是这一节的哪一段（0~1，按字数）。一个文件可能有上万字，只有节号分不清读到哪
   const ratio = x => typeof x === 'number' && x >= 0 && x <= 1 ? round4(x) : undefined
-  const inFrom = ratio(req.body.inFrom), inTo = ratio(req.body.inTo)
+  // 漫画一节就是一整页。重读首节时要把 EPUB 初始的 furthestIn=0 推进到页末。
+  const inFrom = ratio(req.body.inFrom), inTo = proactive.isComic(book.meta) ? 1 : ratio(req.body.inTo)
   let finished = false, partsDone = []
   // 开启 / 撤回第 n 遍之后，还开着的旧阅读页会把旧位置写回来（立刻又判读完）：位置不是这一遍的就丢掉，时长照记
   const stale = Number.isInteger(section) && staleReading(store.getState(book.id), req.body)

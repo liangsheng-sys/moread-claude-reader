@@ -397,7 +397,8 @@ try {
       const b = await bookByFile(path.join(libDir, '四百页.pdf'))
       max = Math.max(max, Date.now() - t)
       if (b) saw.add(b.status.stage)
-      if (b?.status.stage === 'ready' && (b.status.vectors || b.status.vectorError)) break
+      // 关闭向量时不会出现 vectors 或 vectorError。继续等两分钟会等到解析进程正常退出。
+      if (b?.status.stage === 'ready' && (process.env.MOREAD_NO_EMBEDDING === '1' || b.status.vectors || b.status.vectorError)) break
       await sleep(100)
     }
     console.log(`    （经历 ${[...saw].join(' → ')}，最慢 ${max}ms）`)

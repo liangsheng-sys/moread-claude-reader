@@ -61,13 +61,48 @@ try {
   const bad = await upload(Buffer.from('bad'))
   assert(!bad.ok)
   assert.deepEqual(fs.readdirSync(lib),[])
-  const result = await upload(fs.readFileSync(input||file))
-  assert(result.ok,await result.text())
+  if (input && /\.rar$/i.test(input)) {
+    const archive = path.join(tmp,'test.rar')
+    fs.copyFileSync(input,archive)
+    await p.goto(url)
+    await p.click('#addBtn')
+    await p.waitForSelector('#addComic:not([disabled])')
+    for (const allow of [false,true]) {
+      const [chooser] = await Promise.all([p.waitForFileChooser(), p.click('#addComic')])
+      const answered = new Promise(resolve=>p.once('dialog', async d=>{
+        assert.equal(d.type(),'confirm')
+        await (allow ? d.accept() : d.dismiss())
+        resolve()
+      }))
+      await chooser.accept([archive])
+      await answered
+      if (!allow) assert.deepEqual(fs.readdirSync(lib),[])
+    }
+  } else {
+    const result = await upload(fs.readFileSync(input||file))
+    assert(result.ok,await result.text())
+  }
   let book
   for(let i=0;i<150&&!book;i++){await sleep(250);book=(await (await fetch(url+'/api/books')).json()).books.find(b=>b.sectionCount)}
   assert(book)
+  if (input && /\.rar$/i.test(input)) {
+    assert.equal(book.format,'cbr')
+    assert.deepEqual(fs.readdirSync(lib),['test.cbr'])
+    assert(fs.readFileSync(input).equals(fs.readFileSync(path.join(lib,'test.cbr'))))
+    assert(fs.readFileSync(input).equals(fs.readFileSync(path.join(tmp,'test.rar'))))
+  }
   assert((await fetch(url+'/api/books/'+book.id+'/cover')).ok)
   console.log('PASS import',book.format,book.sectionCount)
+  const post = async (route, body) => {
+    const res = await fetch(url+route,{method:'POST',headers:{'Content-Type':'application/json',Accept:'application/json, text/event-stream'},body:JSON.stringify(body)})
+    assert(res.ok,route)
+    return res.json()
+  }
+  const prefs = async proactive => (await post('/api/settings',{proactive})).settings.proactive
+  const defaults = (await (await fetch(url+'/api/settings')).json()).settings.proactive
+  assert.deepEqual([defaults.comicPages,defaults.comicMin,defaults.comicMax],[5,0,10])
+  // 先测关闭。浏览和跳页不能预先填满稍后启用的分组。
+  await prefs({comicPages:0})
   const go = async mobile => {
     await p.goto(url+(mobile?'/m':'')+'/reader.html?id='+book.id)
     if (mobile) {
@@ -110,6 +145,17 @@ try {
   const inbox = await (await fetch(url+'/api/inbox/pending?as=claude')).json()
   const ask = inbox.find(i => i.content.includes('Which page?'))
   assert(ask.content.includes('section=2') && ask.content.includes('第3页'))
+  await p.click('#exportChat')
+  await p.waitForSelector('#exportDiscussion pre')
+  await p.select('#exportDiscussion [data-type]', 'json')
+  const exported = JSON.parse(await p.$eval('#exportDiscussion pre', el => el.textContent))
+  assert.equal(exported.messages.length,1)
+  assert.equal(exported.messages[0].text,'Which page?')
+  assert.equal(exported.messages[0].section,2)
+  assert.equal(exported.messages[0].images,1)
+  assert(!('quote' in exported.messages[0]))
+  await p.click('#exportDiscussion form button')
+  await p.waitForSelector('#exportDiscussion',{hidden:true})
   await p.click('#where')
   await p.waitForSelector('.jump-box input')
   await p.keyboard.type('5');await p.keyboard.press('Enter')
@@ -132,20 +178,13 @@ try {
   if (!input) {
     await p.goto('about:blank')
     const channel = await fetch(url+'/api/events?client=channel')
-    const post = async (route, body) => {
-      const res = await fetch(url+route,{method:'POST',headers:{'Content-Type':'application/json',Accept:'application/json, text/event-stream'},body:JSON.stringify(body)})
-      assert(res.ok,route)
-      return res.json()
-    }
     const progress = (section, spreadStart) => post('/api/books/'+book.id+'/progress',{section,spreadStart,secEnd:true})
     const tasks = async () => (await (await fetch(url+'/api/inbox/pending?as=claude')).json()).filter(x=>x.meta.event==='chapter_complete')
     const call = async (name,args) => (await post('/mcp',{jsonrpc:'2.0',id:1,method:'tools/call',params:{name,arguments:{book_id:book.id,...args}}})).result
     await progress(0)
     await progress(1,1)
     assert.equal((await tasks()).length,0)
-    const prefs = async proactive => (await post('/api/settings',{proactive})).settings.proactive
-    const defaults = await prefs({timing:'entry',sessionMemory:false,maxPerChapter:1,dailyMax:3})
-    assert.deepEqual([defaults.comicMin,defaults.comicMax],[0,10])
+    await prefs({timing:'entry',sessionMemory:false,maxPerChapter:1,dailyMax:3})
     const invalid = await prefs({comicMin:12,comicMax:4})
     assert.deepEqual([invalid.comicMin,invalid.comicMax],[4,4])
     assert.equal((await prefs({comicMin:5})).comicMax,5)
@@ -248,6 +287,13 @@ try {
     assert.match(all[1].content,/建议 2 条/)
     assert.match(all.at(-1).content,/第10页/)
     assert.match(all.at(-1).content,/建议 1 条/)
+    assert((await post('/api/books/'+book.id+'/companion/resend',{start:0})).ok)
+    const again=(await tasks()).at(-1).meta.task_id
+    assert(again && again!==task.meta.task_id)
+    const duplicate=await call('add_annotation',{task_id:again,section:2,quote:'第3页',note:'补发不得重复'})
+    assert(duplicate.isError)
+    assert.match(duplicate.content[0].text,/本遍已在这一页/)
+    assert.equal((await (await fetch(url+'/api/settings')).json()).quota.annotations,1)
     await progress(2)
     await channel.body.cancel()
     await p.setViewport({width:1450,height:900,isMobile:false,hasTouch:false})
@@ -354,6 +400,23 @@ try {
     await p.click('.comic-notes button')
     await p.waitForFunction(()=>document.body.innerText.includes('读图测试'),{timeout:5000})
     assert.deepEqual(errors,[])
+    await p.goto('about:blank')
+    const rereadChannel = await fetch(url+'/api/events?client=channel')
+    await prefs({comicPages:1})
+    const base = '/api/books/'+book.id
+    await post(base+'/reread',{})
+    const stale = await call('add_annotation',{task_id:again,section:0,quote:'第1页',note:'上一遍的任务'})
+    assert(stale.isError)
+    assert.match(stale.content[0].text,/阅读遍次/)
+    const {reading}= (await (await fetch(url+base)).json()).state
+    const current = {reading:reading.n,readingSince:reading.startedAt}
+    const before = (await tasks()).length
+    assert((await post(base+'/progress',{section:1,reading:1})).stale)
+    await post(base+'/progress',{section:0,secEnd:true,...current})
+    const latest = await tasks()
+    assert.equal(latest.length,before+1)
+    assert.match(latest.at(-1).content,/第1页/)
+    await rereadChannel.body.cancel()
     console.log('PASS comic interval, image, page note, spread, reread and short last group')
   }
 }finally{

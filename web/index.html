@@ -15,7 +15,8 @@
   .wrap { max-width: 1080px; margin: 0 auto; padding: 32px 24px 64px; }
   header { display: flex; align-items: baseline; gap: 16px; flex-wrap: wrap; margin-bottom: 8px; }
   h1 { font: 600 26px var(--serif); margin: 0; letter-spacing: .05em; }
-  .lib-path { font-size: 12px; }
+  .lib-path { font-size: 12px; overflow-wrap: anywhere; min-width: 0; }
+  .lib-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-left: auto; }
   .continue { display: flex; gap: 20px; align-items: center; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 18px 20px; margin: 20px 0 28px; cursor: pointer; }
   .continue:hover { box-shadow: var(--shadow); }
   .continue .cover { width: 72px; flex: none; padding: .6em 0; }
@@ -187,10 +188,12 @@
     <span class="lib-path muted" id="libPath"></span>
     <span style="flex:1"></span>
     <nav class="topnav" id="topnav"></nav>
-    <button class="launch-btn" data-launch hidden></button>
-    <button class="btn" id="openLook">字体与布局</button>
-    <button class="btn" id="addBtn">加书</button>
-    <button class="btn" id="importBtn">导入网页</button>
+    <div class="lib-actions">
+      <button class="launch-btn" data-launch hidden></button>
+      <button class="btn" id="openLook">字体与布局</button>
+      <button class="btn" id="addBtn">加书</button>
+      <button class="btn" id="importBtn">导入网页</button>
+    </div>
   </header>
   <div class="add-panel" id="add" hidden></div>
   <input type="file" id="addFiles" multiple hidden accept=".pdf,.epub,.txt,.md,.markdown,.mobi,.azw3,.azw,.fb2,.fbz,.cbz,.cbr,.rar">
@@ -718,7 +721,7 @@ async function renderAddPanel() {
     <button class="btn" id="addComic"${catsStale ? ' disabled' : ''}>${T('导入漫画（RAR / CBR / CBZ）')}</button>
     <label>${T('放进')} <select id="addCat" data-catsel data-no-i18n>${catOptions(cats, cur)}</select></label>
     <span class="sp"></span><button class="btn" id="addClose">${T('收起')}</button></div>
-    <div class="hint">${T('也可以把文件直接拖到这个页面上。支持 PDF、EPUB、TXT、Markdown、MOBI、AZW3、FB2、CBZ。同名同大小的文件会跳过，同名不同大小的会加序号。')}</div>
+    <div class="hint">${T('也可以把文件直接拖到这个页面上。支持 PDF、EPUB、TXT、Markdown、MOBI、AZW3、FB2、CBZ、CBR。同名同大小的文件会跳过，同名不同大小的会加序号。')}</div>
     ${catsStale ? `<div class="hint" style="color:var(--danger, #b42318)">${T('分类列表读不出来，先不能加书。收起面板再打开会重试。')}</div>` : ''}
     <div class="add-head" id="addHead"></div>
     <div class="add-jobs" id="addJobs"></div>`

@@ -60,7 +60,7 @@ try {
   const daily = '[data-path="proactive.dailyEventMax"]'
   assert.equal(await page.$$(daily).then(nodes=>nodes.length),1)
   const defaults=await page.evaluate(()=>({density:document.querySelector('[data-path="proactive.density"]').value,max:document.querySelector('[data-path="proactive.maxPerUnit"]').value,segment:document.querySelector('[data-path="proactive.segmentPages"]').value,daily:document.querySelector('[data-path="proactive.dailyMax"]').value,events:document.querySelector('[data-path="proactive.dailyEventMax"]').value}))
-  assert.deepEqual(defaults,{density:'2',max:'12',segment:'12',daily:'8',events:'8'})
+  assert.deepEqual(defaults,{density:'10',max:'40',segment:'10',daily:'300',events:'200'})
   assert.deepEqual(await page.$$eval('#s-proactive [data-path]',nodes=>nodes.slice(0,3).map(n=>n.dataset.path)),
     ['proactive.dailyMax','proactive.dailyEventMax','proactive.chapterAnnotations'])
   for (const width of [390,1280]) {

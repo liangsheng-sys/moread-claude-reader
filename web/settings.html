@@ -327,7 +327,7 @@ function render() {
   ${remindSection()}
   <section id="s-proactive">
     <h2>${T('主动陪读')}</h2>
-    <div class="desc">${TA('仅伴读模式下生效，会占用订阅用量。默认值按普通阅读节奏和 20 美元档的共享额度取保守值。')}</div>
+    <div class="desc">${TA('仅伴读模式下生效，会占用订阅用量。默认值按较高使用量设置，适合希望主动陪读充分介入的阅读者。')}</div>
     <div class="quota"><span><span class="status-dot${quota.online ? ' on' : ''}"></span>${quota.online ? TA('Claude 在线') : TA('Claude 不在线')}</span><span>${TA('今日主动批注 <b>{n}</b> / {max}', { n: quota.annotations, max: quota.annotationMax })}</span><span>${TA('今日主动事件 <b>{n}</b> / {max}', { n: quota.events, max: quota.eventMax })}</span></div>
     <div class="daily-limits">
       ${row(T('每日批注上限'), T('所有书共用，含漫画。只计算主动批注。'), num('proactive.dailyMax', p.dailyMax, T('条')))}

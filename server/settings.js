@@ -38,20 +38,20 @@ export const DEFAULTS = {
     // 'chapter' 按章节：一章一次，条数按篇幅算（每 10 页 density 条，最多 maxPerUnit）
     // 'pages' 按页数分段：长章每 segmentPages 页一次，每次 minPerChapter~maxPerChapter 条
     annotationMode: 'chapter',
-    density: 2,
-    maxPerUnit: 12,
-    segmentPages: 12,
-    comicPages: 0,           // CBZ / CBR 独立分组。开启后伴读可主动看图。
+    density: 10,
+    maxPerUnit: 40,
+    segmentPages: 10,
+    comicPages: 5,           // CBZ / CBR 独立分组。开启后伴读可主动看图。
     comicMin: 0,             // 每组建议条数，最多每页一条，日额度与普通书共享。
-    comicMax: 2,
+    comicMax: 10,
     minPerChapter: 1,
-    maxPerChapter: 3,
-    dailyMax: 8,              // 每日主动批注上限
+    maxPerChapter: 30,
+    dailyMax: 300,              // 每日主动批注上限
     // 一段至少认真读了多久才算「读完」，快速翻过不触发。
     // 'pages' 按篇幅：每 10 页至少 minMinutesPer10Pages 分钟（EPUB 每 6000 字算 10 页）
     // 'fixed' 固定时长：不论长短都要 chapterMinMinutes 分钟（0.6.5 及以前的做法）
     minReadBasis: 'pages',
-    minMinutesPer10Pages: 2,
+    minMinutesPer10Pages: 1,
     chapterMinMinutes: 3,
     termsOnChapter: true,     // 读完一章时顺手整理新术语
     outlineOnChapter: false,  // 读完一章时自动写章节大纲
@@ -66,7 +66,7 @@ export const DEFAULTS = {
     sessionMinMinutes: 15,
     breakReminder: false,     // 连续阅读过久提醒休息
     breakMinutes: 45,
-    dailyEventMax: 8,         // 每日主动事件总上限（防止意外刷屏、占满用量）
+    dailyEventMax: 200,         // 每日主动事件总上限（防止意外刷屏、占满用量）
   },
   // 「新」批注：Claude 新留的批注、在任何批注下新写的回复，书页上那条线带一圈柔光，侧栏卡片标「新」。
   // 三种消失条件可叠加，满足任一就不再算新：clearOnOpen 点开看过 | clearOnBatch 下一批主动批注来了 | clearAfter 过 clearMinutes 分钟

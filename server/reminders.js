@@ -12,6 +12,8 @@
 //     设置里伴读选了 Gemini 时是 agy；server/oneshot.js，和 ocr-order.js 一样不连伴读会话），根据最后在读的书、学习摘要、记忆写一两句；同时存进那本书的伴读对话。失败退回固定文案。
 // 状态存 data/reminders.json。核心逻辑在 createEngine 里，时钟、设置、阅读情况、发送都可以注入（自检 scripts/test-reminders.mjs）。
 import fs from 'node:fs'
+import { withLock } from './file-lock.js'
+export { withLock }
 import os from 'node:os'
 import path from 'node:path'
 import { listBooks } from './library.js'
@@ -478,33 +480,6 @@ export const reminderEngine = () => engine
 
 export function deliverToast(msg) {
   return showToast({ title: msg.title, body: msg.body, url: msg.url, appName: T('CC伴读'), iconPng: store.dataFile('notify-icon.png') })
-}
-
-/**
- * 跨进程锁（data/reminders.lock）：服务和计划任务脚本（scripts/remind-tick.mjs）同一时刻只有一个在走提醒流程。
- * 引擎本身是「读文件 → 改 → 写回」，两个进程同时走会都读到「今天还没发」；有了锁就是一个接一个，
- * 后来的那个读到的已是「发送中 / 已发」，不会再发。拿不到锁就跳过这一轮（下一轮再来）。
- * 锁的主人进程没了、或超过 staleMs（等 Claude 的最长时间 + 余量），当作残留删掉。
- */
-const pidAlive = pid => { try { process.kill(pid, 0); return true } catch (e) { return e.code === 'EPERM' } }
-export async function withLock(file, fn, { staleMs = 10 * 60000, pidCheck = pidAlive } = {}) {
-  const token = `${process.pid}-${Math.random().toString(36).slice(2, 10)}`
-  const take = () => {
-    try { fs.writeFileSync(file, JSON.stringify({ pid: process.pid, at: Date.now(), token }), { flag: 'wx' }); return true } catch (e) {
-      if (e.code === 'EEXIST') return false
-      throw Object.assign(e, { transient: true })
-    }
-  }
-  if (!take()) {
-    let info = null, age = 0
-    try { age = Date.now() - fs.statSync(file).mtimeMs; info = JSON.parse(fs.readFileSync(file, 'utf8')) } catch {}
-    // 刚建好还没写完内容的（读出来是空的）不算残留
-    const stale = info ? (Date.now() - info.at > staleMs || !pidCheck(info.pid)) : age > 5000
-    if (!stale || !(fs.rmSync(file, { force: true }), take())) return { action: 'locked' }
-  }
-  try { return await fn() } finally {
-    try { if (JSON.parse(fs.readFileSync(file, 'utf8')).token === token) fs.rmSync(file, { force: true }) } catch {}
-  }
 }
 
 /** 接上真实数据的引擎，服务和计划任务脚本共用。tick 带跨进程锁。 */

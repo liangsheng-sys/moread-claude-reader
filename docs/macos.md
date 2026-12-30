@@ -25,7 +25,9 @@ node scripts/launch.mjs
 
 | 现象 | 处理 |
 | --- | --- |
-| 双击没有执行权限 | 确认文件来源后，在程序目录执行 `chmod u+x 启动阅读器.command 和Claude一起读.command`，或用上面的终端命令。 |
+| 首次打开时系统提示无法验证来源或无法检查恶意软件 | 先取消，核对下载来源和文件完整性。遇到文件损坏或有害软件警告时停止使用该副本。详见 [Apple 的安全打开说明](https://support.apple.com/zh-cn/102445)。 |
+| 系统询问能否访问「下载」「桌面」或「文稿」 | 核对申请访问的应用和书库位置。可在「系统设置 → 隐私与安全 → 文件和文件夹」查看相应应用的访问范围。只选择需要的位置，详见 [Apple 的文件夹访问说明](https://support.apple.com/zh-cn/guide/mac-help/mchld5a35146/mac)。 |
+| 终端明确提示脚本没有执行权限 | 确认文件来源后，在程序目录执行 `chmod u+x 启动阅读器.command 和Claude一起读.command`，或用上面的终端命令。 |
 | 找不到 Node 或伴读命令 | 在终端执行 `command -v node npm claude agy codex pi`，检查所需的程序。用版本管理器时，从能找到它的终端启动阅读器。变更 PATH 后先停止再启动服务。 |
 | 提示「请检查记录目录的读写权限」 | 看终端列出的路径。检查记录目录及其中的 `books` 子目录能否读写，已有的 `paths.json` 和 `book-ids.json` 是否是可以打开的文件。它们关联书和阅读记录，请保留原文件，恢复访问后重新启动。 |
 | 提示「请检查书库的读取权限」 | 确认书库所在磁盘已连接，配置的路径是文件夹，启动阅读器的终端能列出其中的书。 |
@@ -63,6 +65,8 @@ Safari 和主屏幕图标都需要连上电脑才能打开新书。添加图标�
 ## macOS quick start
 
 Install Node.js 24 for your Mac. Use a writable copy of the project. Double-click **启动阅读器.command**, or run `node scripts/ensure-deps.mjs` followed by `node scripts/launch.mjs` from the project directory. The first run needs network access. Open the printed loopback URL if the browser does not open automatically. Choose files in the browser or drag them onto the library. Use Finder to remove files.
+
+If macOS cannot verify the download, cancel and check the source and integrity of the files. Stop if macOS reports malware or damage. See [Apple’s safety guidance](https://support.apple.com/en-us/102445). For a folder access request, check the requesting app and library location under [Files & Folders](https://support.apple.com/guide/mac-help/mchld5a35146/mac).
 
 For optional AI features, sign in to your chosen CLI in Terminal first. Use the reader's launch button or run `node scripts/companion.mjs --backend pi` with `pi`, `codex`, `claude` or `agy`. Use the default port for Claude. Stop companions before running `node scripts/launch.mjs --stop`. Check `data/server.log` for startup errors.
 

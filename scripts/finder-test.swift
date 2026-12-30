@@ -6,9 +6,14 @@ guard ProcessInfo.processInfo.environment["GITHUB_ACTIONS"] == "true",
       CommandLine.arguments.count == 2 else { exit(2) }
 let target = URL(fileURLWithPath: CommandLine.arguments[1]).resolvingSymlinksInPath()
 let temp = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
-guard target.path.hasPrefix(temp.path + (temp.path.hasSuffix("/") ? "" : "/")),
-      ["启动阅读器.command", "和Claude一起读.command"].contains(target.lastPathComponent),
-      target.deletingLastPathComponent().deletingLastPathComponent().lastPathComponent.hasPrefix("墨知 Desktop ") else { exit(2) }
+let project = target.deletingLastPathComponent()
+let localCopy = target.path.hasPrefix(temp.path + (temp.path.hasSuffix("/") ? "" : "/")) &&
+    project.deletingLastPathComponent().lastPathComponent.hasPrefix("墨知 Desktop ")
+let downloadedCopy = ProcessInfo.processInfo.environment["RUNNER_ENVIRONMENT"] == "github-hosted" &&
+    project.deletingLastPathComponent().path == FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Downloads").resolvingSymlinksInPath().path &&
+    project.lastPathComponent.range(of: "^moread-[a-f0-9]{16}$", options: .regularExpression) != nil
+guard localCopy || downloadedCopy,
+      ["启动阅读器.command", "和Claude一起读.command"].contains(target.lastPathComponent) else { exit(2) }
 
 func attribute(_ element: AXUIElement, _ key: String) -> CFTypeRef? {
     var value: CFTypeRef?

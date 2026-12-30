@@ -2,14 +2,21 @@
 
 版本号规则：`主版本.功能版本.修复版本`。加了新功能升中间一位，只修 bug 升最后一位。
 
-## 下一版本计划（未发布）
+## 1.16.1 — 2026-12-30
 
-- 支持把普通 `.zip` 图片压缩包作为漫画加入书库，按 CBZ 漫画转换和阅读。原 ZIP 文件保留，其他 ZIP 会在解析时提示格式错误。
-- 增加漫画文件夹导入。选择一卷一卷的漫画文件夹后，会自动建立同名分类并给文件加上系列名前缀，原始文件不改名。
-- Codex 伴读增加思考强度设置，可选低、中、高、极高，按每轮请求传给 Codex。
-- 改善 Windows 上 Git 检测。阅读器会查找常见 Git 安装路径，并区分 Git 缺失和系统阻止启动 Git 的情况。本地 `local/*` 分支默认以 `origin/main` 作为更新参照，保留本地插件并继续接收后续版本。
+- Added support for importing plain `.zip` image archives as comics through file selection, drag-and-drop, and comic import. Valid archives are converted and read as CBZ comics while keeping the original ZIP files unchanged; invalid archives report a format error during import or parsing.
+- Added comic folder import for folders containing `.zip`, `.cbz`, `.cbr`, or `.rar` comics. Importing a folder automatically creates a category with the folder's name and adds the folder name as a prefix to the imported copies without renaming the original files.
+- Fixed a `spawn EPERM` failure that could leave comic imports stuck in the queue. Failed worker spawns are now rejected cleanly so the queue continues, and comic validation, conversion, and extraction fall back to in-process execution when spawning is blocked.
+- Improved Windows Git detection in the updater by checking `MOREAD_GIT` and common Git installation paths (Program Files, `%LOCALAPPDATA%\Programs\Git`, and Scoop shims) before falling back to `PATH`, and by distinguishing a missing Git installation from Git being blocked from starting.
+- Added a reasoning effort setting (`low`, `medium`, `high`, or `xhigh`, defaulting to `high`) for the local Codex companion. The chosen effort is sent on each Codex turn and takes effect after restarting the Codex companion.
 
 ---
+
+- 新增普通 `.zip` 图片压缩包作为漫画导入的支持（可通过选择文件、拖拽或漫画导入入口添加）。有效的压缩包会按 CBZ 漫画转换和阅读，保留原始 ZIP 文件不变；格式不符的压缩包会在校验或解析时提示错误。
+- 新增漫画文件夹导入功能，支持包含 `.zip`、`.cbz`、`.cbr` 或 `.rar` 漫画的文件夹。导入时会自动创建同名分类，并为书库中的副本加上文件夹名称前缀，不改动原始文件名。
+- 修复子进程启动触发 `spawn EPERM` 时导致漫画导入队列卡住的问题。启动失败的任务现在会正常报错并继续处理后续任务；漫画校验、转换和解析在子进程被阻止时会自动改为进程内处理。
+- 改进 Windows 下的 Git 检测：优先检查 `MOREAD_GIT` 和常见安装路径（Program Files、`%LOCALAPPDATA%\Programs\Git` 以及 Scoop shims），再回退到 `PATH`，并区分「未找到 Git」与「找到了 Git 但被阻止启动」两种情况。
+- 为本地 Codex 伴读增加思考强度设置，可选低（`low`）、中（`medium`）、高（`high`，默认）、极高（`xhigh`）。所选强度会随每轮请求传给 Codex，修改后重新启动 Codex 伴读生效。
 
 ## 1.16.0 — 2026-12-30
 

@@ -6,7 +6,7 @@
 
 ## 选择伴读
 
-从「启动阅读器.bat」打开书库，在「设置 → 伴读」勾选想显示的后端，选择默认项。只想临时换一次，用启动按钮旁的箭头。手机在「电脑」面板选择。阅读器单独使用时无需安装任何伴读。
+Windows 用「启动阅读器.bat」打开书库。Mac 请先看 [Mac 本地试用指南](docs/macos.md)。打开「设置 → 伴读」，勾选想显示的后端，选择默认项。只想临时换一次，用启动按钮旁的箭头。手机在「电脑」面板选择。阅读器单独使用时无需安装任何伴读。
 
 - **Codex** 使用本机的 [Codex CLI](https://developers.openai.com/codex/app-server)。先确认终端里能运行并登录 `codex`。需要支持隔离动态工具的 App Server，本次验证版本为 0.179.0。
 - **Pi** 使用 [Pi 的 RPC 模式](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/rpc.md)。先在 `pi` 里配置并验证模型。本次验证版本为 1.5.2。所用服务和计费取决于所选提供商。
@@ -84,7 +84,7 @@ Codex 和 Pi 的模型栏留空时使用命令行默认模型。也可填写 Cod
 
 - **Windows 10/11** 或 [macOS 试用版](docs/macos.md)（Mac 用 Node.js 24 和 `.command` 启动）
 - 使用 Claude 后端时请登录 [Claude Code](https://docs.claude.com/claude-code)，确认支持 Monitor 工具。
-- 一个现代浏览器（Chrome / Edge）
+- 一个现代浏览器（Chrome、Edge 或 Mac 上的 Safari）
 - Windows 需要 git 和 [Node.js](https://nodejs.org/) 18 或更高版本，下面的一键安装会用 winget 补齐缺少的程序
 - 可选：扫描版 PDF 文字识别要 Python 3 和几个组件。Windows 可在阅读器内安装，Mac 需手动配置
 
@@ -119,6 +119,8 @@ cd moread-claude-reader
 
 ## 使用
 
+下面以 Windows 和 Claude 为例。Mac 的两个启动文件以 `.command` 结尾，首次运行请按 [Mac 指南](docs/macos.md) 操作。
+
 1. 把书（PDF、EPUB、TXT、Markdown、MOBI、AZW3、FB2、CBZ）放进仓库里的 `书库` 文件夹（可以有子文件夹，子文件夹就是分类）。里面自带一本示例书《Git 图解入门》（PDF 和 EPUB 各一份，内容是生成的示例文字），可以先拿它试试。想把书库放在别处，见[配置](#配置)。
 2. 双击桌面上的 **「CC伴读」**（或程序文件夹里的 `启动阅读器.bat`），浏览器会打开书库。第一次会在后台解析书、建索引。
 3. 打开 Claude：
@@ -146,7 +148,7 @@ cd moread-claude-reader
 - **读完判定**：读到正文结尾（不用翻完参考文献、索引）自动标记读完，也可以手动标记
 - **目录坏了**（比如扫描版 PDF 每页一个页码书签）：一键请 Claude 根据书里印的目录页重建，原目录保留
 - **导出**：单本书的摘要、大纲、术语、划线、笔记、对话导出为一个 Markdown 文件
-- **手机上读**。在电脑「设置 → 手机阅读」里允许手机连接，手机和电脑登录同一 Tailscale 账号。用 [iPhone Safari](docs/macos.md#iphone-safari) 打开书库网址，或在安卓手机上扫码安装应用。进度、批注和对话与电脑同步。安卓应用还支持音量键翻页和离线存书。
+- **手机上读**。在 Windows 电脑「设置 → 手机阅读」里允许手机连接，手机和电脑登录同一 Tailscale 账号。用 [iPhone Safari](docs/macos.md#iphone-safari) 打开书库网址，或在安卓手机上扫码安装应用。进度、批注和对话与电脑同步。安卓应用还支持音量键翻页和离线存书。
 
 ### 小说
 
@@ -232,7 +234,7 @@ Claude 怎么用这些工具（什么时候看图、批注写什么、语气）�
 用 `git clone` 装的，可以一键更新：
 
 - **设置页最下面「版本与更新」**：点「检查更新」看 GitHub 上有没有新版本、新版本改了什么，再点「更新」。大约一分钟，阅读器会短暂断开，好了页面自动刷新。默认每天在后台检查一次，有新版本时顶栏「设置」旁出现一个小圆点（只提示，不会自己更新；设置里可以关掉）。
-- **双击 `更新.bat`**：在黑窗口里做同样的事，阅读器打不开时也能用。
+- **阅读器打不开时**，Windows 可双击 `更新.bat`，Mac 可在程序目录运行 `node scripts/update.mjs`。
 
 更新只做快进（相当于 `git pull --ff-only`），依赖有变化时才运行 `npm install`。出了问题（取代码失败、装依赖失败、新版本启动不了）会自动退回更新前的版本。书、批注、设置在 `data/`、`书库/` 和 `config.local.json` 里，不入库，更新不会动它们。你改过仓库里的文件、或在本地提交过时不会自动更新，会告诉你原因。伴读开着的话，更新后关掉伴读窗口、重新双击「和Claude一起读」，Claude 才会用上新版本。
 
@@ -265,7 +267,7 @@ Claude 怎么用这些工具（什么时候看图、批注写什么、语气）�
 
 ## 已知限制
 
-- **Mac 试用版**：提醒、开机启动、快捷方式、回收站和手机唤醒暂不支持。手机远程需要对应的连接程序，详见 [平台说明](docs/macos.md)。
+- **Mac 本地试用**。Mac 暂不能连接手机。系统提醒、开机启动、快捷方式和从书库移到废纸篓暂不支持，详见 [平台说明](docs/macos.md)。
 - 伴读模式下 Claude 每 30 分钟重启一次监听（Monitor 的时长上限），会占用极少量用量。
 - 扫描版 PDF 识别之前不能检索、划线，但 Claude 仍可以用 `view_page` 看页面图片。
 - 只支持无 DRM 的书。

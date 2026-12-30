@@ -82,16 +82,6 @@ let trusted = AXIsProcessTrusted() && CGPreflightPostEventAccess()
 if trusted && doubleClickSelection() {
     print("Finder double click on verified selection")
     Thread.sleep(forTimeInterval: 3)
-    let current = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
-    print("Finder opened foreground: " + (current ?? "none"))
-    if current == "com.apple.finder" {
-        // Only send another click pair if Finder never handed off and the same
-        // target is still under the pointer in the same project folder.
-        if doubleClickSelection() {
-            Thread.sleep(forTimeInterval: 2)
-            print("Finder retry foreground: " + (NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "none"))
-        }
-    }
 } else {
     print(trusted ? "Finder selection not confirmed" : "No existing Accessibility permission")
     guard NSWorkspace.shared.open(target) else { exit(4) }

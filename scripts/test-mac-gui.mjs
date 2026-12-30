@@ -70,7 +70,7 @@ try {
   const env = { ...process.env }
   for (const key of ['MOREAD_PORT', 'MOREAD_LIBRARY_DIR', 'MOREAD_DATA_DIR']) delete env[key]
   const driver = path.join(app, 'scripts/launch.mjs')
-  launch = flag => run(process.execPath, [driver, flag], { cwd: tmp, env, timeout: 35000 })
+  launch = (...flags) => run(process.execPath, [driver, ...flags], { cwd: tmp, env, timeout: 35000 })
   const mocked = path.join(data, 'claude.jsonl')
   const helper = path.join(tmp, 'finder-test')
   const open = async name => {
@@ -141,7 +141,36 @@ try {
   assert.ok(saved.fraction > 0 && saved.cfi)
   await launch('--stop')
   await assert.rejects(fetch(base))
-  await launch('--no-open')
+
+  // Two .command entries can race on first install. Simulate a slow installer
+  // without touching real packages, then count starts of the actual server.
+  const lock = path.join(data, 'launch.lock')
+  const installer = path.join(app, 'scripts/ensure-deps.mjs')
+  const flag = path.join(data, 'installing')
+  const counts = path.join(data, 'starts')
+  fs.writeFileSync(installer, `
+    if (process.argv[1]?.endsWith('ensure-deps.mjs')) {
+      const io = await import('node:fs')
+      const mark = ${JSON.stringify(flag)}
+      io.writeFileSync(mark, '', { flag: 'wx' })
+      await new Promise(resolve => setTimeout(resolve, 700))
+      io.unlinkSync(mark)
+      process.exit(0)
+    }
+  ` + fs.readFileSync(installer, 'utf8'))
+  const server = path.join(app, 'server/index.js')
+  fs.writeFileSync(server, `import { appendFileSync as countStart } from 'node:fs'
+    countStart(${JSON.stringify(counts)}, '1')
+  ` + fs.readFileSync(server, 'utf8'))
+  fs.writeFileSync(flag, '')
+  await assert.rejects(launch('--prepare', '--no-open'), e => e.stderr.includes('EEXIST'))
+  assert.ok(!fs.existsSync(lock) && !fs.existsSync(counts))
+  fs.unlinkSync(flag)
+  await Promise.all([launch('--prepare', '--no-open'), launch('--prepare', '--no-open')])
+  assert.equal(fs.readFileSync(counts, 'utf8'), '1')
+  assert.ok(!fs.existsSync(lock))
+  assert.doesNotMatch(fs.readFileSync(path.join(data, 'server.log'), 'utf8'), /EADDRINUSE/)
+  console.log('OK failed install unlock, concurrent launch, one server')
   const restored = (await api(book)).progress
   assert.equal(restored.cfi, saved.cfi)
   console.log('OK', rehearsal ? 'Chromium rehearsal' : 'macOS Terminal and default browser', 'import, turn, search, restart')

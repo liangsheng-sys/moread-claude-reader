@@ -35,17 +35,34 @@ final class HomeScreen: XCTestCase {
         XCTAssertTrue(confirm.waitForExistence(timeout: 15), "No confirmation")
         trace("confirm")
         confirm.tap()
-        let icon = springboard.icons.matching(NSPredicate(format: "label BEGINSWITH[c] %@", "CC")).firstMatch
-        if !icon.waitForExistence(timeout: 8) && safari.state == .runningForeground {
+        trace("confirmed")
+        // Let the Safari sheet close before asking SpringBoard for its
+        // accessibility hierarchy. A newly installed icon can be on page 2.
+        Thread.sleep(forTimeInterval: 4)
+        if safari.state == .runningForeground {
+            trace("safari-foreground")
+            XCTAssertFalse(confirm.exists && confirm.isHittable, "Add sheet is still open")
             XCUIDevice.shared.press(.home)
         }
-        for _ in 0..<2 {
-            if icon.waitForExistence(timeout: 3) && icon.isHittable { break }
-            springboard.swipeLeft()
+        trace("locate")
+        let reader = NSPredicate(format: "label BEGINSWITH[c] %@ OR label CONTAINS %@ OR identifier CONTAINS %@", "CC", "伴读", "伴读")
+        let icon = springboard.icons.matching(reader).firstMatch
+        var launched = false
+        for page in 0..<3 {
+            trace("page-\(page)")
+            if icon.waitForExistence(timeout: 6) && icon.isHittable {
+                trace("launch")
+                icon.tap()
+                launched = true
+                break
+            }
+            if page < 2 {
+                let start = springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.55))
+                let end = springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.15, dy: 0.55))
+                start.press(forDuration: 0.05, thenDragTo: end)
+            }
         }
-        XCTAssertTrue(icon.exists && icon.isHittable, "No CC reader icon")
-        trace("launch")
-        icon.tap()
+        XCTAssertTrue(launched, "No CC reader icon after Add")
         let observer = URL(string: "OBSERVER_URL")!
         for _ in 0..<150 {
             let data = try Data(contentsOf: observer)

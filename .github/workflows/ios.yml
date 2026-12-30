@@ -17,7 +17,6 @@ jobs:
     env:
       MOREAD_NO_EMBEDDING: '1'
       MOREAD_IOS_HOME: ${{ inputs.home_screen }}
-      npm_config_replace_registry_host: always
     steps:
       - uses: actions/checkout@v6
         with:

@@ -11,7 +11,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { root } from './config.js'
 import { dataDir, ensureServer, stopServer, alive, updateLock } from './launcher.js'
-import { checkMacNativeDeps, writeStamp } from '../scripts/ensure-deps.mjs'
+import { checkMacNativeDeps, macInstallArgs, writeStamp } from '../scripts/ensure-deps.mjs'
 import { L } from '../scripts/cli-lang.mjs'
 
 export const REPO_URL = 'https://github.com/liangsheng-sys/moread-claude-reader'
@@ -111,7 +111,7 @@ export const lastResult = () => readJson(RESULT_FILE, null)
 function npmInstall(log) {
   // 测试时用 MOREAD_TEST_NPM 换掉 npm（例如 "node -e 0"）
   const cmd = process.env.MOREAD_TEST_NPM || (process.platform === 'darwin'
-    ? 'npm install --include=optional --no-audit --no-fund' : 'npm install --no-audit --no-fund')
+    ? 'npm ' + macInstallArgs.join(' ') : 'npm install --no-audit --no-fund')
   return new Promise((resolve, reject) => {
     const child = spawn(cmd, { cwd: root, shell: true, windowsHide: true })
     const timer = setTimeout(() => child.kill(), 15 * 60e3)

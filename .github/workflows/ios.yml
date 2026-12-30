@@ -1,0 +1,40 @@
+name: iPhone Simulator Safari
+on:
+  workflow_dispatch:
+    inputs:
+      home_screen:
+        description: Install and launch the library from the Home Screen instead of testing long press
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  safari:
+    runs-on: macos-15-intel
+    timeout-minutes: 30
+    env:
+      MOREAD_NO_EMBEDDING: '1'
+      MOREAD_IOS_HOME: ${{ inputs.home_screen }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Install dependencies
+        run: node scripts/ensure-deps.mjs
+      - name: Prepare local XCUITest project generator
+        run: ruby -rxcodeproj -e 'puts Xcodeproj::VERSION' || gem install --user-install --no-document xcodeproj -v 1.27.0
+      - name: Read synthetic books in iPhone Safari
+        run: |
+          xcodebuild -version
+          xcrun simctl list runtimes
+          if [[ "$MOREAD_IOS_HOME" == true ]]; then
+            node scripts/test-safari.mjs --home-screen
+          else
+            node scripts/test-safari.mjs --gestures
+          fi

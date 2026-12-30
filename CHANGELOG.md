@@ -2,6 +2,24 @@
 
 版本号规则：`主版本.功能版本.修复版本`。加了新功能升中间一位，只修 bug 升最后一位。
 
+## 1.15.0 · 2026-12-30
+
+- **Mac desktop preview.** Read locally on Apple Silicon or Intel. Use Node.js 24 and see `docs/macos.md` before installing. This preview has no notarized installer or Mac phone connector.
+- **iPhone reading in Safari.** Open your Windows library through Tailscale. We tested Safari and the Home Screen shortcut in the iOS 18.6 simulator. Physical iPhone and cross-device tests are pending.
+- **Highlight and resume on phones.** Tapping a highlight color works in WebKit. Queued changes retry sooner on reconnect. If reading positions differ, the jump button stays available after sync.
+- **Landscape and Chinese input.** Text stays clear of screen cutouts. Confirming a Chinese word no longer starts a search early.
+- **Scanned PDFs.** A missing Python interpreter for OCR now shows an error and leaves the reader running.
+- **Windows companions.** Fixed an unexpected exit when the Gemini CLI is missing. After an interruption, saved messages and annotation replies are checked before retrying.
+
+---
+
+- **Mac 本地桌面试用**。Apple Silicon 和 Intel 均可试用。建议安装 Node.js 24，先读 `docs/macos.md`。本版没有经过 Apple 公证的安装包，Mac 暂不能连接手机。
+- **用 iPhone Safari 读 Windows 上的书**。通过 Tailscale 打开书库，也可以把入口添加到主屏幕。已在 iOS 18.6 模拟器验证网页和主屏幕入口，真机及跨设备连接尚未验证。
+- **手机划线和断线续读**。修复 WebKit 轻点划线颜色无响应和快速重连后补发延迟。手机与电脑进度不一致时，同步后仍可点「跳过去」。
+- **横屏阅读和中文输入**。横屏时正文避开屏幕两侧的缺口，中文选词时按回车不会提前搜索。
+- **扫描版 PDF**。OCR 找不到配置的 Python 时会提示错误，阅读器可以继续使用。
+- **Windows 伴读**。修复缺少 Gemini 命令时异常退出的问题。中断后先核对已保存的消息和批注回复，再决定是否重发。
+
 ## 1.14.0 · 2026-12-28
 
 - **Ask once or keep reading together.** Add Claude, Gemini, Codex and multiple Pi profiles to a book chat on desktop or mobile. Mention individual speakers with @ or let everyone take turns. Remove one member while the others continue.

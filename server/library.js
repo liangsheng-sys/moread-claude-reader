@@ -149,6 +149,11 @@ export function scan(retryVectors = false) {
   if (journal?.changed) pathsChanged = true
   const relKeys = new Set(found.map(f => relKey(relOf(f))))
   const keys = new Map(Object.keys(paths).map(r => [relKey(r), r]))
+  // Mac 书库可能位于区分大小写的外置卷。只在旧拼写仍解析到同一文件时沿用记录。
+  const aliases = new Map()
+  if (process.platform === 'darwin') {
+    for (const r of Object.keys(paths)) if (!relKeys.has(r)) aliases.set(r.normalize().toLowerCase(), r)
+  }
   // 用过的 id：记下来的、paths.json 里的；data/books/ 下的目录也不能发给新书（老数据例外，见上）
   // book-ids.json 是 1.2 新加的：读不出、结构不对都当不存在，从 paths 和 data/books 重建，绝不挡住启动
   const ids0 = load(null, 'book-ids', [])
@@ -161,8 +166,15 @@ export function scan(retryVectors = false) {
     let rel = relOf(file)
     const stat = fs.statSync(file)
     // 只改了大小写（Windows）：把记录的键改成现在的写法，id 不变
-    const sk = storedRel(paths, rel, keys)
-    if (sk && sk !== rel) { paths[rel] = paths[sk]; delete paths[sk]; keys.set(relKey(rel), rel); pathsChanged = true }
+    let sk = storedRel(paths, rel, keys)
+    if (!sk && aliases.size) {
+      const old = aliases.get(rel.normalize().toLowerCase())
+      if (old && paths[old]) {
+        const other = fs.statSync(path.join(libraryDir, old), { throwIfNoEntry: false })
+        if (other?.ino === stat.ino && other.dev === stat.dev) sk = old
+      }
+    }
+    if (sk && sk !== rel) { paths[rel] = { ...paths[sk], name: path.basename(rel) }; delete paths[sk]; keys.set(relKey(rel), rel); pathsChanged = true }
     let known = paths[rel]
     // 这个路径的记录还在、书却已经不在了（删除 / 移走过），现在同路径出现大小不同的文件：是另一本书，不沿用旧 id。
     // 服务停着时换掉的分不出来（cold），沿用旧 id（1.0 起的行为）

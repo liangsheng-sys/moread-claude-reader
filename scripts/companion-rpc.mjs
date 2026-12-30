@@ -53,6 +53,7 @@ export async function runCompanion({ settings, backend, dryRun }) {
   const stop = () => { stopping = true; channel?.abort(); void rpc?.close() }
   process.once('SIGINT', stop)
   process.once('SIGTERM', stop)
+  if (process.platform !== 'win32') process.once('SIGHUP', stop)
   const begin = async () => {
     await rpc?.close()
     rpc = startRpc(backend, { model: requested, instructions: guide, url, tools,

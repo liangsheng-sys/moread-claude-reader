@@ -20,8 +20,20 @@ const safeId = id => /^[\w-]{1,40}$/.test(String(id ?? '')) ? String(id) : null
 const readJson = file => { try { return JSON.parse(fs.readFileSync(file, 'utf8')) } catch { return null } }
 function writeJson(file, value) {
   fs.mkdirSync(path.dirname(file), { recursive: true })
-  fs.writeFileSync(file + '.tmp', JSON.stringify(value, null, 1))
-  fs.renameSync(file + '.tmp', file)
+  const tmp = file + '.' + process.pid + '.' + newId() + '.tmp'
+  try {
+    fs.writeFileSync(tmp, JSON.stringify(value, null, 1))
+    // Windows 上另一个进程正读会话文件时，替换可能暂时失败。保留原文件，短暂等待后重试。
+    for (let i = 0; ; i++) {
+      try { fs.renameSync(tmp, file); break } catch (e) {
+        if (process.platform !== 'win32' || !['EPERM', 'EBUSY', 'EACCES'].includes(e.code) || i >= 4) throw e
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5 * 2 ** i)
+      }
+    }
+  } catch (e) {
+    try { fs.rmSync(tmp, { force: true }) } catch {}
+    throw e
+  }
 }
 
 // ---------- PNG 文本块 ----------

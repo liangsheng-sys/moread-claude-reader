@@ -4,6 +4,7 @@ import { spawn } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import { buildId } from './build.js'
+import { prepareMacFolders } from './desktop.js'
 import { loadConfig, root } from './config.js'
 
 export { root }
@@ -23,7 +24,7 @@ export async function runningStatus() {
 // 在跑的服务是不是从这个目录启动的。从 git worktree / 别的拷贝里启动伴读时，不能停掉用户正在用的那个服务。
 // 0.8.0 之前的服务不报 root，就比书库目录（worktree 没有 config.local.json，书库目录不同）。
 export async function sameInstall(status) {
-  const norm = p => path.resolve(p).toLowerCase()
+  const norm = p => process.platform === 'win32' ? path.resolve(p).toLowerCase() : path.resolve(p)
   if (status?.root) return norm(status.root) === norm(root)
   try {
     const { libraryDir } = await (await fetch(`${base}/api/books`, { signal: AbortSignal.timeout(1500) })).json()
@@ -79,20 +80,29 @@ async function stopIfOutdated() {
   return true
 }
 
-export async function ensureServer({ ignoreUpdateLock = false } = {}) {
+export async function ensureServer({ ignoreUpdateLock = false, requireSameInstall = false } = {}) {
   if (!ignoreUpdateLock) await waitForUpdate()
   if (await alive()) {
+    if (requireSameInstall && !await sameInstall(await runningStatus())) throw Error(`${base} 已被其他目录占用 / Another installation is running`)
     if (!await stopIfOutdated()) return true
     if (await alive()) return true   // 0.6.0 及更早的服务没有退出接口，只能先用着
     console.log('[墨知] 代码已更新，已重启阅读器服务')
   }
-  fs.mkdirSync(dataDir, { recursive: true })
+  if (process.platform === 'darwin') prepareMacFolders(dataDir, path.resolve(root, config.libraryDir))
+  else fs.mkdirSync(dataDir, { recursive: true })
   const out = fs.openSync(path.join(dataDir, 'server.log'), 'a')
-  const child = spawn(process.execPath, [path.join(root, 'server/index.js')], { cwd: root, detached: true, stdio: ['ignore', out, out], windowsHide: true })
+  let child
+  try {
+    child = spawn(process.execPath, [path.join(root, 'server/index.js')], { cwd: root, detached: true, stdio: ['ignore', out, out], windowsHide: true })
+  } finally { fs.closeSync(out) }
+  let failure
+  child.on('error', err => { failure = err })
   child.unref()
   for (let i = 0; i < 40; i++) {
     await sleep(500)
-    if (await alive()) return true
+    if (failure) throw failure
+    if (await alive()) return !requireSameInstall || await sameInstall(await runningStatus())
+    if (child.exitCode != null || child.signalCode) return false
   }
   return false
 }

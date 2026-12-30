@@ -11,7 +11,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { root } from './config.js'
 import { dataDir, ensureServer, stopServer, alive, updateLock } from './launcher.js'
-import { writeStamp } from '../scripts/ensure-deps.mjs'
+import { checkMacNativeDeps, macInstallArgs, writeStamp } from '../scripts/ensure-deps.mjs'
 import { L } from '../scripts/cli-lang.mjs'
 
 export const REPO_URL = 'https://github.com/liangsheng-sys/moread-claude-reader'
@@ -70,7 +70,7 @@ export async function inspect() {
     return { ...base, kind: 'download', reasonCode: 'download', reason: '这份 CC伴读 不是用 git clone 装的，没法一键更新。到 GitHub 下载新版本，解压后覆盖到这个文件夹即可（书、批注、设置都在 data、书库 文件夹和 config.local.json 里，不会被覆盖）。' }
   }
   try { await git(['--version']) } catch {
-    return { ...base, kind: 'nogit', reasonCode: 'nogit', reason: '没找到 git 命令。装好 Git for Windows（https://git-scm.com）后重开阅读器再试。' }
+    return { ...base, kind: 'nogit', reasonCode: 'nogit', reason: '没找到 git 命令。装好 Git（https://git-scm.com）后重开阅读器再试。' }
   }
   const info = { ...base, kind: 'git' }
   info.branch = await git(['symbolic-ref', '--short', '-q', 'HEAD']).catch(() => '')
@@ -110,7 +110,8 @@ export const lastResult = () => readJson(RESULT_FILE, null)
 
 function npmInstall(log) {
   // 测试时用 MOREAD_TEST_NPM 换掉 npm（例如 "node -e 0"）
-  const cmd = process.env.MOREAD_TEST_NPM || 'npm install --no-audit --no-fund'
+  const cmd = process.env.MOREAD_TEST_NPM || (process.platform === 'darwin'
+    ? 'npm ' + macInstallArgs.join(' ') : 'npm install --no-audit --no-fund')
   return new Promise((resolve, reject) => {
     const child = spawn(cmd, { cwd: root, shell: true, windowsHide: true })
     const timer = setTimeout(() => child.kill(), 15 * 60e3)
@@ -153,7 +154,7 @@ export async function apply({ log = console.log } = {}) {
     result.errorCode = i18n?.[0]; result.errorVars = i18n?.[1]   // 给界面翻译用（server/index.js 的 updateText）
     try {
       await git(['reset', '--keep', prev])
-      if (npmRan) { log(L('把依赖也装回更新前的样子…', 'Restoring the previous dependencies…')); await npmInstall(log); writeStamp() }
+      if (npmRan) { log(L('把依赖也装回更新前的样子…', 'Restoring the previous dependencies…')); await npmInstall(log); checkMacNativeDeps(); writeStamp() }
       result.rolledBack = true
       log(L(`已退回 ${result.from}`, `Rolled back to ${result.from}`))
     } catch (e) {
@@ -173,7 +174,7 @@ export async function apply({ log = console.log } = {}) {
     if (await depsChanged(prev, 'HEAD')) {
       log(L('依赖有变化，正在安装（需要联网，可能要一两分钟）…', 'Dependencies changed, installing (needs internet, a minute or two)…'))
       npmRan = true
-      await npmInstall(log); writeStamp()
+      await npmInstall(log); checkMacNativeDeps(); writeStamp()
     }
     result.ok = true
     result.wasRunning = wasRunning

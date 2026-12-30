@@ -2,7 +2,8 @@
 // 点读书提醒的通知时，阅读器服务没开就先在后台拉起，再用浏览器打开那本书 / 书库 / 书单。
 // 参数必须正好是：<地址> --env <Base64>。地址只认 ccreader://open、?book=<书 id 字符集>、?page=lists|library，
 // 其余一律拒绝（防止地址里塞引号、假参数，或拿它打开任意网址）。
-import { exec, spawnSync } from 'node:child_process'
+import { openBrowser } from '../server/desktop.js'
+import { spawnSync } from 'node:child_process'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { applyEnvArgs } from './env-args.mjs'
@@ -19,5 +20,5 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 spawnSync(process.execPath, [path.join(root, 'scripts', 'ensure-deps.mjs')], { cwd: root, stdio: 'ignore', windowsHide: true })
 const { ensureServer, base } = await import('../server/launcher.js')
 const ok = await ensureServer() || await ensureServer()
-if (ok) exec(`start "" "${base}${page}"`)
+if (ok) await openBrowser(`${base}${page}`)
 process.exitCode = ok ? 0 : 1

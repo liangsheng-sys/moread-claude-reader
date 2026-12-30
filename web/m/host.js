@@ -79,8 +79,8 @@ function draw() {
   const compName = duo() && (who === 'both' || s?.online || s?.launching) ? T('两位伴读') : who ? T('{name} 伴读', { name: aiNameOf(who) }) : T('伴读')
   const choose = s && (s.reader || s.backends) && !s.online && !s.launching && !doing && choices().length > 1 && (s.reader ? s.canLaunch : true)
   const html = s === undefined ? `<div class="empty-m">${T('正在问电脑…')}</div>`
-    : lost && !doing ? `<div class="empty-m">${T('连不上电脑。电脑要开着并且登录了 Windows，手机上的 Tailscale 也要连着。')}</div>`
-    : line('reader', T('阅读器'), readerOn, busy('reader') ?? (s?.reader ? (s.wake ? T('开着') : T('开着。想从手机开关它，先在电脑的「设置 → 手机阅读」里打开「阅读器关着时，也能从手机打开」')) : T('关着。存在手机里的书照常能读')), s?.reader && !s.wake)
+    : lost && !doing ? `<div class="empty-m">${T('连不上电脑。请确认电脑和阅读器已打开，手机上的 Tailscale 已连接。')}</div>`
+    : line('reader', T('阅读器'), readerOn, busy('reader') ?? (s?.reader ? (s.wake || s.wakeSupported === false ? T('开着') : T('开着。想从手机开关它，先在电脑的「设置 → 手机阅读」里打开「阅读器关着时，也能从手机打开」')) : T('关着。存在手机里的书照常能读')), s?.reader && !s.wake)
       + line('companion', compName, compOn, busy('companion') ?? (s?.online ? T('在线') : s?.launching ? T('正在打开…') : s?.reader ? T('没开') : T('没开。打开它会先打开阅读器')), !s?.online && (!choices().length || s?.reader && (s.launching || !s.canLaunch)))
       + (choose ? `<div class="host-pick${choices().length > 2 ? ' duo' : ''}"><small>${T('这一次让谁陪读')}</small><div class="seg">${choices().map(k => `<button data-pick="${k}" class="${k === picked() ? 'on' : ''}" aria-pressed="${k === picked()}">${aiNameOf(k)}</button>`).join('')}</div></div>` : '')
   if (html !== drawn || !sheetBody.querySelector('.host-row, .empty-m')) sheetBody.innerHTML = drawn = html   // 没变就不重画：手指正按着的时候换掉元素，那一下会丢

@@ -207,6 +207,31 @@ try {
   check('回信丢了之后再改、再删都生效', A2.filter(a => a.quote === '丢信改').length === 1 && A2.find(a => a.quote === '丢信改').note === '改过' && !A2.some(a => a.quote === '丢信删'), JSON.stringify(A2.map(a => [a.quote, a.note])))
   check('电脑出错时不丢，恢复后补上', box2.left.join() === 'ann+,reply' && box2.end === 0 && A2.find(a => a.quote === '出错的')?.replies.length === 1, JSON.stringify(box2))
 
+  // online 比旧请求的网络错误先到。不能等 20 秒轮询，重发仍用同一个操作编号。
+  const replay = await p.evaluate(async B => {
+    const { write, pending, tmpId } = await import('/m/outbox.js')
+    const real = window.fetch, ids = []
+    window.fetch = async (url, options) => {
+      if (options?.body?.includes('重连未决')) {
+        ids.push(options.headers['X-Op-Id'])
+        if (ids.length === 1) {
+          dispatchEvent(new Event('online'))
+          throw new TypeError('offline')
+        }
+        return new Response(JSON.stringify({ id: 'test-id' }), { status: 200 })
+      }
+      return real(url, options)
+    }
+    try {
+      dispatchEvent(new Event('online'))
+      await write('bm+', 'POST', B + '/bookmarks', { section: 1, label: '重连未决' }, { id: tmpId() })
+      for (let i = 0; i < 40 && pending().some(o => o.body?.label === '重连未决'); i++)
+        await new Promise(resolve => setTimeout(resolve, 50))
+      return ids.length === 2 && ids[0] === ids[1] && !pending().some(o => o.body?.label === '重连未决')
+    } finally { window.fetch = real }
+  }, B)
+  check('重连早于断网回执时立即用原编号补发', replay)
+
   // 审查时复现过的几种丢数据（2026-12-26）
   const more = await p.evaluate(async B => {
     const { write, writePosition, flush, pending, tmpId, undoDelete } = await import('/m/outbox.js'), real = window.fetch, out = {}

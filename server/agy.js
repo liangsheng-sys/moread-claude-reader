@@ -17,8 +17,11 @@ export function agyCommand() {
 /** 装没装 agy：只在 PATH 里找文件，不运行它（手机面板几秒问一次） */
 export function hasAgy() {
   const { cmd } = agyCommand()
-  if (path.isAbsolute(cmd)) return fs.existsSync(cmd)
-  return (process.env.PATH ?? '').split(path.delimiter).some(d => d && fs.existsSync(path.join(d.replace(/^"|"$/g, ''), cmd)))
+  const executable = file => {
+    try { fs.accessSync(file, fs.constants.X_OK); return fs.statSync(file).isFile() } catch { return false }
+  }
+  if (path.isAbsolute(cmd)) return executable(cmd)
+  return (process.env.PATH ?? '').split(path.delimiter).some(d => d && executable(path.join(d.replace(/^"|"$/g, ''), cmd)))
 }
 
 export function spawnAgy(args, opts = {}) {

@@ -160,7 +160,9 @@ export function createGate({ app, root, mainPort, token }) {
 
 // ---------- 连接程序 ----------
 
-const stateDir = () => process.env.MOREAD_REMOTE_DIR || path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), '.local/share'), 'ccreader-remote')
+const stateDir = () => process.env.MOREAD_REMOTE_DIR || path.join(process.platform === 'darwin'
+  ? path.join(os.homedir(), 'Library', 'Application Support')
+  : process.env.LOCALAPPDATA || path.join(os.homedir(), '.local/share'), 'ccreader-remote')
 // 测试环境默认不连：不然测试用的数据副本会顶着真的设备名连出去
 const testEnv = () => !!(process.env.MOREAD_DATA_DIR || process.env.MOREAD_PORT) && !process.env.MOREAD_REMOTE_DIR
 
@@ -170,9 +172,31 @@ const set = s => { state = s; events.emit('change', { type: 'remote' }) }
 // 连接程序不随仓库分发（压缩后 9 MB，会让所有人的更新变慢），打开开关时才按 remote/release.json 下载，核对指纹后放进状态目录。
 // 自己编译的（remote/build.mjs）也认：指纹对得上就拿来用，不用下载。
 // MOREAD_TEST_REMOTE：测试用，换成假的连接程序（.mjs，用当前 node 跑）；MOREAD_TEST_RELEASE：换掉 release.json
-const release = () => { try { return JSON.parse(fs.readFileSync(process.env.MOREAD_TEST_RELEASE || path.join(ctx.root, 'remote/release.json'), 'utf8')) } catch { return null } }
+export function connectorRelease(manifest, platform = process.platform, arch = process.arch) {
+  if (platform === 'win32') return manifest?.file ? manifest : null
+  if (platform !== 'darwin') return null
+  const goArch = arch === 'x64' ? 'amd64' : arch === 'arm64' ? arch : null
+  const item = goArch && manifest?.darwin?.[goArch]
+  return item && item.file === 'ccreader-remote-darwin-' + goArch ? item : null
+}
+function release() {
+  try {
+    const testFile = process.env.MOREAD_TEST_RELEASE
+    const manifest = JSON.parse(fs.readFileSync(testFile || path.join(ctx.root, 'remote/release.json'), 'utf8'))
+    return testFile && !manifest.darwin ? manifest : connectorRelease(manifest)
+  } catch { return null }
+}
+export const hasPhoneConnector = () => !!process.env.MOREAD_TEST_REMOTE || !!release()
 const sha256 = file => createHash('sha256').update(fs.readFileSync(file)).digest('hex')
-const matches = (file, rel) => { try { return sha256(file) === rel.sha256 } catch { return false } }
+const matches = (file, rel) => {
+  try {
+    if (!fs.lstatSync(file).isFile() || sha256(file) !== rel.sha256) return false
+    if (process.platform === 'darwin') {
+      try { fs.accessSync(file, fs.constants.X_OK) } catch { fs.chmodSync(file, 0o700) }
+    }
+    return true
+  } catch { return false }
+}
 function findExe() {
   if (process.env.MOREAD_TEST_REMOTE) return process.env.MOREAD_TEST_REMOTE
   const rel = release()
@@ -185,7 +209,8 @@ function findExe() {
 
 async function downloadExe(rel, signal) {
   const dir = path.join(stateDir(), 'bin'), tmp = path.join(dir, `dl-${randomBytes(4).toString('hex')}`)
-  fs.mkdirSync(dir, { recursive: true })
+  fs.mkdirSync(stateDir(), { recursive: true, mode: 0o700 })
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
   try {
     try {
       // 一分钟没有新数据就算断了
@@ -209,6 +234,7 @@ async function downloadExe(rel, signal) {
     if (createHash('sha256').update(body).digest('hex') !== rel.sha256) throw new Error('下载的文件不完整')
     if (signal.aborted) return
     fs.writeFileSync(tmp, body)
+    if (process.platform === 'darwin') fs.chmodSync(tmp, 0o700)
     const to = path.join(dir, rel.file)
     // 旧的可能还没退干净，删不掉就先挪开
     try { fs.rmSync(to, { force: true }) } catch { fs.renameSync(to, path.join(dir, `old-${Date.now()}`)) }
@@ -223,7 +249,14 @@ function stop() {
   clearTimeout(retry); retry = null
   download?.abort(); download = null
   const c = child; child = null
-  c?.stdin.end()
+  if (c) {
+    c.stdin.end()
+    if (process.platform === 'darwin') {
+      const timer = setTimeout(() => { if (c.exitCode == null && !c.signalCode) c.kill('SIGKILL') }, 5000)
+      timer.unref()
+      c.once('close', () => clearTimeout(timer))
+    }
+  }
   gate?.close(); gate?.closeAllConnections?.(); gate = null
 }
 
@@ -232,7 +265,7 @@ function start() {
   const exe = findExe()
   if (!exe) {
     const rel = release()
-    if (!rel || (process.platform !== 'win32' && !process.env.MOREAD_TEST_RELEASE)) return set({ state: 'missing' })
+    if (!rel) return set({ state: 'missing' })
     const mine = download = new AbortController()
     set({ state: 'download', n: 0, size: rel.size })
     return void downloadExe(rel, mine.signal).then(() => { if (download === mine) { download = null; fails = 0; if (findExe()) start(); else set({ state: 'error', message: '连接程序不见了，可能被杀毒软件拦下了', kind: 'download' }) } }, e => {

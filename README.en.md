@@ -6,7 +6,7 @@
 
 ## Choose a companion
 
-Open the library with `启动阅读器.bat`. In Settings, choose the visible companions and a default. Use the arrow by the start button to switch once, or the Computer panel on your phone. The reader also works without a companion.
+On Windows, open the library with `启动阅读器.bat`. On Mac, start with the [macOS preview guide](docs/macos.md#macos-quick-start). In Settings, choose the visible companions and a default. Use the arrow by the start button to switch once, or the Computer panel on your phone. The reader also works without a companion.
 
 - **Codex** uses the local [Codex CLI](https://developers.openai.com/codex/app-server). Sign in with `codex` first. Requires App Server with isolated dynamic tools, tested with 0.179.0.
 - **Pi** uses [RPC mode](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/rpc.md). Configure a model in `pi` first. Tested with 1.5.2. Usage goes to the provider you choose.
@@ -82,15 +82,15 @@ The interface is available in English, 简体中文, 繁體中文, 日本語 and
 
 ## Requirements
 
-- **Windows** (tested on Windows 10/11 only; the launchers are `.bat` files, see [Known limitations](#known-limitations))
+- **Windows 10/11** or the [macOS preview](docs/macos.md#macos-quick-start) with Node.js 24
 - For Claude, sign in to [Claude Code](https://docs.claude.com/claude-code) with Monitor support.
-- A modern browser (Chrome / Edge)
-- git and [Node.js](https://nodejs.org/) 18+: the one-line installer below installs them with winget if missing
-- Optional: OCR for scanned PDFs needs Python 3 and a few packages; the reader offers a one-click install when you open a scanned book
+- A modern browser (Chrome, Edge or Safari on Mac)
+- Windows requires git and [Node.js](https://nodejs.org/) 18+. The one-line installer below installs them with winget if missing.
+- Optional: OCR for scanned PDFs needs Python 3 and a few packages. Windows offers a one-click install. On Mac, set up OCR manually.
 
 ## Install
 
-Pick one; all three end up the same.
+For Mac, see [macOS quick start](docs/macos.md#macos-quick-start). The three options below are for **Windows**.
 
 **1. One line (recommended).** Open PowerShell (search "PowerShell" in the Start menu), paste, press Enter:
 
@@ -129,6 +129,8 @@ The first time you open a book, a semantic-search model (about 118 MB, stored in
 
 ## Usage
 
+These steps use Windows and Claude. The two Mac launchers end in `.command`. See the [Mac guide](docs/macos.md#macos-quick-start) before your first launch.
+
 1. Put books (PDF, EPUB, TXT, Markdown, MOBI, AZW3, FB2, CBZ) in the library folder. Subfolders become categories. A sample book (*Git 图解入门*, PDF and EPUB, generated Chinese text) is included to try things out. To keep your library elsewhere, see [Configuration](#configuration).
 2. Double-click **CC Reader** on the desktop (or `启动阅读器.bat`). The library opens in your browser; books are parsed and indexed in the background the first time.
 3. Start Claude:
@@ -155,7 +157,7 @@ You can also connect to the session with Remote Control in the Claude app and fo
 - **Finished:** reaching the end of the main text (no need to page through references and index) marks the book finished; you can also mark it by hand.
 - **Broken table of contents** (e.g. a scanned PDF with one bookmark per page): ask Claude to rebuild it from the contents pages printed in the book; the original is kept.
 - **Export** a book's summary, outline, terms, highlights, notes and chats as one Markdown file.
-- **On your phone**: turn on *Phone reading* in Settings and scan two QR codes; your phone reaches this computer through Tailscale, with the same progress, notes and chats. The Android app adds volume-key page turning and saving books for offline reading
+- **On your phone.** Enable *Phone reading* on Windows and sign in to the same Tailscale account on both devices. Open the library URL in [Safari on iPhone](docs/macos.md#iphone-safari-quick-start) or scan the Android app code. Progress, notes and chats sync with the computer. The Android app also supports volume keys and offline books.
 
 ### Fiction
 
@@ -241,7 +243,7 @@ How Claude uses these tools (when to look at figures, what to write in notes, to
 For `git clone` installs, updating is one click:
 
 - **Settings → Version & updates** (at the bottom): *Check for updates* shows whether GitHub has a newer version and what changed; *Update* installs it. It takes about a minute; the reader disconnects briefly and the page reloads itself. By default it checks once a day in the background and shows a dot next to *Settings* when there's an update (it never updates on its own; you can turn the check off).
-- **Double-click `更新.bat`** (or *Update CC Reader* in the Start menu): the same in a console window, and it works even when the reader won't start.
+- **If the reader won't start**, double-click `更新.bat` on Windows or run `node scripts/update.mjs` from the project directory on Mac.
 
 Updates only fast-forward (like `git pull --ff-only`) and run `npm install` only when dependencies changed. If anything goes wrong (download, dependencies, the new version not starting), it rolls back to the previous version automatically. Your books, notes and settings live in `data/`, the library folder and `config.local.json`, which are not tracked, so updates never touch them. If you've edited tracked files or made local commits, it won't update and tells you why. If the companion is running, close its window and start **Read with Claude** again afterwards so Claude picks up the new version.
 
@@ -273,7 +275,7 @@ Not a git install (downloaded zip)? Download the new version from GitHub and unz
 
 ## Known limitations
 
-- **Windows only for now.** The launchers are `.bat` files and opening the browser uses Windows commands. On macOS / Linux you could run `node scripts/launch.mjs` and `claude "/companion"` by hand, but that's untested. PRs welcome.
+- **macOS preview.** Phone access, reminders, login startup, shortcuts and moving books to Trash are unavailable. See the [Mac guide](docs/macos.md#macos-quick-start).
 - In companion mode Claude restarts the listener every 30 minutes (Monitor's time limit), which uses a tiny bit of your quota.
 - Scanned PDFs can't be searched or highlighted before OCR, though Claude can still look at page images with `view_page`.
 - DRM-free books only.

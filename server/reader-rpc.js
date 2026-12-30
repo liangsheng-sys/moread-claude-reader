@@ -20,7 +20,11 @@ export function rpcCommand(k) {
     if (!dir) continue
     const home = dir.replace(/^"|"$/g, '')
     const exe = path.join(home, process.platform === 'win32' ? k + '.exe' : k)
-    if (fs.existsSync(exe)) return [exe]
+    try {
+      fs.accessSync(exe, fs.constants.X_OK)
+      if (fs.statSync(exe).isFile()) return [path.resolve(exe)]
+    } catch {}
+    if (process.platform !== 'win32') continue
     for (const js of jsBins[k]) {
       const file = path.join(home, 'node_modules', js)
       if (fs.existsSync(file)) return [process.execPath, file]
@@ -195,7 +199,11 @@ export function startRpc(k, { model, piDir, instructions, tools = [], url, onChi
     await Promise.race([ended, delay(1200)])
     if (child.exitCode == null && !child.signalCode && child.pid) {
       if (process.platform === 'win32') spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true }).on('error', () => {})
-      else child.kill()
+      else {
+        child.kill('SIGTERM')
+        await Promise.race([ended, delay(1200)])
+        if (child.exitCode == null && !child.signalCode) child.kill('SIGKILL')
+      }
     }
   }
   return { begin: () => deadline(begin(), Math.min(timeoutMs, 60000)), ask, close, child }

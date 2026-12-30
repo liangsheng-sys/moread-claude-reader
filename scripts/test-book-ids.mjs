@@ -63,7 +63,7 @@ try {
   await check('Foo.txt 改成 foo.txt：运行中、重启后 id 都不变，记录的键跟着改', async () => {
     const env = fresh()
     const [a, b] = life(env, W('Foo.txt', '一本书'), S, IDS, { do: 'rename', from: 'Foo.txt', to: 'foo.txt' }, S, IDS)
-    if (process.platform !== 'win32') return   // 只有 Windows 的文件名不分大小写
+    if (!fs.existsSync(path.join(env.lib, 'Foo.txt'))) return
     assert.equal(b['foo.txt'], a['Foo.txt'])
     const [c] = life(env, S, IDS)
     assert.equal(c['foo.txt'], a['Foo.txt'])
@@ -74,9 +74,17 @@ try {
     const [a] = life(env, W('Bar.txt', '另一本书'), S, IDS)
     fs.renameSync(path.join(env.lib, 'Bar.txt'), path.join(env.lib, 'BAR.txt'))
     const [b] = life(env, S, IDS)
-    assert.equal(b['BAR.txt'], a['Bar.txt'])
+    if (fs.existsSync(path.join(env.lib, 'Bar.txt'))) assert.equal(b['BAR.txt'], a['Bar.txt'])
   })
 
+  await check('区分大小写的卷允许同名不同大小写的两本书', async () => {
+    const env = fresh()
+    const [a, b] = life(env, W('Case.txt', 'abc'), S, IDS, W('CASE.txt', 'def'), S, IDS)
+    if (fs.readdirSync(env.lib).length === 2) {
+      assert.equal(b['Case.txt'], a['Case.txt'])
+      assert.notEqual(b['CASE.txt'], a['Case.txt'])
+    }
+  })
   console.log('b 用过的 id 不再发')
   await check('同一路径反复删了再加大小不同的书：每本 id 都不同，重启后也不和以前的重', async () => {
     const env = fresh()

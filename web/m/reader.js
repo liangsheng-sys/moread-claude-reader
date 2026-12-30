@@ -203,7 +203,8 @@ function onTap({ x }) {
   if (wantFull) { wantFull = false; if (!document.fullscreenElement) goFull() }
   if (!selEl.hidden) return hideSel(true)
   if (rd.classList.contains('menu')) return menu(false)
-  const w = innerWidth
+  const { left, width: w } = rd.getBoundingClientRect()
+  x -= left
   if (x > w * 0.3 && x < w * 0.7) return menu(true)
   turn(x < w / 2 ? -1 : 1)
 }
@@ -272,6 +273,20 @@ function hideSel(clear) {
   if (clear) viewer.clearSelection()
 }
 selEl.addEventListener('pointerdown', e => e.preventDefault())
+// WebKit 在 pointerdown 保留选区后可能不再发 click。只把单指轻点交给同一个按钮处理。
+let toolbarTap
+selEl.addEventListener('touchstart', e => {
+  toolbarTap = e.touches.length === 1 ? e.touches[0] : null
+}, { passive: true })
+selEl.addEventListener('touchcancel', () => { toolbarTap = null })
+selEl.addEventListener('touchend', e => {
+  const start = toolbarTap, end = e.changedTouches[0], button = e.target.closest('button')
+  toolbarTap = null
+  if (!start || !button || !end || start.identifier !== end.identifier || selEl.hidden) return
+  if (Math.hypot(end.clientX - start.clientX, end.clientY - start.clientY) > 10) return
+  e.preventDefault()
+  button.click()
+}, { passive: false })
 selEl.onclick = async e => {
   const s = S.sel, color = e.target.closest('[data-color]')?.dataset.color, act = e.target.closest('[data-act]')?.dataset.act
   if (!s || (!color && !act)) return
@@ -541,7 +556,7 @@ function showSearch() {
       sheetBody.innerHTML = S.hits.map((h, i) => `<button class="li" data-h="${i}"><small>${esc(where(h.section))}${h.exact ? '' : ` · ${T('意思相近')}`}</small>${esc(h.context ?? h.text ?? '')}</button>`).join('') || `<div class="empty-m">${T('没有找到')}</div>`
     } catch { sheetBody.innerHTML = ''; offline() }
   }
-  q.onkeydown = e => { if (e.key === 'Enter') run() }
+  q.onkeydown = e => { if (e.key === 'Enter' && !e.isComposing && e.keyCode !== 229) run() }
   sheetBody.onclick = e => {
     const h = S.hits?.[e.target.closest('[data-h]')?.dataset.h]
     if (h) jump(() => viewer.locate(h.section, h.exact ? S.lastQ : h.text.slice(0, 40), h.exact ? h.nth ?? undefined : undefined))
@@ -592,7 +607,11 @@ async function toggleKeep() {
   keeping = null; drawKeep()
 }
 onApp(e => { if (e.type === 'save' && e.id === id && e.state === 'removed') drawKeep() })
-addEventListener('outbox-sent', () => { toast(T('没联网时的进度和批注已经补上')); resync() })
+addEventListener('outbox-sent', () => {
+  // 同一批补发可能刚提示了电脑上的新位置。保留「跳过去」等需要用户选择的操作。
+  if (!$('.m-toast button')) toast(T('没联网时的进度和批注已经补上'))
+  resync()
+})
 const themeColor = () => { $('meta[name=theme-color]').content = getComputedStyle(document.body).backgroundColor }
 addEventListener('moread-theme', () => setTimeout(themeColor))
 themeColor()

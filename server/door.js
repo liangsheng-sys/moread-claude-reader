@@ -9,7 +9,7 @@ import path from 'node:path'
 import { dataDir, root } from './launcher.js'
 
 const file = path.join(dataDir, 'door.json')   // { pid, port, secret }
-export const wantsDoor = s => !!(s?.remote?.enabled && s.remote.wake)
+export const wantsDoor = s => process.platform === 'win32' && !!(s?.remote?.enabled && s.remote.wake)
 export const readDoor = () => { try { return JSON.parse(fs.readFileSync(file, 'utf8')) } catch { return null } }
 export const writeDoor = d => fs.writeFileSync(file, JSON.stringify(d))
 export const clearDoor = pid => { if (readDoor()?.pid === pid) fs.rmSync(file, { force: true }) }

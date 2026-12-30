@@ -12,6 +12,8 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const nm = path.join(root, 'node_modules')
 // 装好之后记下依赖的指纹；下次指纹不同（package.json 的依赖或 lock 变了）就重装
 const STAMP = path.join(nm, '.moread-deps')
+// Mac 首装、升级和回退都按本机 npm 配置下载锁文件中的镜像包，不改用户的全局配置。
+export const macInstallArgs = ['install', '--include=optional', '--replace-registry-host=registry.npmmirror.com', '--no-audit', '--no-fund']
 
 const readJson = f => { try { return JSON.parse(fs.readFileSync(f, 'utf8')) } catch { return null } }
 
@@ -56,7 +58,7 @@ export function ensureDeps({ log = console.log } = {}) {
     : L('组件有更新，正在重新安装（npm install，需要联网，大约一两分钟）…', 'Components changed, reinstalling (npm install, needs internet, a minute or two)…'))
   if (mac) fs.accessSync(root, fs.constants.W_OK | fs.constants.X_OK)
   const r = mac
-    ? spawnSync('npm', ['install', '--include=optional', '--no-audit', '--no-fund'], { cwd: root, stdio: 'inherit' })
+    ? spawnSync('npm', macInstallArgs, { cwd: root, stdio: 'inherit' })
     : spawnSync('npm install --no-audit --no-fund', { cwd: root, shell: true, stdio: 'inherit', windowsHide: true })
   if (r.status !== 0) throw new Error(L(`npm install 没有成功（退出码 ${r.status ?? r.error?.code}）`, `npm install failed (exit code ${r.status ?? r.error?.code})`))
   checkMacNativeDeps()

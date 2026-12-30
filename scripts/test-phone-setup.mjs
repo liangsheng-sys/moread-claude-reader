@@ -45,6 +45,7 @@ const turn = on => fetch(`${main}/api/settings`, { method: 'POST', headers: { 'C
 const bin = path.join(tmp, 'remote/bin')
 try {
   await until(async () => (await fetch(`${main}/api/remote`)).ok, 30000)
+  check('测试清单有此平台的连接程序', (await (await fetch(`${main}/api/settings`)).json()).phoneConnector === true)
   check('默认关：不下载', (await st()).state === 'off' && hits === 0)
   await turn(true)
   const bad = await until(async () => { const s = await st(); return s.state === 'error' && s }, 25000)

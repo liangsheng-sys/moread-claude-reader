@@ -2,19 +2,23 @@
 
 版本号规则：`主版本.功能版本.修复版本`。加了新功能升中间一位，只修 bug 升最后一位。
 
-## 1.15 预览 · 未发布
+## 1.15.0 · 2026-12-30
 
-- **Try the desktop reader on a Mac.** See the [Mac guide](docs/macos.md#macos-quick-start) for startup, companion setup and feature limits. The Mac phone connector still needs a separate release.
-- **Scanned PDFs** report a missing OCR interpreter without shutting down the reader.
-- **On phones**, the reading area respects landscape cutouts. Confirming Chinese text no longer submits a search early. Touch selection and queued writes on reconnect are more reliable. When reading positions differ, the jump button stays available after sync.
-- **Companions** handle a missing Gemini CLI and interrupted replies more reliably on Windows.
+- **Mac desktop preview.** Read locally on Apple Silicon or Intel. Use Node.js 24 and see `docs/macos.md` before installing. This preview has no notarized installer or Mac phone connector.
+- **iPhone reading in Safari.** Open your Windows library through Tailscale. We tested Safari and the Home Screen shortcut in the iOS 18.6 simulator. Physical iPhone and cross-device tests are pending.
+- **Highlight and resume on phones.** Tapping a highlight color works in WebKit. Queued changes retry sooner on reconnect. If reading positions differ, the jump button stays available after sync.
+- **Landscape and Chinese input.** Text stays clear of screen cutouts. Confirming a Chinese word no longer starts a search early.
+- **Scanned PDFs.** A missing Python interpreter for OCR now shows an error and leaves the reader running.
+- **Windows companions.** Fixed an unexpected exit when the Gemini CLI is missing. After an interruption, saved messages and annotation replies are checked before retrying.
 
 ---
 
-- **Mac 桌面试用**。双击「启动阅读器.command」打开书库。安装、伴读和限制见 [Mac 使用说明](docs/macos.md)。Mac 手机连接程序仍待单独发布。
-- **扫描版 PDF**。修复 OCR 找不到配置的 Python 时整个阅读器退出的问题。
-- **手机阅读**。横屏时避开两侧安全区，中文选词时回车不会提前搜索。修复了 WebKit 轻点划线工具无响应和快速重连后补发延迟。手机和电脑进度不一致时，重连提示会保留「跳过去」按钮。
-- **伴读**。修复 Windows 缺少 Gemini 命令时异常退出的问题。中断后依据已保存的消息与批注回复检查是否需要重发。
+- **Mac 本地桌面试用**。Apple Silicon 和 Intel 均可试用。建议安装 Node.js 24，先读 `docs/macos.md`。本版没有经过 Apple 公证的安装包，Mac 暂不能连接手机。
+- **用 iPhone Safari 读 Windows 上的书**。通过 Tailscale 打开书库，也可以把入口添加到主屏幕。已在 iOS 18.6 模拟器验证网页和主屏幕入口，真机及跨设备连接尚未验证。
+- **手机划线和断线续读**。修复 WebKit 轻点划线颜色无响应和快速重连后补发延迟。手机与电脑进度不一致时，同步后仍可点「跳过去」。
+- **横屏阅读和中文输入**。横屏时正文避开屏幕两侧的缺口，中文选词时按回车不会提前搜索。
+- **扫描版 PDF**。OCR 找不到配置的 Python 时会提示错误，阅读器可以继续使用。
+- **Windows 伴读**。修复缺少 Gemini 命令时异常退出的问题。中断后先核对已保存的消息和批注回复，再决定是否重发。
 
 ## 1.14.0 · 2026-12-28
 

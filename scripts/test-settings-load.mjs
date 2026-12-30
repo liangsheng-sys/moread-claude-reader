@@ -43,7 +43,7 @@ try {
   const json=(r,x)=>r.respond({status:200,contentType:'application/json',body:JSON.stringify(x)})
   page.on('request',async r=>{
     const p=new URL(r.url()).pathname
-    if (mac && p==='/api/settings' && r.method()==='GET') return json(r,{...await (await fetch(base+p)).json(),platform:'darwin'})
+    if (mac && p==='/api/settings' && r.method()==='GET') return json(r,{...await (await fetch(base+p)).json(),platform:'darwin',phoneConnector:false})
     if (['/api/agy/models','/api/memories','/api/styles'].includes(p)) { hold.set(p,r); return }
     if (p==='/api/status' && online) return json(r,{canLaunch:true,online:true,ai:'codex',backend:'codex',defaultBackend:'agy'})
     if (p==='/api/companion/stop') { stops++; online=false; return json(r,{ok:true}) }
@@ -53,6 +53,7 @@ try {
   await page.goto(base+'/settings.html#s-companion',{waitUntil:'domcontentloaded'})
   const backend='[data-path="companion.backend"]', field='[data-path="companion.codexModel"]'
   await page.waitForSelector(backend,{timeout:6000})
+  assert.ok(await page.$('[data-path="remote.enabled"]'))
   assert.deepEqual(await page.$$eval(backend+' option',els=>els.map(e=>e.value)),['claude','agy','codex','pi'])
   await page.waitForSelector('[data-path="companion.agyModel"]')
   const first=Date.now()-start
@@ -111,7 +112,8 @@ try {
   mac=true
   await page.goto(base+'/settings.html',{waitUntil:'domcontentloaded'})
   await page.waitForFunction(()=>document.querySelector('#s-remind')?.textContent.includes('访达'))
-  assert.equal(await page.$('[data-path="remote.wake"],[data-autostart],[data-path="reminders.enabled"]'), null)
+  assert.match(await page.$eval('#s-phone',el=>el.textContent),/连接程序尚未发布/)
+  assert.equal(await page.$('[data-path="remote.enabled"],[data-path="remote.wake"],[data-autostart],[data-path="reminders.enabled"]'), null)
   await page.goto(base+'/',{waitUntil:'domcontentloaded'})
   await page.waitForFunction(()=>document.querySelector('#libPath')?.textContent.trim())
   await page.click('#addBtn')

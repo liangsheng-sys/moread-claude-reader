@@ -142,7 +142,7 @@ const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '
 const post = body => fetch('/api/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then(r => r.json())
 
 const readSettings = url => fetch(url).then(r => r.json())
-let { settings, quota, agyInstalled, platform } = await readSettings('/api/settings')
+let { settings, quota, agyInstalled, platform, phoneConnector } = await readSettings('/api/settings')
 let styles, personas
 let memories = null
 const memUI = { editing: null, draft: null, hist: new Set(), showDeleted: false, onlyUnused: false }
@@ -414,6 +414,11 @@ let phoneOpen = true
 let phone = { state: 'starting' }, phoneLoading = false
 function phoneSection() {
   const on = !!settings.remote?.enabled
+  // 不让用户为尚未发布的连接程序预先打开开关。已有设置仍允许关闭。
+  if (!on && phoneConnector === false) return `<section id="s-phone">
+    <h2>${T('手机阅读')}</h2>
+    <div class="desc">${T('此平台的手机连接程序尚未发布。')}</div>
+  </section>`
   const link = u => `<a href="${esc(u)}" target="_blank" rel="noreferrer" data-no-i18n>${esc(u)}</a>`
   const step = (n, title, text, url) => `<div class="qr-step"><div class="qr">${qrSvg(url)}</div><div><b>${n}. ${title}</b><p>${text}</p></div></div>`
   const now = !on ? '' : {

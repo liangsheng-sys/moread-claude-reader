@@ -25,7 +25,6 @@ jobs:
     env:
       MOREAD_NO_EMBEDDING: '1'
       MOREAD_CLI_LANG: zh
-      npm_config_replace_registry_host: always
     steps:
       - uses: actions/checkout@v6
         with:

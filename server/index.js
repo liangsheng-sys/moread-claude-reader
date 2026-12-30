@@ -60,7 +60,7 @@ import { syncScheduler, schedulerState } from './scheduler.js'
 import { notifySupported } from './notify.js'
 import { marked } from 'marked'
 import { spawnDoor, wantsDoor } from './door.js'
-import { syncRemote, retryRemote, pkgDir, remoteStatus, phonePrefs } from './remote.js'
+import { syncRemote, retryRemote, pkgDir, remoteStatus, phonePrefs, hasPhoneConnector } from './remote.js'
 
 const config = loadConfig()
 // 调试：MOREAD_DATA_DIR 指向一份数据副本、MOREAD_PORT 换个端口，不碰真实的阅读记录。
@@ -638,7 +638,7 @@ const newMarkSince = (() => {
   if (!g.newMarkSince) { g.newMarkSince = store.now(); store.save(null, 'global', g) }
   return g.newMarkSince
 })()
-app.get('/api/settings', (req, res) => res.json({ settings: getSettings(), quota: proactive.quotaStatus(), platform: process.platform, newMarkSince, agyInstalled: hasAgy() }))
+app.get('/api/settings', (req, res) => res.json({ settings: getSettings(), quota: proactive.quotaStatus(), platform: process.platform, phoneConnector: hasPhoneConnector(), newMarkSince, agyInstalled: hasAgy() }))
 app.post('/api/settings', async (req, res) => {
   const wasOn = !!getSettings().reminders?.enabled, hadDoor = wantsDoor(getSettings())
   if (req.body?.companion?.duo?.enabled && (isBridge(companionStatus.currentBackend()) && proactive.channelOnline() || isBridge(lastLaunchBackend) && Date.now() - lastLaunch < LAUNCH_LOCK_MS)) {

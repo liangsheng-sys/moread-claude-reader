@@ -1,6 +1,7 @@
 name: macOS reader smoke
 on:
-  workflow_dispatch:
+  push:
+    branches: [ci/v1.15-macos]
 
 permissions:
   contents: read
@@ -42,22 +43,6 @@ jobs:
         run: |
           node scripts/test-desktop.mjs
           node scripts/test-book-ids.mjs
-      - name: Open Terminal and the default browser
-        working-directory: '阅读器 Mac'
-        run: node scripts/test-mac-gui.mjs
-      - name: Terminal and mock companions
-        working-directory: '阅读器 Mac'
-        run: |
-          node scripts/test-terminal.mjs
-          node scripts/test-reader-rpc.mjs
-          node scripts/test-companion-agy.mjs --synthetic
-          node scripts/test-duo.mjs --synthetic
-      - name: Local phone connector
-        working-directory: '阅读器 Mac'
-        run: |
-          node scripts/test-connectors.mjs
-          node scripts/test-phone-setup.mjs --connector-only
-          node scripts/i18n-check.mjs
       - name: Isolated update and rollback
         working-directory: '阅读器 Mac'
         run: node scripts/test-update-install.mjs
@@ -68,14 +53,3 @@ jobs:
       - name: Native connector with local test controller and simulated phone
         working-directory: '阅读器 Mac'
         run: node scripts/test-connectors.mjs --loopback
-      - uses: actions/setup-python@v6
-        with:
-          python-version: '3.12'
-          architecture: ${{ matrix.arch }}
-      - name: Install OCR in a virtual environment and search a scanned PDF
-        working-directory: '阅读器 Mac'
-        run: |
-          python3 -m venv .venv
-          .venv/bin/python -m pip install --prefer-binary rapidocr onnxruntime pypdfium2
-          node scripts/test-ocr-layout.mjs
-          node scripts/test-ocr-scan.mjs

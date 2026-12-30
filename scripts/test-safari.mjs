@@ -82,18 +82,30 @@ function prepareUI(url, udid) {
 const steps = []
 let disconnected = false, browser, page, udid, agent, xcode, homeBook
 const traces = [], actions = []
+// Optional readiness signal from the new simulator only. Never read user
+// profiles or rely on a file as proof of a successful standalone launch.
+let webClip = false
+function hasWebClip() {
+  if (webClip || !home || !udid || !traces.includes('confirmed')) return webClip
+  const dir = path.join(os.homedir(), 'Library/Developer/CoreSimulator/Devices', udid, 'data/Library/WebClips')
+  try {
+    webClip = fs.readdirSync(dir).some(name => name.endsWith('.webclip') && fs.existsSync(path.join(dir, name, 'Info.plist')))
+    if (webClip) console.log('Home Screen simulator created a Web Clip')
+  } catch { /* The simulator may not expose this directory. Use the UI after the deadline. */ }
+  return webClip
+}
 // Forward real UI and API requests through the fake phone connector. Only test pages receive the probe.
 const bridge = http.createServer((req, res) => {
   if (home && req.url.startsWith('/__gesture?step=')) {
     const step = req.url.split('=')[1]
     console.log('Home Screen', step)
-    if (!/^(page-\d+|safari-foreground|retry-add|sheet-still-visible)$/.test(step)) traces.push(step)
+    if (!/^(page-\d+|safari-foreground)$/.test(step)) traces.push(step)
     return res.writeHead(200).end('ok')
   }
   if (nativeUI && req.url === '/__gesture') {
     if (req.method === 'GET') {
       res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' })
-      return res.end(JSON.stringify({ ...gesture, ...homeBook, rehearsal: chromium }))
+      return res.end(JSON.stringify({ ...gesture, ...homeBook, rehearsal: chromium, webClip: hasWebClip() }))
     }
     let data = ''
     req.on('data', chunk => { data += chunk })

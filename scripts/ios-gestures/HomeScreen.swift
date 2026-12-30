@@ -52,33 +52,22 @@ final class HomeScreen: XCTestCase {
         trace("confirm")
         confirm.tap()
         trace("confirmed")
-        let finish = Date().addingTimeInterval(55)
-        var retried = false
-        while safari.state == .runningForeground && Date() < finish {
-            Thread.sleep(forTimeInterval: 1)
-            if safari.state != .runningForeground { break }
-            let alert = safari.alerts.firstMatch
-            if alert.exists {
-                XCTFail("Safari could not install the web app: \(alert.label)")
-                return
-            }
-            if !confirm.exists || !confirm.isHittable { break }
-            // Only retry the actual action if the same modal is still active.
-            if !retried && finish.timeIntervalSinceNow < 42 && confirm.isEnabled {
-                trace("retry-add")
-                confirm.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
-                retried = true
-            }
+        // Safari may disappear while XCUI is resolving its accessibility
+        // tree. Never query that tree again once Add has been tapped.
+        let observer = URL(string: "OBSERVER_URL")!
+        let deadlineForIcon = Date().addingTimeInterval(55)
+        while Date() < deadlineForIcon {
+            Thread.sleep(forTimeInterval: 2)
+            let data = try Data(contentsOf: observer)
+            let state = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+            if state?["webClip"] as? Bool == true { break }
         }
+        Thread.sleep(forTimeInterval: 5)
         if safari.state == .runningForeground {
             trace("safari-foreground")
-            if confirm.exists && confirm.isHittable {
-                trace("sheet-still-visible")
-                print("Add button enabled \(confirm.isEnabled), frame \(confirm.frame), field present \(title.exists)")
-            }
             XCUIDevice.shared.press(.home)
+            Thread.sleep(forTimeInterval: 3)
         }
-        Thread.sleep(forTimeInterval: 2)
         trace("locate")
         let reader = NSPredicate(format: "label BEGINSWITH[c] %@ OR label CONTAINS %@ OR identifier CONTAINS %@", "CC", "伴读", "伴读")
         let icon = springboard.icons.matching(reader).firstMatch
@@ -98,7 +87,6 @@ final class HomeScreen: XCTestCase {
             }
         }
         XCTAssertTrue(launched, "No CC reader icon after Add")
-        let observer = URL(string: "OBSERVER_URL")!
         for _ in 0..<150 {
             let data = try Data(contentsOf: observer)
             let state = try JSONSerialization.jsonObject(with: data) as? [String: Any]

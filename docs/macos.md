@@ -4,6 +4,10 @@
 
 ## 第一次打开
 
+**如果用 Safari 下载了 ZIP，先看这里。** 我们在 macOS 15（Intel）和 macOS 26（Apple Silicon）上测试过。Safari 从本机下载并自动解压测试包后，双击「启动阅读器.command」时，两台 Mac 都提示 Apple 无法验证该文件是否含有恶意软件。测试在提示处停止。这个版本尚未提供经过 Apple 公证的安装包。
+
+遇到这类警告，请先取消，核对文件来源和完整性，并阅读 [Apple 的安全说明](https://support.apple.com/zh-cn/102445)。无法确认时请勿运行。下列步骤适用于你已确认可信、系统允许执行的副本。
+
 1. 从 [Node.js](https://nodejs.org/) 安装与芯片匹配的 Node.js 24，再打开一个新终端。把含有 `package.json` 的程序目录放在自己能写入的位置。请在这台电脑上安装依赖，别从另一台机器复制 `node_modules`。
 2. 双击 **启动阅读器.command**。第一次需要联网安装组件，完成后自动用默认浏览器打开书库。也可以在终端输入 `cd `，把程序目录拖入终端，回车后执行下面两条命令。
 3. 通过「加书」选择文件，或把书拖到书库页面。也可以把书放进程序目录下的 `书库`，点「重新扫描」。先试读几页，再回书库确认进度。
@@ -64,9 +68,11 @@ Safari 和主屏幕图标都需要连上电脑才能打开新书。添加图标�
 
 ## macOS quick start
 
+**Safari downloads.** On both test Macs (Intel on macOS 15 and Apple Silicon on macOS 26), Finder showed a warning that Apple could not verify the launcher was free of malware after Safari downloaded and unpacked the local test ZIP. We stopped at the warning. This preview does not include a notarized installer. Check the [Apple safety guidance](https://support.apple.com/en-us/102445) and proceed only with a verified copy you trust and are allowed to run.
+
 Install Node.js 24 for your Mac. Use a writable copy of the project. Double-click **启动阅读器.command**, or run `node scripts/ensure-deps.mjs` followed by `node scripts/launch.mjs` from the project directory. The first run needs network access. Open the printed loopback URL if the browser does not open automatically. Choose files in the browser or drag them onto the library. Use Finder to remove files.
 
-If macOS cannot verify the download, cancel and check the source and integrity of the files. Stop if macOS reports malware or damage. See [Apple’s safety guidance](https://support.apple.com/en-us/102445). For a folder access request, check the requesting app and library location under [Files & Folders](https://support.apple.com/guide/mac-help/mchld5a35146/mac).
+Stop if macOS reports malware or damage. For a folder access request, check the requesting app and library location under [Files & Folders](https://support.apple.com/guide/mac-help/mchld5a35146/mac).
 
 For optional AI features, sign in to your chosen CLI in Terminal first. Use the reader's launch button or run `node scripts/companion.mjs --backend pi` with `pi`, `codex`, `claude` or `agy`. Use the default port for Claude. Stop companions before running `node scripts/launch.mjs --stop`. Check `data/server.log` for startup errors.
 

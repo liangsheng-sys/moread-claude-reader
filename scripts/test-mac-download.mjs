@@ -23,7 +23,6 @@ const project = path.join(os.homedir(), 'Downloads', id)
 const download = project + '.zip'
 const name = '启动阅读器.command'
 const target = path.join(project, name)
-const warning = path.join(tmp, 'warning')
 const prompt = path.join(tmp, 'prompt'), finder = path.join(tmp, 'finder')
 const listen = server => new Promise((resolve, reject) =>
   server.once('error', reject).listen(0, '127.0.0.1', () => resolve(server.address().port)))
@@ -89,8 +88,6 @@ try {
   }))
   for (const [file, binary] of [['mac-prompt.swift', prompt], ['finder-test.swift', finder]])
     await run('xcrun', 'swiftc', path.join(import.meta.dirname, file), '-o', binary)
-  await run('xcrun', 'swiftc', '-target', (process.arch === 'arm64' ? 'arm64' : 'x86_64') + '-apple-macosx14.0',
-    path.join(import.meta.dirname, 'mac-warning.swift'), '-o', warning)
   const folderResult = await checkFolder()
   console.log('Documents preflight', folderResult)
   await run('/usr/bin/ditto', '-c', '-k', '--keepParent', source, archive)
@@ -138,11 +135,6 @@ try {
         await fetch('http://127.0.0.1:' + port + '/api/shutdown', { method: 'POST' })
         break
       }
-    }
-    if (i === 5) {
-      const category = await run(warning)
-      console.log('Local warning recognition', category)
-      if (['unverified download', 'folder access', 'internet confirmation'].includes(category)) break
     }
     if (i === 39) throw Error('No recognized system prompt or startup')
     await sleep(2000)

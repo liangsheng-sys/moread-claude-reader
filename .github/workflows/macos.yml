@@ -1,6 +1,11 @@
 name: macOS reader smoke
 on:
   workflow_dispatch:
+    inputs:
+      download:
+        description: Observe Safari download and macOS prompts in a fresh hosted VM
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -79,3 +84,7 @@ jobs:
           .venv/bin/python -m pip install --prefer-binary rapidocr onnxruntime pypdfium2
           node scripts/test-ocr-layout.mjs
           node scripts/test-ocr-scan.mjs
+      - name: Observe downloaded launcher prompts
+        if: inputs.download
+        working-directory: '阅读器 Mac'
+        run: node scripts/test-mac-download.mjs

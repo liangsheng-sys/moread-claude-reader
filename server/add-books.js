@@ -77,7 +77,7 @@ function finish(it, state, error) {
 /** 把写好的 .part 放到位：同名同大小 → 跳过；同名不同大小 → 加序号。返回 'exists' | 'added' | 'renamed'。 */
 async function place(it, dir, tmp) {
   if (/\.(?:cb[rz]|zip)$/i.test(it.name)) {
-    await checkComic(tmp)
+    await checkComic(tmp, it.name)
     if (it.cancelling) throw new Error('cancelled')
   }
   const size = fs.statSync(tmp).size

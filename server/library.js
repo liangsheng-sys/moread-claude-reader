@@ -4,7 +4,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { createHash } from 'node:crypto'
 import { childJobs } from './child-job.js'
-import { needsConvert, CONVERT_FORMATS } from './convert.js'
+import { needsConvert, CONVERT_FORMATS, convertToEpub } from './convert.js'
 import { chunkSections, BookIndex } from './search.js'
 import { embeddingEnabled, embedPassages } from './embed.js'
 import { bookDir, dataFile, events, flushAll, getState, load, readingInfo, save } from './store.js'
@@ -13,7 +13,8 @@ import { recordError } from './errors.js'
 import { bookEta } from './eta.js'
 import { loadOcr, loadOrders, manualFor, ocrPageText, ocrStatus, OCR_ENGINE } from './ocr.js'
 import { OCR_LAYOUT, remapQuote } from './ocr-layout.js'
-import { oldGb } from './extract.js'
+import { oldGb, extractBook } from './extract.js'
+import { comicImages } from './comic.js'
 import { T } from './i18n.js'
 
 const EXTRACT_VERSION = 2
@@ -479,8 +480,25 @@ const whenFree = () => holds.size ? new Promise(r => resumeWaiters.push(r)) : nu
 // 解析、转换在子进程里做（book-worker.js），闲一分钟就退出
 const runBookJob = childJobs('book-worker.js', { idleMs: 60_000 })
 // 坏文件可能让解析一直不返回：给个很宽的上限（正常最慢的一两分钟），免得堵住后面所有的书
-export const checkComic = file => bookJob({ op: 'checkComic', file, dataDir: dataFile('') })
 const bookJob = job => runBookJob(job, { timeoutMs: 20 * 60_000 })
+const comicArchive = file => /\.(?:cb[rz]|zip)$/i.test(file)
+const spawnBlocked = e => e?.code === 'EPERM' || /spawn EPERM/i.test(e?.message ?? '')
+async function comicJob(job, allowComicFallback = comicArchive(job.file)) {
+  try { return await bookJob(job) }
+  catch (e) {
+    if (comicArchive(job.file)) console.error(`[漫画] 后台子进程失败，尝试本机处理：${e.code ?? ''} ${e.message}`)
+    if (!allowComicFallback || !spawnBlocked(e)) throw e
+    if (job.op === 'checkComic') return (await comicImages(job.file)).length
+    if (job.op === 'extract') return extractBook(job.file)
+    if (job.op === 'convert') {
+      const { epub, format } = await convertToEpub(job.file)
+      fs.writeFileSync(job.out, epub)
+      return { format }
+    }
+    throw e
+  }
+}
+export const checkComic = (file, originalName = file) => comicJob({ op: 'checkComic', file, dataDir: dataFile('') }, comicArchive(originalName))
 
 async function runQueue() {
   working = true
@@ -518,11 +536,11 @@ async function processBook(book) {
     let source = book.file
     if (needsConvert(book.file)) {
       const tmp = `${convertedPath(book.id)}.tmp`
-      await bookJob({ op: 'convert', file: book.file, out: tmp, dataDir: dataFile('') })
+      await comicJob({ op: 'convert', file: book.file, out: tmp, dataDir: dataFile('') })
       fs.renameSync(tmp, convertedPath(book.id))
       source = convertedPath(book.id)
     }
-    const data = await bookJob({ op: 'extract', file: source, dataDir: dataFile('') })
+    const data = await comicJob({ op: 'extract', file: source, dataDir: dataFile('') }, comicArchive(book.file))
     if (needsConvert(book.file)) data.sourceFormat = CONVERT_FORMATS[path.extname(book.file).toLowerCase()]
     // 重新解析时把之前本机识别的文字并回去
     const ocr = loadOcr(book.id)

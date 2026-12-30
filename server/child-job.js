@@ -65,7 +65,13 @@ export function childJobs(file, { idleMs = 0, onDeath } = {}) {
     }
     const i = waiting.findIndex(j => j.urgent)
     busy = waiting.splice(i >= 0 ? i : 0, 1)[0]
-    child ??= start()
+    try { child ??= start() } catch (e) {
+      const failed = busy
+      busy = null
+      failed?.reject(e)
+      pump()
+      return
+    }
     child.ref(); child.channel?.ref()
     const c = child, job = busy
     if (job.timeoutMs) job.timer = setTimeout(() => { job.timedOut = true; c.kill('SIGKILL') }, job.timeoutMs)

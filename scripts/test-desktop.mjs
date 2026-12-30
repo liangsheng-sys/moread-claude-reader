@@ -61,6 +61,7 @@ try {
   started = true
   await launch('--no-open')
   assert.equal(fs.realpathSync((await json('books')).libraryDir), fs.realpathSync(lib))
+  assert.equal((await json('settings')).phoneConnector, process.platform === 'win32')
   let books
   for (let i = 0; i < 200; i++) {
     books = (await json('books')).books

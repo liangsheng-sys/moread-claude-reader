@@ -186,6 +186,7 @@ function release() {
     return testFile && !manifest.darwin ? manifest : connectorRelease(manifest)
   } catch { return null }
 }
+export const hasPhoneConnector = () => !!process.env.MOREAD_TEST_REMOTE || !!release()
 const sha256 = file => createHash('sha256').update(fs.readFileSync(file)).digest('hex')
 const matches = (file, rel) => {
   try {

@@ -4,6 +4,7 @@ import { spawn } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import { buildId } from './build.js'
+import { prepareMacFolders } from './desktop.js'
 import { loadConfig, root } from './config.js'
 
 export { root }
@@ -87,13 +88,8 @@ export async function ensureServer({ ignoreUpdateLock = false, requireSameInstal
     if (await alive()) return true   // 0.6.0 及更早的服务没有退出接口，只能先用着
     console.log('[墨知] 代码已更新，已重启阅读器服务')
   }
-  fs.mkdirSync(dataDir, { recursive: true })
-  if (process.platform === 'darwin') {
-    fs.accessSync(dataDir, fs.constants.W_OK | fs.constants.X_OK)
-    const library = path.resolve(root, config.libraryDir)
-    fs.mkdirSync(library, { recursive: true })
-    fs.accessSync(library, fs.constants.R_OK | fs.constants.X_OK)
-  }
+  if (process.platform === 'darwin') prepareMacFolders(dataDir, path.resolve(root, config.libraryDir))
+  else fs.mkdirSync(dataDir, { recursive: true })
   const out = fs.openSync(path.join(dataDir, 'server.log'), 'a')
   let child
   try {

@@ -8,7 +8,7 @@ import path from 'node:path'
 import net from 'node:net'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { buildEpub } from '../server/epub-writer.js'
-import { browserCommand } from '../server/desktop.js'
+import { browserCommand, prepareMacFolders } from '../server/desktop.js'
 
 import { samplePdf } from './sample-pdf.mjs'
 
@@ -40,6 +40,16 @@ const api = async (p, body) => {
 const json = async (...args) => (await api(...args)).json()
 let started = false
 try {
+  // A directory in place of either registry cannot be treated as an empty file.
+  const probeData = path.join(tmp, '权限检查')
+  for (const name of ['paths.json', 'book-ids.json']) {
+    const file = path.join(probeData, name)
+    fs.mkdirSync(file, { recursive: true })
+    assert.throws(() => prepareMacFolders(probeData, lib), e => e.message.includes(name) && e.message.includes('记录目录'))
+    fs.rmdirSync(file)
+  }
+  assert.throws(() => prepareMacFolders(probeData, path.join(lib, '甲 1.pdf')), /书库的读取权限/)
+  prepareMacFolders(probeData, lib)
   if (process.platform === 'darwin' && process.getuid() !== 0) {
     fs.chmodSync(data, 0o500)
     try {
@@ -100,6 +110,21 @@ try {
   await launch('--stop')
   started = false
   await assert.rejects(fetch(base))
+  if (process.platform === 'darwin' && process.getuid() !== 0) {
+    const registries = ['paths.json', 'book-ids.json'].map(name => path.join(data, name))
+    const original = registries.map(file => fs.readFileSync(file))
+    for (const target of [lib, path.join(data, 'books'), ...registries]) {
+      const mode = fs.statSync(target).mode & 0o777
+      fs.chmodSync(target, 0o000)
+      try {
+        await assert.rejects(launch('--no-open'), e => /EACCES|EPERM/.test(e.stderr)
+          && e.stderr.includes(target) && e.stderr.includes(target === lib ? '书库的读取权限' : '记录目录'))
+      } finally { fs.chmodSync(target, mode) }
+      await assert.rejects(fetch(base))
+      assert.deepEqual(registries.map(file => fs.readFileSync(file)), original)
+    }
+    console.log('OK denied library, data/books and both ID files, no registry changes')
+  }
   await launch('--no-open')
   started = true
   for (const b of books) {

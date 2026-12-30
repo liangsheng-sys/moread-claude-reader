@@ -1,5 +1,7 @@
 name: macOS reader smoke
 on:
+  push:
+    branches: [ci/v1.15-macos]
   workflow_dispatch:
     inputs:
       download:
@@ -84,6 +86,6 @@ jobs:
           node scripts/test-ocr-layout.mjs
           node scripts/test-ocr-scan.mjs
       - name: Observe downloaded launcher prompts
-        if: inputs.download
+        if: github.event_name == 'push' || inputs.download
         working-directory: '阅读器 Mac'
         run: node scripts/test-mac-download.mjs

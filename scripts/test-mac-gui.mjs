@@ -77,7 +77,7 @@ try {
     const target = path.join(app, name)
     assert.deepEqual(fs.readFileSync(target), fs.readFileSync(path.join(import.meta.dirname, '..', name)))
     fs.accessSync(target, fs.constants.X_OK)
-    const { stdout } = await run(helper, [target], { timeout: 32000 })
+    const { stdout } = await run(helper, [target], { timeout: 45000 })
     console.log(name, stdout.trim())
   }
   if (rehearsal) {
@@ -89,10 +89,19 @@ try {
     await page.goto(base)
   } else {
     await run('xcrun', ['swiftc', path.join(import.meta.dirname, 'finder-test.swift'), '-o', helper], { timeout: 120000 })
-    // Only the disposable companion driver gets the fake CLI override. A
-    // launch from Finder must never fall through to an installed account.
-    const cli = path.join(app, 'scripts/companion.mjs')
-    fs.writeFileSync(cli, `process.env.MOREAD_TEST_CLAUDE = '"' + process.execPath + '" scripts/mock-claude.mjs'\n` + fs.readFileSync(cli, 'utf8'))
+    // Instrument only the disposable copy, never the two command files.
+    for (const name of ['ensure-deps.mjs', 'launch.mjs', 'companion.mjs']) {
+      const file = path.join(app, 'scripts', name)
+      const override = name === 'companion.mjs'
+        ? `process.env.MOREAD_TEST_CLAUDE = '"' + process.execPath + '" scripts/mock-claude.mjs'\n` : ''
+      const trace = `
+        import { appendFileSync as traceStartup } from 'node:fs'
+        const record = value => traceStartup(${JSON.stringify(path.join(data, 'startup.log'))}, '${name} ' + value + '\\n')
+        record(process.version)
+        process.on('exit', code => record('exit ' + code))
+      `
+      fs.writeFileSync(file, override + trace + fs.readFileSync(file, 'utf8'))
+    }
     fs.writeFileSync(path.join(app, 'scripts/mock-claude.mjs'), `
       import fs from 'node:fs'
       const args = process.argv.slice(2)
@@ -110,6 +119,7 @@ try {
   assert.equal(books.length, 1)
   const book = 'books/' + books[0].id
   if (!rehearsal) {
+    console.log('Terminal startup', fs.readFileSync(path.join(data, 'startup.log'), 'utf8'))
     const deps = path.join(app, 'node_modules')
     assert.ok(fs.lstatSync(deps).isDirectory() && fs.existsSync(path.join(deps, '.moread-deps')))
     console.log('OK independent first-run install')
@@ -136,8 +146,10 @@ try {
   assert.equal(restored.cfi, saved.cfi)
   console.log('OK', rehearsal ? 'Chromium rehearsal' : 'macOS Terminal and default browser', 'import, turn, search, restart')
 } catch (e) {
-  const file = path.join(data, 'server.log')
-  if (fs.existsSync(file)) console.error(fs.readFileSync(file, 'utf8').slice(-1200))
+  for (const name of ['startup.log', 'server.log']) {
+    const file = path.join(data, name)
+    if (fs.existsSync(file)) console.error(fs.readFileSync(file, 'utf8').slice(-1200))
+  }
   throw e
 } finally {
   await browser?.close()

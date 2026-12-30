@@ -57,11 +57,16 @@ func doubleClickSelection() -> Bool {
             var hit: AXUIElement?
             AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(), Float(point.x), Float(point.y), &hit)
             guard let item = hit, finder.isActive, CFEqual(item, element) || matches(item) else { continue }
+            let move = CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: point, mouseButton: .left)
+            move?.post(tap: .cghidEventTap)
+            Thread.sleep(forTimeInterval: 0.12)
+            guard finder.isActive else { return false }
             for count: Int64 in [1, 2] {
                 for type: CGEventType in [.leftMouseDown, .leftMouseUp] {
                     guard let event = CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: point, mouseButton: .left) else { exit(3) }
                     event.setIntegerValueField(.mouseEventClickState, value: count)
                     event.post(tap: .cghidEventTap)
+                    Thread.sleep(forTimeInterval: 0.045)
                 }
             }
             return true
@@ -76,6 +81,17 @@ Thread.sleep(forTimeInterval: 4)
 let trusted = AXIsProcessTrusted() && CGPreflightPostEventAccess()
 if trusted && doubleClickSelection() {
     print("Finder double click on verified selection")
+    Thread.sleep(forTimeInterval: 3)
+    let current = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
+    print("Finder opened foreground: " + (current ?? "none"))
+    if current == "com.apple.finder" {
+        // Only send another click pair if Finder never handed off and the same
+        // target is still under the pointer in the same project folder.
+        if doubleClickSelection() {
+            Thread.sleep(forTimeInterval: 2)
+            print("Finder retry foreground: " + (NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "none"))
+        }
+    }
 } else {
     print(trusted ? "Finder selection not confirmed" : "No existing Accessibility permission")
     guard NSWorkspace.shared.open(target) else { exit(4) }

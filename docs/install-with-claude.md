@@ -2,12 +2,12 @@
 
 > 这份说明是写给 Claude Code 看的。用户在 Claude Code 里说「按 https://raw.githubusercontent.com/liangsheng-sys/moread-claude-reader/main/docs/install-with-claude.md 帮我安装 CC伴读」时，照下面做。
 
-CC伴读是一个本地桌面阅读器（PDF、EPUB、TXT 等）加 Claude Code 伴读，仓库：https://github.com/liangsheng-sys/moread-claude-reader 。安装就是运行仓库里的一键安装脚本 `scripts/install.ps1`，你要做的是先问清两件事、讲清会发生什么，再用非交互方式运行它。
+CC伴读是一个本地桌面阅读器（PDF、EPUB、TXT 等），支持 Claude Code 伴读。先确认系统和安装目录。下方的一键安装脚本 `scripts/install.ps1` 适用于 Windows。
 
 ## 1. 先看环境（只读）
 
-- 只支持 Windows。不是 Windows 就告诉用户目前只支持 Windows，停下。
-- 依次运行 `git --version`、`node -v`、`winget --version`，记下哪些有、Node 是否 ≥ 18。
+- macOS 提供本地阅读试用。请按 [Mac 使用说明](https://github.com/liangsheng-sys/moread-claude-reader/blob/main/docs/macos.md) 检查 Git 和 Node.js 24，说明首次联网安装和功能限制，确认安装位置后按指南操作。遇到系统安全提示交给用户判断。Mac 跳过下方 Windows 步骤。
+- Windows 依次运行 `git --version`、`node -v`、`winget --version`，记下哪些有、Node 是否 ≥ 18。其他系统暂无安装流程。
 
 ## 2. 问用户两件事
 

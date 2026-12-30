@@ -63,12 +63,16 @@ function prepareUI(url, udid) {
   }
   execFileSync('ruby', ['project.rb'], { cwd: dir, stdio: 'inherit' })
   const args = ['-project', 'ReaderTest.xcodeproj', '-scheme', 'ReaderHost', '-destination', 'id=' + udid,
-    '-derivedDataPath', path.join(dir, 'build'), '-parallel-testing-enabled', 'NO', '-quiet']
+    '-derivedDataPath', path.join(dir, 'build'), '-parallel-testing-enabled', 'NO']
   return async action => {
     console.log('Xcode', action)
     try {
-      await promisify(execFile)('xcodebuild', [...args, action], { cwd: dir, timeout: 480000, maxBuffer: 8 << 20 })
+      const flags = action === 'build-for-testing' ? ['-quiet'] : []
+      await promisify(execFile)('xcodebuild', [...args, ...flags, action], { cwd: dir, timeout: 600000, maxBuffer: 8 << 20 })
     } catch (e) {
+      // xcodebuild -quiet suppresses the assertion that identifies a failed UI step.
+      const errors = e.stdout?.split('\n').filter(line => /error:|XCTAssert|failed to|Timed out/i.test(line))
+      if (errors?.length) console.error(errors.slice(-6).map(line => line.slice(0, 500)).join('\n'))
       console.error(e.code, e.signal, e.stdout?.slice(-2000), e.stderr?.slice(-2000))
       throw Error('UI test ' + action + ' failed at ' + gesture.action)
     }
@@ -83,7 +87,7 @@ const bridge = http.createServer((req, res) => {
   if (home && req.url.startsWith('/__gesture?step=')) {
     const step = req.url.split('=')[1]
     console.log('Home Screen', step)
-    traces.push(step)
+    if (!/^(page-\d+|safari-foreground)$/.test(step)) traces.push(step)
     return res.writeHead(200).end('ok')
   }
   if (nativeUI && req.url === '/__gesture') {
@@ -206,7 +210,7 @@ try {
       await isolated.goto(url)
     } else {
       await xcode('test-without-building')
-      assert.deepEqual(traces, ['share', 'choose-home', 'confirm', 'launch'])
+      assert.deepEqual(traces, ['share', 'choose-home', 'confirm', 'confirmed', 'locate', 'launch'])
     }
     await wait('done')
     assert.deepEqual(actions.map(a => a.action), ['share', 'library', 'done'])

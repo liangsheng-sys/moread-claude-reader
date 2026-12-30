@@ -12,7 +12,7 @@ import { promisify } from 'node:util'
 const rehearsal = process.argv.includes('--chromium')
 assert.ok(rehearsal || (process.platform === 'darwin' && process.env.GITHUB_ACTIONS === 'true'), 'Use an isolated macOS runner')
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), '墨知 Desktop '))
-const app = path.join(tmp, '阅读器'), data = path.join(tmp, '记录'), library = path.join(tmp, '合成书库')
+const app = path.join(tmp, '阅读器 ' + path.basename(tmp).slice(-6)), data = path.join(tmp, '记录'), library = path.join(tmp, '合成书库')
 let unlinkDeps
 const run = promisify(execFile)
 const listen = server => new Promise((resolve, reject) => server.once('error', reject).listen(0, '127.0.0.1', () => resolve(server.address().port)))
@@ -29,7 +29,7 @@ const wait = async (label, cond, ms = 30000) => {
 }
 try {
   for (const dir of [app, data, library]) fs.mkdirSync(dir)
-  unlinkDeps = copyTestReader(app)
+  unlinkDeps = copyTestReader(app, { linkDeps: rehearsal })
   fs.writeFileSync(path.join(data, 'settings.json'), JSON.stringify({
     update: { autoCheck: false }, reminders: { enabled: false }, remote: { enabled: false },
     companion: { backend: 'claude', duo: { enabled: false } }, proactive: { chapterAnnotations: false },
@@ -99,9 +99,10 @@ try {
       const cwd = fs.realpathSync(process.cwd())
       fs.appendFileSync(${JSON.stringify(mocked)}, JSON.stringify({ args, cwd }) + '\\n')
     `)
+    assert.ok(!fs.existsSync(path.join(app, 'node_modules')))
     await open('启动阅读器.command')
   }
-  await wait('default browser', () => steps.includes('search'), 110000)
+  await wait('default browser', () => steps.includes('search'), rehearsal ? 110000 : 260000)
   assert.deepEqual(steps, ['library', 'import', 'reader', 'turn', 'search'])
   assert.ok(fs.readFileSync(path.join(library, '来信 甲.txt'), 'utf8').includes('停泊的渔船'))
   const { books, libraryDir } = await api('books')
@@ -109,6 +110,9 @@ try {
   assert.equal(books.length, 1)
   const book = 'books/' + books[0].id
   if (!rehearsal) {
+    const deps = path.join(app, 'node_modules')
+    assert.ok(fs.lstatSync(deps).isDirectory() && fs.existsSync(path.join(deps, '.moread-deps')))
+    console.log('OK independent first-run install')
     const calls = () => fs.existsSync(mocked) ? fs.readFileSync(mocked, 'utf8').trim().split('\n').filter(Boolean).map(s => JSON.parse(s)) : []
     const finished = n => calls().length === n && !fs.existsSync(path.join(data, 'companion.json'))
     await open('和Claude一起读.command')

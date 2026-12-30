@@ -27,6 +27,7 @@ export async function runCompanion({ settings, backend, dryRun }) {
   const base = 'http://127.0.0.1:' + Number(process.env.MOREAD_PORT || config.port)
   const url = base + '/mcp'
   const requested = settings.companion?.[backend + 'Model'] || undefined
+  const effort = backend === 'codex' ? settings.companion?.codexReasoningEffort || undefined : undefined
   if (dryRun) {
     console.log(label, requested || '(CLI default)', rpcCommand(backend)[0], base)
     return
@@ -56,7 +57,7 @@ export async function runCompanion({ settings, backend, dryRun }) {
   if (process.platform !== 'win32') process.once('SIGHUP', stop)
   const begin = async () => {
     await rpc?.close()
-    rpc = startRpc(backend, { model: requested, instructions: guide, url, tools,
+    rpc = startRpc(backend, { model: requested, effort, instructions: guide, url, tools,
       timeoutMs: Number(process.env.MOREAD_RPC_TIMEOUT_MS) || 10 * 60000 })
     model = await rpc.begin()
   }

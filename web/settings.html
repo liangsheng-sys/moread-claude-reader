@@ -229,6 +229,11 @@ const agyModelOpts = () => {
   const list = agy.models.some(m => m.id === cur) ? agy.models : [{ id: cur }, ...agy.models]
   return list.map(m => `<option value="${esc(m.id)}"${m.id === cur ? ' selected' : ''}>${esc(moreadModel.label(m.id) === m.id ? (m.label || m.id) : moreadModel.label(m.id))}</option>`).join('')
 }
+const codexEffortOpts = () => {
+  const cur = settings.companion?.codexReasoningEffort ?? 'high'
+  return [['low', T('低')], ['medium', T('中')], ['high', T('高')], ['xhigh', T('极高')]]
+    .map(([v, l]) => `<option value="${v}"${v === cur ? ' selected' : ''}>${l}</option>`).join('')
+}
 // 两位一起陪读（1.11）。服务端不认识（settings 里没有 companion.duo）时整块不显示
 const backendNames = { claude: 'Claude Code', agy: 'Gemini', codex: 'Codex', pi: 'Pi' }
 const visible = () => Object.keys(backendNames).filter(k => !settings.companion.hidden?.includes(k))
@@ -243,6 +248,7 @@ function backendRows() {
     row(T('伴读后端'), T('用于启动伴读和整理书库。要组合不同模型，请在阅读器的伴读面板点「＋ 加入伴读」。'),
       list.length ? `<select data-path="companion.backend">${list.map(k => `<option value="${k}"${k===cur?' selected':''}>${backendNames[k]}</option>`).join('')}</select>` : T('请在设置中启用伴读后端')) +
     model('codex', T('先在本机登录 Codex。可填模型 ID，留空跟随命令行。')) +
+    (list.includes('codex') ? row(T('Codex 思考强度'), T('只影响 Codex 伴读。改完后重新启动 Codex 伴读才生效。'), `<select data-path="companion.codexReasoningEffort">${codexEffortOpts()}</select>`, { sub: true }) : '') +
     model('pi', T('先在 Pi 中登录。可填 provider/model，留空跟随命令行。'))
 }
 function updateBlock(id, html) {

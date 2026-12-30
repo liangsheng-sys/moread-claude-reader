@@ -47,7 +47,7 @@ export async function readerMcp(url, name, args) {
 
 const extension = fileURLToPath(new URL('../scripts/pi-reader.mjs', import.meta.url))
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms))
-export function startRpc(k, { model, piDir, instructions, tools = [], url, onChild, timeoutMs = 300000 } = {}) {
+export function startRpc(k, { model, effort, piDir, instructions, tools = [], url, onChild, timeoutMs = 300000 } = {}) {
   const codex = k === 'codex'
   const [cmd, ...args] = rpcCommand(k)
   if (k === 'pi' && piDir && (!path.isAbsolute(piDir) || !fs.statSync(piDir).isDirectory())) throw Error('Invalid Pi profile')
@@ -183,7 +183,7 @@ export function startRpc(k, { model, piDir, instructions, tools = [], url, onChi
       turn = { text: '', written: new Set(), resolve, reject }
     })
     const start = codex
-      ? request('turn/start', { threadId, input: [{ type: 'text', text: prompt, text_elements: [] }, ...images.map(i => ({ type: 'image', url: 'data:' + i.mimeType + ';base64,' + i.data }))] })
+      ? request('turn/start', { threadId, ...(effort && { effort }), input: [{ type: 'text', text: prompt, text_elements: [] }, ...images.map(i => ({ type: 'image', url: 'data:' + i.mimeType + ';base64,' + i.data }))] })
       : request('prompt', { message: prompt, ...(images.length && { images }) }).then(r => {
         if (r?.disposition === 'handled') throw Error('Pi handled prompt without a reply')
       })

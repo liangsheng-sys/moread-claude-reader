@@ -1,6 +1,7 @@
 // 小说相关的 MCP 工具：书的类型、人物档案、伏笔、滚动剧情摘要；以及小说读未读部分前的「先问用户」。
 import { z } from 'zod'
 import { getBook, loadBook, summary } from './library.js'
+import { isComic } from './comic-map.js'
 import { normalizeChars } from './extract.js'
 import * as store from './store.js'
 import * as shelf from './shelf.js'
@@ -228,8 +229,8 @@ export function fictionProgress(id, meta, upto) {
   const people = fiction.listCharacters(id, upto)
   const open = fiction.listForeshadows(id, upto).filter(f => f.status === 'open')
   return {
-    book_type: `小说${shelf.spoilerOk(id) ? '（用户不怕剧透）' : '（防剧透：只聊读到的地方，不暗示后文）'}`,
-    plot_summary: plot ? { upto: meta.format === 'pdf' ? `第${plot.upto}页` : `第${plot.upto}节`, content: plot.content } : undefined,
+    book_type: `${isComic(meta) ? '漫画' : '小说'}${shelf.spoilerOk(id) ? '（用户不怕剧透）' : '（防剧透：只聊读到的地方，不暗示后文）'}`,
+    plot_summary: plot ? { upto: isComic(meta) ? `第${plot.upto+1}页` : meta.format === 'pdf' ? `第${plot.upto}页` : `第${plot.upto}节`, content: plot.content } : undefined,
     characters: people.length ? people.slice(0, 30).map(c => `${c.name}${c.role ? `（${fiction.ROLES[c.role]}）` : ''}${c.tagline ? `：${c.tagline.text}` : ''}`) : undefined,
     open_foreshadows: open.length ? open.slice(-12).map(f => f.text) : undefined,
   }

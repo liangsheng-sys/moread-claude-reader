@@ -2,6 +2,20 @@
 
 版本号规则：`主版本.功能版本.修复版本`。加了新功能升中间一位，只修 bug 升最后一位。
 
+## 1.18.0 — 2026-12-31
+
+- Comics default to the character and spoiler controls used for fiction. The library and reader show a Comic option and keep any earlier choice of study mode.
+- Comic pins now share numbers with the current page’s annotation list. Pins at the same spot spread out with lines pointing back to the original position. Press H to hide or restore them.
+- Press N on desktop or tap Write note on a phone, then tap a detail to save a note or ask a companion. A local close-up shows the selected spot. On wide screens the discussion uses the open sidebar.
+- Comic questions keep the original page and position even if you turn the page after cropping or move the pin after sending. Click the page number in chat to return to the artwork.
+
+---
+
+- 漫画默认沿用小说的人物、伏笔和防剧透功能。书库和阅读器里的类型显示为「漫画」，之前手动选过学习类的书保持原样。
+- 漫画标记和「本页」批注列表使用相同的编号。同一处的标记会错开，用细线指回原位。电脑上按 H 可暂时隐藏或恢复标记。
+- 电脑按 N，手机点「写批注」，再点画面细节，就能看着局部预览记录想法或提问。宽屏打开侧栏时，讨论显示在侧栏里。
+- 框选后翻页再发问，或发问后拖动批注，伴读收到的都是提问所指的原页和位置。点聊天里的页码可回到画面。
+
 ## 1.17.0 — 2026-12-31
 
 - Browsers can start reading large comics over HTTP byte ranges. Nearby pages are prepared ahead of time. The phone app keeps its existing offline download workflow.

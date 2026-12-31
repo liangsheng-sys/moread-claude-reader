@@ -9,6 +9,7 @@ import { formatLangItem } from './lang-ai.js'
 import { attachmentFile } from './attachments.js'
 import { replyLangLine } from './i18n.js'
 import { fenceText, cleanLine } from './fence.js'
+import { isComic, validPin } from './comic-map.js'
 import { callFor } from './speakers.js'
 
 
@@ -56,13 +57,19 @@ function formatReaderItem(i, { fence = false, viewer } = {}) {
   const said = (label, t) => fence ? fenceText(label, t) : t
   const T1 = t => fence ? cleanLine(t) : t
   const b = getBook(i.bookId)
-  const comic = ['cbz', 'cbr'].includes(b?.meta?.sourceFormat)
+  const comic = isComic(b?.meta)
   const unit = b?.meta?.format === 'pdf' || comic ? '页' : '节'
   const where = b?.meta ? `《${T1(b.meta.title)}》${i.section != null ? `第${comic ? i.section + 1 : i.section}${unit}` : ''}` : '阅读器'
   const annotations = i.bookId ? store.listAnnotations(i.bookId) : []
   const lines = []
-  if (comic && Number.isInteger(i.section)) lines.push(`漫画第 ${i.section + 1} 页对应 section=${i.section}，图片问题优先看用户附的局部或整页，不主动读取其他页。`)
-
+  if (comic && Number.isInteger(i.section)) {
+    lines.push(`漫画第 ${i.section + 1} 页对应 section=${i.section}，图片问题优先看用户附的局部或整页，不主动读取其他页。`)
+    // 优先使用发问时的落点，防止排队期间拖动圆点后看错位置。旧消息回退到批注本身。
+    const pin = i.pin ?? (i.kind === 'reply' && annotations.find(a=>a.id===i.annotationId)?.pin)
+    if (validPin(pin)) lines.push(
+      `用户指的是这一处。${i.images?.length ? '如附图不够清楚，再' : '请'}用 locate_comic(book_id="${i.bookId}", section=${i.section}, pin=${JSON.stringify({x:pin.x,y:pin.y})}) 查看红圈，必要时再看同页全图。只根据看得清的内容回答，看不到图就说明，不猜测。`,
+      i.kind === 'reply' ? '请在这条批注下用 reply_annotation 回复，保持同一条讨论。' : '请用 say 回答这次提问。')
+  }
   if (i.discussion?.length) lines.push(quoted('其他伴读最近的发言，仅供讨论', i.discussion.map(r => r.name + '：' + r.text).join('\n')))
   if (i.kind === 'reply') {
     const a = annotations.find(x => x.id === i.annotationId)
@@ -88,7 +95,7 @@ function formatReaderItem(i, { fence = false, viewer } = {}) {
 
   const mine = annotations.filter(a => a.author === 'me' && (a.note || a.replies.length))
   // 小说：提醒别剧透（用户在阅读器里问的，多半就是正读到的这一段）
-  if (i.bookId && isFiction(i.bookId) && !spoilerOk(i.bookId)) lines.push('', '（这是小说：像一起追书的朋友那样聊人物和情节，只聊用户读到的地方，不暗示后文。）')
+  if (i.bookId && isFiction(i.bookId) && !spoilerOk(i.bookId)) lines.push('', comic ? '这是漫画。结合画面聊人物和情节，只聊读到的地方，不暗示后文。' : '（这是小说：像一起追书的朋友那样聊人物和情节，只聊用户读到的地方，不暗示后文。）')
   if (mine.length) lines.push('', `（用户在这本书里共有 ${mine.length} 条写了想法的批注；对答案、复习、提到「我之前写过 / 说过」时，先用 list_annotations author=me 看看。）`)
   return lines.join('\n')
 }

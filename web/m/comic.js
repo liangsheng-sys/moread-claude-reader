@@ -1,9 +1,9 @@
 // 位置沿用转换后 EPUB 的零基节号。双页只是显示方式，切换时保留选中的原页。
-import { createComicLayer } from './comic-layer.js'
+import { createComicLayer, pinColor } from './comic-layer.js'
 import { comicEntries } from './comic-source.js'
 import { configure, BlobWriter, TextWriter } from '/vendor/foliate/vendor/zip.js'
 const clamp = (v, min, max) => Math.min(max, Math.max(min, v))
-export async function createComicViewer({ stage, url, download, initial, initialOcr, onZoom, onOffset, onRelocate, getAnnotations, onAnnotationClick, onSelect, onWordDblClick, onLanguage, onCreate, onTap, keysBlocked, touch, id, toast, action }) {
+export async function createComicViewer({ stage, url, download, initial, initialOcr, onZoom, onPageNotes, isNewAnnotation, onOffset, onRelocate, getAnnotations, onAnnotationClick, onSelect, onWordDblClick, onLanguage, onCreate, onTap, keysBlocked, touch, id, toast, action }) {
   configure({ useWebWorkers: false })
   const entries = await comicEntries(url, download)
   const pages = entries.filter(e => /^OEBPS\/img\/p\d+\./.test(e.filename)).sort((a,b) => a.filename.localeCompare(b.filename, 'en', { numeric: true }))
@@ -44,25 +44,92 @@ export async function createComicViewer({ stage, url, download, initial, initial
   notes.className = 'comic-notes'
   notes.style.cssText = 'position:absolute;right:16px;bottom:calc(32px + env(safe-area-inset-bottom));display:flex;gap:6px;max-width:85%;overflow-x:auto'
   stage.after(notes)
+  let flashTimer, positionTarget
+  const target=document.createElement('div')
+  target.className='comic-target'
+  target.hidden=true
+  stage.after(target)
+  let savedPins = opt.pins
+  let lastPins = opt.pins==='hide' ? 'dots' : opt.pins
+  const onPage = a => a.section >= first(section) && a.section < first(section)+count(first(section))
+  // 每页单独编号，按批注保存顺序排列。拖动、切换左右翻页都不改号。
+  const numbers = new Map()
+  let indexed, indexedLength
+  function renumber() {
+    numbers.clear()
+    const last=new Map()
+    indexed=getAnnotations()
+    indexedLength=indexed.length
+    for (const a of indexed) if (a.pin) {
+      const n=(last.get(a.section) ?? 0)+1
+      last.set(a.section,n)
+      numbers.set(a.id,n)
+    }
+  }
+  const numberOf = a => {
+    if (indexed!==getAnnotations() || indexedLength!==indexed.length || !numbers.has(a.id)) renumber()
+    return numbers.get(a.id)
+  }
+  function hasQuote(a) {
+    const text=a.quote?.replace(/\s/g,'')
+    const n=a.section+1
+    return text && text!=='第'+n+'页' && text!==T('第{n}页',{n}).replace(/\s/g,'') // i18n-ignore 兼容已存的中文页码
+  }
+  function badge(a) {
+    return a.pin ? `<span class="comic-no" style="--dot:${pinColor(a)}">${numberOf(a)}</span>` : ''
+  }
   function refreshAnnotations() {
+    stage.classList.toggle('pins-hidden',opt.pins==='hide')
+    for (const button of document.querySelectorAll('[data-toggle-pins]')) {
+      button.textContent=opt.pins==='hide'?T('显示批注'):T('隐藏批注')
+    }
+    renumber()
     layer.refresh()
-    const start = first(section)
     notes.replaceChildren()
     if (opt.pins === 'hide') return
-    for (const a of getAnnotations()) {
-      if (a.pin || a.section < start || a.section >= start + count(start)) continue
-      const btn = document.createElement('button')
-      btn.className = 'btn'
-      btn.style.cssText = 'background:var(--surface);border:1px solid var(--line);border-radius:20px;padding:7px 12px;white-space:nowrap'
-      btn.textContent = T('第{n}页', { n: a.section + 1 }) + ' · ' + T('批注')
-      btn.title = a.note
-      btn.onclick = e => { e.stopPropagation(); onAnnotationClick(a.id, btn.getBoundingClientRect()) }
-      notes.append(btn)
+    const list = getAnnotations().filter(a=>!a.pin && onPage(a))
+    if (!list.length) return
+    const a=list[0]
+    const btn = document.createElement('button')
+    btn.className = 'btn'
+    btn.style.cssText = 'background:var(--surface);border:1px solid var(--line);border-radius:20px;padding:6px 12px;white-space:nowrap;box-shadow:0 2px 8px #1112'
+    btn.textContent = list.length===1 ? T('第{n}页', { n:a.section+1 })+' · '+T('批注') : T('整页批注')+' · '+list.length
+    btn.title = list.map(a=>a.note || a.quote).join('\n')
+    btn.onclick = e => {
+      e.stopPropagation()
+      if (list.length===1) onAnnotationClick(a.id, btn.getBoundingClientRect())
+      else onPageNotes()
     }
+    notes.append(btn)
+  }
+  // 当前页已经解码的像素只在本机截取，用来对照这次讨论的落点，不上传附件。
+  function preview(a, container) {
+    if (!a.pin) return
+    const im = frame.querySelector('img[data-page="'+a.section+'"]')
+    if (!im) return
+    const canvas = document.createElement('canvas')
+    canvas.className='comic-snippet'
+    canvas.width=640; canvas.height=230
+    canvas.setAttribute('aria-label',T('画面批注'))
+    container.append(canvas)
+    const paint = () => {
+      if (!canvas.isConnected || !im.naturalWidth) return
+      const w=im.naturalWidth, h=im.naturalHeight
+      const sw=Math.min(w*.62,h*canvas.width/canvas.height), sh=sw*canvas.height/canvas.width
+      const x=a.pin.x*w,y=a.pin.y*h
+      const sx=clamp(x-sw/2,0,w-sw), sy=clamp(y-sh/2,0,h-sh)
+      const ctx=canvas.getContext('2d')
+      ctx.drawImage(im,sx,sy,sw,sh,0,0,canvas.width,canvas.height)
+      ctx.beginPath();ctx.arc((x-sx)/sw*canvas.width,(y-sy)/sh*canvas.height,20,0,2*Math.PI)
+      ctx.strokeStyle='white';ctx.lineWidth=9;ctx.stroke()
+      ctx.strokeStyle=pinColor(a);ctx.lineWidth=5;ctx.stroke()
+    }
+    if (im.naturalWidth) paint()
+    else im.addEventListener('load',paint,{once:true})
   }
   const active = new Set()
   const layer = createComicLayer({ stage, id, opt, touch, total, initialOcr, getAnnotations, onAnnotationClick, onSelect, onWordDblClick, onLanguage, onCreate, toast, action,
-    images: () => active,
+    numberOf, isNewAnnotation, images: () => active,
     current: () => { const a = first(section); return count(a) === 2 ? [a,a+1] : [a] },
   })
   const report = () => { refreshAnnotations(); layer.relocate(); onRelocate(position()) }
@@ -166,6 +233,7 @@ export async function createComicViewer({ stage, url, download, initial, initial
   const margin = () => Number(opt.margin)
   // 双页共用高度，按每张的实际宽高比靠书脊拼合。缩放的是画面本身，不放大两侧空白。
   function sizeFrame() {
+    target.hidden=true
     layer.clearPlanes()
     const m = margin()
     frame.style.cssText = 'margin:auto;box-sizing:border-box;padding:' + m + 'px'
@@ -217,6 +285,7 @@ export async function createComicViewer({ stage, url, download, initial, initial
   }
   let raf
   stage.addEventListener('scroll', () => {
+    if (!target.hidden) positionTarget()
     if (raf) return
     raf = requestAnimationFrame(() => { raf = null; track() })
   }, { passive:true })
@@ -230,6 +299,7 @@ export async function createComicViewer({ stage, url, download, initial, initial
   }).observe(stage)
   const goTo = (n, at = 0) => {
     if (!Number.isInteger(n)) return
+    target.hidden=true
     section = clamp(n, 0, total-1)
     offset = Number.isFinite(at) ? clamp(at,0,1) : 0
     if (scrolling()) anchor()
@@ -355,8 +425,29 @@ export async function createComicViewer({ stage, url, download, initial, initial
     if (count(start) === 2) grid.children[section === start ? start+1 : start].classList.add('paired')
     current.scrollIntoView({block:'nearest'})
   }
+  function flash(img,pin) {
+    positionTarget=()=>placeTarget(img,pin)
+    positionTarget()
+    target.hidden=false
+    clearTimeout(flashTimer)
+    flashTimer=setTimeout(()=>{ target.hidden=true; positionTarget=null },1700)
+  }
+  function placeTarget(img,pin) {
+    // 显示在浮层上，不会撑大书页或影响选字。
+    const r=img.getBoundingClientRect(), v=stage.getBoundingClientRect()
+    target.style.left=r.left-v.left+pin.x*r.width+'px'
+    target.style.top=r.top-v.top+pin.y*r.height+'px'
+  }
   const group = (key, title, options, hidden = false) => ({ key, title, options, hidden, inline: true, value: opt[key] })
   return {
+    togglePins(){
+      if (layer.adding()) layer.add()
+      if (opt.pins==='hide') opt.pins=lastPins
+      else { lastPins=opt.pins; opt.pins='hide' }
+      refreshAnnotations()
+    },
+    pinsHidden:()=>opt.pins==='hide',
+    onPage, badge, hasQuote, preview, thread:layer.thread, highlight:layer.highlight,
     total, pageIndex, highlightIndex, screen: d => screen(d * direction()), goTo, goToToc: goTo, locate: goTo, getPosition: position, restore: p => goTo(p.section, p.offset),
     goToFraction: f => goTo(Math.round(f * (total - 1))), prev: () => turn(-direction()), next: () => turn(direction()),
     clearSelection() { getSelection()?.removeAllRanges() }, refreshAnnotations,
@@ -365,12 +456,13 @@ export async function createComicViewer({ stage, url, download, initial, initial
       if (a.pin) {
         const img = here()
         stage.scrollLeft = img.offsetLeft + a.pin.x*img.clientWidth - stage.clientWidth/2
-        stage.scrollTop = img.offsetTop + a.pin.y*img.clientHeight - stage.clientHeight/2
+        stage.scrollTop = Math.max(img.offsetTop-margin(), img.offsetTop + a.pin.y*img.clientHeight - stage.clientHeight*.36)
+        if (a.role || !a.quote || opt.pins==='hide') flash(img,a.pin)
       }
     },
     zoom(d) { magnify(d ? zoom + d * .25 : 1) },
     displayGroups: () => [
-      group('pins', T('画面批注'), [['dots',T('圆点')], ['all',T('全部展开')], ['hide',T('隐藏')], ['add',T('写批注')]]),
+      group('pins', T('画面批注'), [['dots',T('编号标记')], ['all',T('全部展开')], ['hide',T('隐藏')], ['add',T('写批注')]]),
       { ...group('ocr', T('本机 OCR'), [['off',T('关')],['demand',T('按需识别')],['all',T('全书识别')]]), value:layer.mode() },
       group('layout', T('漫画排版'), [['single', T('单页')], ...(!touch ? [['double', T('双页')]] : []), ['scroll', T('连续滚动')]]),
       group('scale', T('页面大小'), [['page', T('适合整页')], ['width', T('适合宽度')]], scrolling()),
@@ -381,13 +473,15 @@ export async function createComicViewer({ stage, url, download, initial, initial
     setDisplay(k, v) {
       if (k === 'ocr') return layer.recognize(v)
       if (k === 'pins' && v === 'add') {
-        if (opt.pins === 'hide') opt.pins = 'dots'
+        if (opt.pins === 'hide') { opt.pins = 'dots'; refreshAnnotations() }
         layer.add()
         return
       }
       opt[k] = v
-      try { localStorage.setItem(key, JSON.stringify(opt)) } catch {}
-      if (k === 'pins') return refreshAnnotations()
+      // H 和手机快捷开关只影响本次阅读。
+      if (k === 'pins') savedPins=v
+      try { localStorage.setItem(key, JSON.stringify({...opt,pins:savedPins})) } catch {}
+      if (k === 'pins') { if(layer.adding()) layer.add(); return refreshAnnotations() }
       if (k === 'cover') pairPages()
       if (k === 'layout' || k === 'scale') { zoom = 1; onZoom?.(zoom) }
       render()

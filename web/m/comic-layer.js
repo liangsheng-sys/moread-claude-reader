@@ -1,6 +1,7 @@
-import { lineColor } from '/anchor.js'
 import { onServerEvent } from '/events.js'
 
+// 深色底配白字，浅色荧光笔颜色用于划线，编号使用同色系的深色。
+export const pinColor = a => ({yellow:'#98600a',green:'#23774a',blue:'#2165b2',purple:'#7042be',pink:'#b33468'})[a.color] || (a.author==='me'?'#2165b2':'#7042be')
 const clamp = n => Math.max(0, Math.min(1,n))
 const node = (tag,cls,into) => {
   const el = document.createElement(tag)
@@ -22,13 +23,27 @@ const css = `
 .comic-text:hover { background:#65aff838 }
 .comic-float { position:absolute; inset:0; pointer-events:none; overflow:hidden }
 .comic-dot { position:absolute; transform:translate(-50%,-50%); padding:0; border:0; border-radius:50%; width:32px; height:32px; display:grid; place-items:center; cursor:grab; background:none; touch-action:none; pointer-events:auto; }
-.comic-dot::after { content:''; width:13px; height:13px; border:2px solid white; background:var(--dot); border-radius:50%; box-shadow:0 1px 5px #0009,0 0 0 1px #13213780 }
-.comic-dot:hover::after,.comic-dot[aria-expanded=true]::after { box-shadow:0 0 0 4px var(--dot),0 2px 8px #0009 }
+.comic-dot::after { content:attr(data-number); position:relative; display:grid; place-items:center; min-width:20px; padding:0 2px; box-sizing:border-box; height:20px; font:700 12px/1 system-ui; border:2px solid #fff; color:white; background:var(--dot); border-radius:14px; box-shadow:0 1px 5px #0007,0 0 0 1px #13213755 }
+.comic-dot.hot::after,.comic-dot:hover::after,.comic-dot[aria-expanded=true]::after { box-shadow:0 0 0 3px var(--dot),0 2px 8px #0009 }
+.comic-target { position:absolute; pointer-events:none; transform:translate(-50%,-50%); border:3px solid var(--accent); border-radius:50%; width:42px; height:42px; box-shadow:0 0 0 2px white, inset 0 0 0 1px white; }
+.comic-dot i { position:absolute; pointer-events:none; top:50%; left:50%; height:2px; background:var(--dot); box-shadow:0 0 0 1px #fff9; transform-origin:left; }
+.comic-dot:active i { display:none }
+.comic-dot[data-new]::before { content:''; position:absolute; z-index:1; right:3px; top:3px; width:6px; height:6px; background:#f45a3b; box-shadow:0 0 0 1.5px white; border-radius:50% }
+.comic-stage.placing, .comic-stage.placing * { cursor:crosshair !important }
+.comic-stage.placing ~ .comic-float button:not(.comic-cancel) { pointer-events:none; opacity:.4 }
+.comic-stage.placing ~ .comic-notes { visibility:hidden }
+.comic-snippet { display:block; width:100%; max-height:135px; margin:8px 0; border-radius:8px; object-fit:cover }
+.comic-no { flex:none; display:inline-grid; place-items:center; border-radius:20px; background:var(--dot); color:white; font:700 12px/1 system-ui; height:20px; min-width:20px; padding:0 4px; margin-right:4px }
+.comic-bubble b { display:flex; align-items:center; gap:6px; color:var(--ink-2); font-size:12px; font-weight:500; margin-bottom:4px }
+.comic-bubble b::before { content:attr(data-number); background:var(--dot); color:white; font:700 12px/18px system-ui; min-width:18px; text-align:center; border-radius:10px }
+.comic-bubble small { font-size:12px }
 .comic-bubble { position:absolute; width:max-content; max-width:min(22em,76%); padding:9px 13px; background:var(--surface); color:var(--ink); font-size:14px; line-height:1.55; text-align:left; border:1px solid var(--line); border-left:4px solid var(--dot); border-radius:14px; box-shadow:0 3px 18px #1114; cursor:pointer; overflow-wrap:anywhere; pointer-events:auto; white-space:pre-line; }
 .comic-bubble span { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:5; overflow:hidden }
 .comic-bubble small { display:block; margin-top:4px; color:var(--ink-2) }
 .comic-bubble:focus-visible, .comic-dot:focus-visible { outline:3px solid var(--accent) }
-.comic-hint { position:absolute; top:max(10px,env(safe-area-inset-top)); left:50%; transform:translateX(-50%); border-radius:18px; padding:5px 12px; font-size:12px; color:white; background:#122435dc; max-width:90%; text-align:center; }
+.comic-cancel { pointer-events:auto; cursor:pointer; color:inherit; background:none; border:0; padding:5px 4px 5px 12px; font:inherit; text-decoration:underline }
+body:has(.comic-stage.placing) #comicAdd { color:var(--accent); background:var(--paper) }
+.comic-hint { width:max-content; position:absolute; top:max(10px,env(safe-area-inset-top)); left:50%; transform:translateX(-50%); border-radius:18px; padding:5px 12px; font-size:12px; color:white; background:#122435dc; max-width:90%; text-align:center; }
 `
 
 // object-fit:contain 的留白不能算进页面；双页两张图各自靠书脊对齐。
@@ -45,12 +60,19 @@ const overlap = (a,b) => Math.max(0,Math.min(a.x+a.w,b.x+b.w)-Math.max(a.x,b.x))
   Math.max(0,Math.min(a.y+a.h,b.y+b.h)-Math.max(a.y,b.y))
 
 // 比较四边和四角的遮挡量，优先避开定位点、其他评论、对白。
-function place(el,x,y,width,height,obstacles) {
+function place(el,x,y,width,height,obstacles,bounds) {
   const w=el.offsetWidth, h=el.offsetHeight
   let best, score=Infinity
-  for (const [dx,dy] of [[20,-h/2],[-w-20,-h/2],[-w/2,20],[-w/2,-h-20],[16,16],[-w-16,16],[16,-h-16],[-w-16,-h-16]]) {
+  const options=[[22,-h/2],[-w-22,-h/2],[-w/2,22],[-w/2,-h-22],[18,18],[-w-18,18],[18,-h-18],[-w-18,-h-18]]
+  // 画面外的空白优先，双页共用外边缘。留出侧边翻页按钮和底部整页批注的位置。
+  for (const dx of [bounds.left-x-w-10,bounds.right-x+10]) {
+    if (x+dx<5 || x+dx+w>width-5) continue
+    for (const dy of [-h/2,8,-h-8,h/2+10,-1.5*h-10]) options.push([dx,dy])
+  }
+  for (const [dx,dy] of options) {
     const a = { x:Math.max(5,Math.min(width-w-5,x+dx)), y:Math.max(5,Math.min(height-h-5,y+dy)), w,h }
-    const s = obstacles.reduce((v,b)=>v+overlap(a,b)*b.weight,0) + Math.abs(a.x-x-dx)+Math.abs(a.y-y-dy)
+    const cover = Math.max(0,Math.min(a.x+w,bounds.right)-Math.max(a.x,bounds.left))
+    const s = cover*h*.05 + Math.hypot(a.x+w/2-x,a.y+h/2-y) + obstacles.reduce((v,b)=>v+overlap(a,b)*b.weight,0) + Math.abs(a.x-x-dx)+Math.abs(a.y-y-dy)
     if (s < score) { best=a; score=s }
   }
   el.style.left = best.x+'px'
@@ -58,7 +80,7 @@ function place(el,x,y,width,height,obstacles) {
   obstacles.push({ ...best,weight:100 })
 }
 
-export function createComicLayer({ stage,id,opt,touch,total,initialOcr,images,current,getAnnotations,onAnnotationClick,onSelect,onWordDblClick,onCreate,onLanguage,toast,action }) {
+export function createComicLayer({ stage,id,opt,touch,total,initialOcr,images,current,getAnnotations,numberOf,isNewAnnotation,onAnnotationClick,onSelect,onWordDblClick,onCreate,onLanguage,toast,action }) {
   node('style','',document.head).textContent = css
   const float = document.createElement('div')
   float.className='comic-float'
@@ -69,7 +91,7 @@ export function createComicLayer({ stage,id,opt,touch,total,initialOcr,images,cu
   const base='/api/books/'+encodeURIComponent(id)
   const planes=new Map()
   let lines={}, mode=initialOcr?.mode ?? 'off', busy=false, failed=false, done=0, revision=0, timer, raf
-  let focus=null, hover=null, dragging=false, adding=false, hintTimer, obstacles=[]
+  let thread=null, highlighted=null, edges={left:0,right:0}, focus=null, hover=null, dragging=false, adding=false, hintTimer, obstacles=[]
   const status = () => failed ? T('识别失败，请检查本机 OCR 组件后重试') : busy ? T('已识别 {done}/{total} 页',{done,total}) : ''
   function hint(message,ms) {
     clearTimeout(hintTimer)
@@ -86,7 +108,7 @@ export function createComicLayer({ stage,id,opt,touch,total,initialOcr,images,cu
     const version=++revision
     clearTimeout(timer)
     const previous=mode
-    if (choice) { mode=choice; if (choice==='off') hint('') }
+    if (choice) { mode=choice; if (choice==='off' && !adding) hint('') }
     try {
       const r=await post('/comic-ocr',{ pages:current(),mode:choice })
       if (version!==revision) return
@@ -148,7 +170,7 @@ export function createComicLayer({ stage,id,opt,touch,total,initialOcr,images,cu
     const sel=selection()
     if (sel) { dbl=Date.now(); onWordDblClick(sel) }
   })
-  const color = a => lineColor(a.color ?? (a.author==='me'?'blue':'purple'))
+  const color = a => pinColor(a)
   let closeTimer
   function leavePreview() {
     clearTimeout(closeTimer)
@@ -159,20 +181,27 @@ export function createComicLayer({ stage,id,opt,touch,total,initialOcr,images,cu
     const avoid=[...obstacles]
     for (const btn of dots.children) {
       const a=btn.ann
-      const open=opt.pins==='all' || a.id===focus || a.id===hover
+      btn.classList.toggle('hot', a.id===thread || a.id===highlighted)
+      const open=!thread && !adding && (opt.pins==='all' || a.id===focus || a.id===hover)
       btn.setAttribute('aria-expanded',String(open))
       if (!open) continue
       const bubble=btn.bubble ??= node('button','comic-bubble',bubbles)
       if (!bubble.isConnected) bubbles.append(bubble)
       stale.delete(bubble)
       bubble.style.setProperty('--dot',color(a))
-      if (!bubble.firstChild) { node('span','',bubble); node('small','',bubble) }
-      bubble.firstChild.textContent=a.note || a.quote
+      if (!bubble.firstChild) { node('b','',bubble); node('span','',bubble); node('small','',bubble) }
+      bubble.firstChild.dataset.number=btn.dataset.number
+      const reply = !a.note && a.replies.at(-1)
+      const speaker = reply || a
+      bubble.firstChild.textContent=(speaker.author==='me'?T('我'):moreadAi.who(speaker))+' · '+T('第{n}页',{n:a.section+1})
+      bubble.children[1].textContent=reply ? reply.text || T('图片') : a.note || a.quote
       bubble.lastChild.textContent=T('讨论')+(a.replies.length ? ' · '+a.replies.length : '')+'  ›'
       bubble.onpointerenter=()=>clearTimeout(closeTimer)
       bubble.onpointerleave=leavePreview
       bubble.onclick=e=>{ e.stopPropagation(); onAnnotationClick(a.id,btn.getBoundingClientRect()) }
-      place(bubble,btn.px,btn.py,float.clientWidth,float.clientHeight,avoid)
+      const gutter=Math.max(edges.left,float.clientWidth-edges.right)
+      bubble.style.maxWidth=gutter>=206 ? Math.min(300,gutter-18)+'px' : ''
+      place(bubble,btn.px,btn.py,float.clientWidth,float.clientHeight,avoid,edges)
     }
     for (const el of stale) el.remove()
   }
@@ -187,16 +216,29 @@ export function createComicLayer({ stage,id,opt,touch,total,initialOcr,images,cu
   }
   // 识别结果、图片解码和滚动都可能在点按中间触发。保留原按钮和手势状态。
   function addDot(a,b,v,stale) {
-    const x=b.x+a.pin.x*b.w-v.x, y=b.y+a.pin.y*b.h-v.y
-    if (x<0 || y<0 || x>v.width || y>v.height) return
+    const tx=b.x+a.pin.x*b.w-v.x, ty=b.y+a.pin.y*b.h-v.y
+    if (tx<0 || ty<0 || tx>v.width || ty>v.height) return
+    // 只挪显示按钮，不改原图落点。邻近或重合的点向外错开，用短线连回原位。
+    const size=touch?38:32
+    let x,y
+    for (let i=0;i<=64;i++) {
+      const r=Math.ceil(i/8)*size, angle=i*Math.PI/4
+      x=Math.max(17,Math.min(stage.clientWidth-17,tx+r*Math.cos(angle)))
+      y=Math.max(17,Math.min(stage.clientHeight-17,ty+r*Math.sin(angle)))
+      if (!obstacles.some(o=>o.dot && Math.hypot(o.x+14-x,o.y+14-y)<size-1)) break
+    }
     const btn=stale.get(a.id) ?? node('button','comic-dot',dots)
     stale.delete(a.id)
     btn.pageBox=b;btn.viewport=v
     btn.ann=a;btn.px=x;btn.py=y
     btn.style.cssText='left:'+x+'px;top:'+y+'px'
     btn.style.setProperty('--dot',color(a))
-    btn.setAttribute('aria-label',T('批注')+' '+(a.note || a.quote))
-    obstacles.push({ x:x-14,y:y-14,w:28,h:28,weight:150 })
+    btn.dataset.number=numberOf(a)
+    btn.toggleAttribute('data-new',!!isNewAnnotation?.(a))
+    const stem=btn.firstChild ?? node('i','',btn)
+    stem.style.cssText='width:'+Math.max(0,Math.hypot(tx-x,ty-y)-11)+'px;transform:rotate('+Math.atan2(ty-y,tx-x)+'rad)'
+    btn.setAttribute('aria-label',T('批注')+' '+btn.dataset.number+' '+(a.note || a.quote))
+    obstacles.push({ x:x-14,y:y-14,w:28,h:28,weight:150,dot:true })
     if (btn.onclick) return
     let origin, moved=false
     btn.onpointerenter=e=>{ if (e.pointerType==='mouse' && !dragging) { clearTimeout(closeTimer);hover=a.id;drawBubbles() } }
@@ -234,10 +276,15 @@ export function createComicLayer({ stage,id,opt,touch,total,initialOcr,images,cu
     const v=stage.getBoundingClientRect(), seen=new Set()
     const stale=new Map([...dots.children].map(el=>[el.ann.id,el]))
     obstacles=[]
+    edges={left:v.width,right:0}
+    const notes=stage.parentElement.querySelector('.comic-notes')?.getBoundingClientRect()
+    if (notes?.height) obstacles.push({x:notes.left-v.left,y:notes.top-v.top,w:notes.width,h:notes.height,weight:100})
     for (const img of images()) {
       if (!img.naturalWidth || !img.isConnected) continue
       const b=bounds(img), n=+img.dataset.page
       if (b.y+b.h<v.top || b.y>v.bottom) continue
+      edges.left=Math.min(edges.left,b.x-v.left)
+      edges.right=Math.max(edges.right,b.x+b.w-v.left)
       seen.add(n)
       let p=planes.get(n)
       if (!p) { p=node('div','comic-plane',stage);p.dataset.page=n;planes.set(n,p) }
@@ -260,7 +307,7 @@ export function createComicLayer({ stage,id,opt,touch,total,initialOcr,images,cu
         if (!img.naturalWidth) continue
         const b=bounds(img)
         if (e.clientX<b.x || e.clientX>b.x+b.w || e.clientY<b.y || e.clientY>b.y+b.h) continue
-        adding=false;hint('')
+        setAdding(false)
         const section=+img.dataset.page
         onCreate({ section,text:T('第{n}页',{n:section+1}),pin:pinAt(b,e.clientX,e.clientY),rect:new DOMRect(e.clientX,e.clientY,1,1) })
         return
@@ -270,14 +317,28 @@ export function createComicLayer({ stage,id,opt,touch,total,initialOcr,images,cu
       focus=hover=null;drawBubbles()
     }
   },true)
-  document.addEventListener('keydown',e=>{ if (e.key==='Escape') { adding=false;hint('');focus=hover=null;drawBubbles() } })
+  document.addEventListener('keydown',e=>{ if (e.key==='Escape') { setAdding(false) } })
   // 旧的绝对定位文字层会撑大滚动范围。先移除再测量新页面。
   function clearPlanes() {
     for (const p of planes.values()) p.remove()
     planes.clear()
   }
-  return { refresh, clearPlanes, adding:()=>adding, mode:()=>mode, recognize, status,
-    add(){ adding=!adding;hint(adding ? T('点画面放置批注，再点写批注可取消') : '') },
+  function setAdding(on) {
+    adding=on
+    stage.classList.toggle('placing',on)
+    hint(on ? T('点画面放置批注') : '')
+    if (on) {
+      const cancel=node('button','comic-cancel',hints)
+      cancel.textContent=T('取消')
+      cancel.onclick=()=>setAdding(false)
+    }
+    focus=hover=null
+    drawBubbles()
+  }
+  return { refresh, clearPlanes,
+    thread(id){ thread=id; focus=hover=null; drawBubbles() },
+    highlight(id){ highlighted=id; drawBubbles() }, adding:()=>adding, mode:()=>mode, recognize, status,
+    add(){ setAdding(!adding) },
     relocate(){
       focus=hover=null
       refresh()

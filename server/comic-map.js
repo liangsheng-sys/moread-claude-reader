@@ -1,4 +1,6 @@
 // 坐标始终指向原图（左上角为 0,0）。支持格号、OCR 行和直接坐标，缩放和换算在这里做。
+export const isComic = meta => ['cbz', 'cbr'].includes(meta?.sourceFormat)
+
 const size = 8
 const letters = 'ABCDEFGH'
 export function comicTarget(cell, lines = []) {

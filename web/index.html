@@ -292,7 +292,8 @@ const match = b => (filter.status === 'all' || b.readStatus === filter.status)
   && (!filter.tag || (filter.tag.startsWith('cat:') ? b.category === filter.tag.slice(4) : b.tags.includes(filter.tag.slice(4))))
   && textMatch(b.title, b.author)
 const tagText = t => tagColorsOn() ? `<span class="${tagCls(t).trim()}">#${esc(t)}</span>` : '#' + esc(t)
-const tagLine = b => (b.category || b.tags.length || b.kind === 'fiction') ? `<div class="tags" data-no-i18n>${[b.kind === 'fiction' && T('小说'), b.category && icon('folder', { size: 13 }) + ' ' + esc(b.category), ...b.tags.map(tagText)].filter(Boolean).join(' ')}</div>` : ''
+const storyKind = b => ['cbz','cbr'].includes(b.format) ? T('漫画') : T('小说')
+const tagLine = b => (b.category || b.tags.length || b.kind === 'fiction') ? `<div class="tags" data-no-i18n>${[b.kind === 'fiction' && storyKind(b), b.category && icon('folder', { size: 13 }) + ' ' + esc(b.category), ...b.tags.map(tagText)].filter(Boolean).join(' ')}</div>` : ''
 // ---------- 排序 ----------
 const SORTS = [['recent', T('最近阅读')], ['added', T('加入书库时间')], ['title', T('书名')], ['author', T('作者')], ['progress', T('阅读进度')], ['time', T('阅读时长')], ['list', T('书单顺序')]]
 const zh = (a, b) => String(a).localeCompare(String(b), 'zh-Hans-CN')
@@ -354,7 +355,7 @@ async function openMenu(id, anchor) {
     <input type="text" id="newTag" placeholder="${T('新标签，回车添加')}">
     <h4>${T('类型')}${b.kind !== 'fiction' && b.kindHint === 'fiction' ? ` <span class="hint">· ${T('看起来像小说')}</span>` : ''}</h4>
     <button class="act${b.kind !== 'fiction' ? ' on' : ''}" data-kind="study" title="${TA('Claude 整理术语、大纲、自测题')}">${TA('学习类')}</button>
-    <button class="act${b.kind === 'fiction' ? ' on' : ''}" data-kind="fiction" title="${TA('Claude 像一起追书的朋友：整理人物、伏笔、剧情摘要，防剧透更严')}">${TA('小说')}</button>
+    <button class="act${b.kind === 'fiction' ? ' on' : ''}" data-kind="fiction" title="${TA('Claude 像一起追书的朋友：整理人物、伏笔、剧情摘要，防剧透更严')}">${storyKind(b)}</button>
     <h4>${T('阅读状态 · 现在是「{status}」', { status: STATUS_LABEL[b.readStatus] })}</h4>
     <button class="act${b.shelved ? ' on' : ''}" data-shelve="${b.shelved ? 0 : 1}" title="${T('暂时不读了，筛选时单独归一类。再翻页会自动回到「在读」')}">${T('搁置')}</button>
     <button class="act${b.finished ? ' on' : ''}" data-finish="${b.finished ? 0 : 1}">${T('已读完')}</button>

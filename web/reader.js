@@ -178,7 +178,7 @@ const S = {
   furthest: book.furthest,
   tab: 'toc',
   tocView: 'toc',
-  annFilter: 'all',
+  annFilter: comic ? 'page' : 'all',
   favSort: 'pos',
   termQuery: '',
   search: { q: '', result: null, loading: false },
@@ -234,7 +234,10 @@ let progressTimer
 function relocate(p) {
   if (!switching && Number.isInteger(p.section)) noteTimeSection(p.section)
   S.pos = { ...S.pos, ...p }
-  if (comic) viewer?.highlightIndex(panel)
+  if (comic) {
+    viewer?.highlightIndex(panel)
+    if (viewer && S.tab==='ann' && S.annFilter==='page') { renderPanel(); panel.scrollTop=0 }
+  }
   $('#where').textContent = [p.tocLabel ?? (isPdf ? tocTitleAt(p.section) : ''), p.label].filter(Boolean).join(' · ')
   $('#progressBar i').style.width = `${Math.round((p.fraction ?? 0) * 100)}%`
   renderEta()
@@ -724,8 +727,8 @@ const expandBody = a => {
 }
 
 // 「批注」页的筛选。双伴读时伴读那一项分成 Claude、Gemini 两项
-const byFilter = a => S.annFilter === 'all' || (S.annFilter === 'me' || !moreadAi.duo() ? a.author === S.annFilter : a.author === 'claude' && moreadAi.speaker(a) === S.annFilter)
-const filterChips = () => [['all', TA('全部')], ['me', TA('我的')], ...(moreadAi.duo() ? [['claude', 'Claude'], ['agy', 'Gemini']] : [['claude', moreadAi.name()]])]
+const byFilter = a => S.annFilter==='page' ? viewer?.onPage(a) : S.annFilter === 'all' || (S.annFilter === 'me' || !moreadAi.duo() ? a.author === S.annFilter : a.author === 'claude' && moreadAi.speaker(a) === S.annFilter)
+const filterChips = () => [...(comic ? [['page', T('本页')]] : []), ['all', TA('全部')], ['me', TA('我的')], ...(moreadAi.duo() ? [['claude', 'Claude'], ['agy', 'Gemini']] : [['claude', moreadAi.name()]])]
 /** 这条批注里伴读最后写的那一句（批注本身或回复） */
 const lastAi = a => a.replies.filter(r => r.author === 'claude').at(-1) ?? a
 function renderAnnotations() {
@@ -739,15 +742,18 @@ function renderAnnotations() {
   const withReplies = list.filter(a => a.replies.length)
   const allOpen = withReplies.length > 0 && withReplies.every(a => S.expanded.has(a.id))
   const toggleAll = withReplies.length ? `<button class="link-btn" data-expandall="${allOpen ? 'fold' : 'open'}" title="${allOpen ? T('收起所有批注下的讨论') : T('展开所有批注下的讨论')}">${allOpen ? T('全部折叠') : T('全部展开')}</button>` : ''
-  panel.innerHTML = `<div class="chips">${filterChips().map(([k, l]) => `<button class="chip${S.annFilter === k ? ' on' : ''}" data-filter="${k}">${l}</button>`).join('')}<span style="flex:1"></span>${toggleAll}</div>` +
+  const pageTools = comic ? `<div class="comic-tools"><strong>${esc(S.annFilter==='page' ? S.pos?.label ?? '' : T('批注'))}</strong><span style="flex:1"></span><button class="link-btn" data-toggle-pins>${viewer?.pinsHidden()?T('显示批注'):T('隐藏批注')}</button><button class="link-btn" data-add-pin>${icon('plus',{size:15})} ${T('写批注')}</button></div>` : ''
+  panel.innerHTML = pageTools + `<div class="chips">${filterChips().map(([k, l]) => `<button class="chip${S.annFilter === k ? ' on' : ''}" data-filter="${k}">${l}</button>`).join('')}<span style="flex:1"></span>${toggleAll}</div>` +
     (list.length ? list.map(a => {
       const open = S.expanded.has(a.id)
       const isFresh = fresh.has(a.id)
       const newTip = a.author === 'claude' && !a.replies.some(r => r.author === 'claude') ? TB('Claude 新留的批注', a) : TB('Claude 新写了回复', lastAi(a))
       const divider = firsts.has(a.id) ? `<div class="batch-divider" title="${esc(TB('这一批批注是 Claude 同一次随读写的', a))}"><span>${esc(batchLabel(a))}</span></div>` : ''
-      return divider + `<div class="card${isFresh ? ' is-new' : ''}${open ? ' open' : ''}" data-ann="${a.id}" data-section="${a.section}"><div class="head">${avatar(a.author, a)}${a.author === 'claude' ? moreadAi.nameTag(a) : ''}<span>${esc(where(a.section))}</span>${a.proactive ? `<span title="${esc(TB('Claude 主动留下的', a))}">· ${TA('随读')}</span>` : ''}${readingTag(a)}${isFresh ? `<span class="new-tag" title="${esc(newTip)}">${TA('新')}</span>` : ''}<span style="flex:1"></span>${a.replies.length ? `${icon('message-square', { size: 13 })} ${a.replies.length}` : ''}${star(a.favoritedAt, `data-favann="${a.id}"`)}</div>${modelTag(a.author, a.model) || moreadAi.toTag(a) ? `<div class="model-line">${modelTag(a.author, a.model)}${moreadAi.toTag(a)}</div>` : ''}<div class="quote${open || S.expandAll ? ' full' : ''}" style="border-color:${lineColor(a.color)}">${esc(a.quote)}</div>${a.ocrUnmatched ? `<div class="hint" title="${esc(a.ocrQuote ?? a.quote)}">${TA('这一页的文字顺序调整过，这条划线在页面上对不上了，内容都还在')}</div>` : ''}${a.note ? `<div class="md">${mdp(a.note)}</div>` : ''}${open ? expandBody(a) : ''}</div>`
+      const excerpt = comic && !viewer.hasQuote(a) ? '' : `<div class="quote${open || S.expandAll ? ' full' : ''}" style="border-color:${lineColor(a.color)}">${esc(a.quote)}</div>`
+      const latest = comic && !open && a.replies.length ? `<div class="comic-last">${esc(whoName(a.replies.at(-1).author,a.replies.at(-1)))} · ${esc(a.replies.at(-1).text || T('图片'))}</div>` : ''
+      return divider + `<div class="card${isFresh ? ' is-new' : ''}${open ? ' open' : ''}" data-ann="${a.id}" data-section="${a.section}"><div class="head">${comic ? viewer?.badge(a) ?? '' : ''}${avatar(a.author, a)}${a.author === 'claude' ? moreadAi.nameTag(a) : ''}<span>${esc(where(a.section))}</span>${a.proactive ? `<span title="${esc(TB('Claude 主动留下的', a))}">· ${TA('随读')}</span>` : ''}${readingTag(a)}${isFresh ? `<span class="new-tag" title="${esc(newTip)}">${TA('新')}</span>` : ''}<span style="flex:1"></span>${a.replies.length ? `${icon('message-square', { size: 13 })} ${a.replies.length}` : ''}${star(a.favoritedAt, `data-favann="${a.id}"`)}</div>${modelTag(a.author, a.model) || moreadAi.toTag(a) ? `<div class="model-line">${modelTag(a.author, a.model)}${moreadAi.toTag(a)}</div>` : ''}${excerpt}${a.ocrUnmatched ? `<div class="hint" title="${esc(a.ocrQuote ?? a.quote)}">${TA('这一页的文字顺序调整过，这条划线在页面上对不上了，内容都还在')}</div>` : ''}${a.note ? `<div class="md">${mdp(a.note)}</div>` : ''}${latest}${open ? expandBody(a) : ''}</div>`
     }).join('')
-      : `<div class="empty">${TA('还没有批注。<br>选中文字就能划线，或者让 Claude 在书上留言。')}</div>`)
+      : comic ? `<div class="empty">${T('点「写批注」，再点画面上的位置。')}</div>` : `<div class="empty">${TA('还没有批注。<br>选中文字就能划线，或者让 Claude 在书上留言。')}</div>`)
   if (focus) {
     const ta = panel.querySelector(`[data-replyfor="${focus}"]`)
     if (ta) { ta.focus(); ta.setSelectionRange(caret, caret) }
@@ -822,7 +828,8 @@ function clearWaiting(rerender = true) {
 }
 function renderChat() {
   panel.innerHTML = S.messages.length
-    ? `<div class="chat">${S.messages.map(m => `<div class="msg ${m.role === 'claude' ? 'claude' : 'me'}">${msgAvatar(m)}<div class="body">${(moreadAi.duo() || m.participant) && m.role === 'claude' ? `<div class="who">${moreadAi.nameTag(m, m.persona ? `${esc(m.persona.name)} · ${moreadAi.who(m)}` : undefined)}${moreadAi.toTag(m)}</div>` : m.persona ? `<div class="who">${esc(m.persona.name)}</div>` : ''}${m.quote ? `<div class="quote" data-locate="${m.section}" data-quote="${esc(m.quote)}" style="cursor:pointer">${esc(m.quote)}</div>` : ''}${thumbsHtml(m.images, base)}${m.text ? `<div class="md">${mdp(m.text)}</div>` : ''}<time>${fmtTime(m.at)}${m.section != null ? ` · ${esc(where(m.section))}` : ''}</time>${modelTag(m.role, m.model)}${star(m.favoritedAt, `data-favmsg="${m.id}"`)}${waiting.has(m.id) ? `<div class="wait-hint">${TA('Claude 正在忙别的，写完就来')}</div>` : ''}</div></div>`).join('')}</div>`
+    ? `<div class="chat">${S.messages.map(m => `<div class="msg ${m.role === 'claude' ? 'claude' : 'me'}">${msgAvatar(m)}<div class="body">${(moreadAi.duo() || m.participant) && m.role === 'claude' ? `<div class="who">${moreadAi.nameTag(m, m.persona ? `${esc(m.persona.name)} · ${moreadAi.who(m)}` : undefined)}${moreadAi.toTag(m)}</div>` : m.persona ? `<div class="who">${esc(m.persona.name)}</div>` : ''}${m.quote ? `<div class="quote" data-locate="${m.section}" data-quote="${esc(m.quote)}" style="cursor:pointer">${esc(m.quote)}</div>` : ''}${thumbsHtml(m.images, base)}${m.text ? `<div class="md">${mdp(m.text)}</div>` : ''}<time>${fmtTime(m.at)}${comic && Number.isInteger(m.section) ? ` · <button class="link-btn" data-comic-msg="${m.id}">${esc(where(m.section))} ↗</button>` : m.section != null ? ` · ${esc(where(m.section))}` : ''}</time>${modelTag(m.role, m.model)}${star(m.favoritedAt, `data-favmsg="${m.id}"`)}${waiting.has(m.id) ? `<div class="wait-hint">${TA('Claude 正在忙别的，写完就来')}</div>` : ''}</div></div>`).join('')}</div>`
+    : comic ? `<div class="empty">${T('点「问这一页」框选画面，或点铅笔在图上写批注。')}</div>`
     : `<div class="empty">${TA('这里是你和 Claude 的伴读对话。<br>选中文字点「问 Claude」，或在下面直接留言。')}</div>`
 }
 
@@ -928,6 +935,12 @@ async function request(text) {
 panel.addEventListener('load', e => { if (e.target.classList?.contains('att') && S.tab === 'chat' && panel.scrollHeight - panel.scrollTop - panel.clientHeight < e.target.offsetHeight + 80) panel.scrollTop = panel.scrollHeight }, true)
 panel.addEventListener('click', async e => {
   const t = e.target
+  if (comic && t.closest('[data-comic-msg]')) {
+    const m=S.messages.find(m=>m.id===t.closest('[data-comic-msg]').dataset.comicMsg)
+    if (!wide()) side.hidden=true
+    if (m) viewer.goToAnn(m)
+    return
+  }
   if (t.closest('[data-export]')) return openExport(t.closest('[data-export]').dataset.export)
   const pl = t.closest('.pagelink')
   if (pl) { e.preventDefault(); e.stopPropagation(); return viewer?.goTo(Number(pl.dataset.page) - Number(comic)) }
@@ -959,9 +972,11 @@ panel.addEventListener('click', async e => {
     return renderPanel()
   }
   if (t.closest('a[href]')) return
+  if (comic && t.closest('[data-toggle-pins]')) return viewer.togglePins()
+  if (comic && t.closest('[data-add-pin]')) { if (!wide()) side.hidden=true; return viewer.setDisplay('pins','add') }
   const ea = t.closest('[data-expandall]')
   if (ea) {
-    const list = S.annotations.filter(a => a.replies.length && (S.annFilter === 'all' || a.author === S.annFilter))
+    const list = S.annotations.filter(a => a.replies.length && byFilter(a))
     // 全部展开时没有讨论的卡片也显示完整原文
     S.expandAll = ea.dataset.expandall === 'open'
     for (const a of list) {
@@ -1034,6 +1049,11 @@ panel.addEventListener('click', async e => {
 async function openAnn(annId, rect) {
   const a = S.annotations.find(x => x.id === annId)
   if (!a) return
+  if (comic) {
+    if (!wide()) side.hidden=true
+    viewer.goToAnn(a)
+    return showPopover(annId,rect)
+  }
   await viewer?.goToAnn(a)
   setTimeout(() => showPopover(annId, rect), 300)
 }
@@ -1062,24 +1082,40 @@ window.addEventListener('moread:ai', () => {
   renderStatus()
   if (!panel.querySelector('textarea')?.value && !document.activeElement?.closest?.('#panel')) renderPanel()   // 正在写字时不重画，免得丢草稿
 })
-let comicPage = null
+let sendingComic = false
 async function openExport(key) {
   const { openDiscussionExport } = await import('./discussion-export.js')
   openDiscussionExport(book, S.messages, S.annotations, key)
 }
 $('#exportChat').onclick = () => openExport('chat')
-const chatAtt = attach({ textarea: $('#chatInput'), strip: $('#chatStrip'), base, toast, onChange: () => {
-  if ($('#chatStrip').hidden) comicPage = null
+const chatAtt = attach({ textarea: $('#chatInput'), strip: $('#chatStrip'), base, toast, onChange: source => {
+  if (source) {
+    const label = document.createElement('small')
+    label.textContent = where(source.section) + ' · ' + (source.pin ? T('框选区域') : T('整页'))
+    $('#chatStrip').append(label)
+  }
 } })
 async function sendChat() {
   await chatAtt.wait()
   const text = $('#chatInput').value.trim()
   const images = chatAtt.ready()
-  const section = images.length && comicPage != null ? comicPage : S.pos?.section
+  const source = chatAtt.source()
+  const section = source?.section ?? S.pos?.section
   if (!text && !images.length) return
+  if (comic) {
+    if (sendingComic) return
+    sendingComic = true
+    $('#chatSend').disabled = true
+    try {
+      await api(`${base}/ask`, { method:'POST', body:{ text, images, audience:audience(), section, pin:source?.pin } })
+      if ($('#chatInput').value.trim()===text) $('#chatInput').value=''
+      chatAtt.removeSent(images)
+    } catch { toast(T('没发出去，再试一次')) }
+    finally { sendingComic=false; $('#chatSend').disabled=false }
+    return
+  }
   $('#chatInput').value = ''
   chatAtt.clear()
-  comicPage = null
   try { await api(`${base}/ask`, { method: 'POST', body: { text, images, audience: audience(), section } }) } catch {
     // 没发出去（比如阅读器被关掉了）：写的字放回去
     const ta = $('#chatInput')
@@ -1140,7 +1176,7 @@ selbar.addEventListener('click', async e => {
     const askAtt = attach({ textarea: $('#askInput'), strip: $('#askStrip'), base, toast, onChange: () => place(selbar, sel.rect) })
     const send = async () => {
       await askAtt.wait()
-      await api(`${base}/ask`, { method: 'POST', body: { audience: audience(), section: sel.section, quote: sel.text, text: $('#askInput').value.trim(), images: askAtt.ready() } })
+      await api(`${base}/ask`, { method: 'POST', body: { audience: audience(), section: sel.section, quote: sel.text, pin:sel.pin, text: $('#askInput').value.trim(), images: askAtt.ready() } })
       viewer.clearSelection(); hideSelbar()
       if (!$('#side').hidden) setTab('chat')
       toast(S.status.group ? T('已发到讨论') : S.status.online ? TA('已发给 Claude') : TA('已发给 Claude，回终端说一声就行'))
@@ -1162,18 +1198,23 @@ function showPopover(annId, rect, { compose } = {}) {
   const same = popId === annId && !pop.hidden
   const draft = same ? $('#replyInput')?.value ?? '' : popDrafts.get(annId) ?? ''
   const hadFocus = same && document.activeElement?.id === 'replyInput'
+  const caret = hadFocus && [document.activeElement.selectionStart, document.activeElement.selectionEnd]
+  const previousTop = pop.scrollTop
+  const follow = same && pop.scrollHeight - previousTop - pop.clientHeight < 48
   if (!same) popCompose = !!compose
   popRect = same && popRect ? popRect : rect
   popId = annId
   hideSelbar()
   markSeen(a)
+  if (comic) { viewer.thread(annId); viewer.highlight(null) }
   const mine = a.author === 'me'
   const placeholder = esc(popCompose ? TA('写批注…（Ctrl+Enter 保存）') : mine ? TA('写点想法，或问问 Claude…') : TA('回复 Claude…（可粘贴图片）'))
   const right = popCompose
     ? `<button class="btn" data-reply>${TA('问 Claude')}</button><button class="btn primary" data-savenote>${TA('保存')}</button>`
     : `${mine ? `<button class="btn" data-savenote>${TA('存为想法')}</button>` : ''}<button class="btn primary" data-reply>${mine ? TA('问 Claude') : TA('回复')}</button>`
-  pop.innerHTML = `<div class="head" style="display:flex;gap:8px;align-items:center;font-size:12px;color:var(--ink-3)">${avatar(a.author, a)}<span class="who${a.author === 'claude' && moreadAi.duo() ? ` who-name${moreadAi.cls(a)}` : ''}">${whoName(a.author, a)}</span>${modelTag(a.author, a.model)}${moreadAi.toTag(a)}<span>${esc(where(a.section))} · ${fmtTime(a.createdAt)}</span>${readingTag(a)}<span style="flex:1"></span>${star(a.favoritedAt, 'data-favpop')}</div>
-    <div class="quote full" style="border-color:${lineColor(a.color)}">${esc(a.quote)}</div>
+  pop.innerHTML = `<div class="head" style="display:flex;gap:8px;align-items:center;font-size:12px;color:var(--ink-3)">${comic?viewer.badge(a):''}${avatar(a.author, a)}<span class="who${a.author === 'claude' && moreadAi.duo() ? ` who-name${moreadAi.cls(a)}` : ''}">${whoName(a.author, a)}</span>${modelTag(a.author, a.model)}${moreadAi.toTag(a)}<span>${esc(where(a.section))} · ${fmtTime(a.createdAt)}</span>${readingTag(a)}<span style="flex:1"></span>${star(a.favoritedAt, 'data-favpop')}${comic ? `<button class="icon-btn" data-close-pin title="${T('关闭（Esc）')}">${icon('x',{size:16})}</button>` : ''}</div>
+    ${comic ? '<div class="pin-view"></div>' : ''}
+    ${!comic || viewer.hasQuote(a) ? `<div class="quote full" style="border-color:${lineColor(a.color)}">${esc(a.quote)}</div>` : ''}
     ${a.note ? `<div class="md">${mdp(a.note)}</div>` : ''}
     <div class="replies">${a.replies.map(replyRow).join('')}</div>
     <div class="attach-strip" id="replyStrip" style="margin-top:10px" hidden></div><textarea id="replyInput" data-mention rows="${popCompose ? 3 : 2}" style="margin-top:10px" placeholder="${placeholder}"></textarea>
@@ -1184,9 +1225,28 @@ function showPopover(annId, rect, { compose } = {}) {
   input.addEventListener('keydown', e => {
     if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); pop.querySelector(popCompose ? '[data-savenote]' : '[data-reply]')?.click() }
   })
+  if (comic) viewer.preview(a,pop.querySelector('.pin-view'))
   place(pop, popRect, true)
+  if (comic) {
+    // 有侧栏时将讨论放在侧栏内，给画面留出完整的阅读区域。
+    const r=side.getBoundingClientRect()
+    const dock=wide() && !side.hidden && r.width>=300
+    pop.classList.toggle('pin-dock',dock)
+    if (dock) Object.assign(pop.style,{left:r.left+'px',top:r.top+'px',width:r.width+'px'})
+    else {
+      pop.style.width=''
+      const dot=[...document.querySelectorAll('.comic-dot')].find(el=>el.ann.id===annId)
+      const x=dot?.getBoundingClientRect().x ?? rect.left
+      pop.style.left=(x>innerWidth/2 ? 12 : Math.max(8,innerWidth-pop.offsetWidth-12))+'px'
+    }
+    if (same) pop.scrollTop = follow ? pop.scrollHeight : previousTop
+    else pop.scrollTop = a.replies.length || popCompose ? pop.scrollHeight : 0
+  }
   if (popCompose && !same) input.focus()
-  else if (hadFocus) input.focus()
+  else if (hadFocus) {
+    input.focus({preventScroll:true})
+    input.setSelectionRange(...caret)
+  }
 }
 function hidePopover() {
   if (pop.hidden) return
@@ -1201,6 +1261,7 @@ function hidePopover() {
     const text = $('#replyInput')?.value ?? ''
     if (text.trim()) popDrafts.set(popId, text); else popDrafts.delete(popId)
   }
+  if (comic) { viewer.thread(null); pop.classList.remove('pin-dock'); pop.style.width='' }
   popCompose = false
   pop.hidden = true; popId = null; popRect = null
 }
@@ -1219,6 +1280,7 @@ async function deleteAnnotation(a) {
   })
 }
 pop.addEventListener('click', async e => {
+  if (e.target.closest('[data-close-pin]')) return hidePopover()
   const pl = e.target.closest('.pagelink')
   if (pl) { e.preventDefault(); hidePopover(); return viewer?.goTo(Number(pl.dataset.page) - Number(comic)) }
   const a = S.annotations.find(x => x.id === popId)
@@ -1237,6 +1299,10 @@ pop.addEventListener('click', async e => {
     if (compose) hidePopover()
   }
   const patt = replyAtts.get('pop:' + a.id)
+  if (e.target.closest('[data-reply]') && patt?.pending()) {
+    await patt.wait()
+    if (popId!==a.id || $('#replyInput').value.trim()!==text) return
+  }
   if (e.target.closest('[data-reply]') && (text || patt?.ready().length)) {
     popCompose = false
     $('#replyInput').value = ''
@@ -1558,6 +1624,8 @@ function hotkey(e) {
     S.tocView = 'toc'
     setTab('toc')
   })
+  if (comic && key==='h' && viewer && !overlaysOpen()) return done(()=>viewer.togglePins())
+  if (comic && key==='n' && viewer && !overlaysOpen()) return done(()=>viewer.setDisplay('pins','add'))
   if (key === 'b') return done(() => $('#bookmark').click())
   if (key === '[' || key === '【') return done(toggleSide)
   if (key === 'f') return done(() => setChrome(!chromeOff))
@@ -1576,6 +1644,8 @@ const KEYS = () => [
     ['← / →', T('按翻页方向切换书页')],
     [T('↓ / PageDown / 空格'), T('往下一屏，页底继续翻页')],
     [T('↑ / PageUp / Shift+空格'), T('往上一屏')],
+    ['N', T('写批注')],
+    ['H', T('隐藏批注')+' / '+T('显示批注')],
     [T('双击画面'), T('放大或还原，放大后可拖动'), true],
     [T('Ctrl + 滚轮'), T('以指针为中心缩放'), true],
     ['Alt+←', T('返回跳转前的位置')],
@@ -1685,6 +1755,7 @@ const common = {
 }
 try {
   viewer = comic ? await (await import('./m/comic.js')).createComicViewer({ ...common, id, toast, initialOcr:book.comicOcr, action:toastAction,
+    onPageNotes: () => { setChrome(false); side.hidden=false; S.annFilter='page'; setTab('ann'); panel.scrollTop=0 },
     onZoom: z => { $('#zoomFit').textContent = Math.round(z*100)+'%' },
     onLanguage: () => lang.refreshLanguage(),
     onCreate: async sel => {
@@ -1728,6 +1799,15 @@ if (comic) {
   focus.innerHTML = icon(chromeOff ? 'minimize' : 'maximize', {size:16})
   focus.onclick = () => { focus.blur(); setChrome(!chromeOff) }
   $('#display').after(focus)
+  const pin = document.createElement('button')
+  pin.className='btn'
+  pin.id='comicAdd'
+  pin.innerHTML=icon('pencil',{size:16})+'<span>'+T('写批注')+'</span>'
+  pin.title=T('写批注')+' (N)'
+  pin.onclick=()=>viewer.setDisplay('pins','add')
+  $('#zoomOut').before(pin)
+  panel.addEventListener('pointerover',e=>{ const card=e.target.closest('[data-ann]'); if (card) viewer.highlight(card.dataset.ann) })
+  panel.addEventListener('pointerout',e=>{ if (e.target.closest('[data-ann]') && !e.relatedTarget?.closest?.('[data-ann]')) viewer.highlight(null) })
   const ask = document.createElement('button')
   ask.className = 'btn'
   ask.id = 'comicAsk'
@@ -1735,11 +1815,10 @@ if (comic) {
   $('#zoomOut').before(ask)
   ask.onclick = async () => {
     const { choosePanel } = await import('./comic-ask.js')
-    choosePanel(viewer.visible(), S.pos.section, toast, (blob, page) => {
+    choosePanel(viewer.visible(), S.pos.section, toast, (blob, page, pin) => {
       if (chatAtt.count()) return toast(T('请先发送或移除已有附图'))
       setChrome(false); side.hidden = false; setTab('chat')
-      comicPage = page
-      chatAtt.add([blob])
+      chatAtt.add([blob],{section:page,pin})
       $('#chatInput').focus()
     })
   }
@@ -1758,7 +1837,7 @@ const sizeGroup = () => ({ key: 'fontSize', title: isPdf || comic ? T('缩放') 
 const focusGroup = () => ({ key: 'focus', title: T('专注模式（按 F 随时收起 / 展开）'), inline: true, value: focusPref, options: [['off', T('关')], ['on', T('进书时收起顶栏和侧栏')]] })
 const themeGroup = () => ({ key: 'theme', title: T('主题'), inline: true, theme: true, value: moreadTheme.get(), options: THEMES.map(t => [t[0], t[2]]) })
 function renderDisplayMenu() {
-  const groups = [sizeGroup(), ...viewer.displayGroups(), kindGroup(book.kind), themeGroup(), focusGroup()].filter(g => !g.hidden)
+  const groups = [sizeGroup(), ...viewer.displayGroups(), kindGroup(book.kind, comic), themeGroup(), focusGroup()].filter(g => !g.hidden)
   const note = viewer.typesetNote ? `<div class="menu-note">${T('排版设置按书的语言分开记：当前是{note}那一套', { note: esc(viewer.typesetNote) })}</div>` : ''
   menu.innerHTML = groups.map(g => {
     const title = g.title ? `<div class="menu-title">${esc(g.title)}</div>` : ''

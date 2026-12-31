@@ -39,7 +39,7 @@ export function attach({ textarea, strip, base, toast, onChange = () => {} }) {
   const draw = () => {
     strip.hidden = !items.length
     strip.innerHTML = items.map((it, i) => `<span class="th${it.meta ? '' : ' busy'}"><img src="${it.url}" alt="">${it.meta ? '' : '<i>…</i>'}<button type="button" data-rmimg="${i}" title="${T('去掉')}">${icon('x', { size: 12 })}</button></span>`).join('')
-    onChange()
+    onChange(items.find(it=>it.source)?.source)
   }
   const onStripClick = e => {
     const b = e.target.closest('[data-rmimg]')
@@ -48,10 +48,10 @@ export function attach({ textarea, strip, base, toast, onChange = () => {} }) {
     URL.revokeObjectURL(it.url)
     draw()
   }
-  async function add(files) {
+  async function add(files, source) {
     for (const file of files) {
       if (items.length >= MAX_IMAGES) { toast?.(T('一条消息最多 {n} 张图', { n: MAX_IMAGES })); break }
-      const it = { url: URL.createObjectURL(file) }
+      const it = { url: URL.createObjectURL(file), source }
       items.push(it)
       draw()
       it.promise = (async () => {
@@ -92,6 +92,14 @@ export function attach({ textarea, strip, base, toast, onChange = () => {} }) {
   bind(textarea, strip)
   return {
     bind, add,
+    removeSent(images) {
+      for (let i=items.length-1;i>=0;i--) if (images.includes(items[i].meta)) {
+        URL.revokeObjectURL(items[i].url)
+        items.splice(i,1)
+      }
+      draw()
+    },
+    source: () => items.find(it=>it.source)?.source,
     ready: () => items.filter(i => i.meta).map(i => i.meta),
     count: () => items.length,
     pending: () => items.filter(i => !i.meta).length,

@@ -38,6 +38,17 @@ try {
 }
 const isPdf = book.format === 'pdf'
 const comic = ['cbz', 'cbr'].includes(book.format)
+if (comic) {
+  S.annFilter='page'
+  const keys=rd.querySelector('.keys')
+  const toggle=document.createElement('button')
+  toggle.className='toggle-pins'
+  toggle.dataset.togglePins=''
+  toggle.onclick=()=>{ viewer.togglePins(); menu(false) }
+  $('#name').after(toggle)
+  keys.style.gridTemplateColumns='repeat(5,1fr)'
+  keys.querySelector('[data-key=ann]').insertAdjacentHTML('afterend',`<button data-key="pin">${icon('plus',{size:22})}${T('写批注')}</button>`)
+}
 rd.classList.toggle('pdf', isPdf || comic)
 document.title = $('#name').textContent = book.title
 const tocAt = s => book.toc.filter(t => t.section != null && t.section <= s).pop()?.title
@@ -246,7 +257,7 @@ slide.onchange = () => {
 }
 rd.querySelector('.keys').onclick = e => {
   const k = e.target.closest('[data-key]')?.dataset.key
-  if (k) ({ toc: showToc, ann: showAnns, chat: showChat, look: showLook })[k]()
+  if (k) ({ toc: showToc, ann: showAnns, pin:()=>{ menu(false); viewer.setDisplay('pins','add') }, chat: showChat, look: showLook })[k]()
 }
 $('#search').onclick = showSearch
 
@@ -302,7 +313,7 @@ selEl.onclick = async e => {
   if (act === 'dict') return void comicLookup(s)
   if (act === 'copy') return void copy(s.text)
   if (act === 'wavy') return void addAnn(s, 'blue', '', 'wavy')
-  if (act === 'ask') { S.cite = { section: s.section, quote: s.text }; return showChat(true) }
+  if (act === 'ask') { S.cite = { section: s.section, quote: s.text, pin:s.pin }; return showChat(true) }
   composeNote(s)
 }
 async function comicLookup(s) {
@@ -358,14 +369,62 @@ async function addAnn(s, color, note = '', style = 'highlight') {
 }
 function composeNote(s) {
   const el = openSheet({
-    name: 'note', title: T('写批注'), body: `<div class="q">${esc(s.text)}</div>`,
+    name: 'note', title: T('写批注')+(comic?' · '+where(s.section):''), body: comic && s.pin ? '<div class="pin-view"></div>' : `<div class="q">${esc(s.text)}</div>`,
     foot: `<div class="ask"><textarea rows="2" placeholder="${T('写下你的想法…')}"></textarea><button class="send" aria-label="${T('保存')}">${icon('check', { size: 20 })}</button></div>`,
   })
   const ta = el.querySelector('textarea'), btn = el.querySelector('.send')
+  let anchor, ask
+  if (comic && s.pin) {
+    viewer.preview(s,el.querySelector('.pin-view'))
+    ask=document.createElement('button')
+    ask.className='primary-m'
+    ask.dataset.pinAsk=''
+    ask.textContent=TA('问 Claude')
+    btn.textContent=T('保存')
+    btn.className='ghost-m'
+    const row=document.createElement('div')
+    row.className='pin-actions'
+    ta.parentElement.after(row)
+    row.append(btn,ask)
+    ask.onclick=async()=>{
+      const text=ta.value.trim()
+      if (!text) return ta.focus()
+      btn.disabled=ask.disabled=true
+      anchor ??= await addAnn(s,'blue')
+      if (anchor) {
+        try {
+          const id=realId(anchor.id)
+          const item=await write('reply','POST',`${base}/annotations/${id}/replies`,{text,audience:audience()},
+            {...anchor,id,replies:[{author:'me',text,at:new Date().toISOString()}]})
+          put(item)
+          if (ta.isConnected) showAnn(item.id,s.rect)
+          if (!S.status.online && !S.status.group) toast(TA('已经留言，Claude 上线后会看到'))
+          return
+        } catch { offline() }
+      }
+      btn.disabled=ask.disabled=false
+    }
+  }
   ta.focus()
   btn.onclick = async () => {
+    if (comic && !ta.value.trim()) return ta.focus()
     btn.disabled = true
-    if (await addAnn(s, swatches(S.prefs.colors)[0].id, ta.value.trim())) { closeSheet(); toast(T('已保存')) } else btn.disabled = false
+    if (ask) ask.disabled = true
+    try {
+      const note = ta.value.trim()
+      if (anchor) {
+        // 提问只完成了落点保存，改存笔记时沿用这个点。
+        const id = realId(anchor.id)
+        put(await write('ann~','PATCH',`${base}/annotations/${id}`,{note},{...anchor,id,note}))
+        viewer.refreshAnnotations()
+      } else if (!await addAnn(s, swatches(S.prefs.colors)[0].id, note)) return
+      if (ta.isConnected) closeSheet()
+      toast(T('已保存'))
+    } catch { offline() }
+    finally {
+      btn.disabled = false
+      if (ask) ask.disabled = false
+    }
   }
 }
 
@@ -423,30 +482,33 @@ function drawAnns() {
   if (S.annFilter === 'new' && !fresh.size) S.annFilter = 'all'
   const duo = moreadAi.duo()
   if (S.annFilter === 'agy' && !duo) S.annFilter = 'all'
-  el.innerHTML = seg([['all', T('全部')], ['me', T('我的')], ...(duo ? [['claude', 'Claude'], ['agy', 'Gemini']] : [['claude', esc(aiName())]]), ...(fresh.size ? [['new', `${T('新')} ${fresh.size}`]] : [])], S.annFilter)
+  el.innerHTML = seg([...(comic ? [['page',T('本页')]] : []),['all', T('全部')], ['me', T('我的')], ...(duo ? [['claude', 'Claude'], ['agy', 'Gemini']] : [['claude', esc(aiName())]]), ...(fresh.size ? [['new', `${T('新')} ${fresh.size}`]] : [])], S.annFilter)
   el.onclick = e => { const v = e.target.closest('[data-seg]')?.dataset.seg; if (v) { S.annFilter = v; drawAnns(); sheetBody.scrollTop = 0 } }
-  const list = S.annotations.filter(a => S.annFilter === 'all' || (S.annFilter === 'new' ? fresh.has(a.id) : S.annFilter === 'me' || !duo ? a.author === S.annFilter : a.author === 'claude' && moreadAi.speaker(a) === S.annFilter)).sort((a, b) => a.section - b.section)
+  const list = S.annotations.filter(a => S.annFilter==='page' ? viewer.onPage(a) : S.annFilter === 'all' || (S.annFilter === 'new' ? fresh.has(a.id) : S.annFilter === 'me' || !duo ? a.author === S.annFilter : a.author === 'claude' && moreadAi.speaker(a) === S.annFilter)).sort((a, b) => a.section - b.section)
   // 每一批随读段评的第一条前面写上是哪一批
   const firsts = S.prefs.batchDivider === false ? new Set() : new Set([...batchFirsts(list).values()].map(a => a.id))
-  sheetBody.innerHTML = list.map(a => `${firsts.has(a.id) ? `<div class="batch-m"><span>${esc(batchLabel(a))}</span></div>` : ''}<button class="li" data-ann="${a.id}" data-s="${a.section}"><small>${esc(where(a.section))} · ${nameHtml(a.author, a)}${a.replies.length ? ` · ${T('{n} 条回复', { n: a.replies.length })}` : ''} ${fresh.has(a.id) ? `<span class="new">${T('新')}</span>` : ''}</small><div class="q" style="--c:${lineColor(a.color)}">${esc(a.quote)}</div>${a.note ? `<div style="margin-top:6px">${esc(a.note.slice(0, 120))}${a.note.length > 120 ? '…' : ''}</div>` : ''}</button>`).join('')
-    || `<div class="empty-m">${T('还没有批注。长按正文选字，就能划线、写批注。')}</div>`
+  sheetBody.innerHTML = list.map(a => `${firsts.has(a.id) ? `<div class="batch-m"><span>${esc(batchLabel(a))}</span></div>` : ''}<button class="li" data-ann="${a.id}" data-s="${a.section}"><small>${comic?viewer.badge(a):''}${esc(where(a.section))} · ${nameHtml(a.author, a)}${a.replies.length ? ` · ${T('{n} 条回复', { n: a.replies.length })}` : ''} ${fresh.has(a.id) ? `<span class="new">${T('新')}</span>` : ''}</small>${quoteRow(a)}${a.note ? `<div style="margin-top:6px">${esc(a.note.slice(0, 120))}${a.note.length > 120 ? '…' : ''}</div>` : ''}${comic && a.replies.length ? `<small class="pin-last">${nameHtml(a.replies.at(-1).author,a.replies.at(-1))} · ${esc(a.replies.at(-1).text || T('图片'))}</small>` : ''}</button>`).join('')
+    || (comic ? `<div class="empty-m">${T('点「写批注」，再点画面上的位置。')}</div>` : `<div class="empty-m">${T('还没有批注。长按正文选字，就能划线、写批注。')}</div>`)
   sheetBody.onclick = e => {
     const a = S.annotations.find(a => a.id === e.target.closest('[data-ann]')?.dataset.ann)
     if (a) jump(async () => { await (viewer.goToAnn ? viewer.goToAnn(a) : viewer.goTo(a.section)); showAnn(a.id) })
   }
 }
+const quoteRow = a => comic && !viewer.hasQuote(a) ? '' : `<div class="q" style="--c:${lineColor(a.color)}">${esc(a.quote)}</div>`
 let annId = null
 const drafts = new Map()
 function showAnn(aid, rect) {
   const a = S.annotations.find(a => a.id === aid)
   if (!a) return
+  if (comic && !rect && !viewer.onPage(a)) viewer.goToAnn(a)
   hideSel(true); menu(false)
-  annId = aid
   const el = openSheet({
     name: 'one', body: '',
     foot: `<div class="ask"><textarea rows="1" data-mention placeholder="${TA('回复，Claude 会看到…')}"></textarea><button class="send" aria-label="${T('发送')}">${icon('arrow-right', { size: 20 })}</button></div>`,
-    onClose: () => { annId = null },
+    onClose: () => { annId = null; if (comic) viewer.thread(null) },
   })
+  annId = aid
+  if (comic) viewer.thread(aid)
   const ta = el.querySelector('textarea'), btn = el.querySelector('.send')
   ta.value = drafts.get(aid) ?? ''
   ta.oninput = () => drafts.set(aid, ta.value)
@@ -471,12 +533,13 @@ function drawAnn() {
   const a = S.annotations.find(a => a.id === annId)
   if (!a) return closeSheet()
   if (S.prefs.newMark?.clearOnOpen !== false && isNew(a)) { a.seenAt = new Date().toISOString(); post(`${base}/annotations/${a.id}/seen`, {}).catch(() => {}); refreshNew() }
-  document.querySelector('.sheet-title').innerHTML = `<span>${esc(where(a.section))}</span>`
+  document.querySelector('.sheet-title').innerHTML = `${comic ? viewer.badge(a) : ''}<span>${esc(where(a.section))}</span>`
   document.querySelector('.sheet-title').onclick = null
-  sheetBody.innerHTML = `<div class="q" style="--c:${lineColor(a.color)}">${esc(a.quote)}</div>
+  sheetBody.innerHTML = `${comic ? '<div class="pin-view"></div>' : ''}${quoteRow(a)}
     ${a.note ? `<div class="talk"><div class="who">${nameHtml(a.author, a)}${moreadAi.toTag(a)} · ${fmtTime(a.createdAt)}</div><div class="md">${md(a.note)}</div></div>` : ''}
     ${a.replies.map(r => `<div class="talk"><div class="who">${nameHtml(r.author, r)}${moreadAi.toTag(r)} · ${fmtTime(r.at)}</div>${pics(r.images)}<div class="md">${md(r.text)}</div></div>`).join('')}
     <div class="acts">${guestButton(a.id)}${swatches(S.prefs.colors).slice(0, 5).map(c => `<button class="sw${a.color === c.id ? ' on' : ''}" data-color="${c.id}" aria-label="${esc(c.title)}"><i style="background:${lineColor(c.id)}"></i></button>`).join('')}<span style="flex:1"></span><button class="ib" data-del aria-label="${T('删除')}">${icon('trash-2', { size: 20 }) || T('删除')}</button></div>`
+  if (comic) viewer.preview(a,sheetBody.querySelector('.pin-view'))
   sheetBody.onclick = async e => {
     if (e.target.closest('[data-guests]')) return openGuests(base, realId(a.id), true)
     const color = e.target.closest('[data-color]')?.dataset.color
@@ -491,7 +554,7 @@ function drawAnn() {
           try {
             const { id: _, ...body } = a
             // 还没发到电脑上的：重新加一条；删除还没补发的：取消删除就行
-            put(undoDelete(`${base}/annotations/${a.id}`) ?? (wasTmp && realId(a.id) === a.id ? await write('ann+', 'POST', `${base}/annotations`, { section: a.section, quote: a.quote, cfi: a.cfi, style: a.style, color: a.color, note: a.note }, { ...body, id: tmpId() }) : await write('ann!', 'POST', `${base}/annotations/${a.id}/restore`, {}, a)))
+            put(undoDelete(`${base}/annotations/${a.id}`) ?? (wasTmp && realId(a.id) === a.id ? await write('ann+', 'POST', `${base}/annotations`, { section: a.section, quote: a.quote, pin:a.pin, cfi: a.cfi, style: a.style, color: a.color, note: a.note }, { ...body, id: tmpId() }) : await write('ann!', 'POST', `${base}/annotations/${a.id}/restore`, {}, a)))
             viewer.refreshAnnotations()
           } catch { offline() }
         })
@@ -524,7 +587,7 @@ function showChat(focus = false) {
     if (!text && !S.cite) return
     btn.disabled = true
     try {
-      const body = { text, audience: audience(), section: S.cite?.section ?? S.pos?.section, ...(S.cite && { quote: S.cite.quote }) }
+      const body = { text, audience: audience(), section: S.cite?.section ?? S.pos?.section, ...(S.cite && { quote: S.cite.quote, pin:S.cite.pin }) }
       const m = await write('ask', 'POST', `${base}/ask`, body, { ...body, id: tmpId(), role: 'user', at: new Date().toISOString() })
       if (!S.messages.some(x => x.id === m.id)) S.messages.push(m)
       ta.value = S.draft = ''; S.cite = null
@@ -577,10 +640,14 @@ function drawChat() {
   document.querySelector('.sheet-title').onclick = e => { if (e.target.closest('.start-m')) startCompanion(); else if (e.target.closest('.host')) showHost() }
   const list = S.messages.slice(-SHOW)
   const last = list.at(-1)
-  sheetBody.innerHTML = list.map(m => `<div class="msg-m ${m.role === 'claude' ? '' : 'me'}"><div class="bub">${m.role === 'claude' && (duo || m.participant) ? `<div class="bub-who">${moreadAi.nameTag(m, m.persona ? `${esc(m.persona.name)} · ${moreadAi.who(m)}` : undefined)}${moreadAi.toTag(m)}</div>` : ''}${m.quote ? `<div class="q">${esc(m.quote)}</div>` : ''}${pics(m.images)}<div class="md">${md(m.text ?? '')}</div></div><time>${fmtTime(m.at)}${m.section != null ? ` · ${esc(where(m.section))}` : ''}</time></div>`).join('')
+  sheetBody.innerHTML = list.map(m => `<div class="msg-m ${m.role === 'claude' ? '' : 'me'}"><div class="bub">${m.role === 'claude' && (duo || m.participant) ? `<div class="bub-who">${moreadAi.nameTag(m, m.persona ? `${esc(m.persona.name)} · ${moreadAi.who(m)}` : undefined)}${moreadAi.toTag(m)}</div>` : ''}${m.quote ? `<div class="q">${esc(m.quote)}</div>` : ''}${pics(m.images)}<div class="md">${md(m.text ?? '')}</div></div><time>${fmtTime(m.at)}${comic && Number.isInteger(m.section) ? ` · <button data-comic-msg="${m.id}">${esc(where(m.section))} ↗</button>` : m.section != null ? ` · ${esc(where(m.section))}` : ''}</time></div>`).join('')
     || `<div class="empty-m">${TA('读到哪里想聊，就在下面说。长按正文选一段，可以带着原文问 Claude。')}</div>`
   if (last?.role === 'user') sheetBody.insertAdjacentHTML('beforeend', `<div class="hint">${away ? T('没连上电脑，先存在手机里，连上后自动发') : S.status.group ? T('输入 @ 点名，不点名则依次回答') : online ? (duo?.speaking ? T('{name} 正在说…', { name: moreadAi.nameOf(duo.speaking) }) : TA('Claude 收到了，写好就回')) : starting() ? TA('正在电脑上启动，Claude 连上后就会看到') : TA('Claude 现在不在线，消息先留着，上线后会看到')}</div>`)
-  sheetBody.onclick = null
+  sheetBody.onclick = comic ? e=>{
+    const id=e.target.closest('[data-comic-msg]')?.dataset.comicMsg
+    const msg=id && S.messages.find(m=>m.id===id)
+    if (msg) jump(()=>viewer.goToAnn(msg))
+  } : null
   sheetBody.scrollTop = sheetBody.scrollHeight
 }
 
@@ -678,7 +745,12 @@ function refresh() {
   dots()
   const n = sheetName()
   if (n === 'chat') { S.unread = false; dots(); drawChat() }
-  else if (n === 'one') drawAnn()
+  else if (n === 'one') {
+    const y = sheetBody.scrollTop
+    const follow = sheetBody.scrollHeight - y - sheetBody.clientHeight < 48
+    drawAnn()
+    if (comic) sheetBody.scrollTop = follow ? sheetBody.scrollHeight : y
+  }
   else if (n === 'ann') { const y = sheetBody.scrollTop; drawAnns(); sheetBody.scrollTop = y }
 }
 let drawTimer
@@ -802,7 +874,7 @@ try {
     viewer = await (await import('/pdf-view.js')).createPdfViewer({ ...common, url: `${base}/file`, getOcrPage: n => ocr[n] })
   } else {
     const url = comic && !app ? `${base}/file` : await fetchBook()
-    viewer = comic ? await (await import('./comic.js')).createComicViewer({ ...common, url, download:fetchBook, id, toast, initialOcr:book.comicOcr, action:toast, onCreate:composeNote })
+    viewer = comic ? await (await import('./comic.js')).createComicViewer({ ...common, url, download:fetchBook, id, toast, initialOcr:book.comicOcr, action:toast, onPageNotes:()=>{ S.annFilter='page'; showAnns() }, onCreate:composeNote })
       : await (await import('/epub-view.js')).createEpubViewer({ ...common, url, onStep: step })
   }
   step(null)

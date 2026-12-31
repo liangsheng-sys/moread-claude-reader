@@ -29,7 +29,10 @@ export function choosePanel(pages, section, toast, attach) {
   img.onpointermove = e => {
     if (!start) return
     const [x,y] = point(e), l = Math.min(x,start[0]), t = Math.min(y,start[1]), w = Math.abs(x-start[0]), h = Math.abs(y-start[1])
-    if (w * img.width < 4 || h * img.height < 4) return
+    if (w * img.width < 4 || h * img.height < 4) {
+      crop = null; mark.hidden = true; use.textContent = T('附上整页')
+      return
+    }
     crop = [l,t,w,h]
     mark.hidden = false
     Object.assign(mark.style, { left:l*100+'%', top:t*100+'%', width:w*100+'%', height:h*100+'%' })
@@ -50,10 +53,11 @@ export function choosePanel(pages, section, toast, attach) {
     canvas.getContext('2d').drawImage(img,x,y,w,h,0,0,canvas.width,canvas.height)
     use.disabled = true
     const n = page
+    const pin = crop ? {x:crop[0]+crop[2]/2, y:crop[1]+crop[3]/2} : null
     canvas.toBlob(blob => {
       if (!dialog.open) return
       dialog.close()
-      if (blob) attach(blob, n)
+      if (blob) attach(blob, n, pin)
       else toast(T('图片处理失败'))
     }, 'image/png')
   }

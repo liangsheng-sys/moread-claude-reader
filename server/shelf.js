@@ -7,6 +7,7 @@ import { events, getState, load, newId, now, pastReadings, readingNo, readingSta
 import { getBook, listBooks } from './library.js'
 import { T } from './i18n.js'
 import { getSettings } from './settings.js'
+import { isComic } from './comic-map.js'
 import { sectionInfo } from './eta.js'
 
 const data = () => {
@@ -64,10 +65,14 @@ export function renameTag(from, to) {
 
 // ---------- 书的类型：学习类（默认）/ 小说 ----------
 // 类型决定伴读 Claude 的任务：学习类整理术语、大纲、自测题；小说整理人物、伏笔、剧情摘要，防剧透更严。
-// 没设过的书算学习类；用户明确选过「学习类」会记成 'study'，以后不再提示「看起来像小说」。
+// 漫画默认用故事伴读，其余默认学习类。只在读取时推断，保留手动选择。
 
 export const BOOK_KINDS = { study: '学习', fiction: '小说' }
-export const bookKind = id => data().kinds[id] === 'fiction' ? 'fiction' : 'study'
+export function bookKind(id) {
+  const choice = data().kinds[id]
+  if (choice === 'study' || choice === 'fiction') return choice
+  return isComic(getBook(id)?.meta) ? 'fiction' : 'study'
+}
 export const isFiction = id => bookKind(id) === 'fiction'
 /** 用户（或 Claude 应用户要求）设过类型没有。没设过才会给「看起来像小说」的建议。 */
 export const kindChosen = id => id in data().kinds

@@ -8,6 +8,7 @@ import { needsConvert, CONVERT_FORMATS, convertToEpub } from './convert.js'
 import { chunkSections, BookIndex } from './search.js'
 import { embeddingEnabled, embedPassages } from './embed.js'
 import { bookDir, dataFile, events, flushAll, getState, load, readingInfo, save } from './store.js'
+import { isComic } from './comic-map.js'
 import { bookKind, bookTags, kindChosen, looksLikeFiction, spoilerOk } from './shelf.js'
 import { recordError } from './errors.js'
 import { bookEta } from './eta.js'
@@ -422,7 +423,7 @@ export function summary(book) {
     tags: bookTags(book.id),
     // 书的类型（学习 / 小说）；没设过、又像小说时给出建议（kindHint），不自动改
     kind: bookKind(book.id),
-    kindHint: !kindChosen(book.id) && looksLikeFiction(m, { category: categoryOf(book.rel), tags: bookTags(book.id) }) ? 'fiction' : undefined,
+    kindHint: !isComic(m) && !kindChosen(book.id) && looksLikeFiction(m, { category: categoryOf(book.rel), tags: bookTags(book.id) }) ? 'fiction' : undefined,
     spoilerOk: spoilerOk(book.id) || undefined,
     lastOpened: state.lastOpened,
     addedAt: book.born ? new Date(book.born).toISOString() : null,

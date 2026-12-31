@@ -162,7 +162,10 @@ You can also connect to the session with Remote Control in the Claude app and fo
 ### Manga and comics
 
 - **Import:** Add CBZ or CBR directly, or use *Add books → Import comics* to confirm a regular RAR archive. CBR and RAR require a local `7z` command. Original files stay untouched and the reader uses a converted copy.
-- **Reading and discussion:** Single page, long scroll, left or right page turning, with two-page spreads and a standalone cover on desktop. On desktop, choose *Ask about page* to select a panel and preview the attachment before sending. Drop a note on the image, drag its dot and expand the bubble for discussion. Companions with vision and tool support can use `locate_comic` to zoom in and check positions.
+- Use the book icon on desktop or the display menu on mobile to choose single pages, continuous scroll and reading direction. In desktop spreads, landscape images stand alone and the cover can too. Click a page number in the contents grid to jump. Dots indicate annotations and ribbons indicate bookmarks.
+- Choose *Fit width* for tall pages. Space and Shift+Space move down and up one screen. On phones, tap the edges to move a screen or swipe horizontally to turn a page. Reopening a tall page restores your position within it.
+- On desktop, double-click to zoom in or reset, use Ctrl + wheel to zoom around the pointer and drag to pan. Click the percentage to reset zoom. Press F for focus mode or ? for shortcuts.
+- On desktop, choose *Ask about page* to select a panel and preview the attachment before sending. Drop a note on the image, drag its dot and expand the bubble for discussion. Companions with vision and tool support can use `locate_comic` to zoom in and check positions.
 - **Local OCR:** In each comic's display menu, select off (the default), on demand or whole book. Recognition uses RapidOCR on your computer. Look up words with an installed MDX dictionary. Once companion mode is enabled, images and recognized text may go to the selected model and consume its quota.
 - **Fonts and layout:** Save font and layout preferences separately on desktop and phone, including adjustable phone page-turn tap zones.
 

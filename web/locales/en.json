@@ -1,4 +1,13 @@
 {
+  "按翻页方向切换书页": "Turn a page in the chosen direction",
+  "往下一屏，页底继续翻页": "Move down one screen or turn at the bottom",
+  "双击画面": "Double-click image",
+  "放大或还原，放大后可拖动": "Zoom in or reset. Drag to pan when zoomed in.",
+  "Ctrl + 滚轮": "Ctrl + wheel",
+  "以指针为中心缩放": "Zoom around the pointer",
+  "重置缩放": "Reset zoom",
+  "图片载入失败": "Couldn’t load image",
+  "只影响 Codex 伴读。改完后重新启动 Codex 伴读才生效。": "Applies only to the Codex companion. Restart it for changes to take effect.",
   "每日批注上限": "Daily annotation limit",
   "每次段评计一次。问候、提醒和阅读总结也计入。": "Each batch of annotations counts once. Greetings, reminders and reading summaries also count.",
   "所有书共用，含漫画。只计算主动批注。": "All books, including comics, share this limit. Only automatic annotations count.",

@@ -1,6 +1,7 @@
 // 小说的主动陪读任务正文（proactive.js 按书的类型选用）。学习类的正文不变。
 // 小说里 Claude 是一起追书的朋友：聊人物、情节、文笔，不教学；读完一章整理人物档案、伏笔、滚动剧情摘要。
 import { getSettings } from './settings.js'
+import { isComic } from './comic-map.js'
 import { getPlotSummary } from './fiction.js'
 
 const unitOf = meta => meta.format === 'pdf' ? '页' : '节'
@@ -51,7 +52,7 @@ export function fictionSessionLines({ justFinished }) {
 export function fictionWelcomeLines(bookId, meta, section) {
   const plot = getPlotSummary(bookId, section)
   return [
-    plot ? `前情（剧情摘要，到第 ${plot.upto} ${unitOf(meta)}）：${plot.content}` : '还没有剧情摘要，可以用 list_characters / list_foreshadows 回忆一下读到哪了。',
+    plot ? `前情（剧情摘要，到第 ${isComic(meta) ? plot.upto+1 : plot.upto} ${isComic(meta) ? '页' : unitOf(meta)}）：${plot.content}` : '还没有剧情摘要，可以用 list_characters / list_foreshadows 回忆一下读到哪了。',
     '用 say 简短打个招呼，用一两句前情提要帮用户接上剧情（只到他读到的地方），可以提一个他之前在追的悬念。不要长，不要剧透。',
   ]
 }

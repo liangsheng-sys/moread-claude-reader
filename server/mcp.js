@@ -155,7 +155,7 @@ export function createMcpServer(as = 'claude') {
       id: b.id, title: b.title, author: b.author, format: b.format, path: b.path,
       pages: b.sectionCount, progress: b.progress ? `${b.progress.label ?? ''} (${Math.round((b.progress.fraction ?? 0) * 100)}%)` : '未开始',
       read_status: READ_STATUS[b.readStatus],
-      type: b.kind === 'fiction' ? '小说' : b.kindHint ? '学习（看起来像小说，没设过）' : '学习',
+      type: b.kind === 'fiction' ? (['cbz','cbr'].includes(b.format) ? '漫画' : '小说') : b.kindHint ? '学习（看起来像小说，没设过）' : '学习',
       category: b.category || undefined, tags: b.tags.length ? b.tags : undefined,
       status: b.status.stage, vectors: !!b.status.vectors, scanned: b.scanned,
     })))

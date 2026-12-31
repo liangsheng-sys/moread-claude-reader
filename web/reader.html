@@ -44,6 +44,8 @@
   .comic-stage ~ .nav-zone.right { right:16px }
   .comic-stage ~ .comic-float { z-index:3; }
   header:has(#comicAsk) #zoomFit { min-width:48px; font-size:12px; font-variant-numeric:tabular-nums; }
+  #comicAdd { display:inline-flex; align-items:center; gap:5px; white-space:nowrap; }
+  @media (max-width: 1080px) { #comicAdd span { display:none } #comicAdd { padding:6px } }
   @media (max-width: 900px) { #comicFocus {display:none} }
   .nav-zone:hover { opacity: 1; }
   main.selecting .nav-zone { pointer-events: none; }

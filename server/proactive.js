@@ -3,6 +3,7 @@
 // Claude 只在真正需要它的时候被叫醒。所有触发都受设置开关、每日上限和「Claude 是否在线」约束。
 import { isFiction, listsWithBook, nextLabel, placeLabel } from './shelf.js'
 import { fictionChapterLines, fictionSessionLines, fictionStuckLine, fictionWelcomeLines, NO_SPOILER } from './fiction-tasks.js'
+import { isComic } from './comic-map.js'
 import { comicContext } from './comic-ocr.js'
 import { getBook } from './library.js'
 import { sectionInfo } from './eta.js'
@@ -36,7 +37,7 @@ export const channelOnline = () => channelClients > 0 || inGrace()
 
 // ---------- 章节划分 ----------
 
-export const isComic = meta => ['cbz', 'cbr'].includes(meta?.sourceFormat)
+export { isComic }
 
 function comicUnits(meta, step) {
   const out = []
@@ -356,7 +357,7 @@ function rereadLines(bookId, ch, unit) {
 function chapterTask(type, bookId, meta, ch, extra = '', part2 = null) {
   const s = getSettings().proactive
   const p = ledger()
-  const unit = meta.format === 'pdf' ? '页' : '节'
+  const unit = meta.format === 'pdf' || isComic(meta) ? '页' : '节'
   const left = Math.max(0, s.dailyMax - p.annotations)
   const want = annotationRange(bookId, meta, ch)
   if (part2) {   // 额度各一半，单数时前一位多一条
@@ -377,6 +378,9 @@ function chapterTask(type, bookId, meta, ch, extra = '', part2 = null) {
       QUIET,
     ]
     if (part2?.i) lines.push('先用 list_annotations 查看已有批注，避开同一页。')
+    else if (isFiction(bookId) && getSettings().fiction?.chapterNotes !== false) {
+      lines.push('如果看过的画面里有明确的新人物信息或悬念，可用 save_character、save_foreshadow 记录，section 填实际看到的页码减一。不要猜测身份，不把构图细节硬说成伏笔。只有看全本组且前情连贯时才用 save_plot_summary 续写剧情。')
+    }
     return { section: ch.end, content: lines.join('\n'), task: n ? { start: ch.start, end: ch.end, max: n, unit: '页', comic: true, reading: store.readingStartedAt(store.getState(bookId)), label: ch.title } : null }
   }
   const part = charRange(bookId, ch)
@@ -576,7 +580,7 @@ function welcomeBack(bookId, meta, section, unit, hours) {
   const summary = store.load(bookId, 'summary', null)
   return emit('welcome_back', bookId, {
     section,
-    content: [`[主动陪读·回来了] 用户隔了约 ${hours >= 48 ? Math.round(hours / 24) + ' 天' : hours + ' 小时'}，回来继续读《${meta.title}》，现在在第 ${section} ${unit}。`,
+    content: [`[主动陪读·回来了] 用户隔了约 ${hours >= 48 ? Math.round(hours / 24) + ' 天' : hours + ' 小时'}，回来继续读《${meta.title}》，现在在第 ${isComic(meta) ? section + 1 : section} ${unit}。`,
       ...(isFiction(bookId) ? [summary ? `上次的陪读摘要：${summary.content}` : null, ...fictionWelcomeLines(bookId, meta, section)].filter(Boolean) : [
         summary ? `上次的学习摘要：${summary.content}` : '可以用 recall_memory / list_notes 回忆一下上次读到哪、聊过什么。',
         '用 say 简短打个招呼，一两句话帮用户接上上次的思路（比如上次停在哪个概念、留下的问题）。不要长。']), QUIET].join('\n'),
@@ -592,7 +596,7 @@ export function onHeartbeat(bookId, seconds) {
   const now = Date.now()
   const state = store.getState(bookId)
   const section = state.progress?.section
-  const unit = meta.format === 'pdf' ? '页' : '节'
+  const unit = meta.format === 'pdf' || isComic(meta) ? '页' : '节'
 
   // 新的一段阅读
   if (!r.session || now - r.lastBeat > IDLE_MS) {
@@ -632,7 +636,8 @@ export function onHeartbeat(bookId, seconds) {
   if (s.stuck && r.sectionActive >= s.stuckMinutes * MIN) {
     once(`${rk(bookId)}:stuck:${round4(section + (inFrom ?? 0))}`, () => emit('stuck', bookId, {
       section,
-      content: [`[主动陪读·停留较久] 用户在《${meta.title}》第 ${section} ${unit}${screenChars(bookId, state.progress)}已经停留了约 ${Math.round(r.sectionActive / MIN)} 分钟（期间一直在操作）。可能卡住了，也可能在认真做练习。`,
+      content: isComic(meta) ? `[主动陪读·停留较久] 用户在《${meta.title}》第 ${section+1} 页可能只是在欣赏画面。用 locate_comic 查看 section=${section}，有值得聊的细节才用 say 轻轻搭一句，不剧透。看不到图就跳过。${QUIET}`
+        : [`[主动陪读·停留较久] 用户在《${meta.title}》第 ${section} ${unit}${screenChars(bookId, state.progress)}已经停留了约 ${Math.round(r.sectionActive / MIN)} 分钟（期间一直在操作）。可能卡住了，也可能在认真做练习。`,
         isFiction(bookId) ? fictionStuckLine : '先 read_book_section 看这一页（有图就看图），然后用 say 轻轻问一句要不要帮忙，可以点出这页最可能卡人的地方。不要直接长篇讲解。', QUIET].join('\n'),
     }))
   }
@@ -698,16 +703,17 @@ function maybeSummarize(bookId, { force = false, justFinished = false } = {}) {
   const s = getSettings().proactive
   const old = Date.now() - Date.parse(q.since) > 48 * 3600000
   if (!force && q.active < s.sessionMinMinutes * MIN && !(old && q.active >= 5 * MIN)) return false
-  const unit = meta.format === 'pdf' ? '页' : '节'
+  const unit = meta.format === 'pdf' || isComic(meta) ? '页' : '节'
   const summary = store.load(bookId, 'summary', null)
   const late = Date.now() - Date.parse(q.endedAt) > 30 * 60000
   const fic = isFiction(bookId)
+  const number = n => isComic(meta) && Number.isInteger(n) ? n + 1 : n
   const ok = emit('session_end', bookId, {
     section: q.to,
     ttl: SUMMARY_TTL_MS,
     content: [
-      `[主动陪读·一段阅读结束] 用户${q.pieces > 1 ? `最近 ${q.pieces} 次` : '刚才'}一共读了约 ${Math.max(1, Math.round(q.active / MIN))} 分钟，《${meta.title}》第 ${q.from}–${q.to} ${unit}${late ? `（读完于 ${new Date(q.endedAt).toLocaleString('zh-CN')}，当时你不在线，现在补做）` : ''}${justFinished ? '。用户刚刚读完了整本书！' : `，已经离开。${readingNote(bookId)}`}`,
-      summary ? `上一版${fic ? '陪读' : '学习'}摘要（读到第 ${summary.upto ?? '?'} ${unit}时写的）：\n${summary.content}` : `这本书还没有${fic ? '陪读' : '学习'}摘要。`,
+      `[主动陪读·一段阅读结束] 用户${q.pieces > 1 ? `最近 ${q.pieces} 次` : '刚才'}一共读了约 ${Math.max(1, Math.round(q.active / MIN))} 分钟，《${meta.title}》第 ${number(q.from)}–${number(q.to)} ${unit}${late ? `（读完于 ${new Date(q.endedAt).toLocaleString('zh-CN')}，当时你不在线，现在补做）` : ''}${justFinished ? '。用户刚刚读完了整本书！' : `，已经离开。${readingNote(bookId)}`}`,
+      summary ? `上一版${fic ? '陪读' : '学习'}摘要（读到第 ${number(summary.upto) ?? '?'} ${unit}时写的）：\n${summary.content}` : `这本书还没有${fic ? '陪读' : '学习'}摘要。`,
       ...(fic ? fictionSessionLines({ justFinished }) : [
       '请静默整理：用 save_book_summary 在上一版的基础上更新，不要只写这一段：保留仍然成立的旧内容（尤其是用户的兴趣、困惑和还没聊完的话头），把这段读到的、聊到的并进去，已经解决的疑问挪到「已掌握」。可以先 list_annotations（author: me）和伴读对话看看这段用户写了什么、问了什么。',
       '如果这段时间里有值得长期记住的事（用户的困惑、兴趣、学习习惯、对某个概念的理解程度），用 save_memory 记一条。']),

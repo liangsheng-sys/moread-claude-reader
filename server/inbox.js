@@ -9,7 +9,7 @@ import { formatLangItem } from './lang-ai.js'
 import { attachmentFile } from './attachments.js'
 import { replyLangLine } from './i18n.js'
 import { fenceText, cleanLine } from './fence.js'
-import { validPin } from './comic-map.js'
+import { isComic, validPin } from './comic-map.js'
 import { callFor } from './speakers.js'
 
 
@@ -57,7 +57,7 @@ function formatReaderItem(i, { fence = false, viewer } = {}) {
   const said = (label, t) => fence ? fenceText(label, t) : t
   const T1 = t => fence ? cleanLine(t) : t
   const b = getBook(i.bookId)
-  const comic = ['cbz', 'cbr'].includes(b?.meta?.sourceFormat)
+  const comic = isComic(b?.meta)
   const unit = b?.meta?.format === 'pdf' || comic ? '页' : '节'
   const where = b?.meta ? `《${T1(b.meta.title)}》${i.section != null ? `第${comic ? i.section + 1 : i.section}${unit}` : ''}` : '阅读器'
   const annotations = i.bookId ? store.listAnnotations(i.bookId) : []
@@ -95,7 +95,7 @@ function formatReaderItem(i, { fence = false, viewer } = {}) {
 
   const mine = annotations.filter(a => a.author === 'me' && (a.note || a.replies.length))
   // 小说：提醒别剧透（用户在阅读器里问的，多半就是正读到的这一段）
-  if (i.bookId && isFiction(i.bookId) && !spoilerOk(i.bookId)) lines.push('', '（这是小说：像一起追书的朋友那样聊人物和情节，只聊用户读到的地方，不暗示后文。）')
+  if (i.bookId && isFiction(i.bookId) && !spoilerOk(i.bookId)) lines.push('', comic ? '这是漫画。结合画面聊人物和情节，只聊读到的地方，不暗示后文。' : '（这是小说：像一起追书的朋友那样聊人物和情节，只聊用户读到的地方，不暗示后文。）')
   if (mine.length) lines.push('', `（用户在这本书里共有 ${mine.length} 条写了想法的批注；对答案、复习、提到「我之前写过 / 说过」时，先用 list_annotations author=me 看看。）`)
   return lines.join('\n')
 }

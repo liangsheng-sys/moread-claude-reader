@@ -131,7 +131,9 @@ export function createFiction(ctx) {
 }
 
 /** 「Aa」菜单里的一组：这本书是学习类还是小说。 */
-export const kindGroup = kind => ({ key: 'bookKind', value: kind, options: [['study', T('这本书是：学习类')], ['fiction', T('这本书是：小说')]] })
+export const kindGroup = (kind, comic) => comic
+  ? { key: 'bookKind', title:T('类型'), inline:true, value:kind, options:[['study', T('学习类')], ['fiction', T('漫画')]] }
+  : ({ key: 'bookKind', value: kind, options: [['study', T('这本书是：学习类')], ['fiction', T('这本书是：小说')]] })
 
 /** 切换类型后重新载入页面：侧栏、陪读任务都随类型变。 */
 export async function setKind(api, base, kind) {

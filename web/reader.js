@@ -1800,9 +1800,9 @@ if (comic) {
   focus.onclick = () => { focus.blur(); setChrome(!chromeOff) }
   $('#display').after(focus)
   const pin = document.createElement('button')
-  pin.className='icon-btn'
+  pin.className='btn'
   pin.id='comicAdd'
-  pin.innerHTML=icon('pencil',{size:17})
+  pin.innerHTML=icon('pencil',{size:16})+'<span>'+T('写批注')+'</span>'
   pin.title=T('写批注')+' (N)'
   pin.onclick=()=>viewer.setDisplay('pins','add')
   $('#zoomOut').before(pin)
@@ -1837,7 +1837,7 @@ const sizeGroup = () => ({ key: 'fontSize', title: isPdf || comic ? T('缩放') 
 const focusGroup = () => ({ key: 'focus', title: T('专注模式（按 F 随时收起 / 展开）'), inline: true, value: focusPref, options: [['off', T('关')], ['on', T('进书时收起顶栏和侧栏')]] })
 const themeGroup = () => ({ key: 'theme', title: T('主题'), inline: true, theme: true, value: moreadTheme.get(), options: THEMES.map(t => [t[0], t[2]]) })
 function renderDisplayMenu() {
-  const groups = [sizeGroup(), ...viewer.displayGroups(), kindGroup(book.kind), themeGroup(), focusGroup()].filter(g => !g.hidden)
+  const groups = [sizeGroup(), ...viewer.displayGroups(), kindGroup(book.kind, comic), themeGroup(), focusGroup()].filter(g => !g.hidden)
   const note = viewer.typesetNote ? `<div class="menu-note">${T('排版设置按书的语言分开记：当前是{note}那一套', { note: esc(viewer.typesetNote) })}</div>` : ''
   menu.innerHTML = groups.map(g => {
     const title = g.title ? `<div class="menu-title">${esc(g.title)}</div>` : ''

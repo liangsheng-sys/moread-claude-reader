@@ -371,6 +371,7 @@ function chapterTask(type, bookId, meta, ch, extra = '', part2 = null) {
       `[主动陪读·漫画] 用户已读完《${meta.title}》${ch.title}。只看这一组，不读后文，不剧透。`,
       `用 locate_comic（book_id="${bookId}"，section 在 ${ch.start} 到 ${ch.end} 之间，含两端）选看最多 ${n} 页。看不到图片就跳过，不猜测。`,
       '标注画面细节时选格号（如 D4），再用 locate_comic 传 cell 放大核对，细化为 D4.F2。能判断相对坐标时也可传 pin={x:0.36,y:0.42} 核对。对白可选 OCR 行号 L1。把最终 cell 或 pin 交给 add_annotation；没把握就省略 cell 留整页批注。工具不可用时用 get_image。',
+      '像坐在旁边一起看漫画一样，挑值得停一下的细节，先说看见了什么，再说你的理解。优先给细节标出落点，避开人脸和对白文字。整页节奏才用整页批注。不复述剧情，不逐页重复提问。看不清的字不补写，不暗示后文。',
       comicContext(bookId,ch.start,ch.end),
       `只在实际看过的页用 add_annotation，本组建议 ${range} 条，每页最多一条。section 从 0 开始，quote 填对应页码，例如 section=${ch.start} 时 quote="第${ch.start + 1}页"。note 指出具体哪一格，再聊构图、动作或对白。不必凑数。`,
       QUIET,

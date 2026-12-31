@@ -1,4 +1,4 @@
-// node scripts/test-comic.mjs [--mixed 或 --ocr 或本地 CBR 文件]。--ocr 需要本机 RapidOCR。只在临时书库和数据目录中运行。
+// node scripts/test-comic.mjs [--discussion 或 --mixed 或 --ocr 或本地 CBR 文件]。--ocr 需要本机 RapidOCR。只在临时书库和数据目录中运行。
 import { spawn } from 'node:child_process'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
@@ -36,8 +36,9 @@ checks: try {
   const errors = []
   p.on('pageerror', e => { console.error(e); errors.push(e.message) })
   await p.setViewport({width:1450,height:900})
+  const discussion = process.argv.includes('--discussion') && await import('./comic-discussion.mjs')
   const mixed = process.argv.includes('--mixed')
-  const png = await p.evaluate(mixed => Array.from({length:10},(_,i)=>{
+  const png = discussion ? await p.evaluate(discussion.fixture) : await p.evaluate(mixed => Array.from({length:10},(_,i)=>{
     const c=document.createElement('canvas');c.width=450;c.height=780
     const ctx=c.getContext('2d');ctx.fillStyle='#abcdef';ctx.fillRect(0,0,450,780)
     if (mixed) {
@@ -56,7 +57,7 @@ checks: try {
     return c.toDataURL().split(',')[1]
   }),mixed)
   const ocr = process.argv.includes('--ocr')
-  const input = ocr || mixed ? null : process.argv[2]
+  const input = ocr || mixed || discussion ? null : process.argv[2]
   const shot = name => ocr && p.screenshot({path:path.join(os.tmpdir(),'moread-'+name+'.png')})
   const file = path.join(tmp,'test.cbz')
   const data = Object.fromEntries(png.map((b,i)=>[(i+1)+'.png',Buffer.from(b,'base64')]).reverse())
@@ -123,6 +124,11 @@ checks: try {
     await p.waitForFunction(()=>window.moreadViewer?.()?.visible().every(im=>im.naturalWidth))
   }
   const pos = () => p.evaluate(()=>moreadViewer().getPosition().section)
+  if (discussion) {
+    await discussion.check({p,go,post,url,book})
+    assert.deepEqual(errors,[])
+    break checks
+  }
   if (mixed) {
     const reads = []
     p.on('response',r=>{

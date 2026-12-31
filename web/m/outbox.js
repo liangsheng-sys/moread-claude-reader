@@ -168,8 +168,8 @@ export function flush() {
           if (!REFUSED.has(e.status)) { skip.add(op.id); continue }
           if (op.kind === 'ann!' && e.status === 410 && op.local?.author === 'me' && !op.local.replies?.length) {
             // 删除太久，电脑放不回来了：照原样重新加一条（带讨论的、Claude 写的没法照原样加，就算了）
-            const { section, quote, cfi, style, color, note } = op.local
-            save(pending().map(o => o.id === op.id ? { ...o, id: uid(), kind: 'ann+', url: `/api/books/${bookOf(op.url)}/annotations`, body: { section, quote, cfi, style, color, note }, local: { ...op.local, id: tmpId() }, tried: false } : o))
+            const { section, quote, cfi, pin, style, color, note } = op.local
+            save(pending().map(o => o.id === op.id ? { ...o, id: uid(), kind: 'ann+', url: `/api/books/${bookOf(op.url)}/annotations`, body: { section, quote, cfi, pin, style, color, note }, local: { ...op.local, id: tmpId() }, tried: false } : o))
             continue
           }
           console.warn('outbox drop', op.kind, op.url, e.message)   // 电脑明确拒绝（比如那条批注在电脑上已经删了）

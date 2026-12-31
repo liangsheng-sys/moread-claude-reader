@@ -170,6 +170,14 @@
   #selbar .sep { width: 1px; height: 18px; background: var(--line); margin: 0 4px; }
   #selbar .ask { width: 300px; padding: 4px; display: flex; flex-direction: column; gap: 6px; }
   #popover { width: 340px; max-height: 60vh; overflow-y: auto; padding: 12px 14px; }
+  #popover.pin-dock { max-height:none; bottom:0; border-radius:0; border-bottom:0; border-top:0; box-shadow:none; padding:16px; }
+  #popover .head:has([data-close-pin]) { flex-wrap:wrap; }
+  #popover .head [data-close-pin] { padding:3px; }
+  .comic-tools { display:flex; gap:6px; align-items:center; justify-content:space-between; font-size:14px; margin:0 0 10px; }
+  .comic-tools button { display:flex; align-items:center; gap:4px; padding:5px 9px; background:var(--accent-soft); border-radius:7px; }
+  .comic-tools + .chips { flex-wrap:wrap; align-items:center; }
+  .comic-tools ~ .card .head { flex-wrap:wrap; gap:5px; }
+  .comic-last { margin-top:7px; padding-top:7px; border-top:1px solid var(--line); color:var(--ink-2); font-size:13px; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; overflow-wrap:anywhere; }
   #popover .replies { margin-top: 8px; display: flex; flex-direction: column; gap: 8px; }
   #popover .reply { display: flex; gap: 6px; font-size: 13px; }
   #popover .actions { display: flex; gap: 6px; margin-top: 8px; align-items: center; flex-wrap: wrap; }

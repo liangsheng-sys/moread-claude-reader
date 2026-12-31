@@ -9,6 +9,13 @@ const node = (tag,cls,into) => {
   return el
 }
 const css = `
+.comic-index { display:grid; grid-template-columns:repeat(auto-fill,minmax(45px,1fr)); gap:7px; margin:12px 0; }
+.comic-index button { position:relative; padding:0; height:44px; color:var(--ink-2); border:1px solid var(--line); background:var(--paper); border-radius:7px; font:14px/1 system-ui; font-variant-numeric:tabular-nums; cursor:pointer; }
+.comic-index button:hover,.comic-index .paired { color:var(--accent); border-color:var(--accent); background:var(--accent-soft); }
+.comic-index button.current { color:var(--surface); background:var(--accent); border-color:var(--accent); font-weight:600; }
+.comic-index .noted::after { content:''; position:absolute; left:calc(50% - 2px); bottom:4px; width:4px; height:4px; background:currentColor; border-radius:50%; }
+.comic-index .marked::before { content:''; position:absolute; top:0; right:5px; width:7px; height:10px; background:currentColor; clip-path:polygon(0 0,100% 0,100% 100%,50% 68%,0 100%); }
+
 .comic-plane { pointer-events:none; position:absolute; overflow:hidden; }
 .comic-text { position:absolute; font:16px/1 sans-serif; transform-origin:0 0; color:transparent; white-space:pre; cursor:text; user-select:text; -webkit-user-select:text; pointer-events:auto; }
 .comic-text::selection { background:#4f9cff66; color:transparent }
@@ -87,8 +94,7 @@ export function createComicLayer({ stage,id,opt,touch,total,initialOcr,images,cu
       const changed=JSON.stringify(lines)!==JSON.stringify(r.lines)
       lines=r.lines
       if (changed) {
-        for (const p of planes.values()) p.remove()
-        planes.clear()
+        clearPlanes()
         if (Object.values(lines).some(a=>a.length)) onLanguage?.()
         layout()
       }
@@ -265,7 +271,12 @@ export function createComicLayer({ stage,id,opt,touch,total,initialOcr,images,cu
     }
   },true)
   document.addEventListener('keydown',e=>{ if (e.key==='Escape') { adding=false;hint('');focus=hover=null;drawBubbles() } })
-  return { refresh, mode:()=>mode, recognize, status,
+  // 旧的绝对定位文字层会撑大滚动范围。先移除再测量新页面。
+  function clearPlanes() {
+    for (const p of planes.values()) p.remove()
+    planes.clear()
+  }
+  return { refresh, clearPlanes, adding:()=>adding, mode:()=>mode, recognize, status,
     add(){ adding=!adding;hint(adding ? T('点画面放置批注，再点写批注可取消') : '') },
     relocate(){
       focus=hover=null

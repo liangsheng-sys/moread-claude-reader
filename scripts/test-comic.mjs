@@ -1,4 +1,4 @@
-// node scripts/test-comic.mjs [--ocr 或本地 CBR 文件]。--ocr 需要本机 RapidOCR。只在临时书库和数据目录中运行。
+// node scripts/test-comic.mjs [--mixed 或 --ocr 或本地 CBR 文件]。--ocr 需要本机 RapidOCR。只在临时书库和数据目录中运行。
 import { spawn } from 'node:child_process'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
@@ -30,22 +30,33 @@ const port = 19392, url = 'http://127.0.0.1:' + port
 if (await fetch(url+'/api/status').then(()=>true,()=>false)) throw Error('测试端口已占用 '+port)
 const server = spawn(process.execPath,['server/index.js'],{stdio:'inherit',windowsHide:true,env:{...process.env,MOREAD_DICT_DIR:dict,MOREAD_PORT:String(port),MOREAD_LIBRARY_DIR:lib,MOREAD_DATA_DIR:path.join(tmp,'data'),MOREAD_TEST_ADD_GRACE:'20'}})
 let browser
-try {
+checks: try {
   browser = await puppeteer.launch({executablePath:process.env.CHROME_PATH || 'C:/Program Files/Google/Chrome/Application/chrome.exe',headless:true})
   const p = await browser.newPage()
   const errors = []
   p.on('pageerror', e => { console.error(e); errors.push(e.message) })
   await p.setViewport({width:1450,height:900})
-  const png = await p.evaluate(() => Array.from({length:10},(_,i)=>{
+  const mixed = process.argv.includes('--mixed')
+  const png = await p.evaluate(mixed => Array.from({length:10},(_,i)=>{
     const c=document.createElement('canvas');c.width=450;c.height=780
     const ctx=c.getContext('2d');ctx.fillStyle='#abcdef';ctx.fillRect(0,0,450,780)
+    if (mixed) {
+      if (i === 3) { c.width=1150; c.height=760 }
+      if (i === 5) c.height=3100
+      const pixels=ctx.createImageData(c.width,c.height)
+      for(let j=0;j<pixels.data.length;j+=4) {
+        const shade=Math.random()*65
+        pixels.data.set([160+shade,175+shade,188+shade,255],j)
+      }
+      ctx.putImageData(pixels,0,0)
+    }
     ctx.font='72px sans-serif';ctx.fillStyle='#112233';ctx.fillText(String(i+1),90,140)
     ctx.font='bold 42px Arial';ctx.fillText('HELLO WORLD',50,280)
     ctx.fillStyle='#b02b40';ctx.beginPath();ctx.arc(207,311,10,0,Math.PI*2);ctx.fill()
     return c.toDataURL().split(',')[1]
-  }))
+  }),mixed)
   const ocr = process.argv.includes('--ocr')
-  const input = ocr ? null : process.argv[2]
+  const input = ocr || mixed ? null : process.argv[2]
   const shot = name => ocr && p.screenshot({path:path.join(os.tmpdir(),'moread-'+name+'.png')})
   const file = path.join(tmp,'test.cbz')
   const data = Object.fromEntries(png.map((b,i)=>[(i+1)+'.png',Buffer.from(b,'base64')]).reverse())
@@ -112,6 +123,153 @@ try {
     await p.waitForFunction(()=>window.moreadViewer?.()?.visible().every(im=>im.naturalWidth))
   }
   const pos = () => p.evaluate(()=>moreadViewer().getPosition().section)
+  if (mixed) {
+    const reads = []
+    p.on('response',r=>{
+      if (r.url()===url+'/api/books/'+book.id+'/file' && r.request().method()==='GET') reads.push([r.status(), +r.headers()['content-length']])
+    })
+    await go(false)
+    assert(reads.length && reads.every(([code])=>code===206),JSON.stringify(reads))
+    assert(reads.reduce((sum,[,n])=>sum+n,0)<fs.statSync(file).size)
+    console.log('PASS partial comic download',reads)
+    const pages = () => p.evaluate(()=>moreadViewer().visible().map(im=>+im.dataset.page))
+    const set = (key,v) => p.evaluate((key,v)=>moreadViewer().setDisplay(key,v),key,v)
+    const ready = () => p.waitForFunction(()=>moreadViewer().visible().every(im=>im.naturalWidth),{timeout:8000})
+    const offset = () => p.evaluate(()=>moreadViewer().getPosition().offset)
+    const close = (a,b) => assert(Math.abs(a-b)<.004, a+' vs '+b)
+    const shot = name => process.env.COMIC_SHOTS && p.screenshot({path:path.join(process.env.COMIC_SHOTS,name+'.png')})
+    await set('layout','double')
+    await p.keyboard.press('ArrowRight')
+    assert.deepEqual(await pages(),[1,2])
+    await ready()
+    assert.equal(await p.$eval('.comic-index .current',b=>b.textContent),'2')
+    assert.equal(await p.$eval('.comic-index .paired',b=>b.textContent),'3')
+    await p.click('.comic-index [data-section="2"]')
+    assert.equal(await pos(),2)
+    await shot('spread')
+    await p.keyboard.press('ArrowRight')
+    assert.deepEqual(await pages(),[3])
+    await ready()
+    const wide = await p.$eval('#stage img',im=>im.width)
+    assert(wide>800)
+    await p.keyboard.press('ArrowRight')
+    assert.deepEqual(await pages(),[4,5])
+    await p.keyboard.press('ArrowLeft')
+    assert.deepEqual(await pages(),[3])
+    await set('direction','rtl')
+    await p.keyboard.press('ArrowRight')
+    assert.deepEqual(await pages(),[1,2])
+    await set('layout','single')
+    await set('scale','width')
+    await p.evaluate(()=>moreadViewer().goTo(5))
+    await ready()
+    await p.keyboard.press('PageDown')
+    await sleep(120)
+    assert.equal(await pos(),5)
+    assert(await offset()>.06)
+    await p.evaluate(()=>{ const s=document.querySelector('#stage');s.scrollTop=s.querySelector('img').height*.4 })
+    await sleep(100)
+    close(await offset(),.4)
+    await p.click('#comicFocus')
+    await sleep(250)
+    close(await offset(),.4)
+    await sleep(1700)
+    await go(false)
+    assert.equal(await pos(),5)
+    close(await offset(),.4)
+    await set('layout','scroll')
+    await ready()
+    await sleep(100)
+    close(await offset(),.4)
+    const anchor = () => p.evaluate(()=>{
+      const im=moreadViewer().visible()[0]
+      const r=im.getBoundingClientRect()
+      return [(400-r.left)/r.width,(420-r.top)/r.height,im.src]
+    })
+    const before = await anchor()
+    await p.mouse.click(400,420,{clickCount:2})
+    await sleep(160)
+    const after = await anchor()
+    close(before[0],after[0]); close(before[1],after[1])
+    assert.equal(after[2],before[2])
+    await p.evaluate(()=>document.querySelector('#stage').dispatchEvent(
+      new WheelEvent('wheel',{ctrlKey:true,deltaY:-80,clientX:400,clientY:420,cancelable:true})))
+    const wheel = await anchor()
+    close(wheel[0],before[0]); close(wheel[1],before[1])
+    assert(parseInt(await p.$eval('#zoomFit',b=>b.textContent))>200)
+    await p.mouse.move(400,420);await p.mouse.down();await p.mouse.move(240,320,{steps:6});await p.mouse.up()
+    assert((await anchor())[0]>after[0]+.05)
+    await p.click('#zoomFit')
+    await sleep(120)
+    const saved = await offset()
+    await p.setViewport({width:1150,height:700})
+    await sleep(200)
+    close(await offset(),saved)
+    await sleep(1700)
+    await go(false)
+    close(await offset(),saved)
+    console.log('PASS landscape spread, fit width, zoom, pan, resize, page and strip resume')
+    await p.setViewport({width:390,height:800,isMobile:true,hasTouch:true})
+    await go(true)
+    await sleep(180)
+    assert.equal(await pos(),5)
+    close(await offset(),saved)
+    await shot('mobile')
+    await p.touchscreen.tap(346,410)
+    await sleep(250)
+    assert.equal(await pos(),5)
+    assert(await offset()>saved)
+    await set('layout','single')
+    await p.touchscreen.tap(195,410)
+    await p.waitForSelector('#rd.menu [data-key=toc]',{visible:true,timeout:3000})
+    await sleep(250)
+    await p.tap('[data-key=toc]')
+    await p.waitForSelector('.comic-index [data-section="1"]',{visible:true})
+    await sleep(300)
+    await p.tap('.comic-index [data-section="1"]')
+    await ready()
+    assert.equal(await pos(),1)
+    const swipe = async () => {
+      await p.touchscreen.touchStart(300,400)
+      for(let x=280;x>70;x-=30) await p.touchscreen.touchMove(x,402)
+      await p.touchscreen.touchEnd()
+      await sleep(200)
+    }
+    await swipe()
+    assert.equal(await pos(),2)
+    await set('direction','rtl')
+    await swipe()
+    assert.equal(await pos(),1)
+    await p.evaluate(()=>moreadViewer().zoom(1))
+    await swipe()
+    assert.equal(await pos(),1)
+    await p.evaluate(()=>{
+      const v=moreadViewer()
+      v.zoom(0)
+      for (const n of [8,2,6,1,7,2,5,9,0]) v.goTo(n)
+    })
+    await ready()
+    assert.equal(await pos(),0)
+    // 模拟代理忽略 Range。加载目录时能退回整本下载，且不会请求两次完整文件。
+    const fallback = await p.evaluate(async id=>{
+      const {comicEntries} = await import('/m/comic-source.js')
+      const url='/api/books/'+id+'/file'
+      const real=window.fetch
+      let full=0, range=0
+      try {
+        window.fetch=(target,opts)=>{
+          if (target===url && opts?.headers?.Range) { range++; return Promise.resolve(new Response('unsupported')) }
+          return real(target,opts)
+        }
+        const entries=await comicEntries(url,async()=>{full++;return (await real(url)).blob()})
+        return [range,full,entries.filter(e=>e.filename.startsWith('OEBPS/img/')).length]
+      } finally { window.fetch=real }
+    },book.id)
+    assert.deepEqual(fallback,[1,1,10])
+    assert.deepEqual(errors,[])
+    console.log('PASS mobile swipe direction, pan without turning, fast jumps')
+    break checks
+  }
   await go(false)
   assert.equal(await pos(),0)
   await p.click('#display')

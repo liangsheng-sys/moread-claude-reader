@@ -39,6 +39,12 @@
   .epub-view { position: absolute; inset: 0; }
   /* 翻页热区：平时淡淡露出箭头，提示这里能点；只占页边，不压正文，拖选文字时也不挡 */
   .nav-zone { position: absolute; top: 0; bottom: 0; width: 36px; z-index: 2; display: flex; align-items: center; justify-content: center; opacity: .3; transition: opacity .2s; border: 0; background: none; font-size: 22px; color: var(--ink-3); }
+  .comic-stage ~ .nav-zone { top:50%; bottom:auto; transform:translateY(-50%); height:76px; width:30px; opacity:0; color:var(--ink); border-radius:8px; }
+  .comic-stage ~ .nav-zone:hover,.comic-stage ~ .nav-zone:focus-visible { opacity:1; background:var(--surface); box-shadow:var(--shadow); }
+  .comic-stage ~ .nav-zone.right { right:16px }
+  .comic-stage ~ .comic-float { z-index:3; }
+  header:has(#comicAsk) #zoomFit { min-width:48px; font-size:12px; font-variant-numeric:tabular-nums; }
+  @media (max-width: 900px) { #comicFocus {display:none} }
   .nav-zone:hover { opacity: 1; }
   main.selecting .nav-zone { pointer-events: none; }
   /* 返回原处：跳转后在阅读区左下角，翻几页或过一会儿淡出 */

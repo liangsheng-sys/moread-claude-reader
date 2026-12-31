@@ -234,6 +234,7 @@ let progressTimer
 function relocate(p) {
   if (!switching && Number.isInteger(p.section)) noteTimeSection(p.section)
   S.pos = { ...S.pos, ...p }
+  if (comic) viewer?.highlightIndex(panel)
   $('#where').textContent = [p.tocLabel ?? (isPdf ? tocTitleAt(p.section) : ''), p.label].filter(Boolean).join(' · ')
   $('#progressBar i').style.width = `${Math.round((p.fraction ?? 0) * 100)}%`
   renderEta()
@@ -244,7 +245,7 @@ function relocate(p) {
   noteMoveForBack()
   // 停留 1.5 秒才算「读到这里」，快速翻过的页不计入已读范围
   clearTimeout(progressTimer)
-  clearTimeout(offsetTimer)
+  clearTimeout(offsetTimer); offsetTimer = null
   if (switching) return
   progressTimer = setTimeout(() => {
     progressTimer = null
@@ -272,6 +273,7 @@ function onOffset(section, offset) {
   if (progressTimer || switching) return // 翻页的那次保存还没发，发的时候会带上
   clearTimeout(offsetTimer)
   offsetTimer = setTimeout(() => {
+    offsetTimer = null
     const { section, fraction, label, tocLabel, cfi, offset } = S.pos
     api(`${base}/progress`, { method: 'POST', body: { section, fraction, label, tocLabel, cfi, offset, ...readingStamp() } }).then(r => r.stale && reopenForReading()).catch(() => {})
   }, 1500)
@@ -339,8 +341,9 @@ setInterval(() => {
 // 离开阅读器（回书库、关标签页）时补报最后不到 30 秒，书库的「刚才读了多久」才对得上；
 // 没在读（不在前台 / 好久没动 / 朗读中）的这一段补报成「开着没读」
 addEventListener('pagehide', () => {
-  if (comic && progressTimer && !switching && viewer && S.pos) {
+  if (comic && (progressTimer || offsetTimer) && !switching && viewer && S.pos) {
     clearTimeout(progressTimer)
+    clearTimeout(offsetTimer)
     fetch(`${base}/progress`, { method: 'POST', keepalive: true, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...viewer.getPosition(), ...readingStamp(), leaving: true }) }).catch(() => {})
   }
   const { active, idle } = takeSecs(true)
@@ -506,6 +509,7 @@ document.body.append(peekStrip)
 function setChrome(off) {
   if (off === chromeOff) return
   chromeOff = off
+  if ($('#comicFocus')) $('#comicFocus').innerHTML = icon(off ? 'minimize' : 'maximize', {size:16})
   if (off) { sideBeforeFocus = !side.hidden; side.hidden = true }
   else side.hidden = !sideBeforeFocus
   document.body.classList.toggle('chrome-off', off)
@@ -569,7 +573,10 @@ function renderToc() {
   const head = `<div class="chips">${views.map(([k, l]) => `<button class="chip${S.tocView === k ? ' on' : ''}" data-tocview="${k}">${l}</button>`).join('')}</div>`
   const cur = S.pos?.section
   let body = ''
-  if (S.tocView === 'toc') {
+  if (S.tocView === 'toc' && comic && viewer && !book.tocUsable && book.tocSource !== 'claude') {
+    body = viewer.pageIndex(S.k.bookmarks)
+    body += (S.companion?.units ?? []).filter(u => u.state === 'missed' || u.state === 'queued').map(u=>missRow(u)).join('')
+  } else if (S.tocView === 'toc') {
     const rebuild = `<button class="link-btn" data-request="toc">${TA('请 Claude 根据书里的目录页重建')}</button>`
     if (book.tocSource === 'claude') body += `<div class="toc-note">${TA('这是 Claude 根据书里印的目录页重建的目录。')}<button class="link-btn" data-restoretoc>${TA('恢复书自带的目录')}</button></div>`
     else if (!book.tocUsable) body += `<div class="toc-note">${book.toc.length ? TA('这本书自带的目录不能用来分章（比如每页一个书签），Claude 现在只能按每 10 页一段陪读。') : TA('这本书没有目录，Claude 现在只能按每 10 页一段陪读。')}${rebuild}</div>`
@@ -609,7 +616,8 @@ function renderToc() {
       : `<div class="empty">${T('还没有书签。<br>点顶栏的 ☆ 在当前位置加书签。')}</div>`
   }
   panel.innerHTML = head + body + `<div class="hint" style="margin:14px 0 4px;text-align:center"><a href="/book.html?id=${id}" style="color:var(--ink-3)" title="${esc(T('读了多久、留下了什么、收藏'))}">${T('这本书的纪念页')} ${icon('arrow-right', { size: 13 })}</a></div>`
-  if (S.tocView === 'toc') panel.querySelector('.current')?.scrollIntoView({ block: 'center' })
+  if (comic && panel.querySelector('.comic-index')) viewer?.highlightIndex(panel)
+  else if (S.tocView === 'toc') panel.querySelector('.current')?.scrollIntoView({ block: 'center' })
   const input = $('#termSearch')
   if (input) input.oninput = () => { S.termQuery = input.value; const pos = input.selectionStart; renderPanel(); const n = $('#termSearch'); n.focus(); n.setSelectionRange(pos, pos) }
 }
@@ -1464,7 +1472,7 @@ const posLabel = () => {
   return [p.tocLabel ?? (isPdf ? tocTitleAt(p.section) : ''), comic ? where(p.section) : isPdf ? T('第{n}页', { n: p.section }) : `${Math.round((p.fraction ?? 0) * 100)}%`].filter(Boolean).join(' · ')
 }
 const samePlace = (a, b) => !!a && !!b && a.section === b.section &&
-  (isPdf ? Math.abs((a.offset ?? 0) - (b.offset ?? 0)) < 0.1 : a.cfi === b.cfi)
+  (isPdf || comic ? Math.abs((a.offset ?? 0) - (b.offset ?? 0)) < 0.1 : a.cfi === b.cfi)
 async function jump(fn) {
   const from = viewer.getPosition?.()
   const label = posLabel()
@@ -1564,7 +1572,14 @@ helpBox.className = 'help-box'
 helpBox.hidden = true
 document.body.append(helpBox)
 const KEYS = () => [
-  [T('翻页'), [
+  [T('翻页'), comic ? [
+    ['← / →', T('按翻页方向切换书页')],
+    [T('↓ / PageDown / 空格'), T('往下一屏，页底继续翻页')],
+    [T('↑ / PageUp / Shift+空格'), T('往上一屏')],
+    [T('双击画面'), T('放大或还原，放大后可拖动'), true],
+    [T('Ctrl + 滚轮'), T('以指针为中心缩放'), true],
+    ['Alt+←', T('返回跳转前的位置')],
+  ] : [
     [isPdf ? T('↓ / PageDown / 空格') : '→ / PageDown', isPdf ? T('往下一屏，这页看完了才到下一页（「Aa」里可改成按页）') : T('下一页')],
     [isPdf ? T('↑ / PageUp / Shift+空格') : '← / PageUp', isPdf ? T('往上一屏') : T('上一页')],
     ...(isPdf ? [['← / →', T('上一屏 / 下一屏；适合整页、双页时整页翻')]] : [[T('↓ / ↑ / 空格 / 滚轮'), T('翻页模式下也是翻页')]]),
@@ -1670,6 +1685,7 @@ const common = {
 }
 try {
   viewer = comic ? await (await import('./m/comic.js')).createComicViewer({ ...common, id, toast, initialOcr:book.comicOcr, action:toastAction,
+    onZoom: z => { $('#zoomFit').textContent = Math.round(z*100)+'%' },
     onLanguage: () => lang.refreshLanguage(),
     onCreate: async sel => {
       try {
@@ -1699,6 +1715,19 @@ for (const k of ['goTo', 'locate', 'goToFraction', ...(isPdf ? [] : ['goToAnn', 
 
 lang.applyGlosses()
 if (comic) {
+  $('#zoomOut').innerHTML = icon('minus',{size:18})
+  $('#zoomIn').innerHTML = icon('plus',{size:18})
+  $('#zoomFit').textContent = '100%'
+  $('#zoomFit').title = T('重置缩放')
+  $('#display').innerHTML = icon('book-open',{size:18})
+  $('#display').title = T('漫画排版')
+  const focus = document.createElement('button')
+  focus.className = 'icon-btn'
+  focus.id = 'comicFocus'
+  focus.title = T('专注：收起 / 展开顶栏和侧栏') + ' (F)'
+  focus.innerHTML = icon(chromeOff ? 'minimize' : 'maximize', {size:16})
+  focus.onclick = () => { focus.blur(); setChrome(!chromeOff) }
+  $('#display').after(focus)
   const ask = document.createElement('button')
   ask.className = 'btn'
   ask.id = 'comicAsk'
@@ -1725,7 +1754,7 @@ if (!isPdf) {
   }
 }
 // 「Aa」显示面板：字号、版式（pdf-view / epub-view 各自提供）、书的类型、主题。inline 的选项排成一行
-const sizeGroup = () => ({ key: 'fontSize', title: isPdf || comic ? T('缩放') : T('字号'), inline: true, value: null, options: [['dec', icon('a-arrow-down', { size: 18 })], ['reset', isPdf || comic ? T('适应') : T('默认')], ['inc', icon('a-arrow-up', { size: 18 })]] })
+const sizeGroup = () => ({ key: 'fontSize', title: isPdf || comic ? T('缩放') : T('字号'), inline: true, value: null, options: [['dec', icon(comic ? 'minus' : 'a-arrow-down', { size: 18 })], ['reset', isPdf || comic ? T('适应') : T('默认')], ['inc', icon(comic ? 'plus' : 'a-arrow-up', { size: 18 })]] })
 const focusGroup = () => ({ key: 'focus', title: T('专注模式（按 F 随时收起 / 展开）'), inline: true, value: focusPref, options: [['off', T('关')], ['on', T('进书时收起顶栏和侧栏')]] })
 const themeGroup = () => ({ key: 'theme', title: T('主题'), inline: true, theme: true, value: moreadTheme.get(), options: THEMES.map(t => [t[0], t[2]]) })
 function renderDisplayMenu() {

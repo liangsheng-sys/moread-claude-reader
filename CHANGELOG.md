@@ -2,6 +2,20 @@
 
 版本号规则：`主版本.功能版本.修复版本`。加了新功能升中间一位，只修 bug 升最后一位。
 
+## 1.17.0 — 2026-12-31
+
+- Browsers can start reading large comics over HTTP byte ranges. Nearby pages are prepared ahead of time. The phone app keeps its existing offline download workflow.
+- Desktop spreads give landscape artwork its own page. Choose fit page or fit width, double-click to zoom, use Ctrl + wheel around the pointer, and drag to pan. Press F or use the focus button to hide the toolbars.
+- Resume partway down a tall page, including after resizing the window. On phones, swipe horizontally to turn a page or tap the edges to move a screen at a time.
+- Comics without chapters now have a page grid with the current spread, bookmarks and annotations. Opening the grid does not fetch previews of unread pages.
+
+---
+
+- 浏览器打开大漫画时可分段加载，提前准备相邻页。手机应用沿用原有的离线下载方式。
+- 桌面双页模式遇到横图会单独显示。可选适合整页或适合宽度，双击放大、还原，按住 Ctrl 滚动滚轮可围绕指针缩放，放大后可拖动画面。按 F 或点专注按钮可收起顶栏和侧栏。
+- 长图记住页内阅读位置，调整窗口大小也能接着读。手机横滑翻页，点两侧按屏移动。
+- 没有章节的漫画改用页码表，标出当前双页、书签和批注。打开目录不会请求未读页的预览图。
+
 ## 1.16.1 — 2026-12-30
 
 - Added support for importing plain `.zip` image archives as comics through file selection, drag-and-drop, and comic import. Valid archives are converted and read as CBZ comics while keeping the original ZIP files unchanged; invalid archives report a format error during import or parsing.

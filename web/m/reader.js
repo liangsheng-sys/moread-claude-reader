@@ -63,6 +63,7 @@ function showPos() {
   $('#mark').classList.toggle('on', on)
 }
 async function save(leaving = false) {
+  clearTimeout(offTimer); offTimer = null
   clearTimeout(saveTimer); saveTimer = null
   if (stale || !S.pos) return
   const { updatedAt, ...p } = S.pos
@@ -74,6 +75,7 @@ async function save(leaving = false) {
   } catch { /* 断网：下一次翻页再报最新的位置 */ }
 }
 function relocate(p) {
+  clearTimeout(offTimer); offTimer = null
   if (S.pos && p.section !== S.pos.section) beat(true)
   S.pos = { ...p }
   const here = `${p.section}/${p.fraction}`
@@ -88,6 +90,7 @@ function relocate(p) {
 let offTimer
 function onOffset(section, offset) {
   if (S.pos?.section !== section || S.pos.offset === offset) return
+  if (comic && used) moved = true
   S.pos.offset = offset
   if (saveTimer) return
   clearTimeout(offTimer)
@@ -116,7 +119,7 @@ document.addEventListener('visibilitychange', () => {
     const now = Date.now()
     active += Math.max(0, Math.min(now, lastTouch + 180000) - at); at = now
     beat(true, true)
-    if (saveTimer) save(true)
+    if (saveTimer || (comic && offTimer)) save(true)
   } else { at = lastTouch = Date.now(); resync() }
 })
 
@@ -126,7 +129,8 @@ function elsewhere(p) {
   knownAt = p.updatedAt
   // 这台手机自己读到的，只是这一页拿的是旧资料：还没翻页就直接过去
   if (p.by === me) return void (!moved && viewer?.restore(p))
-  if (Math.abs((p.fraction ?? 0) - (S.pos?.fraction ?? 0)) > 0.002) toast(T('电脑上读到了{where}', { where: p.tocLabel || where(p.section) }), T('跳过去'), () => jump(() => viewer.restore(p)), 10000)
+  const movedWithinPage = comic && Math.abs((p.offset ?? 0) - (S.pos?.offset ?? 0)) > .02
+  if (movedWithinPage || (comic && p.section !== S.pos?.section) || Math.abs((p.fraction ?? 0) - (S.pos?.fraction ?? 0)) > 0.002) toast(T('电脑上读到了{where}', { where: p.tocLabel || where(p.section) }), T('跳过去'), () => jump(() => viewer.restore(p)), 10000)
 }
 addEventListener('outbox-behind', e => { if (e.detail.bookId === id) elsewhere(e.detail.progress) })
 
@@ -190,7 +194,7 @@ onFull()
 // ---------- 菜单与点按 ----------
 const menu = on => { rd.classList.toggle('menu', on); if (on) hideSel() }
 /** 往后 / 往前翻：点两侧、音量键都走这里 */
-function turn(dir) { isPdf ? viewer.screen(dir) : dir > 0 ? viewer.next() : viewer.prev() }
+function turn(dir) { isPdf || comic ? viewer.screen(dir) : dir > 0 ? viewer.next() : viewer.prev() }
 // 音量键（手机应用才收得到，默认关）
 let volumeKeys = false
 try { volumeKeys = localStorage.getItem('m.volume') === '1' } catch {}
@@ -377,13 +381,18 @@ function drawToc() {
   el.innerHTML = seg([['toc', T('目录')], ['marks', T('书签')]], S.tocView)
   el.onclick = e => { const v = e.target.closest('[data-seg]')?.dataset.seg; if (v) { S.tocView = v; drawToc() } }
   const cur = S.pos?.section
-  if (S.tocView === 'toc') {
+  if (S.tocView === 'toc' && comic && !book.tocUsable && book.tocSource !== 'claude') {
+    sheetBody.innerHTML = viewer.pageIndex(S.k.bookmarks)
+    viewer.highlightIndex(sheetBody)
+  } else if (S.tocView === 'toc') {
     const now = (!isPdf && book.toc.find(t => t.section === cur && t.title === S.pos?.tocLabel)) || book.toc.filter(t => t.section != null && t.section <= cur).pop()
     sheetBody.innerHTML = book.toc.map((t, i) => `<button class="li${t === now ? ' on' : ''}" data-i="${i}" style="padding-left:${t.depth * 16}px">${esc(t.title)}</button>`).join('') || `<div class="empty-m">${T('这本书没有目录')}</div>`
   } else {
     sheetBody.innerHTML = S.k.bookmarks.map(b => `<button class="li" data-bm="${b.id}">${esc(b.label || where(b.section))}<small>${fmtTime(b.createdAt ?? b.at)}</small></button>`).join('') || `<div class="empty-m">${T('还没有书签。点右上角的书签图标，在当前位置加一个。')}</div>`
   }
   sheetBody.onclick = e => {
+    const page = e.target.closest('.comic-index button')
+    if (page) return jump(() => viewer.goTo(+page.dataset.section))
     const t = book.toc[e.target.closest('[data-i]')?.dataset.i], b = S.k.bookmarks.find(b => b.id === e.target.closest('[data-bm]')?.dataset.bm)
     if (t?.section != null) jump(() => isPdf ? viewer.goTo(t.section) : viewer.goToToc(t.section, t.title))
     else if (b) jump(() => viewer.restore({ section: b.section, cfi: b.cfi }))
@@ -609,7 +618,7 @@ function showLook() {
     const groups = viewer.displayGroups().filter(g => !g.hidden && !['cols', 'width', 'spread'].includes(g.key) && !(g.key === 'flip'))
     const names = { flow: T('翻页方式'), scale: T('页面大小') }
     sheetBody.innerHTML = `<div class="opt"><div class="themes">${THEMES.map(([k, l, c]) => `<button data-theme="${k}" class="${moreadTheme.get() === k ? 'on' : ''}"><i style="background:${c}"></i>${l}</button>`).join('')}</div></div>
-      <div class="opt"><label>${isPdf || comic ? T('缩放') : T('字号')}</label><div class="seg"><button data-zoom="-1" aria-label="${T('缩小')}">${icon('a-arrow-down', { size: 20 })}</button><button data-zoom="0">${T('默认')}</button><button data-zoom="1" aria-label="${T('放大')}">${icon('a-arrow-up', { size: 20 })}</button></div></div>
+      <div class="opt"><label>${isPdf || comic ? T('缩放') : T('字号')}</label><div class="seg"><button data-zoom="-1" aria-label="${T('缩小')}">${icon(comic ? 'minus' : 'a-arrow-down', { size: 20 })}</button><button data-zoom="0">${T('默认')}</button><button data-zoom="1" aria-label="${T('放大')}">${icon(comic ? 'plus' : 'a-arrow-up', { size: 20 })}</button></div></div>
       <button class="li" data-look>${T('字体与布局')}</button>
       ${groups.map(g => `<div class="opt"><label>${g.title ?? names[g.key] ?? ''}</label><div class="${g.options.length > 3 ? 'many' : 'seg'}">${g.options.map(([v, l]) => `<button data-set="${g.key}" data-v="${v}" class="${g.value === v ? 'on' : ''}">${l}</button>`).join('')}</div></div>`).join('')}
       ${app ? `<div class="opt"><label>${T('音量键翻页')}</label><div class="seg">${[['0', T('关')], ['1', T('开')]].map(([v, l]) => `<button data-vol="${v}" class="${volumeKeys === (v === '1') ? 'on' : ''}">${l}</button>`).join('')}</div></div>
@@ -727,11 +736,11 @@ function step(label, code) {
 }
 
 /** EPUB 要整本取回来才能翻。流量下、没下过的大书先问一句；下载时显示进度。PDF 只取看到的页，不走这里 */
-async function fetchBook() {
+async function fetchBook(knownHead) {
   if (app) return fetchViaApp()
   step(T('查看书的大小'), 'head')
   // 问不到大小就不问了，直接下载
-  const head = await fetch(`${base}/file`, { method: 'HEAD', signal: AbortSignal.timeout?.(8000) }).catch(() => null)
+  const head = knownHead ?? await fetch(`${base}/file`, { method: 'HEAD', signal: AbortSignal.timeout?.(8000) }).catch(() => null)
   const size = Number(head?.headers.get('content-length')) || 0
   const key = `m.got.${id}`, tag = head?.headers.get('etag') ?? String(size)
   let got = null
@@ -792,8 +801,8 @@ try {
     const ocr = book.ocr && book.ocr.stage !== 'none' ? await api(`${base}/ocr`).catch(() => ({})) : {}
     viewer = await (await import('/pdf-view.js')).createPdfViewer({ ...common, url: `${base}/file`, getOcrPage: n => ocr[n] })
   } else {
-    const url = await fetchBook()
-    viewer = comic ? await (await import('./comic.js')).createComicViewer({ ...common, url, id, toast, initialOcr:book.comicOcr, action:toast, onCreate:composeNote })
+    const url = comic && !app ? `${base}/file` : await fetchBook()
+    viewer = comic ? await (await import('./comic.js')).createComicViewer({ ...common, url, download:fetchBook, id, toast, initialOcr:book.comicOcr, action:toast, onCreate:composeNote })
       : await (await import('/epub-view.js')).createEpubViewer({ ...common, url, onStep: step })
   }
   step(null)

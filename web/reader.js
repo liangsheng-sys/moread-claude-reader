@@ -1,3 +1,4 @@
+import { chatHistory, chatDraft, openSource, sourceLinks } from './m/chat-history.js'
 import { openDeviceStyle } from './m/device-style.js'
 import { marked } from '/vendor/marked/marked.esm.js'
 import { icon } from './icons.js'
@@ -191,6 +192,8 @@ try {
 } catch {}
 
 const panel = $('#panel')
+const historyView = chatHistory(panel, () => S.messages, renderChat)
+const draft = chatDraft(id)
 // 小说：侧栏多一个「人物」页（web/fiction.js）
 const fic = book.kind === 'fiction'
   ? createFiction({ base, book, api, esc, md, where, toastAction, request: t => request(t), rerender: () => S.tab === 'people' && renderPanel() })
@@ -468,6 +471,7 @@ addEventListener('moread-theme', () => setTimeout(() => viewer?.refreshAnnotatio
 // ---------- 侧栏 ----------
 
 function setTab(tab) {
+  if (tab !== 'chat') historyView.hide()
   S.tab = tab
   try { localStorage.setItem('moread.tab', tab) } catch {}
   if (tab === 'chat') S.unread = false
@@ -567,8 +571,7 @@ function renderPanel() {
   }[S.tab] ?? renderToc
   render()
   if (S.tab === 'ann') for (const id of S.replyOpen) cardAtt(id)
-  if (S.tab === 'chat') panel.scrollTop = panel.scrollHeight
-  else if (S.tab !== 'toc' || S.tocView !== 'toc') panel.scrollTop = keepScroll
+  if (S.tab !== 'chat' && (S.tab !== 'toc' || S.tocView !== 'toc')) panel.scrollTop = keepScroll
 }
 
 function renderToc() {
@@ -827,10 +830,10 @@ function clearWaiting(rerender = true) {
   if (rerender && S.tab === 'chat') renderPanel()
 }
 function renderChat() {
-  panel.innerHTML = S.messages.length
-    ? `<div class="chat">${S.messages.map(m => `<div class="msg ${m.role === 'claude' ? 'claude' : 'me'}">${msgAvatar(m)}<div class="body">${(moreadAi.duo() || m.participant) && m.role === 'claude' ? `<div class="who">${moreadAi.nameTag(m, m.persona ? `${esc(m.persona.name)} · ${moreadAi.who(m)}` : undefined)}${moreadAi.toTag(m)}</div>` : m.persona ? `<div class="who">${esc(m.persona.name)}</div>` : ''}${m.quote ? `<div class="quote" data-locate="${m.section}" data-quote="${esc(m.quote)}" style="cursor:pointer">${esc(m.quote)}</div>` : ''}${thumbsHtml(m.images, base)}${m.text ? `<div class="md">${mdp(m.text)}</div>` : ''}<time>${fmtTime(m.at)}${comic && Number.isInteger(m.section) ? ` · <button class="link-btn" data-comic-msg="${m.id}">${esc(where(m.section))} ↗</button>` : m.section != null ? ` · ${esc(where(m.section))}` : ''}</time>${modelTag(m.role, m.model)}${star(m.favoritedAt, `data-favmsg="${m.id}"`)}${waiting.has(m.id) ? `<div class="wait-hint">${TA('Claude 正在忙别的，写完就来')}</div>` : ''}</div></div>`).join('')}</div>`
+  historyView.render((list, start) => list.length
+    ? `<div class="chat">${list.map((m, i) => `<div data-chat-row="${start+i}" class="msg ${m.role === 'claude' ? 'claude' : 'me'}">${msgAvatar(m)}<div class="body">${(moreadAi.duo() || m.participant) && m.role === 'claude' ? `<div class="who">${moreadAi.nameTag(m, m.persona ? `${esc(m.persona.name)} · ${moreadAi.who(m)}` : undefined)}${moreadAi.toTag(m)}</div>` : m.persona ? `<div class="who">${esc(m.persona.name)}</div>` : ''}${m.quote ? `<div class="quote" data-chat-source="${start+i}">${esc(m.quote)}</div>` : ''}${thumbsHtml(m.images, base)}${m.text ? `<div class="md">${mdp(m.text)}</div>` : ''}<time>${fmtTime(m.at)}${sourceLinks(m, start+i, where, esc, comic)}</time>${modelTag(m.role, m.model)}${star(m.favoritedAt, `data-favmsg="${m.id}"`)}${waiting.has(m.id) ? `<div class="wait-hint">${TA('Claude 正在忙别的，写完就来')}</div>` : ''}</div></div>`).join('')}</div>`
     : comic ? `<div class="empty">${T('点「问这一页」框选画面，或点铅笔在图上写批注。')}</div>`
-    : `<div class="empty">${TA('这里是你和 Claude 的伴读对话。<br>选中文字点「问 Claude」，或在下面直接留言。')}</div>`
+    : `<div class="empty">${TA('这里是你和 Claude 的伴读对话。<br>选中文字点「问 Claude」，或在下面直接留言。')}</div>`)
 }
 
 const LIST_MAX = 100 // 侧栏只列前 100 处；底部的逐处跳用全部命中
@@ -935,10 +938,21 @@ async function request(text) {
 panel.addEventListener('load', e => { if (e.target.classList?.contains('att') && S.tab === 'chat' && panel.scrollHeight - panel.scrollTop - panel.clientHeight < e.target.offsetHeight + 80) panel.scrollTop = panel.scrollHeight }, true)
 panel.addEventListener('click', async e => {
   const t = e.target
-  if (comic && t.closest('[data-comic-msg]')) {
-    const m=S.messages.find(m=>m.id===t.closest('[data-comic-msg]').dataset.comicMsg)
-    if (!wide()) side.hidden=true
-    if (m) viewer.goToAnn(m)
+  const source = t.closest('[data-chat-source]')
+  if (source) {
+    const m = S.messages[Number(source.dataset.chatSource)]
+    if (m && Number.isInteger(m.section)) {
+      if (!wide()) side.hidden = true
+      await openSource(viewer, m, comic)
+    }
+    return
+  }
+  const follow = t.closest('[data-follow]')
+  if (follow) {
+    const { section, quote, cfi, pin } = S.messages[Number(follow.dataset.follow)]
+    if (chatAtt.source()) return toast(T('请先发送或移除已有附图'))
+    saveDraft({ section, quote, cfi, pin })
+    chatInput.focus()
     return
   }
   if (t.closest('[data-export]')) return openExport(t.closest('[data-export]').dataset.export)
@@ -1082,7 +1096,7 @@ window.addEventListener('moread:ai', () => {
   renderStatus()
   if (!panel.querySelector('textarea')?.value && !document.activeElement?.closest?.('#panel')) renderPanel()   // 正在写字时不重画，免得丢草稿
 })
-let sendingComic = false
+let sendingChat = false
 async function openExport(key) {
   const { openDiscussionExport } = await import('./discussion-export.js')
   openDiscussionExport(book, S.messages, S.annotations, key)
@@ -1095,36 +1109,42 @@ const chatAtt = attach({ textarea: $('#chatInput'), strip: $('#chatStrip'), base
     $('#chatStrip').append(label)
   }
 } })
+const chatInput = $('#chatInput')
+const citeBox = document.createElement('div')
+citeBox.className = 'chat-cite'
+chatInput.before(citeBox)
+function saveDraft(cite) {
+  draft.save(chatInput.value, cite)
+  citeBox.hidden = !cite
+  citeBox.innerHTML = cite ? `<span>${esc(where(cite.section))} · ${esc(cite.quote)}</span><button aria-label="${T('不带这段')}">${icon('x', { size: 16 })}</button>` : ''
+}
+citeBox.onclick = e => { if (e.target.closest('button')) saveDraft(null) }
+chatInput.value = draft.get().text
+saveDraft(draft.get().cite)
+chatInput.oninput = () => draft.save(chatInput.value, draft.get().cite)
+
 async function sendChat() {
-  await chatAtt.wait()
-  const text = $('#chatInput').value.trim()
-  const images = chatAtt.ready()
-  const source = chatAtt.source()
-  const section = source?.section ?? S.pos?.section
-  if (!text && !images.length) return
-  if (comic) {
-    if (sendingComic) return
-    sendingComic = true
-    $('#chatSend').disabled = true
-    try {
-      await api(`${base}/ask`, { method:'POST', body:{ text, images, audience:audience(), section, pin:source?.pin } })
-      if ($('#chatInput').value.trim()===text) $('#chatInput').value=''
-      chatAtt.removeSent(images)
-    } catch { toast(T('没发出去，再试一次')) }
-    finally { sendingComic=false; $('#chatSend').disabled=false }
-    return
-  }
-  $('#chatInput').value = ''
-  chatAtt.clear()
-  try { await api(`${base}/ask`, { method: 'POST', body: { text, images, audience: audience(), section } }) } catch {
-    // 没发出去（比如阅读器被关掉了）：写的字放回去
-    const ta = $('#chatInput')
-    ta.value = [text, ta.value].filter(Boolean).join('\n')
-    toast(T('没发出去，再试一次'))
-  }
+  if (sendingChat) return
+  sendingChat = $('#chatSend').disabled = true
+  try {
+    await chatAtt.wait()
+    const raw = chatInput.value, text = raw.trim()
+    const images = chatAtt.ready(), source = chatAtt.source()
+    const { cite } = draft.get()
+    if (!text && !images.length && !cite) return
+    const section = source?.section ?? cite?.section ?? S.pos?.section
+    await api(`${base}/ask`, { method: 'POST', body: { text, images, audience: audience(), section, quote: cite?.quote, cfi: cite?.cfi, pin: source?.pin ?? cite?.pin } })
+    if (chatInput.value === raw && draft.get().cite === cite) {
+      chatInput.value = ''
+      saveDraft(null)
+    }
+    chatAtt.removeSent(images)
+    historyView.toLatest()
+  } catch { toast(T('没发出去，再试一次')) }
+  finally { sendingChat = $('#chatSend').disabled = false }
 }
 $('#chatSend').onclick = sendChat
-$('#chatInput').addEventListener('keydown', e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) sendChat() })
+chatInput.addEventListener('keydown', e => { if (!e.isComposing && e.key === 'Enter' && (e.ctrlKey || e.metaKey)) sendChat() })
 
 // ---------- 选区工具条 ----------
 
@@ -1173,16 +1193,29 @@ selbar.addEventListener('click', async e => {
     selbar.querySelector('[data-act=ask]').disabled = true
     place(selbar, sel.rect)
     $('#askInput').focus()
-    const askAtt = attach({ textarea: $('#askInput'), strip: $('#askStrip'), base, toast, onChange: () => place(selbar, sel.rect) })
+    const input = $('#askInput'), button = $('#askSend')
+    const askAtt = attach({ textarea: input, strip: $('#askStrip'), base, toast, onChange: () => {
+      if (!selbar.hidden && input.isConnected) place(selbar, sel.rect)
+    } })
     const send = async () => {
-      await askAtt.wait()
-      await api(`${base}/ask`, { method: 'POST', body: { audience: audience(), section: sel.section, quote: sel.text, pin:sel.pin, text: $('#askInput').value.trim(), images: askAtt.ready() } })
-      viewer.clearSelection(); hideSelbar()
-      if (!$('#side').hidden) setTab('chat')
-      toast(S.status.group ? T('已发到讨论') : S.status.online ? TA('已发给 Claude') : TA('已发给 Claude，回终端说一声就行'))
+      if (button.disabled) return
+      button.disabled = true
+      try {
+        await askAtt.wait()
+        const text = input.value.trim()
+        const images = askAtt.ready()
+        await api(`${base}/ask`, { method: 'POST', body: { audience: audience(), section: sel.section, quote: sel.text, cfi: sel.cfi, pin:sel.pin, text, images } })
+        askAtt.removeSent(images)
+        if (!selbar.hidden && input.isConnected && input.value.trim() === text && !askAtt.count()) {
+          viewer.clearSelection(); hideSelbar()
+        }
+        if (!side.hidden) { setTab('chat'); historyView.toLatest() }
+        toast(S.status.group ? T('已发到讨论') : S.status.online ? TA('已发给 Claude') : TA('已发给 Claude，回终端说一声就行'))
+      } catch { toast(T('没发出去，再试一次')) }
+      finally { button.disabled = false }
     }
-    $('#askSend').onclick = send
-    $('#askInput').addEventListener('keydown', e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) send() })
+    button.onclick = send
+    input.addEventListener('keydown', e => { if (!e.isComposing && e.key === 'Enter' && (e.ctrlKey || e.metaKey)) send() })
   }
 })
 
@@ -1816,6 +1849,7 @@ if (comic) {
   ask.onclick = async () => {
     const { choosePanel } = await import('./comic-ask.js')
     choosePanel(viewer.visible(), S.pos.section, toast, (blob, page, pin) => {
+      if (draft.get().cite) return toast(T('请先发送或移除已有引文'))
       if (chatAtt.count()) return toast(T('请先发送或移除已有附图'))
       setChrome(false); side.hidden = false; setTab('chat')
       chatAtt.add([blob],{section:page,pin})

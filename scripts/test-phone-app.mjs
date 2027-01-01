@@ -110,7 +110,7 @@ try {
   await p.evaluate(() => document.querySelector('.sheet [data-id]').click())
   check('书库里存到手机，封面有绿点', !!(await until(() => p.evaluate(() => !!document.querySelector('.bk .kept') && document.querySelector('.sheet small').textContent.includes('已用')))))
   await sleep(1500)
-  check('要用到的程序文件都存下来了', ['/epub-view.js', '/vendor/foliate/paginator.js', '/m/reader.html', `${B}/annotations`].every(k => store.has(k)))
+  check('要用到的程序文件都存下来了', ['/epub-view.js', '/vendor/foliate/paginator.js', '/m/reader.html', '/m/chat-history.js', `${B}/annotations`].every(k => store.has(k)))
 
   // 断网，从头打开
   offline = true

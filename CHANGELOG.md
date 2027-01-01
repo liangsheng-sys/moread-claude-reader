@@ -2,6 +2,20 @@
 
 版本号规则：`主版本.功能版本.修复版本`。加了新功能升中间一位，只修 bug 升最后一位。
 
+## 1.19.0 — 2027-01-01
+
+- Search this book’s companion chat and quoted passages on desktop and mobile. Read the surrounding messages, including conversations older than the last 60 messages on a phone.
+- New messages leave your place intact while you read earlier replies. Long replies open at the beginning when you’re following the conversation.
+- Jump back to the book from a message or ask another question about the same passage. New EPUB questions remember the exact selection, even when the words appear more than once.
+- The chat panel keeps draft text and quotes in the current tab across reloads. Desktop chat keeps attachments after a failed send and blocks duplicate clicks during a request.
+
+---
+
+- 电脑和手机都能查找本书的伴读对话和引文，命中处前后的问答一起显示。手机可以继续翻看 60 条以前的消息。
+- 回看旧对话时，新回复不会把你拉到底部，点「新消息 ↓」再过去。跟着对话读时，长回复从开头显示。
+- 点消息里的章节、页码或引文回到书中。点「继续追问」可带着同一段原文再问。新发的 EPUB 选段问题会记住具体位置，遇到重复句子也能回到当初选的那一处。
+- 伴读面板按书暂存草稿文字和引文，同一标签页刷新后可以继续写。电脑发送失败时保留附图，发送中连点按钮也只提交一次。
+
 ## 1.18.0 — 2026-12-31
 
 - Comics default to the character and spoiler controls used for fiction. The library and reader show a Comic option and keep any earlier choice of study mode.

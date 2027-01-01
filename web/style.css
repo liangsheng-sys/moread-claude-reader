@@ -250,3 +250,25 @@ mark.ann-mark { color: #301e08; background: #ffdf88; border-radius: 3px; }
 .jump-row[aria-current], .jump-row[aria-current] span { color: var(--accent); background: var(--accent-soft); font-weight: 600; }
 .jump-foot { border-top: 1px solid var(--line); font-size: 12px; color: var(--ink-2); min-height: 40px; }
 .jump-foot button { padding: 0 12px; border-radius: 8px; }
+
+/* 电脑侧栏和手机目录共用的书签列表 */
+.bm-tools { display: flex; gap: 8px; padding: 8px 0; }
+.bm-tools :is(input, select) { min-width: 0; padding: 7px; font: inherit; background: var(--surface); color: var(--ink); border: 1px solid var(--line); border-radius: 8px; }
+.bm-tools input { flex: 1; width: 0; }
+.bm-tools select { max-width: 48%; }
+.bm-row { display: flex; align-items: flex-start; border-bottom: 1px solid var(--line); padding: 4px 0; }
+.bm-row button { background: none; border: 0; border-radius: 8px; padding: 0; color: var(--ink-2); min-height: 38px; min-width: 32px; }
+.bm-row [data-bookmark] { flex: 1; padding: 8px 6px; text-align: left; overflow-wrap: anywhere; }
+.bm-row :is(b, span, small) { display: block; }
+.bm-row b { color: var(--ink); }
+.bm-row .bm-excerpt { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; font-family: var(--serif); color: var(--ink); margin: 4px 0; }
+.bm-row small, .bm-empty { color: var(--ink-3); }
+.bm-empty { padding: 24px 4px; text-align: center; }
+.bm-row button:is(:hover, :focus-visible) { color: var(--accent); background: var(--accent-soft); }
+.bm-row svg { vertical-align: middle; }
+.bm-edit { width: min(390px, 92vw); overflow-wrap: anywhere; }
+.bm-edit form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+.bm-edit input, .sheet-body .bm-tools input { font-size: 16px; }
+.bm-edit [role=alert]:empty { display: none; }
+.bm-actions { display: flex; justify-content: flex-end; gap: 10px; }
+.bm-actions button, .sheet-body .bm-row button { min-width: 44px; min-height: 44px; }

@@ -65,15 +65,15 @@ async function submit(op) {
 
 /**
  * 写一个操作。连得上就返回电脑的回答；连不上就留着，返回 local（页面先拿它显示）。
- * kind 给 overlay 用：ann+ ann~ ann- ann!（撤销删除） reply ask bm+ bm-
+ * kind 给 overlay 用：ann+ ann~ ann- ann!（撤销删除） reply ask bm+ bm~ bm-
  */
 export async function write(kind, method, url, body, local) {
   const list = pending()
   const tmp = /(tmp-[\w-]+)/.exec(mapUrl(url))?.[1]
   const add = tmp && list.find(o => isNew(o) && o.local?.id === tmp)
   if (add && !add.tried) {
-    // 从没发出去过的新批注：直接改那条「新建」。发过的（可能已经到了，只是没收到回信）不能这样，要照常排在后面
-    if (kind === 'ann~') { Object.assign(add.body, body); Object.assign(add.local, body); save(list); return add.local }
+    // 从没发出去过的新批注或书签：直接改那条「新建」。发过的（可能已经到了，只是没收到回信）不能这样，要照常排在后面
+    if (kind === 'ann~' || kind === 'bm~') { Object.assign(add.body, body); Object.assign(add.local, body); save(list); return add.local }
     if (kind === 'ann-' || kind === 'bm-') { save(list.filter(o => o !== add && !o.url.includes(tmp))); return { ok: true } }
   }
   return await submit({ id: uid(), kind, method, url: mapUrl(url), body, local, at: new Date().toISOString() }) ?? local ?? { ok: true }
@@ -206,7 +206,12 @@ export function overlay(bookId, { annotations, messages, bookmarks }) {
     else if (o.kind === 'reply' && i >= 0) annotations[i] = { ...annotations[i], replies: [...annotations[i].replies, { author: 'me', text: o.body.text, at: o.at }] }
     else if (o.kind === 'ask' && !messages?.some(m => m.id === o.local.id)) messages?.push(o.local)
     else if (o.kind === 'bm+' && !bookmarks?.some(b => b.id === o.local.id)) bookmarks?.push(o.local)
-    else if (o.kind === 'bm-' && bookmarks) { const j = bookmarks.findIndex(b => url.endsWith(`/${b.id}`)); if (j >= 0) bookmarks.splice(j, 1) }
+    else if ((o.kind === 'bm~' || o.kind === 'bm-') && bookmarks) {
+      const j = bookmarks.findIndex(b => url.endsWith('/' + (b.id.startsWith('tmp-') ? realId(b.id) : b.id)))
+      if (j < 0) continue
+      if (o.kind === 'bm-') bookmarks.splice(j, 1)
+      else bookmarks[j] = { ...bookmarks[j], name: o.body.name }
+    }
   }
 }
 /** 还没补发的位置：电脑上没有别的进度、也没换一遍重读，才拿它显示 */

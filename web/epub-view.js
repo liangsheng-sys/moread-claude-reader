@@ -1,6 +1,7 @@
 // EPUB：foliate-js 渲染。Claude 的批注只给「节号 + 逐字原文」，这里首次显示时解析成 CFI 并回存。
 import { fontStyle, setting } from './m/device-style.js'
 import '/vendor/foliate/view.js'
+import { collapse, compare } from '/vendor/foliate/epubcfi.js'
 import { Overlayer } from '/vendor/foliate/overlayer.js'
 import { findQuote, fillColor, lineColor, fixOldGb } from './anchor.js'
 
@@ -662,6 +663,9 @@ export async function createEpubViewer({ onLink, stage, url, initial, onRelocate
       return l ? { cfi: l.cfi, section: l.section?.current ?? 0, fraction: l.fraction ?? 0 } : null
     },
     restore: pos => view.goTo(pos.cfi ?? pos.section),
+    bookmarkExcerpt: () => view.lastLocation?.range?.toString().replace(/\s+/g, ' ').trim() ?? '',
+    // 比较屏幕开头，末尾可能随窗口大小和字号变化。
+    compareStarts: (a, b) => compare(collapse(a), collapse(b)),
     refreshAnnotations: () => { for (const c of r.getContents()) drawSection(c.index) },
     // 词下注释开关 / 数据更新（EPUB 才有；PDF 版面是固定的，见 pdf-view）
     setGlosses: on => { if (glossOn !== on) { glossOn = on; r.setStyles?.(css()) } for (const c of r.getContents()) drawGlosses(c.index) },

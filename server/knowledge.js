@@ -39,10 +39,28 @@ export function deleteTerm(bookId, id) {
 
 export const listBookmarks = bookId => store.load(bookId, 'bookmarks', [])
 
-export function addBookmark(bookId, { section, cfi, label, excerpt }, createdAt = store.now()) {
+export function addBookmark(bookId, { section, cfi, label, excerpt, offset, name }, createdAt = store.now()) {
   const list = listBookmarks(bookId)
-  const item = { id: store.newId(), section, cfi: cfi ?? null, label: label ?? '', excerpt: excerpt ?? '', createdAt }
+  const item = {
+    id: store.newId(), section, createdAt,
+    cfi: typeof cfi === 'string' && cfi ? cfi : null,
+    label: typeof label === 'string' ? label : '',
+    excerpt: typeof excerpt === 'string' ? [...excerpt].slice(0, 120).join('') : '',
+    name: typeof name === 'string' ? name.trim().slice(0, 120) : '',
+    ...(Number.isFinite(offset) && { offset: Math.max(0, Math.min(1, offset)) }),
+  }
   list.push(item)
+  store.save(bookId, 'bookmarks', list)
+  store.events.emit('change', { type: 'bookmark', bookId })
+  return item
+}
+
+// 名称和原书位置分开存，清空名称仍能看见章节和页码。
+export function renameBookmark(bookId, id, name) {
+  const list = listBookmarks(bookId)
+  const item = list.find(b => b.id === id)
+  if (!item) return null
+  item.name = name.trim()
   store.save(bookId, 'bookmarks', list)
   store.events.emit('change', { type: 'bookmark', bookId })
   return item

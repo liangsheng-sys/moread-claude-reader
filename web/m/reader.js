@@ -1,3 +1,4 @@
+import { bookmarks } from './bookmarks.js'
 import { jumpHistory, bindJumpMenu } from './jump-history.js'
 import { annotationList, replyDrafts, threadPosition, positionThread } from './annotation-list.js'
 import { chatHistory, chatDraft, openSource, sourceLinks } from './chat-history.js'
@@ -72,7 +73,12 @@ function showPos() {
   $('#pct').textContent = pc
   $('#slide').value = Math.round((p.fraction ?? 0) * 1000)
   $('#slideText').textContent = [chap, comic ? p.label : isPdf ? T('第{n}页', { n: p.section }) : pc].filter(Boolean).join(' · ')
-  const on = S.k.bookmarks.some(b => b.section === p.section)
+  showMark()
+}
+function showMark() {
+  const on = !!marks.current()
+  if ($('#mark').getAttribute('aria-pressed') === String(on)) return
+  $('#mark').setAttribute('aria-pressed', on)
   $('#mark').innerHTML = icon('bookmark', { size: 22, fill: on })
   $('#mark').classList.toggle('on', on)
 }
@@ -106,6 +112,7 @@ function onOffset(section, offset) {
   if (S.pos?.section !== section || S.pos.offset === offset) return
   if (comic && used) moved = true
   S.pos.offset = offset
+  showMark()
   if (saveTimer) return
   clearTimeout(offTimer)
   offTimer = setTimeout(save, 1500)
@@ -159,6 +166,7 @@ async function resync() {
     if (messages.at(-1)?.id !== lastId && messages.at(-1)?.role === 'claude') S.unread = true
     Object.assign(S, { annotations, messages, k, status })
     groupNames(status.group)
+    refreshBookmarks()
     showPos()
     viewer?.refreshAnnotations()
     refresh()
@@ -242,21 +250,29 @@ function onTap({ x }) {
   turn((x < w / 2 ? -1 : 1) * (setting('reverse') ? -1 : 1))
 }
 $('#home').onclick = () => { save(true); beat(true, true); location.href = '/m/' }
-$('#mark').onclick = async () => {
-  const b = S.k.bookmarks.find(b => b.section === S.pos?.section)
-  try {
-    if (b) {
-      await write('bm-', 'DELETE', `${base}/bookmarks/${b.id}`)
-      S.k.bookmarks = S.k.bookmarks.filter(x => x !== b)
-    } else {
-      const body = { section: S.pos.section, cfi: S.pos.cfi, label: [S.pos.tocLabel ?? tocAt(S.pos.section), S.pos.label].filter(Boolean).join(' · ') }
-      const item = await write('bm+', 'POST', `${base}/bookmarks`, body, { ...body, id: tmpId(), createdAt: new Date().toISOString() })
-      if (!S.k.bookmarks.some(x => x.id === item.id)) S.k.bookmarks.push(item)
+const marks = bookmarks({
+  list: () => S.k.bookmarks, viewer: () => viewer, where, esc, icon, fmtTime, toast, jump, resolveId: realId,
+  position: section => [S.pos?.tocLabel ?? tocAt(section), S.pos?.label].filter(Boolean).join(' · '),
+  async write(method, id, body) {
+    if (method === 'POST') {
+      const local = { ...body, id: tmpId(), createdAt: new Date().toISOString() }
+      const item = await write('bm+', method, `${base}/bookmarks`, body, local)
+      // 推送比 POST 回信先到时，overlay 可能已把临时书签叠在正式书签旁边。
+      if (item.id !== local.id) S.k.bookmarks = S.k.bookmarks.filter(b => b.id !== local.id)
+      return item
     }
-    showPos()
-    toast(b ? T('已移除书签') : T('已加书签'))
-  } catch { offline() }
+    return write(method === 'PATCH' ? 'bm~' : 'bm-', method, `${base}/bookmarks/${id}`, body)
+  },
+  changed: refreshBookmarks,
+  empty: T('还没有书签。点右上角的书签图标，在当前位置加一个。'),
+})
+function refreshBookmarks() {
+  showMark()
+  if (sheetName() !== 'toc') return
+  if (S.tocView === 'marks') marks.refresh()
+  else if (comic) drawToc()
 }
+$('#mark').onclick = marks.toggle
 const offline = () => toast(T('没有发出去，连上电脑后再试'))
 const slide = $('#slide')
 slide.oninput = () => {
@@ -459,14 +475,13 @@ function drawToc() {
     const now = (!isPdf && book.toc.find(t => t.section === cur && t.title === S.pos?.tocLabel)) || book.toc.filter(t => t.section != null && t.section <= cur).pop()
     sheetBody.innerHTML = book.toc.map((t, i) => `<button class="li${t === now ? ' on' : ''}" data-i="${i}" style="padding-left:${t.depth * 16}px">${esc(t.title)}</button>`).join('') || `<div class="empty-m">${T('这本书没有目录')}</div>`
   } else {
-    sheetBody.innerHTML = S.k.bookmarks.map(b => `<button class="li" data-bm="${b.id}">${esc(b.label || where(b.section))}<small>${fmtTime(b.createdAt ?? b.at)}</small></button>`).join('') || `<div class="empty-m">${T('还没有书签。点右上角的书签图标，在当前位置加一个。')}</div>`
+    marks.mount(sheetBody)
   }
   sheetBody.onclick = e => {
     const page = e.target.closest('.comic-index button')
     if (page) return jump(() => viewer.goTo(+page.dataset.section))
-    const t = book.toc[e.target.closest('[data-i]')?.dataset.i], b = S.k.bookmarks.find(b => b.id === e.target.closest('[data-bm]')?.dataset.bm)
+    const t = book.toc[e.target.closest('[data-i]')?.dataset.i]
     if (t?.section != null) jump(() => isPdf ? viewer.goTo(t.section) : viewer.goToToc(t.section, t.title))
-    else if (b) jump(() => viewer.restore({ section: b.section, cfi: b.cfi }))
   }
 }
 
@@ -837,8 +852,11 @@ onServerEvent(async e => {
     const last = e.item.replies.at(-1), fresh = t => Date.now() - Date.parse(t) < 30000
     if (last?.author === 'claude' && fresh(last.at)) toast(TB('Claude 回复了你在{where}的批注', last, { where: where(e.item.section) }), T('看看'), () => showAnn(e.item.id, null, { hit: { field: e.item.replies.length - 1 } }))
     else if (e.item.author === 'claude' && !last && fresh(e.item.createdAt)) toast(TB('Claude 在{where}留了批注', e.item, { where: where(e.item.section) }), T('看看'), () => showAnn(e.item.id))
-  } else if (e.type === 'bookmark') { S.k = await api(`${base}/knowledge`); showPos() }
-  else if (e.type === 'reading') location.reload()
+  } else if (e.type === 'bookmark') {
+    S.k = await api(`${base}/knowledge`)
+    overlay(id, { bookmarks: S.k.bookmarks })
+    refreshBookmarks()
+  } else if (e.type === 'reading') location.reload()
 })
 
 // ---------- 打开书 ----------

@@ -210,3 +210,24 @@ button.chat-source:hover, button.chat-more:hover { text-decoration: underline; }
 
 .chat-hit .quote, .sheet .chat-hit .bub .q { display: block; max-height: none; -webkit-line-clamp: unset; }
 .chat-hit mark.chat-match { color: #301e08; background: #ffdf88; border-radius: 3px; }
+
+/* 批注查找条留在列表外，推送重绘列表时不中断输入法。 */
+.ann-tools { display: flex; flex: none; align-items: center; gap: 8px; padding: 8px 14px; border-bottom: 1px solid var(--line); font-size: 13px; color: var(--ink-2); }
+.ann-tools label { display: flex; flex: 1; min-width: 0; align-items: center; gap: 5px; padding: 0 8px; background: var(--paper); border-radius: 8px; border: 1px solid transparent; }
+.ann-tools label:focus-within { border-color: var(--accent); }
+.ann-tools input { min-width: 0; width: 100%; padding: 7px 0; font: inherit; color: var(--ink); background: none; border: 0; outline: none; }
+.ann-tools span { font-size: 12px; font-variant-numeric: tabular-nums; }
+.ann-tools select { font: inherit; color: var(--accent); max-width: 36%; background: var(--surface); padding: 6px 0; border: none; cursor: pointer; }
+.sheet .ann-tools { padding: 0 18px 8px; }
+.sheet .ann-tools input { font-size: 16px; }
+.sheet .ann-tools select { min-height: 38px; }
+.sheet .ann-back { display: inline-flex; align-items: center; gap: 5px; color: var(--accent); font-size: 14px; min-height: 36px; }
+.panel .ann-chips { flex-wrap: wrap; align-items: center; }
+.ann-preview { margin-top: 7px; padding: 7px 9px; border-radius: 7px; background: var(--paper); color: var(--ink-2); font-size: 13px; line-height: 1.55; overflow-wrap: anywhere; }
+.ann-preview b { color: var(--accent); font-weight: 500; }
+mark.ann-mark { color: #301e08; background: #ffdf88; border-radius: 3px; }
+.ann-latest { flex: none; border: 0; border-radius: 6px; padding: 5px; font-size: 12px; color: var(--accent); background: none; }
+.ann-latest.fresh, .ann-latest:hover { background: var(--accent-soft); }
+.sheet .ann-latest { min-height: 36px; margin-left: auto; font-size: 14px; }
+.sheet[data-name=one] .sheet-title > span { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sheet .ann-back { flex: none; }

@@ -2245,5 +2245,15 @@
   "此平台的手机连接程序尚未发布。": "The phone connector for this platform has not been released yet.",
   "更新尚未完成。请查看 data/update.log，或在程序目录运行 node scripts/update.mjs。": "Update still pending. Check data/update.log or run node scripts/update.mjs in the program folder.",
   "连不上电脑。请确认电脑和阅读器已打开，手机上的 Tailscale 已连接。": "Cannot reach the computer. Check that the computer and reader are running and Tailscale is connected on your phone.",
-  "仅伴读模式下生效，会占用订阅用量。默认值按较高使用量设置，适合希望主动陪读充分介入的阅读者。": "Only applies in companion mode and uses subscription usage. Defaults are set for higher usage when you want the companion to participate actively."
+  "仅伴读模式下生效，会占用订阅用量。默认值按较高使用量设置，适合希望主动陪读充分介入的阅读者。": "Only applies in companion mode and uses subscription usage. Defaults are set for higher usage when you want the companion to participate actively.",
+  "查找原文、批注和回复": "Find text, notes and replies",
+  "批注视图": "Note view",
+  "书中顺序": "Book order",
+  "最近回复": "Latest replies",
+  "回复草稿": "Reply drafts",
+  "原文": "Passage",
+  "没有匹配的批注或回复": "No matching notes or replies",
+  "这里还没有回复": "No replies here yet",
+  "这里没有未发送的回复草稿": "No draft replies here",
+  "批注列表": "Notes"
 }

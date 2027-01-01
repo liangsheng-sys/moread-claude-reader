@@ -110,7 +110,7 @@ try {
   await p.evaluate(() => document.querySelector('.sheet [data-id]').click())
   check('书库里存到手机，封面有绿点', !!(await until(() => p.evaluate(() => !!document.querySelector('.bk .kept') && document.querySelector('.sheet small').textContent.includes('已用')))))
   await sleep(1500)
-  check('要用到的程序文件都存下来了', ['/epub-view.js', '/vendor/foliate/paginator.js', '/m/reader.html', '/m/chat-history.js', `${B}/annotations`].every(k => store.has(k)))
+  check('要用到的程序文件都存下来了', ['/epub-view.js', '/vendor/foliate/paginator.js', '/m/reader.html', '/m/chat-history.js', '/m/annotation-list.js', `${B}/annotations`].every(k => store.has(k)))
 
   // 断网，从头打开
   offline = true
@@ -147,6 +147,11 @@ try {
   check('断网划线马上显示', (await anns()).length === 3); await sleep(400)
   // 其中一条改颜色、一条删掉再撤销、一条删掉
   const openAnn = async q => { await p.evaluate(() => document.querySelector('[data-key=ann]').click()); await p.evaluate(q => [...document.querySelectorAll('.sheet [data-ann]')].find(e => e.textContent.includes(q)).click(), q); await p.waitForSelector('.sheet[data-name=one] [data-del]'); await sleep(300) }
+  await openAnn('甲第010段')
+  await p.type('.sheet textarea', '暂时没写完')
+  await p.evaluate(() => document.querySelector('.shade').click())
+  await sleep(350)
+
   await openAnn('甲第011段'); await p.evaluate(() => { document.querySelector('.sheet textarea').value = '断网时的回复'; document.querySelector('.sheet .send').click() }); await sleep(400)
   await p.evaluate(() => document.querySelector('.shade').click()); await sleep(400)
   await openAnn('甲第012段'); await p.evaluate(() => document.querySelector('.sheet [data-del]').click()); await sleep(500)
@@ -184,6 +189,11 @@ try {
   await sleep(800)
   check('页面上换成了真的批注', await p.evaluate(() => { document.querySelector('[data-key=ann]').click(); const ids = [...document.querySelectorAll('.sheet [data-ann]')].map(e => e.dataset.ann); document.querySelector('.shade').click(); return ids.length === 2 && ids.every(i => !i.startsWith('tmp-')) }))
   await sleep(400)
+
+  await openAnn('甲第010段')
+  check('离线批注换成正式编号后保留草稿', await p.$eval('.sheet textarea', t => t.value === '暂时没写完'))
+  await p.evaluate(() => document.querySelector('.shade').click())
+  await sleep(350)
 
   // 直接在页面里调补发模块：电脑出错、回信丢了之后又改又删
   const box2 = await p.evaluate(async B => {

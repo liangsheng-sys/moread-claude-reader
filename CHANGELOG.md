@@ -2,6 +2,18 @@
 
 版本号规则：`主版本.功能版本.修复版本`。加了新功能升中间一位，只修 bug 升最后一位。
 
+## 1.22.0 — 2027-01-01
+
+- Save multiple bookmarks in one EPUB chapter or at different heights on a PDF or comic page. Adding a bookmark farther down the chapter leaves earlier ones in place.
+- Choose Edit when you add a bookmark or use the pencil in Contents → Bookmarks. Search by name, location or EPUB excerpt and sort by book order or newest first. Clearing a name keeps the original location.
+- In the phone app, add, rename or remove bookmarks offline. Changes sync when the computer reconnects.
+
+---
+
+- 一章 EPUB 可以夹多枚书签，翻到后面再加，不会删掉前面的。PDF 和长条漫画也能在同一页的不同高度加书签。旧版只记页码的书签仍可从列表打开。
+- 加书签后点「编辑」起名字，也可在「目录 → 书签」点铅笔改名。清空名字会重新显示原位置。支持按名字、位置和 EPUB 摘录查找，按书中位置或最近添加排序。书签列表参考了 MoRead 同时显示位置和摘录的做法。
+- 手机应用断网时也能在已存的书里添加、改名和删除书签，连上电脑后自动同步。
+
 ## 1.21.0 — 2027-01-01
 
 - Open Jump history from the clock icon in the top bar on desktop or mobile. Choose any earlier location or go forward again. Desktop shortcuts are Alt+← and Alt+→.

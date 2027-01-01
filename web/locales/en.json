@@ -1,4 +1,12 @@
 {
+  "书签位置无效": "Invalid bookmark position",
+  "书签名称无效": "Invalid bookmark name",
+  "书签不存在": "Bookmark not found",
+  "查找书签": "Find bookmarks",
+  "最近添加": "Newest first",
+  "删除这枚书签？": "Delete this bookmark?",
+  "书签名称": "Bookmark name",
+  "留空使用原位置": "Leave blank to use the location",
   "请先发送或移除已有引文": "Send or remove the current quote first",
   "查找对话和引文": "Search chat and quotes",
   "上一条匹配": "Previous match",

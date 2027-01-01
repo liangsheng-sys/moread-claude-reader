@@ -501,7 +501,21 @@ app.get('/api/books/:id/knowledge', (req, res) => {
 })
 app.post('/api/books/:id/bookmarks', (req, res) => {
   const book = bookOr404(req, res)
-  if (book) res.json(knowledge.addBookmark(book.id, req.body, req.writtenAt))
+  if (!book) return
+  const section = req.body?.section
+  const first = book.meta?.sectionBase ?? 0
+  if (!Number.isInteger(section) || section < first || section >= first + (book.meta?.sectionCount ?? Infinity))
+    return res.status(400).json({ error: T('书签位置无效') })
+  res.json(knowledge.addBookmark(book.id, req.body, req.writtenAt))
+})
+app.patch('/api/books/:id/bookmarks/:bm', (req, res) => {
+  const book = bookOr404(req, res)
+  if (!book) return
+  const name = req.body?.name
+  if (typeof name !== 'string' || name.length > 120) return res.status(400).json({ error: T('书签名称无效') })
+  const item = knowledge.renameBookmark(book.id, req.params.bm, name)
+  if (!item) return res.status(404).json({ error: T('书签不存在') })
+  res.json(item)
 })
 app.delete('/api/books/:id/bookmarks/:bm', (req, res) => {
   const book = bookOr404(req, res)

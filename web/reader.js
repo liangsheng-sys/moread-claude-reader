@@ -1,3 +1,4 @@
+import { bookmarks } from './m/bookmarks.js'
 import { jumpHistory, bindJumpMenu, locationLabel } from './m/jump-history.js'
 import { annotationList, replyDrafts, revealMatch, threadPosition, positionThread } from './m/annotation-list.js'
 import { chatHistory, chatDraft, openSource, sourceLinks } from './m/chat-history.js'
@@ -277,6 +278,7 @@ let offsetTimer
 function onOffset(section, offset) {
   if (!S.pos || S.pos.section !== section || S.pos.offset === offset) return
   S.pos.offset = offset
+  renderBookmarkButton()
   renderEta()
   if (progressTimer || switching) return // 翻页的那次保存还没发，发的时候会带上
   clearTimeout(offsetTimer)
@@ -401,19 +403,32 @@ function celebratePart(p) {
   toastActions(T('读完了《{book}》里的「{title}」 🎉', { book: p.bookTitle || book.title, title: p.title }), p.next ? [nextAction(p.next)] : [[T('看看书单'), () => { location.href = `/lists.html?id=${p.listId}` }]], 15000)
 }
 
-const bookmarkHere = () => S.k.bookmarks.find(b => b.section === S.pos?.section)
+const marks = bookmarks({
+  list: () => S.k.bookmarks, viewer: () => viewer, where, esc, icon, fmtTime, toast: toastAction,
+  position: section => [S.pos?.tocLabel ?? tocTitleAt(section), S.pos?.label].filter(Boolean).join(' · '),
+  jump: fn => jumps.jump(fn),
+  write: (method, id, body) => api(`${base}/bookmarks${id ? '/' + id : ''}`, { method, body }),
+  changed: refreshBookmarks,
+  empty: T('还没有书签。<br>点顶栏的 ☆ 在当前位置加书签。'),
+})
+function refreshBookmarks() {
+  renderBookmarkButton()
+  if (S.tab !== 'toc') return
+  const chip = panel.querySelector('[data-tocview=marks]')
+  const n = S.k.bookmarks.length
+  if (chip) chip.textContent = n ? T('书签 {n}', { n }) : T('书签')
+  if (S.tocView === 'marks') marks.refresh()
+  else if (comic && S.tocView === 'toc') renderPanel()
+}
 function renderBookmarkButton() {
-  const on = !!bookmarkHere()
-  $('#bookmark').innerHTML = icon('star', { size: 17, fill: on })
-  $('#bookmark').title = on ? T('移除这里的书签（B）') : T('在这里加书签（B）')
+  const on = !!marks.current()
+  const button = $('#bookmark')
+  if (button.getAttribute('aria-pressed') === String(on)) return
+  button.setAttribute('aria-pressed', on)
+  button.innerHTML = icon('star', { size: 17, fill: on })
+  button.title = on ? T('移除这里的书签（B）') : T('在这里加书签（B）')
 }
-$('#bookmark').onclick = async () => {
-  if (!S.pos) return
-  const b = bookmarkHere()
-  if (b) await api(`${base}/bookmarks/${b.id}`, { method: 'DELETE' })
-  else await api(`${base}/bookmarks`, { method: 'POST', body: { section: S.pos.section, cfi: S.pos.cfi, label: [S.pos.tocLabel ?? tocTitleAt(S.pos.section), S.pos.label].filter(Boolean).join(' · ') } })
-  toast(b ? T('已移除书签') : T('已加书签'))
-}
+$('#bookmark').onclick = marks.toggle
 
 const waiting = new Set()   // 用户在 Claude 忙时发的消息 id（见 clearWaiting）
 // 模型名：web/model-label.js（claude-opus-5-5 → Opus 5.5；gemini-4-hydrogen-medium → Hydrogen (Medium)）
@@ -620,11 +635,10 @@ function renderToc() {
         : `<div class="empty">${S.k.terms.length ? TA('没有匹配的术语') : TA('术语表还是空的。<br>Claude 读完一章时会顺手整理新概念。')}</div>`) +
       `<button class="link-btn" data-request="terms">${TA('请 Claude 整理目前读过部分的术语')}</button>`
   } else if (S.tocView === 'marks') {
-    const list = [...S.k.bookmarks].sort((a, b) => a.section - b.section)
-    body = list.length ? list.map(b => `<div class="toc-item" data-bookmark="${b.id}"><span>${icon('star', { size: 14, fill: true })}</span><span style="flex:1">${esc(b.label || where(b.section))}</span><span class="num">${fmtTime(b.createdAt)}</span><button class="icon-btn" data-delbm="${b.id}" title="${T('删除')}" style="padding:0 4px">${icon('x', { size: 14 })}</button></div>`).join('')
-      : `<div class="empty">${T('还没有书签。<br>点顶栏的 ☆ 在当前位置加书签。')}</div>`
+    body = '<div data-marks></div>'
   }
   panel.innerHTML = head + body + `<div class="hint" style="margin:14px 0 4px;text-align:center"><a href="/book.html?id=${id}" style="color:var(--ink-3)" title="${esc(T('读了多久、留下了什么、收藏'))}">${T('这本书的纪念页')} ${icon('arrow-right', { size: 13 })}</a></div>`
+  if (S.tocView === 'marks') marks.mount(panel.querySelector('[data-marks]'))
   if (comic && panel.querySelector('.comic-index')) viewer?.highlightIndex(panel)
   else if (S.tocView === 'toc') panel.querySelector('.current')?.scrollIntoView({ block: 'center' })
   const input = $('#termSearch')
@@ -1072,13 +1086,6 @@ panel.addEventListener('click', async e => {
   }
   const delterm = t.closest('[data-delterm]')
   if (delterm) { e.stopPropagation(); return api(`${base}/terms/${delterm.dataset.delterm}`, { method: 'DELETE' }) }
-  const delbm = t.closest('[data-delbm]')
-  if (delbm) { e.stopPropagation(); return api(`${base}/bookmarks/${delbm.dataset.delbm}`, { method: 'DELETE' }) }
-  const bm = t.closest('[data-bookmark]')
-  if (bm) {
-    const b = S.k.bookmarks.find(x => x.id === bm.dataset.bookmark)
-    return b && viewer?.goTo(!isPdf && !comic && b.cfi ? b.cfi : b.section)
-  }
   if (t.closest('summary')) return
   const loc = t.closest('[data-locate]')
   if (loc && loc.dataset.locate !== '') return viewer.locate(Number(loc.dataset.locate), loc.dataset.quote)
@@ -1458,6 +1465,7 @@ onServerEvent(async e => {
     await fic.refresh()
   } else if (KNOWLEDGE.has(e.type)) {
     S.k = await api(`${base}/knowledge`)
+    if (e.type === 'bookmark') return refreshBookmarks()
     if (e.type === 'summary' && S.sumHistOpen) await loadSumHist()
     renderBookmarkButton()
     if (e.type === 'outline') toast(TA('Claude 更新了章节大纲'))

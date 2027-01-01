@@ -110,7 +110,7 @@ try {
   await p.evaluate(() => document.querySelector('.sheet [data-id]').click())
   check('书库里存到手机，封面有绿点', !!(await until(() => p.evaluate(() => !!document.querySelector('.bk .kept') && document.querySelector('.sheet small').textContent.includes('已用')))))
   await sleep(1500)
-  check('要用到的程序文件都存下来了', ['/epub-view.js', '/vendor/foliate/paginator.js', '/m/reader.html', '/m/chat-history.js', '/m/annotation-list.js', '/m/jump-history.js', `${B}/annotations`].every(k => store.has(k)))
+  check('要用到的程序文件都存下来了', ['/epub-view.js', '/vendor/foliate/paginator.js', '/m/reader.html', '/m/chat-history.js', '/m/annotation-list.js', '/m/jump-history.js', '/m/bookmarks.js', `${B}/annotations`].every(k => store.has(k)))
 
   // 断网，从头打开
   offline = true
@@ -156,6 +156,12 @@ try {
   await p.evaluate(() => document.querySelector('.shade').click()); await sleep(400)
   await openAnn('甲第012段'); await p.evaluate(() => document.querySelector('.sheet [data-del]').click()); await sleep(500)
   await p.evaluate(() => document.querySelector('#mark').click())
+  await p.waitForSelector('#mark[aria-pressed=true]')
+  await p.click('.m-toast button')
+  await p.type('.bm-edit input', '断网书签')
+  await p.click('.bm-edit [type=submit]')
+  await p.waitForSelector('.bm-edit', { hidden: true })
+  await sleep(350)
   await p.evaluate(() => document.querySelector('[data-key=chat]').click()); await p.waitForSelector('.sheet[data-name=chat] textarea')
   await p.evaluate(() => { document.querySelector('.sheet textarea').value = '断网时的留言'; document.querySelector('.sheet .send').click() }); await sleep(400)
   check('断网留言显示在对话里，说明连上后再发', await p.evaluate(() => document.querySelector('.sheet-body').textContent.includes('断网时的留言') && document.querySelector('.sheet-body').textContent.includes('连上后自动发')))
@@ -172,6 +178,12 @@ try {
   check('回到断网时读到的地方', !!(await until(() => p.evaluate(f => Math.abs(document.querySelector('foliate-view').lastLocation.fraction - f) < 0.03, far))))
   check('断网时的批注还在', (await anns()).length === 2); await sleep(400)
 
+  await p.$eval('[data-key=toc]', b => b.click())
+  await p.click('[data-seg=marks]')
+  check('离线重开仍能看到改名后的书签', await p.$eval('.bm-row b', el => el.textContent === '断网书签'))
+  await p.$eval('.shade', b => b.click())
+  await sleep(350)
+
   // 连上了，但第一轮回信全丢：再补一次也不能重复
   await p.evaluate(() => { const l = JSON.parse(localStorage.getItem('m.outbox')); for (const o of l) if (o.kind !== 'pos') o.at = new Date(Date.parse(o.at) - 3 * 3600000).toISOString(); localStorage.setItem('m.outbox', JSON.stringify(l)) })   // 当作三小时前写的
   offline = false; lostReply = true
@@ -183,6 +195,7 @@ try {
   const A = await get('/annotations'), M = await get('/messages'), K = await get('/knowledge')
   check('批注不多不少，回复挂对了', A.length === 2 && A.find(a => a.quote === '甲第011段')?.replies.map(r => r.text).join() === '断网时的回复', JSON.stringify(A.map(a => [a.quote, a.replies.length])))
   check('留言、书签各一条', M.filter(m => m.text === '断网时的留言').length === 1 && K.bookmarks.length === 1, `${M.length} ${K.bookmarks.length}`)
+  check('断网添加、改名和丢回信重试保留名称及摘录', K.bookmarks[0]?.name === '断网书签' && !!K.bookmarks[0].excerpt)
   const ago = t => Math.abs((Date.now() - Date.parse(t)) / 3600000 - 3) < 0.05
   check('批注、回复、留言、书签都按写下的时间记', [...A.map(a => a.createdAt), ...A.flatMap(a => a.replies.map(r => r.at)), M.find(m => m.text === '断网时的留言').at, K.bookmarks[0].createdAt].every(ago), JSON.stringify([A.map(a => a.createdAt), K.bookmarks[0].createdAt]))
   check('电脑上的进度跟上了', Math.abs((await (await fetch(main + B)).json()).progress.fraction - far) < 0.03)
@@ -195,6 +208,10 @@ try {
   await p.evaluate(() => document.querySelector('.shade').click())
   await sleep(350)
 
+  // 单独测队列时先退到书库，避免阅读页的定时保存夹进模拟的进度写入。
+  await goto('/m/')
+  await p.waitForSelector('.bk')
+  await until(async () => !(await box()).length)
   // 直接在页面里调补发模块：电脑出错、回信丢了之后又改又删
   const box2 = await p.evaluate(async B => {
     const { write, flush, pending, tmpId } = await import('/m/outbox.js'), real = window.fetch, wait = ms => new Promise(r => setTimeout(r, ms))
@@ -311,8 +328,32 @@ try {
   check('在线心跳不提示「已经补上」', back.toasts === 0, back.toasts)
   check('没网重开：回到自己最后读到的地方', back.reopen === 0.95 && back.newer === 0.05, JSON.stringify(back))
 
+  // 已同步的书签离线改名。重开时用队列里的新名称覆盖缓存，联网后只改这一枚。
+  const queued = await p.evaluate(async ({ B, item }) => {
+    const { write, overlay, flush } = await import('/m/outbox.js')
+    const real = window.fetch, bookmarks = [item]
+    try {
+      window.fetch = async () => { throw new TypeError('offline') }
+      await write('bm~', 'PATCH', B + '/bookmarks/' + item.id, { name: '联网前的新名称' })
+      overlay(B.split('/').pop(), { bookmarks })
+    } finally { window.fetch = real }
+    await flush()
+    return bookmarks[0].name
+  }, { B, item: K.bookmarks[0] })
+  check('已有书签改名在断网和补发后都生效', queued === '联网前的新名称' && (await get('/knowledge')).bookmarks.find(b => b.id === K.bookmarks[0].id)?.name === queued)
+
+  check('再打开阅读页', !!(await open()))
+  await sleep(400)
   // 断网翻了页，但电脑上后来又读过：以电脑为准
   offline = true
+  await p.$eval('[data-key=toc]', b => b.click())
+  await p.click('[data-seg=marks]')
+  await p.click('[data-delbm]')
+  await p.click('.bm-edit [type=submit]')
+  await p.waitForSelector('.bm-empty')
+  await p.$eval('.shade', b => b.click())
+  await sleep(350)
+  check('断网删除书签留在手机队列里', (await box()).includes('bm-') && (await get('/knowledge')).bookmarks.length === 1)
   await p.evaluate(() => { window.moreadViewer().goToFraction(0.2) }); await sleep(2200)
   check('断网时的位置记下了', (await box()).includes('pos'))
   await fetch(`${main}${B}/progress`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ section: 1, fraction: 0.9, label: '90%' }) })
@@ -320,6 +361,7 @@ try {
   await p.evaluate(() => window.onCCApp({ type: 'online' })); await sleep(1500)
   // 上面这次是外壳说「连上了」（Tailscale 重新接上，系统的 online 事件不会有）
   check('电脑上读得更新：不被手机的旧位置盖掉', (await (await fetch(main + B)).json()).progress.fraction === 0.9 && !(await box()).includes('pos'))
+  check('重连后删除同步完成', (await get('/knowledge')).bookmarks.length === 0 && !(await box()).includes('bm-'))
   check('页面没有报错', !errors.filter(e => !/ResizeObserver/.test(e)).length, errors.join(' | '))
 } catch (e) { failed++; console.log('✗ 中断', e.stack, log.slice(-600)) }
 clearTimeout(watchdog)

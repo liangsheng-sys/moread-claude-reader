@@ -2,6 +2,18 @@
 
 版本号规则：`主版本.功能版本.修复版本`。加了新功能升中间一位，只修 bug 升最后一位。
 
+## 1.21.0 — 2027-01-01
+
+- Open Jump history from the clock icon in the top bar on desktop or mobile. Choose any earlier location or go forward again. Desktop shortcuts are Alt+← and Alt+→.
+- Follow internal links in EPUBs and PDFs and return to the passage you left. Jump history also remembers your vertical position in PDFs and long comic pages. Ordinary page turns and scrolling stay out of the list.
+- Each tab keeps up to 50 locations per book and reading pass across reloads. Clear the list without changing bookmarks or reading progress.
+
+---
+
+- 电脑和手机顶栏新增「跳转记录」。点时钟图标，选一行就能回去，也能再前进。手机上的「返回原处」消失后仍可用。电脑可按 Alt+← 回退、Alt+→ 前进。
+- 点 EPUB 脚注、PDF 书内链接，或从目录、批注、伴读引文跳走，都可以回到刚才读的位置。PDF 和长条漫画会记住页内位置。普通翻页和滚动不占记录。
+- 每本书每一遍最多保留 50 个位置。记录只存在当前标签页，刷新后仍可查看，清空不影响书签和阅读进度。
+
 ## 1.20.0 — 2027-01-01
 
 - In Notes, search passages, notes and replies together. Open a result to see the passage and the matching part of the discussion. On a phone, tap Notes to return to the same results.

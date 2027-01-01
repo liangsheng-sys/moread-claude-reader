@@ -453,7 +453,8 @@ app.post('/api/books/:id/ask', (req, res) => {
   const { section, quote, text } = req.body
   const images = cleanImages(book.id, req.body.images)
   const pin = proactive.isComic(book.meta) && validPin(req.body.pin) ? {x:req.body.pin.x, y:req.body.pin.y} : null
-  const msg = store.addMessage(book.id, 'user', text || (images.length ? '' : '（请看这段）'), { section, quote, ...(pin && { pin }), ...(images.length && { images }), ...writtenAt(req, 'at') })
+  const cfi = quote && typeof req.body.cfi === 'string' && req.body.cfi.startsWith('epubcfi(') && req.body.cfi.length <= 4096 ? req.body.cfi : null
+  const msg = store.addMessage(book.id, 'user', text || (images.length ? '' : '（请看这段）'), { section, quote, ...(cfi && { cfi }), ...(pin && { pin }), ...(images.length && { images }), ...writtenAt(req, 'at') })
   sendDiscussion({ bookId: book.id, ...(pin && { pin }), kind: quote ? 'ask' : 'message', section, quote, text, ...(images.length && { images }), ...(duoOn() && { messageId: msg.id }) }, req.body.audience, msg)
   store.logExchange({ role: 'user', kind: 'chat', source: 'reader', bookId: book.id, chars: chars(text || quote), ...(images.length && { images: images.length }) })
   res.json(msg)

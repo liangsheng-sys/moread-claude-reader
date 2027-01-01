@@ -185,3 +185,28 @@ button.group-open { display: block; max-width: 100%; text-overflow: ellipsis; wh
   .guest-dialog button { min-height: 42px; }
   .guest-dialog :is(select,textarea,input) { font-size: 16px; }
 }
+
+/* 阅读器侧栏和手机伴读面板 */
+.chat-tools { display: flex; align-items: center; gap: 4px; padding: 7px 12px; border-bottom: 1px solid var(--line); font-size: 13px; color: var(--ink-2); }
+.chat-tools label { display: flex; flex: 1; min-width: 0; align-items: center; gap: 6px; border: 1px solid transparent; background: var(--paper); border-radius: 8px; padding: 0 8px; }
+.chat-tools label:focus-within { border-color: var(--accent); }
+.chat-tools input { min-width: 0; width: 100%; font: inherit; color: var(--ink); border: 0; background: none; outline: none; padding: 7px 0; }
+.chat-tools span { white-space: nowrap; font-size: 12px; font-variant-numeric: tabular-nums; }
+.chat-tools button, .chat-cite button, button.chat-source, button.chat-more { background: none; color: var(--accent); border: 0; padding: 0; }
+.chat-tools button, .chat-cite button { display: grid; place-items: center; min-width: 28px; min-height: 30px; border-radius: 6px; }
+.chat-tools button:hover, .chat-tools button.fresh { background: var(--accent-soft); }
+.chat-tools [data-latest] { padding: 0 5px; }
+button.chat-more { display: block; margin: 6px auto; font-size: 13px; padding: 8px 12px; }
+button.chat-source { text-align: start; overflow-wrap: anywhere; }
+button.chat-source:hover, button.chat-more:hover { text-decoration: underline; }
+[data-chat-source] { cursor: pointer; }
+.chat-hit { outline: 2px solid var(--accent); outline-offset: 4px; border-radius: 8px; }
+.chat-cite { display: flex; align-items: center; gap: 6px; padding-left: 8px; color: var(--ink-2); border-left: 3px solid var(--accent); font-size: 13px; }
+.chat-cite span { flex: 1; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.sheet .chat-tools { padding: 2px 12px 8px; }
+.sheet .chat-tools input { font-size: 16px; }
+.sheet .chat-tools button { min-width: 34px; min-height: 38px; }
+.sheet button.chat-source { font-size: 13px; min-height: 30px; }
+
+.chat-hit .quote, .sheet .chat-hit .bub .q { display: block; max-height: none; -webkit-line-clamp: unset; }
+.chat-hit mark.chat-match { color: #301e08; background: #ffdf88; border-radius: 3px; }

@@ -1,3 +1,4 @@
+import { chatHistory, chatDraft, openSource, sourceLinks } from './chat-history.js'
 // 手机版阅读页。渲染和电脑版共用 /epub-view.js、/pdf-view.js，这里只管手机上的操作：
 // 点两侧翻页、点中间出菜单，目录 / 批注 / 伴读 / 显示都从底部滑出。
 import { openDeviceStyle, setting } from './device-style.js'
@@ -31,7 +32,7 @@ try {
   b.progress = localPosition(id, b.progress, b.reading)
   knownAt = b.progress?.updatedAt ?? null
   book = b
-  S = { annotations, messages, k, status, prefs, foreign: !!lang?.effective, pos: b.progress, sel: null, cite: null, draft: '', annFilter: 'all', tocView: 'toc', unread: false }
+  S = { annotations, messages, k, status, prefs, foreign: !!lang?.effective, pos: b.progress, sel: null, annFilter: 'all', tocView: 'toc', unread: false }
 } catch (e) {
   say(T('连不上电脑。看看电脑是不是开着、手机上的 Tailscale 有没有连上。'), true)
   throw e
@@ -313,7 +314,7 @@ selEl.onclick = async e => {
   if (act === 'dict') return void comicLookup(s)
   if (act === 'copy') return void copy(s.text)
   if (act === 'wavy') return void addAnn(s, 'blue', '', 'wavy')
-  if (act === 'ask') { S.cite = { section: s.section, quote: s.text, pin:s.pin }; return showChat(true) }
+  if (act === 'ask') { draft.save(draft.get().text, { section: s.section, quote: s.text, cfi: s.cfi, pin: s.pin }); return showChat(true) }
   composeNote(s)
 }
 async function comicLookup(s) {
@@ -565,35 +566,61 @@ function drawAnn() {
 const pics = images => (images ?? []).map(im => `<img class="att" loading="lazy" alt="${T('附图')}" src="${base}/attachments/${encodeURIComponent(im.id)}">`).join('')
 
 // ---------- 伴读对话 ----------
-const SHOW = 60
+const historyView = chatHistory(sheetBody, () => S.messages, drawChat)
+const draft = chatDraft(id)
+let sendingChat = false
 function showChat(focus = false) {
   S.unread = false; dots()
   const el = openSheet({
     name: 'chat', tall: true,
     foot: `<button type="button" class="guest-open group-open" data-group></button><div class="cite" hidden></div><div class="ask"><textarea rows="1" data-mention placeholder="${TA('和 Claude 说点什么…')}"></textarea><button class="send" aria-label="${T('发送')}">${icon('arrow-right', { size: 20 })}</button></div>`,
-    onClose: () => { S.cite = null },
+    onClose: historyView.hide,
   })
   const ta = el.querySelector('textarea'), btn = el.querySelector('.send'), cite = el.querySelector('.cite')
-  const drawCite = () => {
-    cite.hidden = !S.cite
-    if (S.cite) cite.innerHTML = `<div class="q">${esc(S.cite.quote)}</div><button class="ib" aria-label="${T('不带这段')}">${icon('x', { size: 18 })}</button>`
+  function drawCite() {
+    const source = draft.get().cite
+    cite.hidden = !source
+    cite.innerHTML = source ? `<div class="q">${esc(where(source.section))} · ${esc(source.quote)}</div><button class="ib" aria-label="${T('不带这段')}">${icon('x', { size: 18 })}</button>` : ''
   }
-  cite.onclick = e => { if (e.target.closest('button')) { S.cite = null; drawCite() } }
+  cite.onclick = e => { if (e.target.closest('button')) { draft.save(ta.value); drawCite() } }
   drawCite()
-  ta.value = S.draft
-  ta.oninput = () => { S.draft = ta.value }
+  ta.value = draft.get().text
+  ta.oninput = () => draft.save(ta.value, draft.get().cite)
+  btn.disabled = sendingChat
   btn.onclick = async () => {
+    const current = draft.get()
     const text = ta.value.trim()
-    if (!text && !S.cite) return
-    btn.disabled = true
+    if (sendingChat || (!text && !current.cite)) return
+    sendingChat = btn.disabled = true
     try {
-      const body = { text, audience: audience(), section: S.cite?.section ?? S.pos?.section, ...(S.cite && { quote: S.cite.quote, pin:S.cite.pin }) }
+      const body = { text, audience: audience(), section: S.pos?.section, ...current.cite }
       const m = await write('ask', 'POST', `${base}/ask`, body, { ...body, id: tmpId(), role: 'user', at: new Date().toISOString() })
       if (!S.messages.some(x => x.id === m.id)) S.messages.push(m)
-      ta.value = S.draft = ''; S.cite = null
-      drawCite(); drawChat()
+      if (draft.get() === current) {
+        draft.save('')
+        if (sheetName() === 'chat') {
+          $('.sheet .ask textarea').value = ''
+          $('.sheet .cite').hidden = true
+        }
+      }
+      historyView.toLatest()
     } catch { offline() }
-    btn.disabled = false
+    finally {
+      sendingChat = false
+      if (sheetName() === 'chat') $('.sheet .send').disabled = false
+    }
+  }
+  sheetBody.onclick = e => {
+    const source = e.target.closest('[data-chat-source]')
+    const follow = e.target.closest('[data-follow]')
+    if (!source && !follow) return
+    const m = S.messages[Number(source?.dataset.chatSource ?? follow.dataset.follow)]
+    if (!m || !Number.isInteger(m.section)) return
+    if (source) return jump(() => openSource(viewer, m, comic))
+    const { section, quote, cfi, pin } = m
+    draft.save(ta.value, { section, quote, cfi, pin })
+    drawCite()
+    ta.focus()
   }
   drawChat()
   if (focus === true) ta.focus()
@@ -638,17 +665,13 @@ function drawChat() {
   const duo = S.status.duo?.enabled ? S.status.duo : null
   document.querySelector('.sheet-title').innerHTML = `<span>${esc(aiName())}</span><small>${online ? (duo ? duoState(busy) : busy ? `${esc(busy.label)}…` : T('在线')) : away ? T('没连上电脑') : starting() ? T('正在启动…') : T('离线')}</small>${!online && !away && S.status.canLaunch && !starting() ? `<button class="start-m">${duo || moreadAi.duo() ? T('和 Claude、Gemini 一起读〔手机按钮〕') : TA('和Claude一起读')}</button>` : '<span class="sp"></span>'}<button class="ib host" aria-label="${T('电脑：开关阅读器和伴读')}">${icon('monitor', { size: 20 })}</button>`
   document.querySelector('.sheet-title').onclick = e => { if (e.target.closest('.start-m')) startCompanion(); else if (e.target.closest('.host')) showHost() }
-  const list = S.messages.slice(-SHOW)
-  const last = list.at(-1)
-  sheetBody.innerHTML = list.map(m => `<div class="msg-m ${m.role === 'claude' ? '' : 'me'}"><div class="bub">${m.role === 'claude' && (duo || m.participant) ? `<div class="bub-who">${moreadAi.nameTag(m, m.persona ? `${esc(m.persona.name)} · ${moreadAi.who(m)}` : undefined)}${moreadAi.toTag(m)}</div>` : ''}${m.quote ? `<div class="q">${esc(m.quote)}</div>` : ''}${pics(m.images)}<div class="md">${md(m.text ?? '')}</div></div><time>${fmtTime(m.at)}${comic && Number.isInteger(m.section) ? ` · <button data-comic-msg="${m.id}">${esc(where(m.section))} ↗</button>` : m.section != null ? ` · ${esc(where(m.section))}` : ''}</time></div>`).join('')
+  historyView.render((list, start, atEnd) => {
+    const last = list.at(-1)
+    let html = list.map((m, i) => `<div data-chat-row="${start+i}" class="msg-m ${m.role === 'claude' ? '' : 'me'}"><div class="bub">${m.role === 'claude' && (duo || m.participant) ? `<div class="bub-who">${moreadAi.nameTag(m, m.persona ? `${esc(m.persona.name)} · ${moreadAi.who(m)}` : undefined)}${moreadAi.toTag(m)}</div>` : ''}${m.quote ? `<div class="q" data-chat-source="${start+i}">${esc(m.quote)}</div>` : ''}${pics(m.images)}<div class="md">${md(m.text ?? '')}</div></div><time>${fmtTime(m.at)}${sourceLinks(m, start+i, where, esc, comic)}</time></div>`).join('')
     || `<div class="empty-m">${TA('读到哪里想聊，就在下面说。长按正文选一段，可以带着原文问 Claude。')}</div>`
-  if (last?.role === 'user') sheetBody.insertAdjacentHTML('beforeend', `<div class="hint">${away ? T('没连上电脑，先存在手机里，连上后自动发') : S.status.group ? T('输入 @ 点名，不点名则依次回答') : online ? (duo?.speaking ? T('{name} 正在说…', { name: moreadAi.nameOf(duo.speaking) }) : TA('Claude 收到了，写好就回')) : starting() ? TA('正在电脑上启动，Claude 连上后就会看到') : TA('Claude 现在不在线，消息先留着，上线后会看到')}</div>`)
-  sheetBody.onclick = comic ? e=>{
-    const id=e.target.closest('[data-comic-msg]')?.dataset.comicMsg
-    const msg=id && S.messages.find(m=>m.id===id)
-    if (msg) jump(()=>viewer.goToAnn(msg))
-  } : null
-  sheetBody.scrollTop = sheetBody.scrollHeight
+    if (atEnd && last?.role === 'user') html += `<div class="hint">${away ? T('没连上电脑，先存在手机里，连上后自动发') : S.status.group ? T('输入 @ 点名，不点名则依次回答') : online ? (duo?.speaking ? T('{name} 正在说…', { name: moreadAi.nameOf(duo.speaking) }) : TA('Claude 收到了，写好就回')) : starting() ? TA('正在电脑上启动，Claude 连上后就会看到') : TA('Claude 现在不在线，消息先留着，上线后会看到')}</div>`
+    return html
+  })
 }
 
 // ---------- 查找 ----------

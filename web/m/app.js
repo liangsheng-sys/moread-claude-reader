@@ -50,7 +50,7 @@ export const saveBook = (id, onProgress) => new Promise((resolve, reject) => {
 export const unsaveBook = id => native.unsave(id)
 
 // 没联网也要能打开：把这本书的资料和要用到的程序文件也过一遍（外壳会顺手存下来）
-const COMMON = ['/m/device-style.js', '/m/', '/m/home.js', '/m/reader.html', '/m/chat-history.js', '/m/annotation-list.js', '/m/reader.js', '/m/lib.js', '/m/host.js', '/m/app.js', '/m/outbox.js', '/m/mention.js', '/m/guests.js', '/m/m.css', '/theme.js', '/i18n.js', '/model-label.js', '/style.css', '/icons.js', '/anchor.js', '/events.js', '/new-marks.js', '/tag-color.js', '/favicon.svg', '/vendor/marked/marked.esm.js', '/api/books', '/api/status', '/api/m/prefs']
+const COMMON = ['/m/device-style.js', '/m/', '/m/home.js', '/m/reader.html', '/m/chat-history.js', '/m/annotation-list.js', '/m/jump-history.js', '/m/reader.js', '/m/lib.js', '/m/host.js', '/m/app.js', '/m/outbox.js', '/m/mention.js', '/m/guests.js', '/m/m.css', '/theme.js', '/i18n.js', '/model-label.js', '/style.css', '/icons.js', '/anchor.js', '/events.js', '/new-marks.js', '/tag-color.js', '/favicon.svg', '/vendor/marked/marked.esm.js', '/api/books', '/api/status', '/api/m/prefs']
 const FOLIATE = ['view', 'epub', 'epubcfi', 'progress', 'overlayer', 'text-walker', 'paginator', 'fixed-layout', 'vendor/zip'].map(n => `/vendor/foliate/${n}.js`)
 const PDF = ['/pdf-view.js', '/vendor/pdfjs/build/pdf.mjs', '/vendor/pdfjs/build/pdf.worker.mjs', '/vendor/pdfjs/web/pdf_viewer.mjs', '/vendor/pdfjs/web/pdf_viewer.css']
 export async function keepForOffline(book) {

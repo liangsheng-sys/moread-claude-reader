@@ -4,7 +4,7 @@ import { findQuote, mergeRects, fillColor, lineColor, fixOldGb } from './anchor.
 const wave = color => `url("data:image/svg+xml,${encodeURIComponent(`<svg xmlns='http://www.w3.org/2000/svg' width='8' height='4'><path d='M0 3 Q2 0 4 3 T8 3' fill='none' stroke='${color}' stroke-width='1.4'/></svg>`)}") repeat-x left bottom`
 
 // touch：手机版（web/m/reader.js）。只取看到的那几页（不在后台把整本拉完），双指缩放，点书页报 onTap
-export async function createPdfViewer({ stage, url, initial, onRelocate, onSelect, onAnnotationClick, getAnnotations, isBatchFirst = () => false, getOcrPage = () => null, onWordDblClick, onOffset, keysBlocked = () => false , touch = false, onTap }) {
+export async function createPdfViewer({ onLink, stage, url, initial, onRelocate, onSelect, onAnnotationClick, getAnnotations, isBatchFirst = () => false, getOcrPage = () => null, onWordDblClick, onOffset, keysBlocked = () => false , touch = false, onTap }) {
   const pdfjsLib = await import('/vendor/pdfjs/build/pdf.mjs')
   pdfjsLib.GlobalWorkerOptions.workerSrc = '/vendor/pdfjs/build/pdf.worker.mjs'
   globalThis.pdfjsLib = pdfjsLib
@@ -18,7 +18,12 @@ export async function createPdfViewer({ stage, url, initial, onRelocate, onSelec
   stage.innerHTML = '<div class="pdf-container"><div class="pdfViewer"></div></div>'
   const container = stage.firstElementChild
   const eventBus = new EventBus()
-  const linkService = new PDFLinkService({ eventBus })
+  class BookLinks extends PDFLinkService {
+    goToDestination(dest) {
+      return onLink ? onLink(() => super.goToDestination(dest)) : super.goToDestination(dest)
+    }
+  }
+  const linkService = new BookLinks({ eventBus })
   const viewer = new PDFViewer({ container, eventBus, linkService, textLayerMode: 1, removePageBorders: touch, ...(touch && { maxCanvasPixels: 8388608 }) })
   linkService.setViewer(viewer)
 
@@ -294,6 +299,7 @@ export async function createPdfViewer({ stage, url, initial, onRelocate, onSelec
   // 「适合整页」或双页时，←/→ 仍然整页翻
   const wholePageArrows = () => viewer.spreadMode !== 0 || viewer.currentScaleValue === 'page-fit'
   document.addEventListener('keydown', e => {
+    if (e.target.closest?.('dialog')) return
     if (e.target.closest?.('textarea, input, select, [contenteditable]') || e.target.isContentEditable) return
     if (e.altKey || e.ctrlKey || e.metaKey) return // Alt+← 是「返回原处」
     const k = e.key

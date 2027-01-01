@@ -2,6 +2,21 @@
 
 版本号规则：`主版本.功能版本.修复版本`。加了新功能升中间一位，只修 bug 升最后一位。
 
+## 1.20.0 — 2027-01-01
+
+- In Notes, search passages, notes and replies together. Open a result to see the passage and the matching part of the discussion. On a phone, tap Notes to return to the same results.
+- Choose Latest replies to see conversations in order of their last reply. While you read an earlier reply, new arrivals leave your place intact. Use New ↓ or Latest ↓ to catch up.
+- On wide screens, long discussions can use the open Notes sidebar. The reply box stays in view as you scroll.
+- Reply drafts keep unsent text for each annotation in this tab across reloads. A successful send leaves any newer edits intact. Images are excluded.
+
+---
+
+- 电脑和手机都能在「批注」里查找划线原文、批注和回复。点结果可对照原文，直接看到匹配的那条回复。手机点「批注列表」回到刚才的结果。
+- 选「最近回复」，按最后回复时间看讨论。回看旧回复时，新消息不会把你拉走。点「新消息 ↓」或「最新 ↓」再看。电脑也能用「新」筛选有新内容的批注。
+- 宽屏打开批注侧栏时，可在侧栏里读长讨论，滚动时仍能看到回复框。
+- 「回复草稿」按批注暂存当前标签页里还没发出的文字，刷新后可以续写。发送途中继续修改的文字会保留。草稿不含图片。
+- 批注列表参考了 MoRead 按来源筛选、按时间回看的设计，增加了回复查找和按最后回复时间排序。
+
 ## 1.19.0 — 2027-01-01
 
 - Search this book’s companion chat and quoted passages on desktop and mobile. Read the surrounding messages, including conversations older than the last 60 messages on a phone.

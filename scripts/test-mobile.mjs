@@ -12,7 +12,8 @@ const port = Number(process.env.MOREAD_TEST_PORT || 18951), rport = port + 1
 const main = `http://127.0.0.1:${port}`, base = `http://127.0.0.1:${rport}`
 for (const u of [main, base]) if (await fetch(u).then(() => true, () => false)) throw new Error(`${u} 已被占用`)
 const chatOnly = process.argv[2] === '--chat'
-const shots = process.argv[chatOnly ? 3 : 2]
+const annotationsOnly = process.argv[2] === '--annotations'
+const shots = process.argv[chatOnly || annotationsOnly ? 3 : 2]
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'moread-m-'))
 const lib = path.join(tmp, 'library'), data = path.join(tmp, 'data')
 fs.mkdirSync(lib); fs.mkdirSync(data)
@@ -83,7 +84,10 @@ try {
       return p
     }
     const shot = async (p, n) => { if (shots) { await sleep(350); await p.screenshot({ path: path.join(shots, `${n}.png`) }) } }
-    if (chatOnly) {
+    if (annotationsOnly) {
+      const { checkAnnotations } = await import('./annotation-list.mjs')
+      await checkAnnotations({ mk, main, base, B, id, shot })
+    } else if (chatOnly) {
       const { checkHistory } = await import('./chat-history.mjs')
       await checkHistory({ mk, main, base, B, id, shot, pdf: books.find(b => b.format === 'pdf') })
     } else if (!process.env.MOREAD_TEST_PDF) {

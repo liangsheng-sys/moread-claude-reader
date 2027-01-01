@@ -1,3 +1,4 @@
+import { annotationList, replyDrafts, threadPosition, positionThread } from './annotation-list.js'
 import { chatHistory, chatDraft, openSource, sourceLinks } from './chat-history.js'
 // 手机版阅读页。渲染和电脑版共用 /epub-view.js、/pdf-view.js，这里只管手机上的操作：
 // 点两侧翻页、点中间出菜单，目录 / 批注 / 伴读 / 显示都从底部滑出。
@@ -151,6 +152,7 @@ async function resync() {
   try {
     const [b, annotations, messages, k, status] = await Promise.all([api(base), api(`${base}/annotations`), api(`${base}/messages`), api(`${base}/knowledge`), api('/api/status')])
     overlay(id, { annotations, messages, bookmarks: k.bookmarks })
+    drafts.remap()
     if (annId) annId = realId(annId)
     const lastId = S.messages.at(-1)?.id
     if (messages.at(-1)?.id !== lastId && messages.at(-1)?.role === 'claude') S.unread = true
@@ -471,9 +473,12 @@ setInterval(() => { if (S.prefs.newMark?.clearAfter) refreshNew() }, 60000)
 // x：那一条批注 / 回复（双伴读时按它的 by 上色、定名字）
 const nameOf = (who, x) => who === 'claude' ? moreadAi.who(x) : TA('我')
 const nameHtml = (who, x) => (who === 'claude' && moreadAi.nameTag(x)) || esc(nameOf(who, x))
-function showAnns() {
-  openSheet({ name: 'ann', tall: true })
+const drafts = replyDrafts(id, realId)
+const annList = annotationList({ body: sheetBody, redraw: drawAnns, drafts, esc, name: nameOf, fmtTime })
+function showAnns(top) {
+  openSheet({ name: 'ann', tall: true, onClose: annList.hide })
   drawAnns()
+  if (top != null || annList.active) { sheetBody.scrollTop = top ?? 0; return }
   const near = [...sheetBody.querySelectorAll('[data-ann]')].find(el => Number(el.dataset.s) >= (S.pos?.section ?? 0))
   near?.scrollIntoView({ block: 'start' })
 }
@@ -485,20 +490,29 @@ function drawAnns() {
   if (S.annFilter === 'agy' && !duo) S.annFilter = 'all'
   el.innerHTML = seg([...(comic ? [['page',T('本页')]] : []),['all', T('全部')], ['me', T('我的')], ...(duo ? [['claude', 'Claude'], ['agy', 'Gemini']] : [['claude', esc(aiName())]]), ...(fresh.size ? [['new', `${T('新')} ${fresh.size}`]] : [])], S.annFilter)
   el.onclick = e => { const v = e.target.closest('[data-seg]')?.dataset.seg; if (v) { S.annFilter = v; drawAnns(); sheetBody.scrollTop = 0 } }
-  const list = S.annotations.filter(a => S.annFilter==='page' ? viewer.onPage(a) : S.annFilter === 'all' || (S.annFilter === 'new' ? fresh.has(a.id) : S.annFilter === 'me' || !duo ? a.author === S.annFilter : a.author === 'claude' && moreadAi.speaker(a) === S.annFilter)).sort((a, b) => a.section - b.section)
+  const list = annList.filter(S.annotations.filter(a => S.annFilter==='page' ? viewer.onPage(a) : S.annFilter === 'all' || (S.annFilter === 'new' ? fresh.has(a.id) : S.annFilter === 'me' || !duo ? a.author === S.annFilter : a.author === 'claude' && moreadAi.speaker(a) === S.annFilter)))
   // 每一批随读段评的第一条前面写上是哪一批
-  const firsts = S.prefs.batchDivider === false ? new Set() : new Set([...batchFirsts(list).values()].map(a => a.id))
-  sheetBody.innerHTML = list.map(a => `${firsts.has(a.id) ? `<div class="batch-m"><span>${esc(batchLabel(a))}</span></div>` : ''}<button class="li" data-ann="${a.id}" data-s="${a.section}"><small>${comic?viewer.badge(a):''}${esc(where(a.section))} · ${nameHtml(a.author, a)}${a.replies.length ? ` · ${T('{n} 条回复', { n: a.replies.length })}` : ''} ${fresh.has(a.id) ? `<span class="new">${T('新')}</span>` : ''}</small>${quoteRow(a)}${a.note ? `<div style="margin-top:6px">${esc(a.note.slice(0, 120))}${a.note.length > 120 ? '…' : ''}</div>` : ''}${comic && a.replies.length ? `<small class="pin-last">${nameHtml(a.replies.at(-1).author,a.replies.at(-1))} · ${esc(a.replies.at(-1).text || T('图片'))}</small>` : ''}</button>`).join('')
-    || (comic ? `<div class="empty-m">${T('点「写批注」，再点画面上的位置。')}</div>` : `<div class="empty-m">${T('还没有批注。长按正文选字，就能划线、写批注。')}</div>`)
+  const firsts = annList.active || S.prefs.batchDivider === false ? new Set() : new Set([...batchFirsts(list).values()].map(a => a.id))
+  sheetBody.innerHTML = list.map(a => {
+    const preview = annList.preview(a)
+    return `${firsts.has(a.id) ? `<div class="batch-m"><span>${esc(batchLabel(a))}</span></div>` : ''}<button class="li" data-ann="${a.id}" data-s="${a.section}"><small>${comic?viewer.badge(a):''}${esc(where(a.section))} · ${nameHtml(a.author, a)}${a.replies.length ? ` · ${T('{n} 条回复', { n: a.replies.length })}` : ''} ${fresh.has(a.id) ? `<span class="new">${T('新')}</span>` : ''}</small>${quoteRow(a)}${a.note && !annList.active ? `<div style="margin-top:6px">${esc(a.note.slice(0, 120))}${a.note.length > 120 ? '…' : ''}</div>` : ''}${preview || (comic && a.replies.length ? `<small class="pin-last">${nameHtml(a.replies.at(-1).author,a.replies.at(-1))} · ${esc(a.replies.at(-1).text || T('图片'))}</small>` : '')}</button>`
+  }).join('')
+    || (annList.empty ? `<div class="empty-m">${annList.empty}</div>` : comic ? `<div class="empty-m">${T('点「写批注」，再点画面上的位置。')}</div>` : `<div class="empty-m">${T('还没有批注。长按正文选字，就能划线、写批注。')}</div>`)
   sheetBody.onclick = e => {
     const a = S.annotations.find(a => a.id === e.target.closest('[data-ann]')?.dataset.ann)
-    if (a) jump(async () => { await (viewer.goToAnn ? viewer.goToAnn(a) : viewer.goTo(a.section)); showAnn(a.id) })
+    if (!a) return
+    const from = { top: sheetBody.scrollTop, hit: annList.target(a) }
+    jump(async () => {
+      await (viewer.goToAnn ? viewer.goToAnn(a) : viewer.goTo(a.section))
+      showAnn(a.id, null, from)
+    })
   }
 }
 const quoteRow = a => comic && !viewer.hasQuote(a) ? '' : `<div class="q" style="--c:${lineColor(a.color)}">${esc(a.quote)}</div>`
 let annId = null
-const drafts = new Map()
-function showAnn(aid, rect) {
+let fromList = null
+const posting = new Set()
+function showAnn(aid, rect, from) {
   const a = S.annotations.find(a => a.id === aid)
   if (!a) return
   if (comic && !rect && !viewer.onPage(a)) viewer.goToAnn(a)
@@ -506,41 +520,53 @@ function showAnn(aid, rect) {
   const el = openSheet({
     name: 'one', body: '',
     foot: `<div class="ask"><textarea rows="1" data-mention placeholder="${TA('回复，Claude 会看到…')}"></textarea><button class="send" aria-label="${T('发送')}">${icon('arrow-right', { size: 20 })}</button></div>`,
-    onClose: () => { annId = null; if (comic) viewer.thread(null) },
+    onClose: () => { annId = null; fromList = null; if (comic) viewer.thread(null) },
   })
+  fromList = from
   annId = aid
   if (comic) viewer.thread(aid)
   const ta = el.querySelector('textarea'), btn = el.querySelector('.send')
   ta.value = drafts.get(aid) ?? ''
-  ta.oninput = () => drafts.set(aid, ta.value)
+  ta.oninput = () => drafts.set(realId(aid), ta.value)
   btn.onclick = async () => {
-    const text = ta.value.trim()
-    if (!text) return
+    const raw = ta.value, text = raw.trim(), key = realId(aid)
+    if (!text || posting.has(key)) return
+    posting.add(key)
+    drafts.set(key, raw)
     btn.disabled = true
     try {
-      const cur = S.annotations.find(a => a.id === realId(aid))
+      const cur = S.annotations.find(a => a.id === key)
       put(await write('reply', 'POST', `${base}/annotations/${aid}/replies`, { text, audience: audience() }, { ...cur, replies: [...cur.replies, { author: 'me', text, at: new Date().toISOString() }] }))
-      ta.value = ''; drafts.delete(aid)
-      if (annId === realId(aid)) { drawAnn(); sheetBody.scrollTop = sheetBody.scrollHeight }
+      const current = realId(aid)
+      if (drafts.get(current) === raw) {
+        drafts.set(current, '')
+        if (annId === current) $('.sheet .ask textarea').value = ''
+      }
+      if (annId === current) { drawAnn(); sheetBody.scrollTop = sheetBody.scrollHeight }
+      else if (sheetName() === 'ann') drawAnns()
       if (!S.status.online && !S.status.group) toast(TA('已经留言，Claude 上线后会看到'))
     } catch { offline() }
+    posting.delete(key)
     btn.disabled = false
   }
-  drawAnn()
+  drawAnn(true)
   aboveLine(rect)
 }
 const put = item => { const i = S.annotations.findIndex(a => a.id === item.id); i >= 0 ? S.annotations[i] = item : S.annotations.push(item) }
-function drawAnn() {
+function drawAnn(initial = false) {
+  const previous = !initial && threadPosition(sheetBody, $('.sheet-title .ann-latest'))
   const a = S.annotations.find(a => a.id === annId)
   if (!a) return closeSheet()
   if (S.prefs.newMark?.clearOnOpen !== false && isNew(a)) { a.seenAt = new Date().toISOString(); post(`${base}/annotations/${a.id}/seen`, {}).catch(() => {}); refreshNew() }
-  document.querySelector('.sheet-title').innerHTML = `${comic ? viewer.badge(a) : ''}<span>${esc(where(a.section))}</span>`
-  document.querySelector('.sheet-title').onclick = null
+  const title = document.querySelector('.sheet-title')
+  title.innerHTML = `${fromList?.top != null ? `<button class="ann-back">${icon('arrow-left', { size: 16 })}${T('批注列表')}</button>` : ''}${comic ? viewer.badge(a) : ''}<span>${esc(where(a.section))}</span>`
+  title.onclick = e => { if (e.target.closest('.ann-back')) showAnns(fromList.top) }
   sheetBody.innerHTML = `${comic ? '<div class="pin-view"></div>' : ''}${quoteRow(a)}
-    ${a.note ? `<div class="talk"><div class="who">${nameHtml(a.author, a)}${moreadAi.toTag(a)} · ${fmtTime(a.createdAt)}</div><div class="md">${md(a.note)}</div></div>` : ''}
-    ${a.replies.map(r => `<div class="talk"><div class="who">${nameHtml(r.author, r)}${moreadAi.toTag(r)} · ${fmtTime(r.at)}</div>${pics(r.images)}<div class="md">${md(r.text)}</div></div>`).join('')}
+    ${a.note ? `<div class="talk" data-ann-note><div class="who">${nameHtml(a.author, a)}${moreadAi.toTag(a)} · ${fmtTime(a.createdAt)}</div><div class="md">${md(a.note)}</div></div>` : ''}
+    ${a.replies.map(r => `<div class="talk" data-ann-reply><div class="who">${nameHtml(r.author, r)}${moreadAi.toTag(r)} · ${fmtTime(r.at)}</div>${pics(r.images)}<div class="md">${md(r.text)}</div></div>`).join('')}
     <div class="acts">${guestButton(a.id)}${swatches(S.prefs.colors).slice(0, 5).map(c => `<button class="sw${a.color === c.id ? ' on' : ''}" data-color="${c.id}" aria-label="${esc(c.title)}"><i style="background:${lineColor(c.id)}"></i></button>`).join('')}<span style="flex:1"></span><button class="ib" data-del aria-label="${T('删除')}">${icon('trash-2', { size: 20 }) || T('删除')}</button></div>`
   if (comic) viewer.preview(a,sheetBody.querySelector('.pin-view'))
+  positionThread(sheetBody, title, previous, fromList?.hit)
   sheetBody.onclick = async e => {
     if (e.target.closest('[data-guests]')) return openGuests(base, realId(a.id), true)
     const color = e.target.closest('[data-color]')?.dataset.color
@@ -768,12 +794,7 @@ function refresh() {
   dots()
   const n = sheetName()
   if (n === 'chat') { S.unread = false; dots(); drawChat() }
-  else if (n === 'one') {
-    const y = sheetBody.scrollTop
-    const follow = sheetBody.scrollHeight - y - sheetBody.clientHeight < 48
-    drawAnn()
-    if (comic) sheetBody.scrollTop = follow ? sheetBody.scrollHeight : y
-  }
+  else if (n === 'one') drawAnn()
   else if (n === 'ann') { const y = sheetBody.scrollTop; drawAnns(); sheetBody.scrollTop = y }
 }
 let drawTimer
@@ -805,7 +826,7 @@ onServerEvent(async e => {
     refresh()
     if (e.quiet || e.type !== 'annotation' || annId === e.item.id) return
     const last = e.item.replies.at(-1), fresh = t => Date.now() - Date.parse(t) < 30000
-    if (last?.author === 'claude' && fresh(last.at)) toast(TB('Claude 回复了你在{where}的批注', last, { where: where(e.item.section) }), T('看看'), () => showAnn(e.item.id))
+    if (last?.author === 'claude' && fresh(last.at)) toast(TB('Claude 回复了你在{where}的批注', last, { where: where(e.item.section) }), T('看看'), () => showAnn(e.item.id, null, { hit: { field: e.item.replies.length - 1 } }))
     else if (e.item.author === 'claude' && !last && fresh(e.item.createdAt)) toast(TB('Claude 在{where}留了批注', e.item, { where: where(e.item.section) }), T('看看'), () => showAnn(e.item.id))
   } else if (e.type === 'bookmark') { S.k = await api(`${base}/knowledge`); showPos() }
   else if (e.type === 'reading') location.reload()
@@ -897,7 +918,7 @@ try {
     viewer = await (await import('/pdf-view.js')).createPdfViewer({ ...common, url: `${base}/file`, getOcrPage: n => ocr[n] })
   } else {
     const url = comic && !app ? `${base}/file` : await fetchBook()
-    viewer = comic ? await (await import('./comic.js')).createComicViewer({ ...common, url, download:fetchBook, id, toast, initialOcr:book.comicOcr, action:toast, onPageNotes:()=>{ S.annFilter='page'; showAnns() }, onCreate:composeNote })
+    viewer = comic ? await (await import('./comic.js')).createComicViewer({ ...common, url, download:fetchBook, id, toast, initialOcr:book.comicOcr, action:toast, onPageNotes:()=>{ annList.reset(); S.annFilter='page'; showAnns() }, onCreate:composeNote })
       : await (await import('/epub-view.js')).createEpubViewer({ ...common, url, onStep: step })
   }
   step(null)

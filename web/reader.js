@@ -1,3 +1,4 @@
+import { annotationList, replyDrafts, revealMatch, threadPosition, positionThread } from './m/annotation-list.js'
 import { chatHistory, chatDraft, openSource, sourceLinks } from './m/chat-history.js'
 import { openDeviceStyle } from './m/device-style.js'
 import { marked } from '/vendor/marked/marked.esm.js'
@@ -172,7 +173,7 @@ const S = {
   batchPrefs: settingsRes.settings.annotationBatch ?? { sidebarDivider: true, markOnPage: false },
   expanded: new Set(),   // 侧栏「批注」页里展开了讨论的卡片
   replyOpen: new Set(),  // 展开的卡片里打开了回复框的
-  drafts: new Map(),     // 卡片回复框里写了一半的字
+  drafts: replyDrafts(id),
   ocrLayer: book.ocr && book.ocr.stage !== 'none' ? await api(`${base}/ocr`) : {},
   companion: await api(`${base}/companion`).catch(() => null),
   pos: book.progress,
@@ -472,6 +473,7 @@ addEventListener('moread-theme', () => setTimeout(() => viewer?.refreshAnnotatio
 
 function setTab(tab) {
   if (tab !== 'chat') historyView.hide()
+  if (tab !== 'ann') annList.hide()
   S.tab = tab
   try { localStorage.setItem('moread.tab', tab) } catch {}
   if (tab === 'chat') S.unread = false
@@ -704,7 +706,7 @@ setInterval(() => { if (S.newMark.enabled && S.newMark.clearAfter) refreshNewMar
 
 const isBatchFirst = a => !!a.taskId && S.batchPrefs.markOnPage && batchFirsts(S.annotations).get(a.taskId)?.id === a.id
 // 讨论里的一条回复（文字 + 附图缩略图）
-const replyRow = r => `<div class="reply">${avatar(r.author, r)}<div style="flex:1;min-width:0">${(moreadAi.duo() || r.participant) && r.author === 'claude' ? `<div class="model-line">${moreadAi.nameTag(r)} ${modelTag(r.author, r.model)}${moreadAi.toTag(r)}</div>` : modelTag(r.author, r.model) ? `<div class="model-line">${modelTag(r.author, r.model)}</div>` : ''}${r.text ? `<div class="md">${mdp(r.text)}</div>` : ''}${thumbsHtml(r.images, base)}</div></div>`
+const replyRow = r => `<div class="reply" data-ann-reply>${avatar(r.author, r)}<div style="flex:1;min-width:0">${(moreadAi.duo() || r.participant) && r.author === 'claude' ? `<div class="model-line">${moreadAi.nameTag(r)} ${modelTag(r.author, r.model)}${moreadAi.toTag(r)}</div>` : modelTag(r.author, r.model) ? `<div class="model-line">${modelTag(r.author, r.model)}</div>` : ''}${r.text ? `<div class="md">${mdp(r.text)}</div>` : ''}${thumbsHtml(r.images, base)}</div></div>`
 // 批注回复框的贴图：每个输入框一份，输入框重画后接回同一份
 const replyAtts = new Map()
 function replyAtt(key, ta, strip) {
@@ -730,15 +732,19 @@ const expandBody = a => {
 }
 
 // 「批注」页的筛选。双伴读时伴读那一项分成 Claude、Gemini 两项
+const annList = annotationList({ body: panel, redraw: renderPanel, drafts: S.drafts, esc, name: whoName, fmtTime })
+let shownAnns = []
 const byFilter = a => S.annFilter==='page' ? viewer?.onPage(a) : S.annFilter === 'all' || (S.annFilter === 'me' || !moreadAi.duo() ? a.author === S.annFilter : a.author === 'claude' && moreadAi.speaker(a) === S.annFilter)
-const filterChips = () => [...(comic ? [['page', T('本页')]] : []), ['all', TA('全部')], ['me', TA('我的')], ...(moreadAi.duo() ? [['claude', 'Claude'], ['agy', 'Gemini']] : [['claude', moreadAi.name()]])]
+const filterChips = fresh => [...(comic ? [['page', T('本页')]] : []), ['all', TA('全部')], ['me', TA('我的')], ...(moreadAi.duo() ? [['claude', 'Claude'], ['agy', 'Gemini']] : [['claude', moreadAi.name()]]), ...(fresh.size ? [['new', `${T('新')} ${fresh.size}`]] : [])]
 /** 这条批注里伴读最后写的那一句（批注本身或回复） */
 const lastAi = a => a.replies.filter(r => r.author === 'claude').at(-1) ?? a
 function renderAnnotations() {
   if (S.annFilter === 'agy' && !moreadAi.duo()) S.annFilter = 'all'
-  const list = S.annotations.filter(byFilter).sort((a, b) => a.section - b.section)
   const fresh = newIds()
-  const firsts = S.batchPrefs.sidebarDivider !== false ? new Set([...batchFirsts(S.annotations).values()].map(a => a.id)) : new Set()
+  if (S.annFilter === 'new' && !fresh.size) S.annFilter = 'all'
+  const list = annList.filter(S.annotations.filter(a => S.annFilter === 'new' ? fresh.has(a.id) : byFilter(a)))
+  shownAnns = list
+  const firsts = !annList.active && S.batchPrefs.sidebarDivider !== false ? new Set([...batchFirsts(list).values()].map(a => a.id)) : new Set()
   // 重画前记下回复框的焦点和光标，画完放回去（Claude 回复了、别的批注变了都会重画）
   const focus = document.activeElement?.dataset?.replyfor
   const caret = focus ? document.activeElement.selectionStart : 0
@@ -746,41 +752,71 @@ function renderAnnotations() {
   const allOpen = withReplies.length > 0 && withReplies.every(a => S.expanded.has(a.id))
   const toggleAll = withReplies.length ? `<button class="link-btn" data-expandall="${allOpen ? 'fold' : 'open'}" title="${allOpen ? T('收起所有批注下的讨论') : T('展开所有批注下的讨论')}">${allOpen ? T('全部折叠') : T('全部展开')}</button>` : ''
   const pageTools = comic ? `<div class="comic-tools"><strong>${esc(S.annFilter==='page' ? S.pos?.label ?? '' : T('批注'))}</strong><span style="flex:1"></span><button class="link-btn" data-toggle-pins>${viewer?.pinsHidden()?T('显示批注'):T('隐藏批注')}</button><button class="link-btn" data-add-pin>${icon('plus',{size:15})} ${T('写批注')}</button></div>` : ''
-  panel.innerHTML = pageTools + `<div class="chips">${filterChips().map(([k, l]) => `<button class="chip${S.annFilter === k ? ' on' : ''}" data-filter="${k}">${l}</button>`).join('')}<span style="flex:1"></span>${toggleAll}</div>` +
+  panel.innerHTML = pageTools + `<div class="chips ann-chips">${filterChips(fresh).map(([k, l]) => `<button class="chip${S.annFilter === k ? ' on' : ''}" data-filter="${k}">${l}</button>`).join('')}<span style="flex:1"></span>${toggleAll}</div>` +
     (list.length ? list.map(a => {
       const open = S.expanded.has(a.id)
       const isFresh = fresh.has(a.id)
       const newTip = a.author === 'claude' && !a.replies.some(r => r.author === 'claude') ? TB('Claude 新留的批注', a) : TB('Claude 新写了回复', lastAi(a))
       const divider = firsts.has(a.id) ? `<div class="batch-divider" title="${esc(TB('这一批批注是 Claude 同一次随读写的', a))}"><span>${esc(batchLabel(a))}</span></div>` : ''
       const excerpt = comic && !viewer.hasQuote(a) ? '' : `<div class="quote${open || S.expandAll ? ' full' : ''}" style="border-color:${lineColor(a.color)}">${esc(a.quote)}</div>`
-      const latest = comic && !open && a.replies.length ? `<div class="comic-last">${esc(whoName(a.replies.at(-1).author,a.replies.at(-1)))} · ${esc(a.replies.at(-1).text || T('图片'))}</div>` : ''
-      return divider + `<div class="card${isFresh ? ' is-new' : ''}${open ? ' open' : ''}" data-ann="${a.id}" data-section="${a.section}"><div class="head">${comic ? viewer?.badge(a) ?? '' : ''}${avatar(a.author, a)}${a.author === 'claude' ? moreadAi.nameTag(a) : ''}<span>${esc(where(a.section))}</span>${a.proactive ? `<span title="${esc(TB('Claude 主动留下的', a))}">· ${TA('随读')}</span>` : ''}${readingTag(a)}${isFresh ? `<span class="new-tag" title="${esc(newTip)}">${TA('新')}</span>` : ''}<span style="flex:1"></span>${a.replies.length ? `${icon('message-square', { size: 13 })} ${a.replies.length}` : ''}${star(a.favoritedAt, `data-favann="${a.id}"`)}</div>${modelTag(a.author, a.model) || moreadAi.toTag(a) ? `<div class="model-line">${modelTag(a.author, a.model)}${moreadAi.toTag(a)}</div>` : ''}${excerpt}${a.ocrUnmatched ? `<div class="hint" title="${esc(a.ocrQuote ?? a.quote)}">${TA('这一页的文字顺序调整过，这条划线在页面上对不上了，内容都还在')}</div>` : ''}${a.note ? `<div class="md">${mdp(a.note)}</div>` : ''}${latest}${open ? expandBody(a) : ''}</div>`
+      const preview = (!open || annList.active) && annList.preview(a)
+      const latest = comic && !open && !preview && a.replies.length ? `<div class="comic-last">${esc(whoName(a.replies.at(-1).author,a.replies.at(-1)))} · ${esc(a.replies.at(-1).text || T('图片'))}</div>` : ''
+      return divider + `<div class="card${isFresh ? ' is-new' : ''}${open ? ' open' : ''}" data-ann="${a.id}" data-section="${a.section}"><div class="head">${comic ? viewer?.badge(a) ?? '' : ''}${avatar(a.author, a)}${a.author === 'claude' ? moreadAi.nameTag(a) : ''}<span>${esc(where(a.section))}</span>${a.proactive ? `<span title="${esc(TB('Claude 主动留下的', a))}">· ${TA('随读')}</span>` : ''}${readingTag(a)}${isFresh ? `<span class="new-tag" title="${esc(newTip)}">${TA('新')}</span>` : ''}<span style="flex:1"></span>${a.replies.length ? `${icon('message-square', { size: 13 })} ${a.replies.length}` : ''}${star(a.favoritedAt, `data-favann="${a.id}"`)}</div>${modelTag(a.author, a.model) || moreadAi.toTag(a) ? `<div class="model-line">${modelTag(a.author, a.model)}${moreadAi.toTag(a)}</div>` : ''}${excerpt}${a.ocrUnmatched ? `<div class="hint" title="${esc(a.ocrQuote ?? a.quote)}">${TA('这一页的文字顺序调整过，这条划线在页面上对不上了，内容都还在')}</div>` : ''}${a.note && (open || !annList.active) ? `<div class="md" data-ann-note>${mdp(a.note)}</div>` : ''}${preview || latest}${open ? expandBody(a) : ''}</div>`
     }).join('')
-      : comic ? `<div class="empty">${T('点「写批注」，再点画面上的位置。')}</div>` : `<div class="empty">${TA('还没有批注。<br>选中文字就能划线，或者让 Claude 在书上留言。')}</div>`)
+      : annList.empty ? `<div class="empty">${annList.empty}</div>` : comic ? `<div class="empty">${T('点「写批注」，再点画面上的位置。')}</div>` : `<div class="empty">${TA('还没有批注。<br>选中文字就能划线，或者让 Claude 在书上留言。')}</div>`)
   if (focus) {
     const ta = panel.querySelector(`[data-replyfor="${focus}"]`)
     if (ta) { ta.focus(); ta.setSelectionRange(caret, caret) }
   }
 }
-async function sendCardReply(annId) {
-  const ta = panel.querySelector(`[data-replyfor="${annId}"]`)
-  const att = cardAtt(annId)
-  await att?.wait()
-  const text = ta?.value.trim()
-  const images = att?.ready() ?? []
-  if (!text && !images.length) return ta?.focus()
-  S.drafts.delete(annId)
-  S.replyOpen.delete(annId)
-  try {
-    await api(`${base}/annotations/${annId}/replies`, { method: 'POST', body: { text, images, audience: audience() } })
-    att?.clear(); replyAtts.delete('card:' + annId)
-    toast(S.status.group ? T('已发到讨论') : S.status.online ? TA('已发给 Claude') : TA('已发给 Claude，回终端说一声就行'))
-  } catch { S.drafts.set(annId, text); S.replyOpen.add(annId); toast(T('没发出去，再试一次')); renderPanel() }
+// 弹窗和展开卡片共享文字。只有这次送出的内容仍在输入框时才清空。
+const posting = new Set()
+function updateDraft(id, text) {
+  S.drafts.set(id, text)
+  const card = panel.querySelector(`[data-replyfor="${id}"]`)
+  if (card && card.value !== text) card.value = text
+  if (popId === id && $('#replyInput').value !== text) $('#replyInput').value = text
 }
-panel.addEventListener('input', e => { const i = e.target.dataset?.replyfor; if (i) S.drafts.set(i, e.target.value) })
+async function submitAnnotation(id, input, att, { note, compose = false, card = false } = {}) {
+  if (!input || posting.has(id)) return
+  const raw = input.value, text = raw.trim()
+  if (!text && !att?.count()) return input.focus()
+  posting.add(id)
+  updateDraft(id, raw)
+  if (compose) popCompose = false
+  try {
+    if (att?.pending()) {
+      await att.wait()
+      const current = card ? panel.querySelector(`[data-replyfor="${id}"]`) : popId === id && $('#replyInput')
+      if (!current || current.value !== raw) return
+    }
+    const images = att?.ready() ?? []
+    if (!text && !images.length) return
+    if (note) {
+      await api(`${base}/annotations/${id}`, { method: 'PATCH', body: { note: note.note ? `${note.note}\n\n${text}` : text } })
+    } else {
+      await api(`${base}/annotations/${id}/replies`, { method: 'POST', body: { text, images, audience: audience() } })
+      att?.removeSent(images)
+      toast(S.status.group ? T('已发到讨论') : S.status.online ? TA('已发给 Claude') : TA('已发给 Claude，回终端说一声就行'))
+    }
+    if (S.drafts.get(id) === raw || (!text && !S.drafts.get(id))) {
+      updateDraft(id, '')
+      if (card && !att?.count()) S.replyOpen.delete(id)
+      if (note && compose && popId === id) hidePopover()
+    }
+    if (S.tab === 'ann') renderPanel()
+  } catch {
+    if (compose && popId === id) popCompose = true
+    toast(note ? T('没存上，写的字还留着，点开这条划线可以再存') : T('没发出去，再试一次'))
+  } finally { posting.delete(id) }
+}
+function sendCardReply(annId) {
+  return submitAnnotation(annId, panel.querySelector(`[data-replyfor="${annId}"]`), cardAtt(annId), { card: true })
+}
+panel.addEventListener('input', e => { const i = e.target.dataset?.replyfor; if (i) updateDraft(i, e.target.value) })
 panel.addEventListener('keydown', e => {
   const i = e.target.dataset?.replyfor
-  if (i && e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); sendCardReply(i) }
+  if (i && !e.isComposing && e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); sendCardReply(i) }
 })
 syncNewMarks()
 
@@ -990,7 +1026,7 @@ panel.addEventListener('click', async e => {
   if (comic && t.closest('[data-add-pin]')) { if (!wide()) side.hidden=true; return viewer.setDisplay('pins','add') }
   const ea = t.closest('[data-expandall]')
   if (ea) {
-    const list = S.annotations.filter(a => a.replies.length && byFilter(a))
+    const list = shownAnns.filter(a => a.replies.length)
     // 全部展开时没有讨论的卡片也显示完整原文
     S.expandAll = ea.dataset.expandall === 'open'
     for (const a of list) {
@@ -1006,7 +1042,7 @@ panel.addEventListener('click', async e => {
   if (cardBtn) {
     const d = cardBtn.dataset
     if (d.cardreply) { S.replyOpen.add(d.cardreply); renderPanel(); return panel.querySelector(`[data-replyfor="${d.cardreply}"]`)?.focus() }
-    if (d.cardcancel) { S.replyOpen.delete(d.cardcancel); S.drafts.delete(d.cardcancel); return renderPanel() }
+    if (d.cardcancel) { S.replyOpen.delete(d.cardcancel); S.drafts.set(d.cardcancel, ''); replyAtts.get('card:' + d.cardcancel)?.clear(); return renderPanel() }
     if (d.cardfold) { S.expanded.delete(d.cardfold); S.replyOpen.delete(d.cardfold); return renderPanel() }
     if (d.cardsend) return sendCardReply(d.cardsend)
     if (d.cardmore) {
@@ -1016,7 +1052,7 @@ panel.addEventListener('click', async e => {
   }
   if (t.closest('.card-expand')) return
   const f = t.closest('[data-filter]')
-  if (f) { S.annFilter = f.dataset.filter; return renderPanel() }
+  if (f) { S.annFilter = f.dataset.filter; panel.scrollTop = 0; return renderPanel() }
   const tv = t.closest('[data-tocview]')
   if (tv) { S.tocView = tv.dataset.tocview; try { localStorage.setItem('moread.tocView', S.tocView) } catch {} return renderPanel() }
   if (t.id === 'newNote') return noteForm()
@@ -1049,27 +1085,30 @@ panel.addEventListener('click', async e => {
   const sec = t.closest('[data-section]')
   // 设置里选了「原地展开」：「批注」页上有讨论的卡片在卡片里展开 / 收起，展开时照样翻到那一页
   const ca = ann && S.tab === 'ann' && S.annotations.find(x => x.id === ann.dataset.ann)
-  if (ca && S.sidebarPrefs.cardExpand && ca.replies.length) {
-    if (S.expanded.has(ca.id)) { S.expanded.delete(ca.id); S.replyOpen.delete(ca.id); return renderPanel() }
+  const annHit = ca && annList.target(ca)
+  if (ca && S.sidebarPrefs.cardExpand && ca.replies.length && S.annFilter !== 'new') {
+    if (S.expanded.has(ca.id) && !annHit) { S.expanded.delete(ca.id); S.replyOpen.delete(ca.id); return renderPanel() }
     S.expanded.add(ca.id)
+    if (S.drafts.get(ca.id)) S.replyOpen.add(ca.id)
     viewer?.goToAnn(ca)
     markSeen(ca)
-    return renderPanel()
+    renderPanel()
+    return revealMatch(panel, panel.querySelector(`[data-ann="${ca.id}"]`), annHit)
   }
-  if (ann) return openAnn(ann.dataset.ann, ann.getBoundingClientRect())
+  if (ann) return openAnn(ann.dataset.ann, ann.getBoundingClientRect(), annHit)
   if (sec && sec.dataset.section !== '') return !isPdf && sec.dataset.toc ? viewer?.goToToc(Number(sec.dataset.section), sec.dataset.toc) : viewer?.goTo(Number(sec.dataset.section))
 })
 /** 翻到批注那一处，再打开它（翻页会关掉弹窗，所以等翻完）。 */
-async function openAnn(annId, rect) {
+async function openAnn(annId, rect, hit) {
   const a = S.annotations.find(x => x.id === annId)
   if (!a) return
   if (comic) {
     if (!wide()) side.hidden=true
     viewer.goToAnn(a)
-    return showPopover(annId,rect)
+    return showPopover(annId, rect, { hit })
   }
   await viewer?.goToAnn(a)
-  setTimeout(() => showPopover(annId, rect), 300)
+  setTimeout(() => showPopover(annId, rect, { hit }), 300)
 }
 
 // 收藏 / 取消收藏：服务端改完会推实时更新，侧栏、弹窗跟着刷新
@@ -1222,19 +1261,17 @@ selbar.addEventListener('click', async e => {
 // ---------- 批注详情 / 讨论 ----------
 
 // compose：刚用「笔记」划的线，输入框就是写批注（Ctrl+Enter 保存）；什么都没写就关掉，这条划线也不留
-let popRect = null, popCompose = false
-const popDrafts = new Map()   // 回复写了一半就点到书页上关掉了：留着，下次打开接着写
-function showPopover(annId, rect, { compose } = {}) {
+let popRect = null, popCompose = false, popHit = null
+function showPopover(annId, rect, { compose, hit } = {}) {
   const a = S.annotations.find(x => x.id === annId)
   if (!a) return
   // 同一条批注重画（Claude 回复了、改了颜色）：输入框里写了一半的字和位置都留着
   const same = popId === annId && !pop.hidden
-  const draft = same ? $('#replyInput')?.value ?? '' : popDrafts.get(annId) ?? ''
+  const draft = same ? $('#replyInput')?.value ?? '' : S.drafts.get(annId)
   const hadFocus = same && document.activeElement?.id === 'replyInput'
   const caret = hadFocus && [document.activeElement.selectionStart, document.activeElement.selectionEnd]
-  const previousTop = pop.scrollTop
-  const follow = same && pop.scrollHeight - previousTop - pop.clientHeight < 48
-  if (!same) popCompose = !!compose
+  const previous = same && threadPosition(pop.querySelector('.thread-body'), pop.querySelector('.ann-latest'))
+  if (!same) { popCompose = !!compose; popHit = hit }
   popRect = same && popRect ? popRect : rect
   popId = annId
   hideSelbar()
@@ -1245,36 +1282,42 @@ function showPopover(annId, rect, { compose } = {}) {
   const right = popCompose
     ? `<button class="btn" data-reply>${TA('问 Claude')}</button><button class="btn primary" data-savenote>${TA('保存')}</button>`
     : `${mine ? `<button class="btn" data-savenote>${TA('存为想法')}</button>` : ''}<button class="btn primary" data-reply>${mine ? TA('问 Claude') : TA('回复')}</button>`
-  pop.innerHTML = `<div class="head" style="display:flex;gap:8px;align-items:center;font-size:12px;color:var(--ink-3)">${comic?viewer.badge(a):''}${avatar(a.author, a)}<span class="who${a.author === 'claude' && moreadAi.duo() ? ` who-name${moreadAi.cls(a)}` : ''}">${whoName(a.author, a)}</span>${modelTag(a.author, a.model)}${moreadAi.toTag(a)}<span>${esc(where(a.section))} · ${fmtTime(a.createdAt)}</span>${readingTag(a)}<span style="flex:1"></span>${star(a.favoritedAt, 'data-favpop')}${comic ? `<button class="icon-btn" data-close-pin title="${T('关闭（Esc）')}">${icon('x',{size:16})}</button>` : ''}</div>
+  pop.innerHTML = `<div class="head" style="display:flex;gap:8px;align-items:center;font-size:12px;color:var(--ink-3)">${comic?viewer.badge(a):''}${avatar(a.author, a)}<span class="who${a.author === 'claude' && moreadAi.duo() ? ` who-name${moreadAi.cls(a)}` : ''}">${whoName(a.author, a)}</span>${modelTag(a.author, a.model)}${moreadAi.toTag(a)}<span>${esc(where(a.section))} · ${fmtTime(a.createdAt)}</span>${readingTag(a)}<span style="flex:1"></span>${star(a.favoritedAt, 'data-favpop')}<button class="icon-btn" data-close-pin title="${T('关闭（Esc）')}">${icon('x',{size:16})}</button></div>
+    <div class="thread-body">
     ${comic ? '<div class="pin-view"></div>' : ''}
     ${!comic || viewer.hasQuote(a) ? `<div class="quote full" style="border-color:${lineColor(a.color)}">${esc(a.quote)}</div>` : ''}
-    ${a.note ? `<div class="md">${mdp(a.note)}</div>` : ''}
+    ${a.note ? `<div class="md" data-ann-note>${mdp(a.note)}</div>` : ''}
     <div class="replies">${a.replies.map(replyRow).join('')}</div>
+    </div><div class="thread-foot">
     <div class="attach-strip" id="replyStrip" style="margin-top:10px" hidden></div><textarea id="replyInput" data-mention rows="${popCompose ? 3 : 2}" style="margin-top:10px" placeholder="${placeholder}"></textarea>
-    <div class="actions">${popCompose ? '' : guestButton(a.id)}${mine ? `${swatches(S.colors).map(c => `<button class="sw" data-recolor="${c.id}" title="${esc(c.title)}" style="width:16px;height:16px;border-radius:50%;border:0;background:${fillColor(c.id).replace(/,\s*[\d.]+\)$/, ', .9)')}"></button>`).join('')}<button class="icon-btn" data-del>${T('删除')}</button>` : ''}<span style="flex:1"></span>${right}</div>`
+    <div class="actions">${popCompose ? '' : guestButton(a.id)}${mine ? `${swatches(S.colors).map(c => `<button class="sw" data-recolor="${c.id}" title="${esc(c.title)}" style="width:16px;height:16px;border-radius:50%;border:0;background:${fillColor(c.id).replace(/,\s*[\d.]+\)$/, ', .9)')}"></button>`).join('')}<button class="icon-btn" data-del>${T('删除')}</button>` : ''}<span class="thread-buttons">${right}</span></div></div>`
+  const thread = pop.querySelector('.thread-body')
   const input = $('#replyInput')
   input.value = draft
+  input.oninput = () => updateDraft(annId, input.value)
   if (!popCompose) replyAtt('pop:' + annId, input, $('#replyStrip'))
   input.addEventListener('keydown', e => {
-    if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); pop.querySelector(popCompose ? '[data-savenote]' : '[data-reply]')?.click() }
+    if (!e.isComposing && e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); pop.querySelector(popCompose ? '[data-savenote]' : '[data-reply]')?.click() }
   })
   if (comic) viewer.preview(a,pop.querySelector('.pin-view'))
-  place(pop, popRect, true)
-  if (comic) {
-    // 有侧栏时将讨论放在侧栏内，给画面留出完整的阅读区域。
-    const r=side.getBoundingClientRect()
-    const dock=wide() && !side.hidden && r.width>=300
-    pop.classList.toggle('pin-dock',dock)
-    if (dock) Object.assign(pop.style,{left:r.left+'px',top:r.top+'px',width:r.width+'px'})
-    else {
-      pop.style.width=''
-      const dot=[...document.querySelectorAll('.comic-dot')].find(el=>el.ann.id===annId)
-      const x=dot?.getBoundingClientRect().x ?? rect.left
-      pop.style.left=(x>innerWidth/2 ? 12 : Math.max(8,innerWidth-pop.offsetWidth-12))+'px'
+  // 从侧栏看讨论时沿用侧栏的空间。标题和输入框固定，只有讨论内容滚动。
+  const r = side.getBoundingClientRect()
+  const dock = wide() && !side.hidden && r.width >= 300 && (comic || (S.tab === 'ann' && a.replies.length > 0))
+  pop.classList.toggle('pin-dock', dock)
+  if (dock) {
+    pop.hidden = false
+    Object.assign(pop.style, { left: r.left + 'px', top: r.top + 'px', width: r.width + 'px' })
+  } else {
+    pop.style.width = ''
+    place(pop, popRect, true)
+    if (comic) {
+      const dot = [...document.querySelectorAll('.comic-dot')].find(el => el.ann.id === annId)
+      const x = dot?.getBoundingClientRect().x ?? rect.left
+      pop.style.left = (x > innerWidth / 2 ? 12 : Math.max(8, innerWidth - pop.offsetWidth - 12)) + 'px'
     }
-    if (same) pop.scrollTop = follow ? pop.scrollHeight : previousTop
-    else pop.scrollTop = a.replies.length || popCompose ? pop.scrollHeight : 0
   }
+  positionThread(thread, pop.querySelector('.head'), previous, popHit)
+  if (!same && !hit && comic && (a.replies.length || popCompose)) thread.scrollTop = thread.scrollHeight
   if (popCompose && !same) input.focus()
   else if (hadFocus) {
     input.focus({preventScroll:true})
@@ -1287,21 +1330,14 @@ function hidePopover() {
   if (popCompose) {
     const a = S.annotations.find(x => x.id === popId)
     const text = $('#replyInput')?.value.trim()
-    if (a && text) api(`${base}/annotations/${a.id}`, { method: 'PATCH', body: { note: a.note ? `${a.note}\n\n${text}` : text } }).catch(() => { popDrafts.set(a.id, text); toast(T('没存上，写的字还留着，点开这条划线可以再存')) })
+    if (a && text) submitAnnotation(a.id, $('#replyInput'), null, { note: a })
     else if (a && !a.note && !a.replies.length) api(`${base}/annotations/${a.id}`, { method: 'DELETE' }).catch(() => {})
   }
-  else {
-    const text = $('#replyInput')?.value ?? ''
-    if (text.trim()) popDrafts.set(popId, text); else popDrafts.delete(popId)
-  }
-  if (comic) { viewer.thread(null); pop.classList.remove('pin-dock'); pop.style.width='' }
+  if (comic) viewer.thread(null)
+  pop.classList.remove('pin-dock')
+  pop.style.width = ''
   popCompose = false
-  pop.hidden = true; popId = null; popRect = null
-}
-/** 没存上（比如阅读器被关掉了）：写的字放回输入框；框已经关了就留作草稿 */
-function keepText(annId, text, compose = false) {
-  if (popId === annId && $('#replyInput')) { $('#replyInput').value = text; popCompose = compose } else popDrafts.set(annId, text)
-  toast(T('没发出去，再试一次'))
+  pop.hidden = true; popId = null; popRect = null; popHit = null
 }
 async function deleteAnnotation(a) {
   popCompose = false
@@ -1324,26 +1360,10 @@ pop.addEventListener('click', async e => {
   if (e.target.closest('[data-del]')) return deleteAnnotation(a)
   const rc = e.target.closest('[data-recolor]')?.dataset.recolor
   if (rc) await api(`${base}/annotations/${a.id}`, { method: 'PATCH', body: { color: rc, style: 'highlight' } })
-  if (e.target.closest('[data-savenote]') && text) {
-    const compose = popCompose
-    popCompose = false
-    $('#replyInput').value = ''
-    try { await api(`${base}/annotations/${a.id}`, { method: 'PATCH', body: { note: a.note ? `${a.note}\n\n${text}` : text } }) } catch { return keepText(a.id, text, compose) }
-    if (compose) hidePopover()
-  }
-  const patt = replyAtts.get('pop:' + a.id)
-  if (e.target.closest('[data-reply]') && patt?.pending()) {
-    await patt.wait()
-    if (popId!==a.id || $('#replyInput').value.trim()!==text) return
-  }
-  if (e.target.closest('[data-reply]') && (text || patt?.ready().length)) {
-    popCompose = false
-    $('#replyInput').value = ''
-    const images = patt?.ready() ?? []
-    try { await api(`${base}/annotations/${a.id}/replies`, { method: 'POST', body: { text, images, audience: audience() } }) } catch { return keepText(a.id, text) }
-    patt?.clear(); replyAtts.delete('pop:' + a.id)
-    toast(S.status.group ? T('已发到讨论') : S.status.online ? TA('已发给 Claude') : TA('已发给 Claude，回终端说一声就行'))
-  }
+  if (e.target.closest('[data-savenote]') && text)
+    return submitAnnotation(a.id, $('#replyInput'), null, { note: a, compose: popCompose })
+  if (e.target.closest('[data-reply]'))
+    return submitAnnotation(a.id, $('#replyInput'), replyAtts.get('pop:' + a.id), { compose: popCompose })
 })
 document.addEventListener('mousedown', e => {
   if (!pop.hidden && !pop.contains(e.target) && !e.target.closest('#imgBox')) hidePopover()
@@ -1415,7 +1435,7 @@ onServerEvent(async e => {
       // 用户没在看这条：可能是段评时 Claude 回在了用户的划线下，给个入口跳过去
       const it = e.item
       toastAction(it.author === 'me' && !it.note ? TB('Claude 回复了你在{where}的划线', it.replies.at(-1), { where: where(it.section) }) : TB('Claude 回复了你在{where}的批注', it.replies.at(-1), { where: where(it.section) }), TA('看看'), () => {
-        openAnn(it.id, { left: innerWidth / 2 - 160, right: innerWidth / 2 + 160, top: 120, bottom: 140, width: 320, height: 20 })
+        openAnn(it.id, { left: innerWidth / 2 - 160, right: innerWidth / 2 + 160, top: 120, bottom: 140, width: 320, height: 20 }, { field: it.replies.length - 1 })
       })
     }
   } else if (e.type === 'note') {
@@ -1788,7 +1808,7 @@ const common = {
 }
 try {
   viewer = comic ? await (await import('./m/comic.js')).createComicViewer({ ...common, id, toast, initialOcr:book.comicOcr, action:toastAction,
-    onPageNotes: () => { setChrome(false); side.hidden=false; S.annFilter='page'; setTab('ann'); panel.scrollTop=0 },
+    onPageNotes: () => { setChrome(false); side.hidden=false; annList.reset(); S.annFilter='page'; setTab('ann'); panel.scrollTop=0 },
     onZoom: z => { $('#zoomFit').textContent = Math.round(z*100)+'%' },
     onLanguage: () => lang.refreshLanguage(),
     onCreate: async sel => {

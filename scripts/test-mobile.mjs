@@ -13,7 +13,8 @@ const main = `http://127.0.0.1:${port}`, base = `http://127.0.0.1:${rport}`
 for (const u of [main, base]) if (await fetch(u).then(() => true, () => false)) throw new Error(`${u} 已被占用`)
 const chatOnly = process.argv[2] === '--chat'
 const annotationsOnly = process.argv[2] === '--annotations'
-const shots = process.argv[chatOnly || annotationsOnly ? 3 : 2]
+const jumpsOnly = process.argv[2] === '--jumps'
+const shots = process.argv[chatOnly || annotationsOnly || jumpsOnly ? 3 : 2]
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'moread-m-'))
 const lib = path.join(tmp, 'library'), data = path.join(tmp, 'data')
 fs.mkdirSync(lib); fs.mkdirSync(data)
@@ -29,7 +30,8 @@ const zip = {
 }
 for (const [n, h] of files) zip[n] = strToU8(h)
 fs.writeFileSync(path.join(lib, 'm.epub'), zipSync(zip))
-if (chatOnly) fs.writeFileSync(path.join(lib, 'chat.pdf'), (await import('./sample-pdf.mjs')).samplePdf())
+if (jumpsOnly) fs.writeFileSync(path.join(lib, 'links.pdf'), (await import('./sample-pdf.mjs')).samplePdf(612, 1300, true))
+else if (chatOnly) fs.writeFileSync(path.join(lib, 'chat.pdf'), (await import('./sample-pdf.mjs')).samplePdf())
 else if (process.env.MOREAD_TEST_PDF) fs.copyFileSync(process.env.MOREAD_TEST_PDF, path.join(lib, 'p.pdf'))
 
 let failed = 0
@@ -46,7 +48,7 @@ for (const s of [server.stdout, server.stderr]) s.on('data', d => { log += d })
 let browser, page, errorsOf = () => ''
 const watchdog = setTimeout(() => { console.log('✗ 超时', log.slice(-800)); browser?.close(); server.kill(); process.exit(1) }, 100000)
 try {
-  const wantBooks = chatOnly || process.env.MOREAD_TEST_PDF ? 2 : 1
+  const wantBooks = jumpsOnly || chatOnly || process.env.MOREAD_TEST_PDF ? 2 : 1
   const books = await until(async () => { const l = (await (await fetch(`${base}/api/books`)).json()).books; return l.length === wantBooks && l.every(b => b.sectionCount || b.format === 'pdf') && l }, 40000)
   if (!books) throw new Error(`书没解析好；连接状态 ${await (await fetch(`${main}/api/remote`)).text()}；入口 ${await fetch(`${base}/api/books`).then(async r => `${r.status} ${(await r.text()).slice(0, 1500)}`, e => e.message)}`)
   const id = books.find(b => b.format === 'epub').id, B = `/api/books/${id}`
@@ -84,7 +86,10 @@ try {
       return p
     }
     const shot = async (p, n) => { if (shots) { await sleep(350); await p.screenshot({ path: path.join(shots, `${n}.png`) }) } }
-    if (annotationsOnly) {
+    if (jumpsOnly) {
+      const { checkJumps } = await import('./jump-history.mjs')
+      await checkJumps({ mk, main, base, id, shot, pdf: books.find(b => b.format === 'pdf') })
+    } else if (annotationsOnly) {
       const { checkAnnotations } = await import('./annotation-list.mjs')
       await checkAnnotations({ mk, main, base, B, id, shot })
     } else if (chatOnly) {

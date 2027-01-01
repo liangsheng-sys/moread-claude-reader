@@ -1,3 +1,4 @@
+import { jumpHistory, bindJumpMenu } from './jump-history.js'
 import { annotationList, replyDrafts, threadPosition, positionThread } from './annotation-list.js'
 import { chatHistory, chatDraft, openSource, sourceLinks } from './chat-history.js'
 // 手机版阅读页。渲染和电脑版共用 /epub-view.js、/pdf-view.js，这里只管手机上的操作：
@@ -168,16 +169,27 @@ async function resync() {
 }
 
 // ---------- 跳转与返回原处 ----------
-let origin = null, backTimer
-async function jump(fn) {
-  origin = viewer.getPosition()
-  closeSheet(); menu(false)
-  await fn()
-  $('#back').hidden = !origin
+let backTimer
+function hideBack() {
   clearTimeout(backTimer)
-  backTimer = setTimeout(() => { $('#back').hidden = true }, 10000)
+  $('#back').hidden = true
 }
-$('#back').onclick = () => { $('#back').hidden = true; if (origin) viewer.restore(origin) }
+const jumps = jumpHistory({
+  id, book, viewer: () => viewer,
+  chapter: p => comic ? '' : (S.pos?.section === p.section && S.pos.tocLabel) || tocAt(p.section),
+  onJump() {
+    clearTimeout(backTimer)
+    $('#back').hidden = false
+    backTimer = setTimeout(hideBack, 10000)
+  },
+  onReturn() { hideBack(); menu(false) },
+})
+bindJumpMenu($('#jumpHistory'), jumps, book.format, icon)
+function jump(fn) {
+  closeSheet(); menu(false)
+  return jumps.jump(fn)
+}
+$('#back').onclick = () => jumps.move(-1)
 
 // ---------- 全屏 ----------
 // 藏掉浏览器的顶栏。换页面时浏览器会自己退出全屏，所以记住选择，下次打开书点第一下时再进
@@ -253,10 +265,7 @@ slide.oninput = () => {
 }
 slide.onchange = () => {
   const f = slide.value / 1000
-  origin = viewer.getPosition()
-  isPdf ? viewer.goTo(1 + Math.round(f * (viewer.total - 1))) : viewer.goToFraction(f)
-  $('#back').hidden = false
-  clearTimeout(backTimer); backTimer = setTimeout(() => { $('#back').hidden = true }, 10000)
+  jumps.jump(() => isPdf ? viewer.goTo(1 + Math.round(f * (viewer.total - 1))) : viewer.goToFraction(f))
 }
 rd.querySelector('.keys').onclick = e => {
   const k = e.target.closest('[data-key]')?.dataset.key
@@ -906,6 +915,7 @@ async function fetchViaApp() {
 }
 
 const common = {
+  onLink: jumps.jump,
   stage: $('#stage'), touch: true, initial: book.progress, typeset: S.foreign ? 'foreign' : 'zh',
   getAnnotations: () => S.annotations, isNewAnnotation: isNew, onRelocate: relocate, onSelect, onTap, onOffset,
   onAnnotationClick: (aid, rect) => { touched(); showAnn(aid, rect) },

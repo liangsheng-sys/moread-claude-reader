@@ -49,7 +49,7 @@ const bookCSS = ({ fontSize, gloss = false, typo = TYPO_DEFAULT }) => {
 }
 
 // touch：手机版（web/m/reader.js）。选字按 selectionchange 报（长按选字没有 pointerup），点书页报 onTap，url 可以是已经下载好的 File
-export async function createEpubViewer({ stage, url, initial, onRelocate, onSelect, onAnnotationClick, getAnnotations, isNewAnnotation = () => false, isBatchFirst = () => false, saveCfi, onWordDblClick, onGlossClick, getGlosses = () => null, typeset = 'zh', onHotkey = () => false, keysBlocked = () => false , touch = false, onTap, onStep = () => {} }) {
+export async function createEpubViewer({ onLink, stage, url, initial, onRelocate, onSelect, onAnnotationClick, getAnnotations, isNewAnnotation = () => false, isBatchFirst = () => false, saveCfi, onWordDblClick, onGlossClick, getGlosses = () => null, typeset = 'zh', onHotkey = () => false, keysBlocked = () => false , touch = false, onTap, onStep = () => {} }) {
   const view = document.createElement('foliate-view')
   view.className = 'epub-view'
   stage.append(view)
@@ -114,6 +114,11 @@ export async function createEpubViewer({ stage, url, initial, onRelocate, onSele
     } catch { return {} }
   }
 
+  // Foliate 的 link 事件只包含书内链接。外部链接仍由原来的处理器打开。
+  if (onLink) view.addEventListener('link', e => {
+    e.preventDefault()
+    onLink(() => view.goTo(e.detail.href))
+  })
   view.addEventListener('relocate', ({ detail: d }) => {
     const section = d.section?.current ?? 0
     onRelocate({
@@ -310,6 +315,7 @@ export async function createEpubViewer({ stage, url, initial, onRelocate, onSele
   })
 
   function onKey(e) {
+    if (e.target.closest?.('dialog')) return
     if (e.target.closest?.('textarea, input, select, [contenteditable]') || e.target.isContentEditable) return
     if (e.altKey || e.ctrlKey || e.metaKey) return // Alt+← 是「返回原处」
     const k = e.key

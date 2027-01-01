@@ -1,3 +1,4 @@
+import { jumpHistory, bindJumpMenu, locationLabel } from './m/jump-history.js'
 import { annotationList, replyDrafts, revealMatch, threadPosition, positionThread } from './m/annotation-list.js'
 import { chatHistory, chatDraft, openSource, sourceLinks } from './m/chat-history.js'
 import { openDeviceStyle } from './m/device-style.js'
@@ -1578,37 +1579,22 @@ if (book.ocr && book.ocr.stage !== 'done' && isPdf) loadOcrSetup()
 
 // ---------- 返回原处：程序性跳转（目录、查找、批注、书签、跳页……）前记下当前位置 ----------
 
-const backStack = []
 const backBar = document.createElement('button')
 backBar.className = 'back-bar'
 backBar.hidden = true
 backBar.title = T('回到跳转前的位置（Alt+←）')
 $('main').append(backBar)
 let backShownAt = 0, backMoves = 0, backTimer
-const posLabel = () => {
-  const p = S.pos
-  if (!p) return ''
-  return [p.tocLabel ?? (isPdf ? tocTitleAt(p.section) : ''), comic ? where(p.section) : isPdf ? T('第{n}页', { n: p.section }) : `${Math.round((p.fraction ?? 0) * 100)}%`].filter(Boolean).join(' · ')
-}
-const samePlace = (a, b) => !!a && !!b && a.section === b.section &&
-  (isPdf || comic ? Math.abs((a.offset ?? 0) - (b.offset ?? 0)) < 0.1 : a.cfi === b.cfi)
-async function jump(fn) {
-  const from = viewer.getPosition?.()
-  const label = posLabel()
-  const r = await fn()
-  // 等位置稳定下来再比：真的挪了地方才记
-  setTimeout(() => {
-    if (!from || samePlace(from, viewer.getPosition?.())) return
-    if (!samePlace(backStack.at(-1)?.pos, from)) backStack.push({ pos: from, label })
-    if (backStack.length > 50) backStack.shift()
-    showBack()
-  }, 400)
-  return r
-}
-function showBack() {
-  const top = backStack.at(-1)
-  if (!top) return
-  backBar.innerHTML = icon('arrow-left', { size: 14 }) + ' ' + esc(T('回到 {label}', { label: top.label }))
+const jumps = jumpHistory({
+  id, book, viewer: () => viewer,
+  chapter: p => comic ? '' : (S.pos?.section === p.section && S.pos.tocLabel) || tocTitleAt(p.section),
+  onJump: showBack,
+  onReturn() { hideBack(true); find.jumped = false },
+})
+bindJumpMenu($('#jumpHistory'), jumps, book.format, icon)
+function showBack({ pos, title }) {
+  const label = [title, locationLabel(pos, book.format)].filter(Boolean).join(' · ')
+  backBar.innerHTML = icon('arrow-left', { size: 14 }) + ' ' + esc(T('回到 {label}', { label }))
   backBar.hidden = false
   backBar.classList.remove('fade')
   backShownAt = Date.now()
@@ -1628,13 +1614,7 @@ function hideBack(now = false) {
 function noteMoveForBack() {
   if (!backBar.hidden && Date.now() - backShownAt > 800 && ++backMoves >= 3) hideBack()
 }
-function goBack() {
-  const top = backStack.pop()
-  if (!top) return
-  hideBack(true)
-  viewer.restore(top.pos)
-}
-backBar.onclick = goBack
+backBar.onclick = () => jumps.move(-1)
 // ---------- 快捷键 ----------
 // EPUB 书页 iframe 里的按键不冒泡到外层，epub-view 的 onHotkey 会把它们转到这里，所以这里处理的键在书页里也管用。
 // 单键（T / B / [ / F / ?）：焦点在输入框里、按着 Ctrl / Alt / ⌘ 时都不算
@@ -1651,10 +1631,11 @@ function hotkey(e) {
   const mod = e.ctrlKey || e.metaKey || e.altKey
   const field = inField(e.target)
   const done = fn => { e.preventDefault(); fn(); return true }
-  // Alt+←：返回原处
-  if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && k === 'ArrowLeft') {
-    if (field || !backStack.length) return false
-    return done(goBack)
+  // 没有对应的书内记录时保留浏览器快捷键。
+  if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && (k === 'ArrowLeft' || k === 'ArrowRight')) {
+    const step = k === 'ArrowLeft' ? -1 : 1
+    if (field || !jumps.can(step)) return false
+    return done(() => jumps.move(step))
   }
   // Ctrl+F：书内查找。已经在查找框里再按一次，交给浏览器自己的查找
   if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && (k === 'f' || k === 'F')) {
@@ -1702,11 +1683,13 @@ const KEYS = () => [
     [T('双击画面'), T('放大或还原，放大后可拖动'), true],
     [T('Ctrl + 滚轮'), T('以指针为中心缩放'), true],
     ['Alt+←', T('返回跳转前的位置')],
+    ['Alt+→', T('前进到刚才的位置')],
   ] : [
     [isPdf ? T('↓ / PageDown / 空格') : '→ / PageDown', isPdf ? T('往下一屏，这页看完了才到下一页（「Aa」里可改成按页）') : T('下一页')],
     [isPdf ? T('↑ / PageUp / Shift+空格') : '← / PageUp', isPdf ? T('往上一屏') : T('上一页')],
     ...(isPdf ? [['← / →', T('上一屏 / 下一屏；适合整页、双页时整页翻')]] : [[T('↓ / ↑ / 空格 / 滚轮'), T('翻页模式下也是翻页')]]),
     ['Alt+←', T('返回跳转前的位置')],
+    ['Alt+→', T('前进到刚才的位置')],
   ]],
   [T('查找'), [
     ['Ctrl+F', ctrlF === 'book' ? T('书内查找（在查找框里再按一次是浏览器查找）') : T('浏览器自带的查找')],
@@ -1786,6 +1769,7 @@ lang = await initLang({ api, base, id, isPdf, S, toast, place, esc, md, getViewe
 // 排版设置按书的语言分两套：学习语言为空（中文书）一套，外文书一套
 const typesetKind = (await api(`${base}/lang`).catch(() => null))?.effective ? 'foreign' : 'zh'
 const common = {
+  onLink: jumps.jump,
   stage,
   url: `${base}/file`,
   initial: book.progress,
@@ -1834,7 +1818,7 @@ rawLocate = viewer.locate
 viewer.goToAnn ??= a => viewer.goTo(a.section)   // PDF：批注所在的页
 for (const k of ['goTo', 'locate', 'goToFraction', ...(isPdf ? [] : ['goToAnn', 'goToToc'])]) {
   const f = viewer[k]
-  if (f) viewer[k] = (...args) => jump(() => f(...args))
+  if (f) viewer[k] = (...args) => jumps.jump(() => f(...args))
 }
 
 lang.applyGlosses()

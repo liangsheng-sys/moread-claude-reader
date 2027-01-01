@@ -2255,5 +2255,13 @@
   "没有匹配的批注或回复": "No matching notes or replies",
   "这里还没有回复": "No replies here yet",
   "这里没有未发送的回复草稿": "No draft replies here",
-  "批注列表": "Notes"
+  "批注列表": "Notes",
+  "跳转记录": "Jump history",
+  "回退": "Back",
+  "前进": "Forward",
+  "前进到刚才的位置": "Go forward to the position you left",
+  "清空跳转记录": "Clear history",
+  "只保留在此标签页中": "Saved in this tab only",
+  "从目录、批注或查找结果跳到别处后，可以在这里回到原处。": "After jumping from the contents, a note or a search result, come here to return to where you were.",
+  "页内 {pct}%": "{pct}% down the page"
 }

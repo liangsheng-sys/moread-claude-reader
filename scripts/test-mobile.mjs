@@ -11,7 +11,8 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const port = Number(process.env.MOREAD_TEST_PORT || 18951), rport = port + 1
 const main = `http://127.0.0.1:${port}`, base = `http://127.0.0.1:${rport}`
 for (const u of [main, base]) if (await fetch(u).then(() => true, () => false)) throw new Error(`${u} 已被占用`)
-const shots = process.argv[2]
+const chatOnly = process.argv[2] === '--chat'
+const shots = process.argv[chatOnly ? 3 : 2]
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'moread-m-'))
 const lib = path.join(tmp, 'library'), data = path.join(tmp, 'data')
 fs.mkdirSync(lib); fs.mkdirSync(data)
@@ -27,7 +28,8 @@ const zip = {
 }
 for (const [n, h] of files) zip[n] = strToU8(h)
 fs.writeFileSync(path.join(lib, 'm.epub'), zipSync(zip))
-if (process.env.MOREAD_TEST_PDF) fs.copyFileSync(process.env.MOREAD_TEST_PDF, path.join(lib, 'p.pdf'))
+if (chatOnly) fs.writeFileSync(path.join(lib, 'chat.pdf'), (await import('./sample-pdf.mjs')).samplePdf())
+else if (process.env.MOREAD_TEST_PDF) fs.copyFileSync(process.env.MOREAD_TEST_PDF, path.join(lib, 'p.pdf'))
 
 let failed = 0
 const check = (name, ok, extra = '') => { console.log(`${ok ? '✓' : '✗'} ${name}${extra !== '' ? '  ' + extra : ''}`); if (!ok) failed++ }
@@ -43,7 +45,7 @@ for (const s of [server.stdout, server.stderr]) s.on('data', d => { log += d })
 let browser, page, errorsOf = () => ''
 const watchdog = setTimeout(() => { console.log('✗ 超时', log.slice(-800)); browser?.close(); server.kill(); process.exit(1) }, 100000)
 try {
-  const wantBooks = process.env.MOREAD_TEST_PDF ? 2 : 1
+  const wantBooks = chatOnly || process.env.MOREAD_TEST_PDF ? 2 : 1
   const books = await until(async () => { const l = (await (await fetch(`${base}/api/books`)).json()).books; return l.length === wantBooks && l.every(b => b.sectionCount || b.format === 'pdf') && l }, 40000)
   if (!books) throw new Error(`书没解析好；连接状态 ${await (await fetch(`${main}/api/remote`)).text()}；入口 ${await fetch(`${base}/api/books`).then(async r => `${r.status} ${(await r.text()).slice(0, 1500)}`, e => e.message)}`)
   const id = books.find(b => b.format === 'epub').id, B = `/api/books/${id}`
@@ -81,7 +83,10 @@ try {
       return p
     }
     const shot = async (p, n) => { if (shots) { await sleep(350); await p.screenshot({ path: path.join(shots, `${n}.png`) }) } }
-    if (!process.env.MOREAD_TEST_PDF) {
+    if (chatOnly) {
+      const { checkHistory } = await import('./chat-history.mjs')
+      await checkHistory({ mk, main, base, B, id, shot, pdf: books.find(b => b.format === 'pdf') })
+    } else if (!process.env.MOREAD_TEST_PDF) {
     const p = page = await mk()
     await p.goto(`${base}/`)
     await p.waitForSelector('.bk')
@@ -213,11 +218,16 @@ try {
     await p.tap('#sel [data-act=ask]')
     await p.waitForSelector('.sheet .cite:not([hidden])')
     await p.type('.sheet textarea', '这句什么意思？')
+    await sleep(400)
+    await p.goBack(); await sleep(300)
+    await p.evaluate(() => document.querySelector('[data-key=chat]').click())
+    check('重新打开对话保留问题和引文', await p.evaluate(() => document.querySelector('.sheet .cite').textContent.includes('甲第001段开头') && document.querySelector('.sheet textarea').value === '这句什么意思？'))
     await sleep(400)   // 等面板滑到位
     await p.tap('.sheet .send')
     const inbox = async () => (await fetch(`${main}/api/inbox/pending`)).json()
     check('提问送到伴读收件箱，带着原文', !!(await until(async () => JSON.stringify(await inbox()).includes('甲第001段开头'))))
     const mcp = (name, a) => fetch(`${main}/mcp`, { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: a } }) }).then(r => r.json())
+    check('选段消息保留 EPUB 精确位置', (await (await fetch(main + B + '/messages')).json()).at(-1).cfi?.startsWith('epubcfi('))
     await mcp('say', { book_id: id, message: '这里讲的是**制度**的变化。' })
     check('Claude 的回答实时出现', !!(await until(() => p.evaluate(() => document.querySelector('.sheet .msg-m:not(.me) .md strong')?.textContent === '制度'), 4000)))
     await shot(p, '7-对话')

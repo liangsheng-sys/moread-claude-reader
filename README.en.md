@@ -318,7 +318,7 @@ Not a git install (downloaded zip)? Download the new version from GitHub and unz
 | [multilingual-e5-small](https://huggingface.co/intfloat/multilingual-e5-small) ([Xenova conversion](https://huggingface.co/Xenova/multilingual-e5-small)) | Semantic search | MIT |
 | [RapidOCR](https://github.com/RapidAI/RapidOCR) · [ONNX Runtime](https://github.com/microsoft/onnxruntime) · [pypdfium2](https://github.com/pypdfium2-team/pypdfium2) | Local OCR for scanned PDFs (optional) | Apache-2.0 / MIT / Apache-2.0 or BSD-3 |
 | [MCP TypeScript SDK](https://github.com/modelcontextprotocol/typescript-sdk) | The `moread` MCP server | MIT |
-| [Readability](https://github.com/mozilla/readability) · [linkedom](https://github.com/WebReflection/linkedom) · [iconv-lite](https://github.com/ashtuchkin/iconv-lite) | Web import: extracting the article, parsing HTML, decoding GBK etc. | Apache-2.0 / ISC / MIT |
+| [Readability](https://github.com/mozilla/readability) · [linkedom](https://github.com/WebReflection/linkedom) · [iconv-lite](https://github.com/pillarjs/iconv-lite) | Web import: extracting the article, parsing HTML, decoding GBK etc. | Apache-2.0 / ISC / MIT |
 | [Lucide](https://lucide.dev) | Interface icons (a few dozen, inlined in `web/icons.js`) | ISC |
 | [Express](https://expressjs.com/) · [marked](https://github.com/markedjs/marked) · [fflate](https://github.com/101arrowz/fflate) · [node-html-parser](https://github.com/taoqf/node-html-parser) · [Zod](https://github.com/colinhacks/zod) | Local server, Markdown, unzipping, HTML parsing, validation | MIT |
 
